@@ -95,18 +95,16 @@ jobs:
         if: inputs.tests && matrix.target == ''
         run: cargo test --workspace -- --skip loopback_roundtrip
 
-      # The builds handed out carry no debug info: Cargo.toml's release
-      # profile keeps line tables for profiling locally, which on Linux go
-      # inside the executable (≈ 350 of its ≈ 410 MB). Nothing reads them in
-      # a build handed out (there are no crash reports).
-      - name: Build release
+      # The builds handed out use Cargo.toml's dist profile: optimized
+      # across crates, no debug info (release keeps line tables for
+      # profiling locally, which on Linux go inside the executable), symbols
+      # stripped.
+      - name: Build
         if: runner.os != 'macOS'
-        env:
-          CARGO_PROFILE_RELEASE_DEBUG: "0"
         shell: bash
         run: |
           t='${{ matrix.target }}'
-          cargo build --release -p mapache-app -p mapache-cli ${t:+--target "$t"}
+          cargo build --profile dist -p mapache-app -p mapache-cli ${t:+--target "$t"}
 
       - name: Collect
         if: runner.os != 'macOS'
@@ -114,7 +112,7 @@ jobs:
         run: |
           t='${{ matrix.target }}'
           mkdir dist
-          cp target/${t:+$t/}release/mapache${{ matrix.exe }} target/${t:+$t/}release/mapache-cli${{ matrix.exe }} dist/
+          cp target/${t:+$t/}dist/mapache${{ matrix.exe }} target/${t:+$t/}dist/mapache-cli${{ matrix.exe }} dist/
           # The licenses of what it is built with, beside it (fails on a
           # crate under a license about.toml doesn't accept).
           scripts/third-party-licenses.sh dist/THIRD-PARTY-LICENSES.txt $t
@@ -123,13 +121,11 @@ jobs:
       # with ditto: artifacts don't keep the executable bit, a zip does.
       - name: Build Mapache.app
         if: runner.os == 'macOS'
-        env:
-          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: |
           t='${{ matrix.target }}'
           scripts/bundle-macos.sh ${t:+--target "$t"}
           mkdir dist
-          ditto -c -k --keepParent target/${t:+$t/}release/Mapache.app dist/Mapache.zip
+          ditto -c -k --keepParent target/${t:+$t/}dist/Mapache.app dist/Mapache.zip
 
       - uses: actions/upload-artifact@v4
         with:

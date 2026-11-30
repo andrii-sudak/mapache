@@ -28,6 +28,7 @@ mod map;
 mod menus;
 mod agents_ui;
 mod scripts_ui;
+mod traces_ui;
 #[cfg(test)]
 mod reference_doc;
 mod keymap;
@@ -137,7 +138,7 @@ enum Job {
     Reference(PathBuf, loader::RefMeta),
     /// A download action's network part (`Editor::plan_download`).
     Download(mapache_editor::download::Download),
-    SignIn(mapache_io::osm_auth::Server, String, &'static str),
+    SignIn(mapache_io::osm_auth::Server, String, String),
     /// Changes to send (`Editor::plan_upload`).
     Upload(mapache_editor::upload::Upload),
     Conflicts(String, Vec<(mapache_core::OsmType, i64, u32)>),
@@ -251,9 +252,14 @@ struct App {
     licenses: licenses_ui::Licenses,
     /// The AI agents window (Automation menu).
     agents_window: agents_ui::AgentsWindow,
-    /// Save Steps as Script… and Run Script… (Automation menu).
+    /// Save Steps as Macro… and Run Macro… (Automation menu).
     script_save: scripts_ui::SaveWindow,
     script_run: scripts_ui::RunWindow,
+    /// Your GPS traces (Layers → Reference → +).
+    traces: traces_ui::TracesWindow,
+    /// Calls whose network part runs on a thread (`Editor::prefetch`):
+    /// run with what it gives once it ends.
+    fetching: Vec<(String, loader::Pending<Result<Value, String>>)>,
     /// Metres on each side when downloading along a line.
     along_width: f64,
     imagery: imagery::Imagery,
@@ -457,6 +463,8 @@ impl App {
             agents_window: Default::default(),
             script_save: Default::default(),
             script_run: Default::default(),
+            traces: Default::default(),
+            fetching: Vec::new(),
             along_width: 100.0,
             imagery: imagery::Imagery::new(ctx.clone()),
             loading: None,
@@ -698,12 +706,12 @@ impl App {
     }
 
     fn sign_in(&mut self, server: mapache_io::osm_auth::Server) {
-        self.sign_in_for(server, mapache_io::osm_auth::SCOPES);
+        self.sign_in_for(server, mapache_io::osm_auth::SCOPES.to_string());
     }
 
     /// Sign in through the browser with `scopes`, through Mapache's own
     /// app registration on the server.
-    fn sign_in_for(&mut self, server: mapache_io::osm_auth::Server, scopes: &'static str) {
+    fn sign_in_for(&mut self, server: mapache_io::osm_auth::Server, scopes: String) {
         match mapache_io::osm_auth::client_id(&server) {
             None => self.set_status(trf("⚠ This build can't sign in to the {server}: it was built without an app registration there", &[("server", &tr(&server.name))])),
             Some(id) => {
@@ -905,7 +913,7 @@ impl App {
                             access.dedup();
                             self.script_run.show(name, calls, access);
                         }
-                        Err(e) => self.set_status(trf("⚠ {name}: not a script ({e})", &[("name", &name), ("e", &e)])),
+                        Err(e) => self.set_status(trf("⚠ {name}: not a macro ({e})", &[("name", &name), ("e", &e)])),
                     }
                 }
                 return;
@@ -1548,6 +1556,36 @@ impl App {
         std::env::var("MAPACHE_AGENT_CALLS").ok().and_then(|v| v.parse::<usize>().ok()).is_some_and(|n| self.agents.as_ref().is_none_or(|a| a.ran < n))
     }
 
+    /// Run a call whose network part (`Editor::prefetch`) goes first on a
+    /// thread, the window answering meanwhile; others at once.
+    fn run_fetched(&mut self, call: ActionCall) {
+        match self.editor.prefetch(&call.action, &call.params) {
+            Some(work) => {
+                self.set_status(tr("Downloading GPS traces…").into());
+                self.fetching.push((call.action, loader::Pending::spawn(&self.ctx, work)));
+            }
+            None => self.run(call),
+        }
+    }
+
+    /// Calls whose network part ended: run them with what it gave.
+    fn fetched(&mut self) {
+        let mut done = Vec::new();
+        self.fetching.retain(|(action, p)| match p.take() {
+            Some(r) => {
+                done.push((action.clone(), r));
+                false
+            }
+            None => true,
+        });
+        for (action, r) in done {
+            match r {
+                Ok(params) => self.run(ActionCall::new(action, params)),
+                Err(e) => self.warn(e),
+            }
+        }
+    }
+
     /// An action's name as menus show it (its id when it has none).
     fn action_label(&self, id: &str) -> String {
         self.editor.actions().into_iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string())
@@ -2175,6 +2213,12 @@ impl App {
             "app.about" => self.show_about = true,
             "app.licenses" => self.licenses.open = true,
             "app.agents" => self.agents_window.open = true,
+            "app.gpx_mine" => self.traces.show(),
+            // Every public trace in the view, together.
+            "app.gpx_area" => {
+                let b = self.map.view_bbox();
+                self.run_fetched(ActionCall::new("gpx.area", json!({ "bbox": b.swne(), "name": tr("OSM GPS traces") })));
+            }
             "app.automation_guide" => {
                 let page = if i18n::current() == "es" { "es/automation.md" } else { "automation.md" };
                 self.ctx.open_url(egui::OpenUrl::new_tab(format!("https://github.com/oxcar/mapache/blob/main/docs/guide/{page}")));
@@ -2433,7 +2477,7 @@ impl App {
     /// stopping at the first error. Uploads never run from a script.
     fn run_script(&mut self, name: &str, calls: Vec<ActionCall>) {
         if calls.iter().any(|c| c.action == "osm.upload") {
-            self.set_status(trf("⚠ {name}: scripts don't upload — review and upload yourself", &[("name", &name)]));
+            self.set_status(trf("⚠ {name}: macros don't upload — review and upload yourself", &[("name", &name)]));
             return;
         }
         let n = calls.len();
@@ -2444,7 +2488,7 @@ impl App {
             // The edits' own messages first: the script's summary stays.
             self.handle_events();
             match r {
-                Ok(_) => self.set_status(i18n::trnf("Script {name}: {n} action, one undo step", "Script {name}: {n} actions, one undo step", n, &[("name", &name)])),
+                Ok(_) => self.set_status(i18n::trnf("Macro {name}: {n} action, one undo step", "Macro {name}: {n} actions, one undo step", n, &[("name", &name)])),
                 Err(e) => self.set_status(trf("⚠ {name}: {e}", &[("name", &name), ("e", &i18n::tr_msg(&e))])),
             }
             return;
@@ -2462,7 +2506,7 @@ impl App {
             }
         }
         self.handle_events();
-        self.set_status(i18n::trnf("Script {name}: {n} action", "Script {name}: {n} actions", n, &[("name", &name)]));
+        self.set_status(i18n::trnf("Macro {name}: {n} action", "Macro {name}: {n} actions", n, &[("name", &name)]));
     }
 
     /// Frame the selected objects (relations through their members). A
@@ -4006,6 +4050,18 @@ impl eframe::App for App {
             });
         }
         self.licenses.ui(&ctx);
+        self.fetched();
+        let account = self.upload_account();
+        for o in self.traces.ui(&ctx, &self.editor, account.as_ref()) {
+            match o {
+                traces_ui::Out::Fetch(c) => self.run_fetched(c),
+                traces_ui::Out::SignIn => {
+                    if let Some(a) = account.as_ref() {
+                        self.sign_in_for(a.server(), mapache_io::osm_auth::scopes_adding(&a.permissions, mapache_io::osm_auth::READ_GPX));
+                    }
+                }
+            }
+        }
         // Scripts: steps to save, a script to run.
         {
             let specs = if self.script_save.open || self.script_run.is_open() { self.editor.actions() } else { Vec::new() };
@@ -4014,7 +4070,7 @@ impl eframe::App for App {
                 if let Some(p) = rfd::FileDialog::new().add_filter("JSON", &["json"]).set_file_name("steps.json").save_file() {
                     let s = serde_json::to_string_pretty(&calls).unwrap_or_default();
                     match mapache_io::atomic::write_bytes(&p, mapache_io::atomic::Keep::Durable, s.as_bytes()) {
-                        Ok(()) => self.set_status(trf("Steps saved to {path} (run them with Automation → Run Script…)", &[("path", &p.display())])),
+                        Ok(()) => self.set_status(trf("Steps saved to {path} (run them with Automation → Run Macro…)", &[("path", &p.display())])),
                         Err(e) => self.warn(e),
                     }
                 }
@@ -4197,7 +4253,7 @@ impl eframe::App for App {
         match self.changesets.ui(&self.editor, &ctx, &server, account.as_ref()) {
             Some(changesets_ui::Ask::SignInForComments) => {
                 let notes = account.as_ref().is_some_and(|a| a.can("allow_write_notes"));
-                self.sign_in_for(server.clone(), if notes { mapache_io::osm_auth::SCOPES_ALL } else { mapache_io::osm_auth::SCOPES_WITH_COMMENTS });
+                self.sign_in_for(server.clone(), if notes { mapache_io::osm_auth::SCOPES_ALL } else { mapache_io::osm_auth::SCOPES_WITH_COMMENTS }.to_string());
             }
             Some(changesets_ui::Ask::Frame(b)) => self.zoom_target = Some(b),
             Some(changesets_ui::Ask::UploadInto(id)) => {
@@ -4209,7 +4265,7 @@ impl eframe::App for App {
         let here: Vec<mapache_editor::Account> = self.accounts.iter().filter(|a| a.server == server.web).cloned().collect();
         match self.notes.window(&self.editor, &ctx, &server.web, &here) {
             Some(notes_ui::Ask::SignInForNotes) => {
-                self.sign_in_for(server.clone(), mapache_io::osm_auth::SCOPES_WITH_NOTES);
+                self.sign_in_for(server.clone(), mapache_io::osm_auth::SCOPES_WITH_NOTES.to_string());
             }
             Some(notes_ui::Ask::MovePin) => {
                 self.map.placing_note = true;

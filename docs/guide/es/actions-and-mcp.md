@@ -3,7 +3,7 @@
 [English](../actions-and-mcp.md) · Español
 
 Todo lo que hace Mapache es una acción. Los menús, los atajos, ⌘K, los
-scripts, `mapache-cli` y los agentes de IA ejecutan las mismas. Esta
+macros, `mapache-cli` y los agentes de IA ejecutan las mismas. Esta
 página reúne las herramientas que ve un agente de IA y todas las
 acciones. `mapache-cli describe <acción>` explica una a fondo. Cómo
 conectar un agente o ejecutar acciones está en
@@ -161,6 +161,9 @@ necesita una acción además de los datos abiertos.
 | Cambios pendientes | `data.changes` |  |  |
 | Descargar miembros que faltan | `relation.download_members` | [`ids`] | red |
 | Descargar objetos por id | `osm.download_object` | `ids` [`new_layer`] | red |
+| Tus trazas GPS | `gpx.mine` | [`account`] | red |
+| Abrir una de tus trazas GPS | `gpx.open` | `id` [`name`] [`account`] | red |
+| Trazas GPS de una zona | `gpx.area` | `bbox` [`pages`] [`name`] | red |
 | Tus conjuntos de cambios | `changeset.list` | [`limit`] [`account`] | red |
 | Un conjunto de cambios y su discusión | `changeset.get` | `id` | red |
 | Cerrar un conjunto de cambios | `changeset.close` | `id` [`account`] | red, subir |

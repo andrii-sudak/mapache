@@ -3,7 +3,8 @@
 //!   mapache-cli actions
 //!   mapache-cli do file.open '{"path":"a.osm"}' selection.query '{"query":"building"}' \
 //!                  tool.orthogonalize file.save '{"path":"b.osm"}'
-//!   mapache-cli script session.json      (a JSON array of {"action", "params"})
+//!   mapache-cli macro session.json       (a JSON array of {"action", "params"},
+//!                                         as the app saves; `script` too)
 //!   mapache-cli serve [--allow files,network]
 //!                                        (one {"action", "params"} per line on
 //!                                         stdin, one answer per line on stdout;
@@ -27,7 +28,8 @@ const USAGE: &str = "usage:
   mapache-cli describe <action>            one action: what it does, its params
                                            and what it reaches
   mapache-cli do <action> [json] ...       run actions in order
-  mapache-cli script <file.json>           run a list [{\"action\", \"params\"}]
+  mapache-cli macro <file.json>            run a macro saved from the app (a list
+                                           [{\"action\", \"params\"}])
   mapache-cli serve                        read {\"action\", \"params\"[, \"id\"]} lines on
                                            stdin, answer {\"ok\"|\"error\"[, \"id\"]} lines
                                            on stdout (the session lives between lines)
@@ -59,7 +61,7 @@ fn main() -> ExitCode {
             None => Err(USAGE.into()),
         },
         Some("do") => run_calls(parse_do(&args[1..])),
-        Some("script") => match args.get(1) {
+        Some("macro" | "script") => match args.get(1) {
             Some(f) => std::fs::read_to_string(f)
                 .map_err(|e| e.to_string())
                 .and_then(|s| serde_json::from_str::<Vec<ActionCall>>(&s).map_err(|e| e.to_string()))
@@ -228,7 +230,7 @@ fn serve(grants: Option<Grants>) -> Result<(), String> {
             Ok(v) => {
                 let id = v.get("id").cloned();
                 let out = match serde_json::from_value::<ActionCall>(v) {
-                    Ok(call) => match run(&mut ed, &call, grants.as_ref().map(|g| (g, "a script"))) {
+                    Ok(call) => match run(&mut ed, &call, grants.as_ref().map(|g| (g, "a macro"))) {
                         Ok(r) => serde_json::json!({ "ok": r }),
                         Err(e) => serde_json::json!({ "error": e }),
                     },

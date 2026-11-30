@@ -326,6 +326,12 @@ pub fn read_gpx(s: &str) -> Result<VectorLayer, String> {
                 "wpt" => {
                     props.clear();
                     point = latlon(&e);
+                    // Self-closing (`<wpt lat=… lon=…/>`): no end comes.
+                    if empty {
+                        if let Some(p) = point.take() {
+                            layer.features.push(Feature { parts: vec![Geometry::Point(p)], properties: Vec::new() });
+                        }
+                    }
                 }
                 _ => {}
             }

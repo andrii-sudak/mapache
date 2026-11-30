@@ -1620,6 +1620,9 @@ impl MapView {
             if !layer.visible {
                 continue;
             }
+            // Many points (a GPS trace's points apart): small dots, so the
+            // streets they trace show instead of a heap of rings.
+            let dots = layer.data.features.len() > 500;
             for (fi, f) in layer.data.features.iter().enumerate() {
                 if !f.bbox().intersects(&view) {
                     continue;
@@ -1628,6 +1631,7 @@ impl MapView {
                 let stroke = Stroke::new(if selected { 3.0 } else { 1.5 }, if selected { line } else { line.gamma_multiply(0.75) });
                 for g in &f.parts {
                     match g {
+                        Geometry::Point(q) if dots && !selected => shapes.push(Shape::circle_filled(self.to_screen(q.project()), 1.6, stroke.color)),
                         Geometry::Point(q) => shapes.push(Shape::circle_stroke(self.to_screen(q.project()), 5.0, stroke)),
                         Geometry::Line(l) => shapes.push(Shape::line(self.decimated(l), stroke)),
                         Geometry::Polygon(rings) => {

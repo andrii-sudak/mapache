@@ -41,7 +41,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "ui.toggle_new_highlight", name: "Highlight new objects: on/off", shortcut: None, icon: "sparkles" },
     AppCommand { id: "ui.toggle_wireframe", name: "Wireframe: on/off", shortcut: None, icon: "scan" },
     AppCommand { id: "ui.toggle_panels", name: "Show/hide both panels", shortcut: Some("Cmd+\\"), icon: "columns-3" },
-    AppCommand { id: "app.export_journal", name: "Save steps as script (JSON)…", shortcut: None, icon: "file-code" },
+    AppCommand { id: "app.export_journal", name: "Save steps as macro (JSON)…", shortcut: None, icon: "file-code" },
     AppCommand { id: "app.building_mode", name: "Draw buildings (rectangles: corner, corner, width)", shortcut: Some("B"), icon: "rectangle-horizontal" },
     AppCommand { id: "app.history", name: "History of the selected object", shortcut: Some("H"), icon: "history" },
     AppCommand { id: "app.buildings_3d", name: "3D view around the selection (or the map's middle)", shortcut: None, icon: "box" },
@@ -61,6 +61,8 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.open_session", name: "Open session…", shortcut: None, icon: "folder-open" },
     AppCommand { id: "app.save_session", name: "Save session…", shortcut: None, icon: "archive" },
     AppCommand { id: "app.licenses", name: "Third-party licenses", shortcut: None, icon: "scale" },
+    AppCommand { id: "app.gpx_mine", name: "Your GPS traces on OpenStreetMap…", shortcut: None, icon: "route" },
+    AppCommand { id: "app.gpx_area", name: "GPS traces in view (reference layer)", shortcut: None, icon: "footprints" },
     AppCommand { id: "app.agents", name: "AI agents: allow, connect, disconnect…", shortcut: None, icon: "bot" },
     AppCommand { id: "app.automation_guide", name: "Automation guide (on the web)", shortcut: None, icon: "book-open" },
 ];

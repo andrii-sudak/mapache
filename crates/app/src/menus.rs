@@ -130,8 +130,8 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
             entries: vec![
                 item("app.agents", tr("AI Agents…"), None, Some("bot")),
                 Entry::Separator,
-                item("app.export_journal", tr("Save Steps as Script…"), None, Some("file-code")),
-                item("app.run_script", tr("Run Script…"), None, Some("play")),
+                item("app.export_journal", tr("Save Steps as Macro…"), None, Some("file-code")),
+                item("app.run_script", tr("Run Macro…"), None, Some("play")),
                 Entry::Separator,
                 item("app.automation_guide", tr("Automation Guide"), None, Some("book-open")),
             ],

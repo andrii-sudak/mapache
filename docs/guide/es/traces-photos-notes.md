@@ -14,6 +14,16 @@ y notas → +.
   seleccionada) copias sus líneas y puntos a la capa de datos como vías y
   nodos nuevos, ya simplificados y listos para etiquetar. Hazlo solo con
   fuentes cuya licencia permita usarlas en OSM.
+- **Tus trazas GPS en OpenStreetMap.** En Capas → Referencia → + → **Tus
+  trazas GPS…** ves las trazas que subiste, también las privadas, y con
+  **Abrir** pones una en el mapa como capa de referencia. La primera vez,
+  Mapache te pide volver a iniciar sesión para poder leer tus trazas.
+- **Trazas GPS en la vista.** En ese mismo menú tienes todas las trazas
+  públicas de OpenStreetMap que hay en la vista, juntas en una capa de
+  referencia. Las que su autor hizo identificables se ven como líneas, y
+  el resto como puntos sueltos, porque OSM manda sus puntos desordenados
+  para que nadie pueda leer el recorrido de otra persona. Aun así, se ve
+  por qué calles camina la gente.
 - **Fotos de Panoramax** y **Fotos de Mapillary** (esta necesita un token
   de cliente, que se pone en Ajustes → Mapa) muestran puntos en el mapa. Haz clic en uno para ver
   su foto.

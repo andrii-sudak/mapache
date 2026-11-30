@@ -690,6 +690,14 @@ impl Outliner {
                     cmds.push("app.open_reference");
                     ui.close();
                 }
+                if ui.button(icons::with("route", tr("Your GPS traces…"))).on_hover_text(tr("Your traces on OpenStreetMap: open one as a reference layer")).clicked() {
+                    cmds.push("app.gpx_mine");
+                    ui.close();
+                }
+                if ui.button(icons::with("footprints", tr("GPS traces in view"))).on_hover_text(tr("Every public trace on OpenStreetMap in the view, together as one reference layer")).clicked() {
+                    cmds.push("app.gpx_area");
+                    ui.close();
+                }
             })
             .body(|ui| {
                 none_if(ui, n == 0);

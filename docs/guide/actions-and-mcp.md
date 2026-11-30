@@ -2,7 +2,7 @@
 
 English · [Español](es/actions-and-mcp.md)
 
-Everything Mapache does is an action: menus, shortcuts, ⌘K, scripts,
+Everything Mapache does is an action: menus, shortcuts, ⌘K, macros,
 `mapache-cli` and AI agents all run the same ones. This page lists the
 tools an AI agent sees and every action. `mapache-cli describe <action>`
 explains one in full. How to connect an agent or run actions is in
@@ -157,6 +157,9 @@ besides the open data.
 | Pending changes | `data.changes` |  |  |
 | Download missing members | `relation.download_members` | [`ids`] | network |
 | Download objects by id | `osm.download_object` | `ids` [`new_layer`] | network |
+| Your GPS traces | `gpx.mine` | [`account`] | network |
+| Open one of your GPS traces | `gpx.open` | `id` [`name`] [`account`] | network |
+| GPS traces in an area | `gpx.area` | `bbox` [`pages`] [`name`] | network |
 | Your changesets | `changeset.list` | [`limit`] [`account`] | network |
 | A changeset and its discussion | `changeset.get` | `id` | network |
 | Close a changeset | `changeset.close` | `id` [`account`] | network, upload |

@@ -2246,6 +2246,10 @@ msgstr "Descargadas {ways} vías y {rels} relaciones que usan la selección ({0}
 msgid "Downloading"
 msgstr "Descargando"
 
+#: crates/app/src/main.rs
+msgid "Downloading GPS traces…"
+msgstr "Descargando trazas GPS…"
+
 #: crates/app/src/loader.rs
 msgid "Downloading data along {label}"
 msgstr "Descargando datos a lo largo de {label}"
@@ -2496,6 +2500,10 @@ msgstr "Se cierran todas las capas (datos, referencia, fotos y notas) y el mapa 
 msgid "Every layer closes and the map starts empty. Save (⌘S) or upload (⌘⇧U) to keep them."
 msgstr "Se cierran todas las capas y el mapa queda vacío. Guarda (⌘S) o sube (⌘⇧U) para conservarlas."
 
+#: crates/app/src/outliner.rs
+msgid "Every public trace on OpenStreetMap in the view, together as one reference layer"
+msgstr "Todas las trazas públicas de OpenStreetMap en la vista, juntas en una capa de referencia"
+
 #: crates/app/src/props.rs
 msgid "Every version of this object on the server"
 msgstr "Todas las versiones de este objeto en el servidor"
@@ -2665,6 +2673,10 @@ msgstr "Rellenar huecos de la ruta"
 #: crates/app/src/continuity.rs crates/mod-transit/src/panel.rs
 msgid "Fill this gap (shortest path)"
 msgstr "Rellenar este hueco (camino más corto)"
+
+#: crates/app/src/traces_ui.rs
+msgid "Filter by name, description or tag"
+msgstr "Filtrar por nombre, descripción o etiqueta"
 
 #: crates/app/src/outliner.rs
 msgid "Filter relations"
@@ -2865,6 +2877,18 @@ msgstr "Pantalla completa"
 #: crates/mod-transit/src/edit.rs
 msgid "Funicular"
 msgstr "Funicular"
+
+#: crates/editor/src/actions.rs
+msgid "GPS traces in an area"
+msgstr "Trazas GPS de una zona"
+
+#: crates/app/src/outliner.rs
+msgid "GPS traces in view"
+msgstr "Trazas GPS en la vista"
+
+#: crates/app/src/palette.rs
+msgid "GPS traces in view (reference layer)"
+msgstr "Trazas GPS en la vista (capa de referencia)"
 
 #: crates/app/src/building_ui.rs
 msgid "Gabled"
@@ -3145,6 +3169,15 @@ msgstr "Icono"
 #: crates/app/src/outliner.rs
 msgid "Icons on points"
 msgstr "Iconos en los puntos"
+
+#: crates/app/src/traces_ui.rs
+msgid "Identifiable"
+msgstr "Identificable"
+
+#: crates/app/src/traces_ui.rs
+msgctxt "GPS trace"
+msgid "Identifiable"
+msgstr "Identificable"
 
 #: crates/editor/src/actions.rs
 msgid "Ignore an issue"
@@ -3789,6 +3822,10 @@ msgstr "Listar filtros de vista"
 msgid "Living street"
 msgstr "Calle de convivencia"
 
+#: crates/app/src/traces_ui.rs
+msgid "Load the list again"
+msgstr "Volver a cargar la lista"
+
 #: crates/app/src/lanes_ui.rs
 msgid "Loading only"
 msgstr "Solo carga y descarga"
@@ -3800,6 +3837,10 @@ msgstr "Cargando el índice de marcas…"
 #: crates/app/src/imagery.rs
 msgid "Loading the imagery index…"
 msgstr "Cargando el índice de imágenes…"
+
+#: crates/app/src/traces_ui.rs
+msgid "Loading your traces…"
+msgstr "Cargando tus trazas…"
 
 #: crates/app/src/building_ui.rs
 msgid "Loam"
@@ -3844,6 +3885,22 @@ msgstr "Camiones"
 #: crates/app/src/crossings_ui.rs
 msgid "Lowered"
 msgstr "Rebajado"
+
+#: crates/app/src/scripts_ui.rs
+msgid "Macro {name}"
+msgstr "Macro {name}"
+
+#: crates/app/src/main.rs
+msgid "Macro {name}: {n} action"
+msgid_plural "Macro {name}: {n} actions"
+msgstr[0] "Macro {name}: {n} acción"
+msgstr[1] "Macro {name}: {n} acciones"
+
+#: crates/app/src/main.rs
+msgid "Macro {name}: {n} action, one undo step"
+msgid_plural "Macro {name}: {n} actions, one undo step"
+msgstr[0] "Macro {name}: {n} acción, un solo paso para deshacer"
+msgstr[1] "Macro {name}: {n} acciones, un solo paso para deshacer"
 
 #: crates/app/src/hours_ui.rs
 msgid "Main"
@@ -3940,6 +3997,10 @@ msgstr "Mapache se cerró sin guardar estas capas. Se puede reabrir su último a
 #: crates/app/src/licenses_ui.rs
 msgid "Mapache is free software under the GNU GPL, version 3 or later. It is built with the work of others, under the licenses below."
 msgstr "Mapache es software libre bajo la GNU GPL, versión 3 o posterior. Está hecho con el trabajo de otros, bajo las licencias de abajo."
+
+#: crates/app/src/traces_ui.rs
+msgid "Mapache isn't allowed to read your GPS traces yet. Signing in again asks the server for it, keeping what you already allowed."
+msgstr "Mapache todavía no tiene permiso para leer tus trazas GPS. Al volver a iniciar sesión se lo pide al servidor, sin perder lo que ya habías permitido."
 
 #: crates/app/src/settings_ui.rs
 msgid "Mapache packs (.json), OWL + SHACL (Turtle .ttl, OWL/XML .owl) or OpenSidewalks-style JSON Schema; they're converted on this computer."
@@ -4854,6 +4915,10 @@ msgid "OSM API"
 msgstr "API de OSM"
 
 #: crates/app/src/main.rs
+msgid "OSM GPS traces"
+msgstr "Trazas GPS de OSM"
+
+#: crates/app/src/main.rs
 msgid "OSM data, reference layers and sessions"
 msgstr "Datos OSM, capas de referencia y sesiones"
 
@@ -5115,7 +5180,7 @@ msgstr "Ontología: valor a sustituir"
 msgid "Opacity"
 msgstr "Opacidad"
 
-#: crates/app/src/profile_ui.rs crates/app/src/review.rs
+#: crates/app/src/profile_ui.rs crates/app/src/review.rs crates/app/src/traces_ui.rs
 msgid "Open"
 msgstr "Abrir"
 
@@ -5165,6 +5230,10 @@ msgstr "Abierto de 00:00 a 24:00"
 msgid "Open in the wiki"
 msgstr "Abrir en el wiki"
 
+#: crates/app/src/traces_ui.rs
+msgid "Open it as a reference layer"
+msgstr "Abrirla como capa de referencia"
+
 #: crates/app/src/object_menu.rs
 msgid "Open on OpenStreetMap"
 msgstr "Abrir en OpenStreetMap"
@@ -5176,6 +5245,10 @@ msgstr "Abrir en la web"
 #: crates/app/src/history_ui.rs crates/app/src/photos.rs
 msgid "Open on {site}"
 msgstr "Abrir en {site}"
+
+#: crates/editor/src/actions.rs
+msgid "Open one of your GPS traces"
+msgstr "Abrir una de tus trazas GPS"
 
 #: crates/editor/src/actions.rs
 msgid "Open or create a layer first"
@@ -5705,9 +5778,24 @@ msgstr "Vía primaria"
 msgid "Private"
 msgstr "Privado"
 
+#. TRANSLATORS: a GPS trace's visibility on OpenStreetMap.
+#: crates/app/src/traces_ui.rs
+msgctxt "GPS trace"
+msgid "Private"
+msgstr "Privada"
+
 #: crates/app/src/wiki_ui.rs
 msgid "Proposed, not voted on yet"
 msgstr "Propuesto, aún sin votar"
+
+#: crates/app/src/traces_ui.rs
+msgid "Public"
+msgstr "Pública"
+
+#: crates/app/src/traces_ui.rs
+msgctxt "GPS trace"
+msgid "Public"
+msgstr "Pública"
 
 #: crates/mod-transit/src/lib.rs
 msgid "Public transport"
@@ -6377,8 +6465,8 @@ msgid "Run"
 msgstr "Ejecutar"
 
 #: crates/app/src/menus.rs
-msgid "Run Script…"
-msgstr "Ejecutar script…"
+msgid "Run Macro…"
+msgstr "Ejecutar macro…"
 
 #: crates/editor/src/actions.rs
 msgid "Run as one step"
@@ -6425,12 +6513,12 @@ msgid "Save Session…"
 msgstr "Guardar sesión…"
 
 #: crates/app/src/scripts_ui.rs
-msgid "Save Steps as Script"
-msgstr "Guardar pasos como script"
+msgid "Save Steps as Macro"
+msgstr "Guardar pasos como macro"
 
 #: crates/app/src/menus.rs
-msgid "Save Steps as Script…"
-msgstr "Guardar pasos como script…"
+msgid "Save Steps as Macro…"
+msgstr "Guardar pasos como macro…"
 
 #: crates/app/src/palette.rs
 msgid "Save as…"
@@ -6441,8 +6529,8 @@ msgid "Save session…"
 msgstr "Guardar sesión…"
 
 #: crates/app/src/palette.rs
-msgid "Save steps as script (JSON)…"
-msgstr "Guardar pasos como script (JSON)…"
+msgid "Save steps as macro (JSON)…"
+msgstr "Guardar pasos como macro (JSON)…"
 
 #: crates/app/src/scripts_ui.rs
 msgid "Save {n} action…"
@@ -6483,22 +6571,6 @@ msgstr[1] "Escalar {n} nodos"
 #: crates/app/src/hours_ui.rs
 msgid "School holidays"
 msgstr "Vacaciones escolares"
-
-#: crates/app/src/scripts_ui.rs
-msgid "Script {name}"
-msgstr "Script {name}"
-
-#: crates/app/src/main.rs
-msgid "Script {name}: {n} action"
-msgid_plural "Script {name}: {n} actions"
-msgstr[0] "Script {name}: {n} acción"
-msgstr[1] "Script {name}: {n} acciones"
-
-#: crates/app/src/main.rs
-msgid "Script {name}: {n} action, one undo step"
-msgid_plural "Script {name}: {n} actions, one undo step"
-msgstr[0] "Script {name}: {n} acción, un solo paso para deshacer"
-msgstr[1] "Script {name}: {n} acciones, un solo paso para deshacer"
 
 #: crates/app/src/imagery.rs
 msgid "Search"
@@ -7262,6 +7334,10 @@ msgstr "Aceras sin mapear todavía"
 msgid "Sign in (Review & Upload) to see your changesets."
 msgstr "Inicia sesión (Revisar y subir) para ver tus conjuntos de cambios."
 
+#: crates/app/src/traces_ui.rs
+msgid "Sign in (Settings → Account) to see your GPS traces."
+msgstr "Inicia sesión (Ajustes → Cuenta) para ver tus trazas GPS."
+
 #: crates/app/src/notes_ui.rs
 msgid "Sign in to comment or resolve."
 msgstr "Inicia sesión para comentar o resolver."
@@ -7269,6 +7345,10 @@ msgstr "Inicia sesión para comentar o resolver."
 #: crates/app/src/changesets_ui.rs
 msgid "Sign in to comment…"
 msgstr "Iniciar sesión para comentar…"
+
+#: crates/app/src/traces_ui.rs
+msgid "Sign in to read your traces…"
+msgstr "Iniciar sesión para leer tus trazas…"
 
 #: crates/app/src/notes_ui.rs
 msgid "Sign in to write notes…"
@@ -7550,8 +7630,8 @@ msgid "Steel"
 msgstr "Acero"
 
 #: crates/app/src/main.rs
-msgid "Steps saved to {path} (run them with Automation → Run Script…)"
-msgstr "Pasos guardados en {path} (ejecútalos con Automatización → Ejecutar script…)"
+msgid "Steps saved to {path} (run them with Automation → Run Macro…)"
+msgstr "Pasos guardados en {path} (ejecútalos con Automatización → Ejecutar macro…)"
 
 #: crates/app/src/building_ui.rs
 msgid "Stone"
@@ -7790,8 +7870,8 @@ msgid "The OSM objects that answer a feature, in search syntax: building, highwa
 msgstr "Los objetos de OSM que responden a un elemento, en sintaxis de búsqueda: building, highway, amenity=bench…"
 
 #: crates/app/src/scripts_ui.rs
-msgid "The actions you ran in this session. Opening and saving files and downloads are left out, so the script works on whatever is open where it runs; tick them to keep them."
-msgstr "Las acciones que hiciste en esta sesión. Abrir y guardar archivos y las descargas quedan fuera, para que el script trabaje con lo que esté abierto donde se ejecute. Márcalas si quieres incluirlas."
+msgid "The actions you ran in this session. Opening and saving files and downloads are left out, so the macro works on whatever is open where it runs; tick them to keep them."
+msgstr "Las acciones que hiciste en esta sesión. Abrir y guardar archivos y las descargas quedan fuera, para que la macro trabaje con lo que esté abierto donde se ejecute. Márcalas si quieres incluirlas."
 
 #: crates/app/src/props.rs
 msgid "The address names it; the tag takes the id alone"
@@ -8024,6 +8104,10 @@ msgstr "La selección está vacía"
 #: crates/app/src/photos.rs
 msgid "The server is limiting requests: try again in a moment"
 msgstr "El servidor está limitando las peticiones: inténtalo de nuevo en un momento"
+
+#: crates/app/src/traces_ui.rs
+msgid "The server is still processing it"
+msgstr "El servidor todavía la está procesando"
 
 #: crates/app/src/photos.rs
 msgid "The server took too long to answer"
@@ -8292,6 +8376,15 @@ msgstr "Arriba–abajo"
 #: crates/app/src/lanes_ui.rs
 msgid "Track"
 msgstr "Separada"
+
+#: crates/app/src/traces_ui.rs
+msgid "Trackable"
+msgstr "Rastreable"
+
+#: crates/app/src/traces_ui.rs
+msgctxt "GPS trace"
+msgid "Trackable"
+msgstr "Rastreable"
 
 #: crates/app/src/settings_ui.rs
 msgid "Traffic drives on"
@@ -9104,9 +9197,25 @@ msgstr "Amarillo"
 msgid "Yes"
 msgstr "Sí"
 
+#: crates/app/src/traces_ui.rs
+msgid "You have no GPS traces on this server."
+msgstr "No tienes trazas GPS en este servidor."
+
 #: crates/app/src/menus.rs
 msgid "Your Changesets…"
 msgstr "Tus conjuntos de cambios…"
+
+#: crates/app/src/traces_ui.rs
+msgid "Your GPS traces"
+msgstr "Tus trazas GPS"
+
+#: crates/app/src/palette.rs
+msgid "Your GPS traces on OpenStreetMap…"
+msgstr "Tus trazas GPS en OpenStreetMap…"
+
+#: crates/app/src/outliner.rs
+msgid "Your GPS traces…"
+msgstr "Tus trazas GPS…"
 
 #: crates/app/src/review.rs
 msgid "Your changes · {n}"
@@ -9131,6 +9240,10 @@ msgstr "Tus fotos"
 #: crates/app/src/outliner.rs
 msgid "Your photos…"
 msgstr "Tus fotos…"
+
+#: crates/app/src/outliner.rs
+msgid "Your traces on OpenStreetMap: open one as a reference layer"
+msgstr "Tus trazas en OpenStreetMap, para abrir una como capa de referencia"
 
 #: crates/app/src/settings_ui.rs
 msgid "Your uploads will change openstreetmap.org, the map everyone uses, under your account."
@@ -9896,6 +10009,10 @@ msgstr "día siguiente"
 #: crates/mod-lanes/src/connectivity.rs
 msgid "no \":\" in {part}"
 msgstr "no hay \":\" en {part}"
+
+#: crates/editor/src/actions.rs
+msgid "no GPS trace to open"
+msgstr "no hay ninguna traza GPS que abrir"
 
 #: crates/editor/src/download.rs
 msgid "no Overpass"
@@ -11404,6 +11521,10 @@ msgstr[1] "{n} ya tienen ambos lados dibujados aparte: se quedan como están."
 msgid "{n} of them already have both sides drawn apart: left as they are."
 msgstr "{n} ya tienen ambos lados dibujados aparte: se quedan como están."
 
+#: crates/app/src/traces_ui.rs
+msgid "{n} of {total}"
+msgstr "{n} de {total}"
+
 #: crates/app/src/analysis_ui.rs
 msgid "{n} person edited it last"
 msgid_plural "{n} people edited it last"
@@ -11937,12 +12058,12 @@ msgid "⚠ {name}, action {i} ({action}): {e} — the ones before it stay done"
 msgstr "⚠ {name}, acción {i} ({action}): {e} — las anteriores quedan hechas"
 
 #: crates/app/src/main.rs
-msgid "⚠ {name}: not a script ({e})"
-msgstr "⚠ {name}: no es un script ({e})"
+msgid "⚠ {name}: macros don't upload — review and upload yourself"
+msgstr "⚠ {name}: las macros no suben datos — revisa y sube tú"
 
 #: crates/app/src/main.rs
-msgid "⚠ {name}: scripts don't upload — review and upload yourself"
-msgstr "⚠ {name}: los scripts no suben datos — revisa y sube tú"
+msgid "⚠ {name}: not a macro ({e})"
+msgstr "⚠ {name}: no es una macro ({e})"
 
 #: crates/app/src/main.rs
 msgid "⚠ {name}: {e}"

@@ -11,8 +11,9 @@ with a focus on data quality and the user experience.
 
 **[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](docs/guide/README.md)
 
-**Beta**: Mapache works, but expect rough edges. Your feedback helps:
-[open an issue](https://github.com/oxcar/mapache/issues).
+> [!WARNING]
+> **Mapache is in beta.** It works, but has some rough edges.
+> Your feedback helps: [open an issue](https://github.com/oxcar/mapache/issues).
 
 ![Madrid](docs/images/madrid.webp)
 
@@ -20,11 +21,26 @@ with a focus on data quality and the user experience.
 
 ## Why Mapache
 
-- **A modern, fast editor.** Native and GPU-accelerated, dark or light,
-  in English and Spanish. Find any of iD's 1,700 presets, a tag or a
-  command with ⌘K, and undo any step.
+I built Mapache for my own mapping, and I'm sharing it in case it's useful
+to someone else. As you map, it gives you feedback and tools that help you
+make good data that follows the community's practices.
+
+- **A modern, fast editor.** Native (it runs directly on your
+  computer, not in a browser) and GPU-accelerated, so the map stays smooth
+  as you pan and zoom.
+- **Dark or light, in English or Spanish.** Pick the theme you like and use
+  the whole interface in your language.
 
   ![The light theme](docs/images/light.webp)
+
+- **All of iD's presets.** Its 1,700 presets and their fields are built in,
+  so you can tag a café or a bus stop without remembering its keys. You can
+  add JOSM presets files too.
+- **One search box for everything.** ⌘K (Ctrl+K on Windows and Linux)
+  finds any command, preset, tag, place or coordinate, without digging
+  through menus.
+- **Undo any step.** Go back and forth through every edit of the session,
+  one at a time or straight to any point in the edit history.
 
 - **Handles large files.** `.osm`, `.osm.bz2` and `.osm.pbf`, extracts of
   small countries included, and stays smooth while you edit.
@@ -32,29 +48,53 @@ with a focus on data quality and the user experience.
   with a one-click fix. Before uploading you see every change on the map,
   and conflicts are yours to resolve. Add JOSM's rules, or write your own
   without MapCSS.
-- **Maps the details.** Streets lane by lane, sidewalks and crossings,
+- **Modular features.** Streets lane by lane, sidewalks and crossings,
   turn restrictions, buildings in 3D, opening hours as a weekly calendar,
   bus routes. Each module stays off until you turn it on.
-- **Your city in 3D.** Walk around the OSM data on real terrain, and
-  export it.
+- **Your city in 3D.** (optional module) Walk around the OSM data on real terrain to see
+  where information is missing, such as buildings without a height or a
+  roof shape, and to preview how your edits will look. You can export it
+  too.
 
   ![The 3D view: the Basílica del Pilar in Zaragoza, from OpenStreetMap data](docs/images/pilar-3d.webp)
 
   ![The 3D view: Akihabara, Tokyo, from OpenStreetMap data](docs/images/tokyo-3d.webp)
 
-- **Shows where the gaps are.** Shades the map by how complete the data
-  is, and points out places that still need mapping.
 - **Safe to try.** It starts on the OSM development server. Nothing reaches
   openstreetmap.org until you switch.
-- **Map side by side with an AI agent.** Mapache is an MCP server. Once
-  you let it, an AI agent sees what you see, the map, your selection and
+- **JOSM Remote Control compatible.** The "Edit in JOSM" buttons of
+  openstreetmap.org, Osmose, MapRoulette, the Tasking Manager and other
+  tools open in Mapache. [How it works](docs/guide/remote-control.md).
+- **Automate the boring stuff.** Every operation is an action you can run
+  from a CLI (mapache-cli) or your own macros.
+- **Map side by side with an AI agent.** Mapache has an MCP server. Once
+  you connect your own AI agent, it sees what you see, the map, your selection and
   its issues. Ask it why the selected bus route has gaps, what's wrong
   with this junction, or which shops on screen have no opening hours, to
   check on your next walk. If it edits, it never uploads. You
   review everything and decide. [How to connect
   one](docs/guide/automation.md#ai-agents-mcp).
-- **Automate anything.** Every operation is an action you can run from a
-  CLI or your own scripts. "Edit in JOSM" links open in Mapache.
+
+> [!IMPORTANT]
+> **Automation makes big changes easy, and OpenStreetMap has rules for
+> them.** Changing many objects at once (from a macro, a program or an AI
+> agent) is an automated edit, and the community expects it to be agreed
+> first. Careless automated edits are hard to undo, and are treated as
+> vandalism. Before uploading changes like these:
+>
+> - Follow the [Automated Edits code of
+>   conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct).
+>   Document what you plan on the wiki, discuss it with the community it
+>   affects (the [OSM forum](https://community.openstreetmap.org), your
+>   country's or your town's channels) and wait for agreement.
+> - If the data comes from another source, the
+>   [Import guidelines](https://wiki.openstreetmap.org/wiki/Import/Guidelines)
+>   apply too, and its licence must be compatible with OpenStreetMap's.
+> - Review every change before uploading. You're responsible for what you
+>   upload, whoever made the edit, an AI agent included.
+>
+> Fixes you review one by one are normal mapping. When in doubt, ask
+> first. See also [Good practice](https://wiki.openstreetmap.org/wiki/Good_practice).
 
 ## Download
 

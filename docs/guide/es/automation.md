@@ -2,6 +2,30 @@
 
 [English](../automation.md) · Español
 
+> [!IMPORTANT]
+> **Con la automatización es fácil hacer cambios grandes, y OpenStreetMap
+> tiene reglas para ellos.** Cambiar muchos objetos a la vez (con una
+> macro, un programa o un agente de IA) es una edición automatizada, y la
+> comunidad espera que se acuerde antes. Las ediciones automatizadas
+> hechas sin cuidado son difíciles de deshacer y se tratan como
+> vandalismo. Antes de subir cambios así, ten en cuenta lo siguiente.
+>
+> - Sigue el [código de conducta de ediciones
+>   automatizadas](https://wiki.openstreetmap.org/wiki/ES:Automated_Edits_code_of_conduct).
+>   Documenta en la wiki lo que piensas hacer, coméntalo con la comunidad
+>   a la que afecta (el [foro de OSM](https://community.openstreetmap.org)
+>   y los canales de tu país o tu ciudad) y espera a que haya acuerdo.
+> - Si los datos vienen de otra fuente, también se aplican las [guías de
+>   importación](https://wiki.openstreetmap.org/wiki/ES:Import/Guidelines),
+>   y su licencia tiene que ser compatible con la de OpenStreetMap.
+> - Revisa cada cambio antes de subirlo. Eres responsable de lo que
+>   subes, sin importar quién hizo la edición, aunque haya sido un agente
+>   de IA.
+>
+> Las correcciones que revisas una a una son mapeo normal. Si tienes
+> dudas, pregunta antes. Consulta también las [buenas
+> prácticas](https://wiki.openstreetmap.org/wiki/ES:Good_practice).
+
 Todo lo que hace la interfaz es una acción, y esas mismas acciones
 funcionan también sin ventana, desde un agente de IA, desde la línea de
 comandos o desde un programa tuyo. Para verlas todas, usa
@@ -62,11 +86,11 @@ mapache-cli do file.open '{"path":"city.osm.pbf"}' \
                data.export_geojson '{"path":"to-visit.geojson"}'
 ```
 
-La app también guarda listas así. Automatización → Guardar pasos como
-script… muestra lo que hiciste en la sesión y guarda los pasos que
-marques. Abrir y guardar archivos y las descargas quedan fuera salvo que
-los marques, para que el script trabaje con lo que esté abierto donde se
-ejecute. Automatización → Ejecutar script… te muestra qué hace un script y
+La app también guarda listas así, como macros. Automatización → Guardar
+pasos como macro… muestra lo que hiciste en la sesión y guarda los pasos
+que marques. Abrir y guardar archivos y las descargas quedan fuera salvo
+que los marques, para que la macro trabaje con lo que esté abierto donde
+se ejecute. Automatización → Ejecutar macro… te muestra qué hace una macro y
 si abre archivos o usa la red antes de ejecutarlo, y después cómo fue.
 Sus ediciones son un solo paso que puedes deshacer.
 
@@ -106,7 +130,7 @@ necesite, por ejemplo con `--allow files,network` o `--allow none`.
 | `mapache-cli actions [palabras]` | Lista las acciones (las que tienen esas palabras en su id, nombre o categoría), con sus parámetros y el acceso que necesitan |
 | `mapache-cli describe <acción>` | Una acción completa, con lo que hace, sus parámetros y a qué accede |
 | `mapache-cli do <acción> [json] …` | Ejecuta acciones en orden |
-| `mapache-cli script <archivo.json>` | Ejecuta un script guardado desde la app (una lista de acciones) |
+| `mapache-cli macro <archivo.json>` | Ejecuta una macro guardada desde la app (una lista de acciones) |
 | `mapache-cli serve [--allow …]` | Una acción por línea, para tus programas |
 | `mapache-cli mcp [--allow …]` | El servidor MCP para agentes de IA |
 | `mapache-cli login`, `logout`, `whoami` | Tus cuentas de OSM, las mismas que usa la app |

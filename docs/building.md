@@ -17,8 +17,9 @@ Always use `--release` for real data. Mapache opens `.osm`, `.osm.bz2` and
 ## macOS app
 
 ```sh
-scripts/bundle-macos.sh             # target/release/Mapache.app
+scripts/bundle-macos.sh             # target/dist/Mapache.app
 scripts/bundle-macos.sh --install   # …and copy it to /Applications
+scripts/bundle-macos.sh --quick     # the release profile, faster to build
 scripts/bundle-macos.sh --target x86_64-apple-darwin   # Intel, from Apple silicon
 ```
 
@@ -32,7 +33,10 @@ with Mapache.
 cargo build --release -p mapache-app -p mapache-cli
 ```
 
-This builds `mapache` and `mapache-cli` (`.exe` on Windows). On Linux,
+This builds `mapache` and `mapache-cli` (`.exe` on Windows). The builds
+handed out use `--profile dist` instead (everything optimized and
+stripped: smaller, faster to validate, slower to build), in
+`target/dist/`. On Linux,
 install the X11/Wayland/xkb development packages first
 (`libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev
 libxi-dev libgl1-mesa-dev`). Settings live in `%APPDATA%\Mapache` on

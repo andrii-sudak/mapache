@@ -77,6 +77,8 @@ struct TileBufs {
     flat: Vec<(i32, wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
     lines: Option<(wgpu::Buffer, u32)>,
+    /// What stands and is lit (pointed at, selected), drawn again over it.
+    lit: Option<(wgpu::Buffer, u32)>,
 }
 
 /// A tile of the view (its place on the grid).
@@ -101,6 +103,8 @@ pub struct Gpu {
     /// depth (a hill hides what is behind it), not writing its own, so
     /// flat things keep their drawing order among themselves.
     flat_tested: wgpu::RenderPipeline,
+    /// Lit triangles over the rest (`TileBufs::lit`).
+    lit_tris: wgpu::RenderPipeline,
     back_tri_buf: Option<(wgpu::Buffer, u32)>,
     back_line_buf: Option<(wgpu::Buffer, u32)>,
     uniform: wgpu::Buffer,
@@ -131,21 +135,25 @@ impl Gpu {
         let (uniform, bind) = mapache_render::gpu::uniform(device, &layout, "view3d_u", 64);
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], ..Default::default() });
         let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
-        let pipeline_with = |topology, cull, entry: &str, write: bool, test: bool| {
+        let pipeline_with = |topology, cull, entry: &str, write: bool, test: bool, bias: wgpu::DepthBiasState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("view3d"),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState { module: &module, entry_point: Some(entry), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vert>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs })] },
                 fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
                 primitive: wgpu::PrimitiveState { topology, front_face: wgpu::FrontFace::Ccw, cull_mode: cull, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(if test { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Always }), stencil: Default::default(), bias: Default::default() }),
+                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(if test { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Always }), stencil: Default::default(), bias }),
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let pipeline = |topology, cull, entry: &str, depth: bool| pipeline_with(topology, cull, entry, depth, depth);
-        let flat_tested = pipeline_with(wgpu::PrimitiveTopology::TriangleList, None, "vs", false, true);
+        let pipeline = |topology, cull, entry: &str, depth: bool| pipeline_with(topology, cull, entry, depth, depth, Default::default());
+        let flat_tested = pipeline_with(wgpu::PrimitiveTopology::TriangleList, None, "vs", false, true, Default::default());
+        // Lit triangles drawn again, pulled toward the eye (depth grows
+        // nearer: reversed), tested but not written: they win over a
+        // surface in the same place and stay behind what is in front.
+        let lit_tris = pipeline_with(wgpu::PrimitiveTopology::TriangleList, Some(wgpu::Face::Back), "vs", false, true, wgpu::DepthBiasState { constant: 8, slope_scale: 2.0, clamp: 0.0 });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view3d_tex"),
             entries: &[
@@ -179,6 +187,7 @@ impl Gpu {
             ground_draws: Vec::new(),
             tex_binds: Default::default(),
             tris: pipeline(wgpu::PrimitiveTopology::TriangleList, Some(wgpu::Face::Back), "vs", true),
+            lit_tris,
             lines: pipeline(wgpu::PrimitiveTopology::LineList, None, "vs_line", true),
             back_tris: pipeline(wgpu::PrimitiveTopology::TriangleList, None, "vs", false),
             back_lines: pipeline(wgpu::PrimitiveTopology::LineList, None, "vs", false),
@@ -200,9 +209,9 @@ impl Gpu {
     /// A tile's geometry: the ground's surface (with elevation); what
     /// lies flat, by drawing order; what stands (outwards
     /// counter-clockwise); lines.
-    pub fn set_tile(&mut self, device: &wgpu::Device, id: TileId, ground: &[Vert], flat: &[(i32, Vec<Vert>)], tris: &[Vert], lines: &[Vert]) {
+    pub fn set_tile(&mut self, device: &wgpu::Device, id: TileId, ground: &[Vert], flat: &[(i32, Vec<Vert>)], tris: &[Vert], lines: &[Vert], lit: &[Vert]) {
         let flat = flat.iter().filter_map(|(order, v)| buffer(device, v).map(|(b, n)| (*order, b, n))).collect();
-        self.tiles.insert(id, TileBufs { ground: buffer(device, ground), flat, tris: buffer(device, tris), lines: buffer(device, lines) });
+        self.tiles.insert(id, TileBufs { ground: buffer(device, ground), flat, tris: buffer(device, tris), lines: buffer(device, lines), lit: buffer(device, lit) });
     }
 
     /// The ground's imagery: triangles by texture (egui's, read from its
@@ -353,6 +362,11 @@ impl Gpu {
             }
             pass.set_pipeline(&self.tris);
             for (b, n) in tiles.iter().filter_map(|t| t.tris.as_ref()) {
+                pass.set_vertex_buffer(0, b.slice(..));
+                pass.draw(0..*n, 0..1);
+            }
+            pass.set_pipeline(&self.lit_tris);
+            for (b, n) in tiles.iter().filter_map(|t| t.lit.as_ref()) {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..*n, 0..1);
             }

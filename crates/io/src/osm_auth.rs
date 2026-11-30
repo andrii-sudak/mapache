@@ -102,6 +102,22 @@ pub const SCOPES_WITH_NOTES: &str = "read_prefs write_api write_notes";
 pub const SCOPES_WITH_COMMENTS: &str = "read_prefs write_api write_changeset_comments";
 /// Notes and changeset comments both.
 pub const SCOPES_ALL: &str = "read_prefs write_api write_notes write_changeset_comments";
+/// Reading the mapper's GPS traces (theirs, private ones too), which the
+/// registration must allow ("Read your GPS traces").
+pub const READ_GPX: &str = "read_gpx";
+
+/// The scopes to ask for to add `scope` to an account's `permissions`
+/// (as the server lists them: `allow_write_notes`…), so signing in again
+/// for one doesn't lose the others.
+pub fn scopes_adding(permissions: &[String], scope: &str) -> String {
+    let mut out: Vec<&str> = SCOPES.split(' ').collect();
+    for p in permissions.iter().filter_map(|p| p.strip_prefix("allow_")).chain([scope]) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out.join(" ")
+}
 
 fn b64url(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -324,6 +340,13 @@ pub(crate) fn authed_agent() -> ureq::Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scopes_added_keep_the_others() {
+        let had = vec!["allow_read_prefs".to_string(), "allow_write_api".into(), "allow_write_notes".into()];
+        assert_eq!(scopes_adding(&had, READ_GPX), "read_prefs write_api write_notes read_gpx");
+        assert_eq!(scopes_adding(&[], READ_GPX), "read_prefs write_api read_gpx");
+    }
 
     #[test]
     fn a_client_id_for_the_two_servers_only() {

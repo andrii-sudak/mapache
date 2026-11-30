@@ -2,6 +2,27 @@
 
 English · [Español](es/automation.md)
 
+> [!IMPORTANT]
+> **Automation makes big changes easy, and OpenStreetMap has rules for
+> them.** Changing many objects at once (from a macro, a program or an AI
+> agent) is an automated edit, and the community expects it to be agreed
+> first. Careless automated edits are hard to undo, and are treated as
+> vandalism. Before uploading changes like these:
+>
+> - Follow the [Automated Edits code of
+>   conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct).
+>   Document what you plan on the wiki, discuss it with the community it
+>   affects (the [OSM forum](https://community.openstreetmap.org), your
+>   country's or your town's channels) and wait for agreement.
+> - If the data comes from another source, the
+>   [Import guidelines](https://wiki.openstreetmap.org/wiki/Import/Guidelines)
+>   apply too, and its licence must be compatible with OpenStreetMap's.
+> - Review every change before uploading. You're responsible for what you
+>   upload, whoever made the edit, an AI agent included.
+>
+> Fixes you review one by one are normal mapping. When in doubt, ask
+> first. See also [Good practice](https://wiki.openstreetmap.org/wiki/Good_practice).
+
 Everything the UI does is an action, and the same actions run without a
 window: from an AI agent, from the command line or from a program of your
 own. `mapache-cli actions` lists them all. None of them ever uploads: only
@@ -59,11 +80,11 @@ mapache-cli do file.open '{"path":"city.osm.pbf"}' \
                data.export_geojson '{"path":"to-visit.geojson"}'
 ```
 
-The app keeps lists like this too. Automation → Save Steps as Script…
-lists what you did in the session and saves the steps you tick; opening
-and saving files and downloads are left out unless you tick them, so the
-script works on whatever is open where it runs. Automation → Run Script…
-shows what a script does and whether it opens files or uses the network
+The app keeps lists like this too, as macros. Automation → Save Steps as
+Macro… lists what you did in the session and saves the steps you tick;
+opening and saving files and downloads are left out unless you tick them,
+so the macro works on whatever is open where it runs. Automation → Run
+Macro… shows what a macro does and whether it opens files or uses the network
 before you run it, then how it went; its edits are one step you can
 undo.
 
@@ -102,7 +123,7 @@ needs: `--allow files,network`, or `--allow none`.
 | `mapache-cli actions [words]` | Lists the actions (those with the words in their id, name or category) with their params and the access they need |
 | `mapache-cli describe <action>` | One action in full: what it does, its params, what it reaches |
 | `mapache-cli do <action> [json] …` | Runs actions in order |
-| `mapache-cli script <file.json>` | Runs a script saved from the app (a list of actions) |
+| `mapache-cli macro <file.json>` | Runs a macro saved from the app (a list of actions) |
 | `mapache-cli serve [--allow …]` | One action per line, for your programs |
 | `mapache-cli mcp [--allow …]` | The MCP server for AI agents |
 | `mapache-cli login`, `logout`, `whoami` | Your OSM accounts, shared with the app |

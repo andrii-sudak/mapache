@@ -271,14 +271,14 @@ impl Loading {
 
     /// Sign in through the browser: open the server's page and wait for it
     /// to call back (up to five minutes).
-    pub fn sign_in(server: mapache_io::osm_auth::Server, client_id: String, scopes: &'static str, ctx: egui::Context) -> Self {
+    pub fn sign_in(server: mapache_io::osm_auth::Server, client_id: String, scopes: String, ctx: egui::Context) -> Self {
         let name = trf("Signing in to {server}", &[("server", &tr(&server.name))]);
         spawn(name, Kind::SignIn, ctx, move |progress, _| {
             let mut opened = Ok(());
             let token = mapache_io::osm_auth::sign_in(
                 &server,
                 &client_id,
-                scopes,
+                &scopes,
                 |url| opened = webbrowser::open(url).map_err(|e| format!("cannot open the browser: {e}")),
                 std::time::Duration::from_secs(300),
                 || progress.is_cancelled(),

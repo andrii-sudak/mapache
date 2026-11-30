@@ -56,7 +56,8 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         ("view3d.options", _) => t("boolean"),
         ("view3d.camera", "yaw" | "pitch" | "dist") => t("number"),
         ("view3d.camera", "target") => json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }),
-        ("changeset.get" | "changeset.close" | "changeset.comment" | "note.comment" | "note.close" | "note.reopen", "id") => json!({ "type": "integer", "minimum": 1 }),
+        ("changeset.get" | "changeset.close" | "changeset.comment" | "note.comment" | "note.close" | "note.reopen" | "gpx.open", "id") => json!({ "type": "integer", "minimum": 1 }),
+        ("gpx.area", "pages") => json!({ "type": "integer", "minimum": 1, "maximum": 50 }),
         (_, "ids") => ids(),
         (_, "node" | "way" | "relation" | "a_node" | "b_node") => id(),
         (_, "nodes") => json!({ "type": "array", "items": { "oneOf": [id(), lat_lon()] } }),
@@ -180,7 +181,7 @@ pub fn access_for(id: &str) -> &'static [&'static str] {
         "tag.wiki_offline" | "validator.get_josm_rules" => &["network", "files"],
         "preset.add_pack" => &["files", "network"],
         "preset.set_pack_enabled" | "preset.remove_pack" => &["files"],
-        "osm.download" | "osm.download_query" | "osm.download_polygon" | "osm.download_along" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "osm.history" | "osm.conflicts" | "tag.wiki" | "place.search" => &["network"],
+        "osm.download" | "osm.download_query" | "osm.download_polygon" | "osm.download_along" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "osm.history" | "osm.conflicts" | "tag.wiki" | "place.search" | "gpx.mine" | "gpx.open" | "gpx.area" => &["network"],
         _ => &[],
     }
 }
@@ -333,6 +334,9 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("relation.download_members", "Download missing members", "Data", "Downloads the members of the selected relations that aren't loaded yet, and the nodes of member ways, from the server the layer's data came from; for a route master, its routes come whole (members of other member relations stay as they are)", None, &[("ids", "relations; default: the selected ones", false)], true),
         spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer", None, &[("ids", "list of ids like \"w123\"", true), ("new_layer", "download into a new layer instead", false)], true),
         spec("osm.upload_check", "Check an unsure upload", "File", "When an upload stopped not knowing whether a part reached its changeset, uploads are refused until it is checked: this reads the changeset again. Arrived: the active layer gets the ids (when it holds those objects); not there: uploads can go on; still unknown: look at it on the server, then discard", None, &[("discard", "true: forget it without checking (you looked at the changeset and know)", false), ACCOUNT], false),
+        spec("gpx.mine", "Your GPS traces", "Data", "The signed-in mapper's GPS traces on the server (private ones too): id, name, description, tags, visibility, when uploaded, where they start. Needs an account signed in allowing Mapache to read GPS traces", None, &[ACCOUNT], false),
+        spec("gpx.open", "Open one of your GPS traces", "Data", "Download one of the mapper's GPS traces (see gpx.mine) and open it as a reference layer", None, &[("id", "the trace's id", true), ("name", "the layer's name (default the trace's)", false), ACCOUNT], true),
+        spec("gpx.area", "GPS traces in an area", "Data", "The points of every public GPS trace in an area (at most 0.25 square degrees), together as one reference layer: the tracks of identifiable traces with their order, the rest as segments", None, &[("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("pages", "at most this many pages of 5000 points (default 10)", false), ("name", "the layer's name", false)], true),
         spec("changeset.list", "Your changesets", "Data", "The signed-in mapper's latest changesets on the upload server, open ones too", None, &[("limit", "how many (default 20, at most 100)", false), ACCOUNT], false),
         spec("changeset.get", "A changeset and its discussion", "Data", "One changeset: tags, counts, dates and its discussion", None, &[("id", "changeset id", true)], false),
         spec("changeset.close", "Close a changeset", "Data", "Close one of your open changesets", None, &[("id", "changeset id", true), ACCOUNT], false),
@@ -833,6 +837,33 @@ impl Editor {
                 self.commit(cmd, Some(select));
                 self.emit(Event::Message(format!("{ways} ways and {points} points from the reference layer: tag them before uploading")));
                 Ok(json!({ "ways": ways, "points": points }))
+            }
+            // A GPS trace from the server: fetched here when not already
+            // (the app fetches on a thread first: `prefetch`).
+            "gpx.open" | "gpx.area" => {
+                let p = match p.get("text").or(p.get("texts")) {
+                    Some(_) => p.clone(),
+                    None => self.gpx_fetch(id, p)()?,
+                };
+                let texts: Vec<&str> = match (p.get("text").and_then(Value::as_str), p.get("texts").and_then(Value::as_array)) {
+                    (Some(t), _) => vec![t],
+                    (None, Some(a)) => a.iter().filter_map(Value::as_str).collect(),
+                    _ => return Err("no GPS trace to open".into()),
+                };
+                let mut data = mapache_io::vector::VectorLayer { features: Vec::new(), warnings: Vec::new() };
+                for t in texts {
+                    let page = mapache_io::vector::read_gpx(t)?;
+                    data.features.extend(page.features);
+                    data.warnings.extend(page.warnings);
+                }
+                if data.features.is_empty() {
+                    return Err(if id == "gpx.area" { "no public GPS traces in this area".into() } else { "the trace has no points (the server may still be processing it)".into() });
+                }
+                let (file, name) = match id {
+                    "gpx.open" => (format!("osm-trace-{}.gpx", u64_param(&p, "id")?), p.get("name").and_then(Value::as_str).map(str::to_string)),
+                    _ => ("osm-traces.gpx".to_string(), Some(p.get("name").and_then(Value::as_str).unwrap_or("OSM GPS traces").to_string())),
+                };
+                Ok(self.add_reference_as(PathBuf::from(file), data, name, None))
             }
             "reference.open" => {
                 let path = PathBuf::from(str_param(p, "path")?);
@@ -2200,11 +2231,19 @@ impl Editor {
     /// its own (its changeset and note windows too, so their work is the
     /// action's).
     pub fn detached(&self, id: &str, p: &Value) -> Option<Detached> {
-        if !matches!(id, "place.search" | "tag.wiki" | "tag.wiki_offline" | "osm.history" | "changeset.list" | "changeset.get" | "changeset.close" | "changeset.comment" | "note.list" | "note.create" | "note.comment" | "note.close" | "note.reopen") {
+        if !matches!(id, "gpx.mine" | "place.search" | "tag.wiki" | "tag.wiki_offline" | "osm.history" | "changeset.list" | "changeset.get" | "changeset.close" | "changeset.comment" | "note.list" | "note.create" | "note.comment" | "note.close" | "note.reopen") {
             return None;
         }
         let p = p.clone();
         Some(match id {
+            "gpx.mine" => {
+                let account = self.account_param(&p);
+                Box::new(move || {
+                    let account = account?;
+                    let list = mapache_io::traces::mine(&account.server(), &account.token)?;
+                    Ok(Value::Array(list.iter().map(mapache_io::traces::Trace::to_json).collect()))
+                })
+            }
             "place.search" => Box::new(move || {
                 let query = str_param(&p, "query")?;
                 let outline = p.get("outline").and_then(Value::as_bool).unwrap_or(false);
@@ -2313,6 +2352,7 @@ impl Editor {
     /// an address: its text fetched.
     pub fn prefetch(&self, id: &str, p: &Value) -> Option<Detached> {
         match id {
+            "gpx.open" | "gpx.area" if p.get("text").is_none() && p.get("texts").is_none() => Some(self.gpx_fetch(id, p)),
             "preset.add_pack" if p.get("path").is_none() && p.get("text").is_none() => {
                 let p = p.clone();
                 Some(Box::new(move || {
@@ -2324,6 +2364,36 @@ impl Editor {
                 }))
             }
             _ => None,
+        }
+    }
+}
+
+impl Editor {
+    /// The network part of `gpx.open` (the trace, with the account's
+    /// token) and `gpx.area` (the area's pages): the params again with
+    /// `text` or `texts` set.
+    fn gpx_fetch(&self, id: &str, p: &Value) -> Detached {
+        let p = p.clone();
+        if id == "gpx.open" {
+            let account = self.account_param(&p);
+            Box::new(move || {
+                let account = account?;
+                let tid = u64_param(&p, "id")?;
+                let text = mapache_io::traces::data(&account.server(), &account.token, tid)?;
+                let mut then = p.clone();
+                then["text"] = json!(text);
+                Ok(then)
+            })
+        } else {
+            let server = self.data_server();
+            Box::new(move || {
+                let bbox = mapache_tools::bbox_param(&p, "bbox")?.ok_or("missing \"bbox\": [min_lat, min_lon, max_lat, max_lon]")?;
+                let pages = p.get("pages").and_then(Value::as_u64).unwrap_or(10).clamp(1, 50) as usize;
+                let texts = mapache_io::traces::in_area(&server, bbox, pages)?;
+                let mut then = p.clone();
+                then["texts"] = json!(texts);
+                Ok(then)
+            })
         }
     }
 }

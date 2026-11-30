@@ -58,3 +58,18 @@ debug = false
 # out leave them out (CARGO_PROFILE_RELEASE_DEBUG=0 in build.yml).
 [profile.release]
 debug = 1
+
+# The builds handed out (CI, scripts/bundle-macos.sh): everything
+# optimized across crates, no debug info, symbols stripped. Measured
+# 2026-11-29 against release (Apple silicon): executables 18 % smaller
+# than release stripped (33 vs 41 MB), validating a city 10–17 % faster,
+# opening .pbf 7–10 % faster, opening OSM XML about 3 % slower; about 5
+# minutes to build both executables from scratch. Thin LTO measured the
+# same as release. Panics still unwind: terrain and imagery fetches
+# catch them so a bad tile doesn't take the app down.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+debug = 0
+strip = "symbols"

@@ -1,7 +1,7 @@
-//! Scripts from the Automation menu: Save Steps as Script… picks which of
+//! Scripts from the Automation menu: Save Steps as Macro… picks which of
 //! the session's actions go in the file (opening and saving files, and
 //! downloads, left out unless asked: a script to run elsewhere edits what
-//! is open), and Run Script… shows what a script does and what it reaches
+//! is open), and Run Macro… shows what a script does and what it reaches
 //! before running it, then how it went.
 
 use eframe::egui::{self, RichText};
@@ -26,7 +26,7 @@ fn params_brief(p: &serde_json::Value) -> String {
     if s.chars().count() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s }
 }
 
-/// Save Steps as Script…: the session's actions, each with a checkbox.
+/// Save Steps as Macro…: the session's actions, each with a checkbox.
 #[derive(Default)]
 pub struct SaveWindow {
     pub open: bool,
@@ -52,8 +52,8 @@ impl SaveWindow {
         }
         let mut save = None;
         let mut open = self.open;
-        egui::Window::new(tr("Save Steps as Script")).id(egui::Id::unique("save_script")).open(&mut open).default_width(520.0).show(ctx, |ui| {
-            ui.label(crate::theme::hint(tr("The actions you ran in this session. Opening and saving files and downloads are left out, so the script works on whatever is open where it runs; tick them to keep them.")));
+        egui::Window::new(tr("Save Steps as Macro")).id(egui::Id::unique("save_script")).open(&mut open).default_width(520.0).show(ctx, |ui| {
+            ui.label(crate::theme::hint(tr("The actions you ran in this session. Opening and saving files and downloads are left out, so the macro works on whatever is open where it runs; tick them to keep them.")));
             ui.add_space(crate::theme::space::S);
             if journal.is_empty() {
                 ui.label(crate::theme::hint(tr("Nothing done yet in this session.")));
@@ -89,7 +89,7 @@ impl SaveWindow {
     }
 }
 
-/// Run Script…: what a script does and reaches, Run or Cancel; then how
+/// Run Macro…: what a script does and reaches, Run or Cancel; then how
 /// it went.
 #[derive(Default)]
 pub struct RunWindow {
@@ -128,7 +128,7 @@ impl RunWindow {
         let mut run = false;
         let mut close = false;
         let mut open = true;
-        egui::Window::new(trf("Script {name}", &[("name", name)])).id(egui::Id::unique("run_script")).open(&mut open).default_width(480.0).show(ctx, |ui| {
+        egui::Window::new(trf("Macro {name}", &[("name", name)])).id(egui::Id::unique("run_script")).open(&mut open).default_width(480.0).show(ctx, |ui| {
             ui.label(trn("{n} action", "{n} actions", calls.len()));
             let reach = match (access.iter().any(|a| a == "files"), access.iter().any(|a| a == "network")) {
                 (true, true) => Some(tr("It opens or saves files and uses the network.")),

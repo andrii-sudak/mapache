@@ -15,8 +15,7 @@ Windows or Linux (x86_64, or arm64 for ARM processors). The licenses of what it 
 
 - **macOS**: unzip `Mapache-macos-arm64.zip` (Apple silicon) or
   `Mapache-macos-x86_64.zip` (Intel) and move Mapache to Applications. The first
-  time, macOS may refuse to open it, as it comes from outside the App
-  Store: in System Settings → Privacy & Security, click **Open Anyway**
+  time, macOS may refuse to open it. In System Settings → Privacy & Security, click **Open Anyway**
   (on older versions, right click the app → Open).
 - **Windows**: unzip `mapache-windows-x86_64.zip` (or `-arm64` for ARM) and
   run `mapache.exe`. If Windows SmartScreen stops it, click **More info →

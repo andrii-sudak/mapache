@@ -116,7 +116,10 @@ impl Mode {
 type GroundPiece = (egui::TextureId, [f32; 4], [[f32; 2]; 2]);
 
 /// A tile's vertices: what lies flat by drawing order, what stands, lines.
-type Geometry = (Vec<Vert>, Vec<(i32, Vec<Vert>)>, Vec<Vert>, Vec<Vert>);
+/// A tile's vertices: the ground, what lies flat by order, what stands,
+/// lines, and what stands that is lit (pointed at or selected) again, to
+/// draw over the rest.
+type Geometry = (Vec<Vert>, Vec<(i32, Vec<Vert>)>, Vec<Vert>, Vec<Vert>, Vec<Vert>);
 
 /// A tile made.
 struct Tile {
@@ -1213,6 +1216,7 @@ impl View3d {
         let mut flat: Vec<(i32, Vec<Vert>)> = Vec::new();
         let mut tris = Vec::new();
         let mut lines = Vec::new();
+        let mut lit = Vec::new();
         // With the imagery on the ground: not the areas that would cover it.
         let covers = |l: &str| (self.imagery && matches!(l, "ground" | "water")) || l == "terrain";
         for m in t.meshes.iter().filter(|m| self.layer_on(m.layer) && !covers(m.layer)) {
@@ -1230,7 +1234,16 @@ impl View3d {
                         None => flat.push((m.order, vs.collect())),
                     }
                 } else {
+                    let start = tris.len();
                     tris.extend(vs);
+                    // Lit triangles again, drawn last a little nearer: where
+                    // two objects share a wall (overlapping building parts),
+                    // the lit one shows whole instead of in patches.
+                    for (k, tr) in m.tris.iter().enumerate() {
+                        if self.hover.contains(&tr.prim) || selection.contains(&tr.prim) {
+                            lit.extend_from_slice(&tris[start + 3 * k..start + 3 * k + 3]);
+                        }
+                    }
                 }
             }
             // Edges, and floors (faint lines along the walls), in every
@@ -1240,7 +1253,7 @@ impl View3d {
                 [v(e.a, c), v(e.b, c)]
             }));
         }
-        (ground, flat, tris, lines)
+        (ground, flat, tris, lines, lit)
     }
 
     /// Draws the view (on the GPU when there is one); returns what is
@@ -1337,8 +1350,8 @@ impl View3d {
                 };
                 let new_ground = (self.ground_key != Some(key)).then(|| self.ground_verts(&pieces));
                 let gpu = self.gpu.as_mut().expect("a GPU");
-                for (id, key, (surface, flat, tris, lines)) in updates {
-                    gpu.set_tile(&rs.device, id, &surface, &flat, &tris, &lines);
+                for (id, key, (surface, flat, tris, lines, lit)) in updates {
+                    gpu.set_tile(&rs.device, id, &surface, &flat, &tris, &lines, &lit);
                     self.gpu_tiles.insert(id, key);
                 }
                 let ppp = ui.ctx().pixels_per_point();

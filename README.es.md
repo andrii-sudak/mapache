@@ -11,9 +11,10 @@ con especial cuidado en la calidad de los datos y en la experiencia de uso.
 
 **[Descarga Mapache para macOS, Windows y Linux](https://github.com/oxcar/mapache/releases)** · [Guía de usuario](docs/guide/es/README.md)
 
-**Beta**. Mapache ya funciona, pero todavía tiene detalles por pulir. Si
-algo falla o se te ocurre una mejora, cuéntamelo en un
-[issue](https://github.com/oxcar/mapache/issues).
+> [!WARNING]
+> **Mapache está en beta.** Ya funciona, pero todavía tiene
+> detalles por pulir. Si algo falla o se te ocurre una mejora, cuéntamelo en un
+> [issue](https://github.com/oxcar/mapache/issues).
 
 ![Madrid](docs/images/madrid.webp)
 
@@ -21,12 +22,29 @@ algo falla o se te ocurre una mejora, cuéntamelo en un
 
 ## Por qué Mapache
 
-- **Un editor moderno y rápido.** Nativo y acelerado por GPU, con tema
-  oscuro o claro, en español y en inglés. Con ⌘K encuentras cualquiera de
-  los 1700 preajustes de iD, una etiqueta o un comando, y cualquier paso se
-  puede deshacer.
+Hice Mapache para mapear yo mismo, y lo comparto por si a alguien más le
+sirve. Mientras mapeas, te da retroalimentación y herramientas que te
+ayudan a crear datos de calidad que siguen las buenas prácticas de la
+comunidad.
+
+- **Un editor moderno y rápido.** Nativo (se ejecuta directamente en tu
+  equipo, no en el navegador) y acelerado por GPU, así que el mapa se
+  mueve con fluidez al desplazarte y hacer zoom.
+- **Tema oscuro o claro, en español o en inglés.** Elige el tema que
+  prefieras y usa toda la interfaz en tu idioma.
 
   ![El tema claro](docs/images/light.webp)
+
+- **Todos los preajustes de iD.** Incluye sus 1700 preajustes con sus
+  campos, para que etiquetes una cafetería o una parada de autobús sin
+  recordar sus claves. También puedes añadir archivos de preajustes de
+  JOSM.
+- **Un buscador para todo.** ⌘K (Ctrl+K en Windows y Linux) encuentra
+  cualquier comando, preajuste, etiqueta, lugar o coordenada, sin tener
+  que recorrer los menús.
+- **Deshaz cualquier paso.** Avanza y retrocede por todas las ediciones de
+  la sesión, de una en una o saltando directamente a cualquier punto del
+  historial.
 
 - **Abre archivos grandes.** Archivos `.osm`, `.osm.bz2` y `.osm.pbf`,
   incluso extractos de países pequeños, y sigue fluido mientras editas.
@@ -34,31 +52,58 @@ algo falla o se te ocurre una mejora, cuéntamelo en un
   se hacen mientras editas, y muchas se arreglan con un clic. Antes de
   subir ves cada cambio en el mapa, y los conflictos los resuelves tú.
   Puedes añadir las reglas de JOSM o crear las tuyas sin escribir MapCSS.
-- **Mapea los detalles.** Calles carril a carril, aceras y cruces
+- **Funciones modulares.** Calles carril a carril, aceras y cruces
   peatonales, restricciones de giro, edificios en 3D, horarios de apertura
   como un calendario semanal y rutas de autobús. Cada módulo está
   desactivado hasta que lo activas.
-- **Tu ciudad en 3D.** Recorre los datos de OSM sobre el terreno real y
-  expórtalos.
+- **Tu ciudad en 3D.** (módulo opcional) Recorre los datos de OSM sobre el terreno real para
+  ver dónde falta información, como edificios sin altura o sin forma de
+  techo, y previsualizar cómo quedarán tus ediciones. También puedes
+  exportarlo.
 
   ![La vista 3D, la Basílica del Pilar en Zaragoza, a partir de datos de OpenStreetMap](docs/images/pilar-3d.webp)
 
   ![La vista 3D, Akihabara, Tokio, a partir de datos de OpenStreetMap](docs/images/tokyo-3d.webp)
 
-- **Te muestra dónde faltan datos.** Sombrea el mapa según lo completos que
-  están los datos y te señala los lugares que aún hay que mapear.
 - **Puedes probarlo sin miedo.** Empieza en el servidor de desarrollo de
   OSM, y nada llega a openstreetmap.org hasta que cambias.
-- **Mapea codo con codo con un agente de IA.** Mapache es un servidor MCP.
-  En cuanto le des permiso, un agente de IA ve lo mismo que tú, el mapa,
+- **Compatible con el control remoto de JOSM.** Los botones «Editar en
+  JOSM» de openstreetmap.org, Osmose, MapRoulette, el Tasking Manager y
+  otras herramientas se abren en Mapache. [Cómo
+  funciona](docs/guide/es/remote-control.md).
+- **Automatiza lo aburrido.** Cada operación es una acción que puedes
+  lanzar desde la línea de comandos (mapache-cli) o desde tus propias macros.
+- **Mapea codo con codo con un agente de IA.** Mapache tiene un servidor MCP.
+  En cuanto conectes tu propio agente de IA, ve lo mismo que tú, el mapa,
   tu selección y sus problemas. Pregúntale por qué la ruta de autobús
   seleccionada tiene huecos, qué falla en este cruce o qué tiendas de la
   pantalla no tienen horario, para revisarlas en tu próximo paseo. Si
   edita algo, nunca lo sube. Tú lo revisas todo y decides. [Cómo
   conectar uno](docs/guide/es/automation.md#agentes-de-ia-mcp).
-- **Automatízalo todo.** Cada operación es una acción que puedes lanzar
-  desde la línea de comandos o desde tus propios scripts. Los enlaces
-  «Editar en JOSM» se abren en Mapache.
+
+> [!IMPORTANT]
+> **Con la automatización es fácil hacer cambios grandes, y OpenStreetMap
+> tiene reglas para ellos.** Cambiar muchos objetos a la vez (con una
+> macro, un programa o un agente de IA) es una edición automatizada, y la
+> comunidad espera que se acuerde antes. Las ediciones automatizadas
+> hechas sin cuidado son difíciles de deshacer y se tratan como
+> vandalismo. Antes de subir cambios así, ten en cuenta lo siguiente.
+>
+> - Sigue el [código de conducta de ediciones
+>   automatizadas](https://wiki.openstreetmap.org/wiki/ES:Automated_Edits_code_of_conduct).
+>   Documenta en la wiki lo que piensas hacer, coméntalo con la comunidad
+>   a la que afecta (el [foro de OSM](https://community.openstreetmap.org)
+>   y los canales de tu país o tu ciudad) y espera a que haya acuerdo.
+> - Si los datos vienen de otra fuente, también se aplican las [guías de
+>   importación](https://wiki.openstreetmap.org/wiki/ES:Import/Guidelines),
+>   y su licencia tiene que ser compatible con la de OpenStreetMap.
+> - Revisa cada cambio antes de subirlo. Eres responsable de lo que
+>   subes, sin importar quién hizo la edición, aunque haya sido un agente
+>   de IA.
+>
+> Las correcciones que revisas una a una son mapeo normal. Si tienes
+> dudas, pregunta antes. Consulta también las [buenas
+> prácticas](https://wiki.openstreetmap.org/wiki/ES:Good_practice).
 
 ## Descarga
 

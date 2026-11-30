@@ -1,11 +1,14 @@
 #!/bin/sh
-# Build Mapache.app (release) in target/release/.
+# Build Mapache.app with the dist profile (Cargo.toml: everything
+# optimized, stripped; what is handed out) in target/dist/.
 #
-#   scripts/bundle-macos.sh             build target/release/Mapache.app
+#   scripts/bundle-macos.sh             build target/dist/Mapache.app
 #   scripts/bundle-macos.sh --install   …and copy it to /Applications
+#   scripts/bundle-macos.sh --quick     the release profile instead, faster
+#                                       to build: target/release/Mapache.app
 #   scripts/bundle-macos.sh --target x86_64-apple-darwin
 #                                       for another architecture (Intel from
-#                                       Apple silicon): target/<triple>/release/
+#                                       Apple silicon): target/<triple>/dist/
 #
 # Fonts, presets, styles and the icon are compiled into the binary, so the
 # bundle is just the binary (and mapache-cli beside it, for scripts and AI
@@ -18,17 +21,19 @@ cd "$(dirname "$0")/.."
 
 install=0
 target=
+profile=dist
 while [ $# -gt 0 ]; do
     case "$1" in
         --install) install=1 ;;
+        --quick) profile=release ;;
         --target) target=${2:?--target needs a triple}; shift ;;
-        *) echo "usage: $0 [--install] [--target TRIPLE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--install] [--quick] [--target TRIPLE]" >&2; exit 2 ;;
     esac
     shift
 done
-out=target/${target:+$target/}release
+out=target/${target:+$target/}$profile
 
-cargo build --release -p mapache-app -p mapache-cli ${target:+--target "$target"}
+cargo build --profile "$profile" -p mapache-app -p mapache-cli ${target:+--target "$target"}
 
 # The app's version, YYYY.M.D: the last commit's date (as build/version.rs),
 # without leading zeros.

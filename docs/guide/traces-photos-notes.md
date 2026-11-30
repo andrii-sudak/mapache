@@ -12,6 +12,15 @@ Layers → Photos and notes → +.
   layer, or the bar of a selected line) copies its lines and points into the
   data layer as new, simplified ways and nodes, ready to tag. Only with
   sources whose license allows it in OSM.
+- **Your GPS traces on OpenStreetMap**: Layers → Reference → + → **Your GPS
+  traces…** lists the traces you uploaded (private ones too); **Open** puts
+  one on the map as a reference layer. The first time, Mapache asks you to
+  sign in again to allow reading your traces.
+- **GPS traces in view**: in the same menu, every public trace on
+  OpenStreetMap in the view, together as one reference layer. Traces whose
+  owner made them identifiable show as lines; the rest come as loose dots
+  (OSM sends their points out of order, so no one's route can be read), and
+  still show which streets people walk.
 - **Panoramax photos** and **Mapillary photos** (needs a client token in
   Settings → Map): click a dot to see the photo.
 - **Your photos…**: the JPEGs of a folder, placed by their GPS position and

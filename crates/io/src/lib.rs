@@ -14,6 +14,7 @@ pub mod api;
 pub mod changesets;
 pub mod styles;
 pub mod taginfo;
+pub mod traces;
 pub mod wiki;
 pub mod wikidata;
 pub mod wiki_pack;
