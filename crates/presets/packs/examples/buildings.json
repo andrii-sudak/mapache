@@ -1,0 +1,25 @@
+{
+  "id": "buildings",
+  "name": "Buildings",
+  "version": "0.1.0",
+  "description": "Buildings, levels, roofs and addresses",
+  "fields": {
+    "building": { "key": "building", "label": "Building type", "type": "combo", "options": ["yes", "house", "residential", "apartments", "detached", "garage", "commercial", "retail", "industrial", "school", "church", "shed"] },
+    "levels": { "key": "building:levels", "label": "Levels", "type": "number" },
+    "roof_shape": { "key": "roof:shape", "label": "Roof shape", "type": "combo", "options": ["flat", "gabled", "hipped", "pyramidal", "skillion", "dome"] },
+    "height": { "key": "height", "label": "Height (m)", "type": "number" },
+    "street": { "key": "addr:street", "label": "Street", "type": "text" },
+    "housenumber": { "key": "addr:housenumber", "label": "House number", "type": "text" },
+    "postcode": { "key": "addr:postcode", "label": "Postcode", "type": "text" },
+    "city": { "key": "addr:city", "label": "City", "type": "text" },
+    "name": { "key": "name", "label": "Name", "type": "text" }
+  },
+  "presets": [
+    { "id": "building", "name": "Building", "terms": ["construction", "structure"], "geometry": ["area"], "tags": { "building": "*" }, "add_tags": { "building": "yes" }, "fields": ["building", "levels", "roof_shape", "height", "street", "housenumber", "postcode", "city", "name"] },
+    { "id": "building/house", "name": "House", "terms": ["home", "dwelling"], "geometry": ["area"], "tags": { "building": "house" }, "fields": ["levels", "roof_shape", "street", "housenumber", "postcode", "city"] },
+    { "id": "building/apartments", "name": "Apartment building", "terms": ["flats", "block"], "geometry": ["area"], "tags": { "building": "apartments" }, "fields": ["levels", "roof_shape", "height", "street", "housenumber", "postcode", "city"] },
+    { "id": "building/garage", "name": "Garage", "geometry": ["area"], "tags": { "building": "garage" }, "fields": ["levels"] },
+    { "id": "building/school", "name": "School building", "terms": ["school"], "geometry": ["area"], "tags": { "building": "school" }, "fields": ["name", "levels", "street", "housenumber"] },
+    { "id": "address", "name": "Address", "terms": ["entrance", "house number"], "geometry": ["point", "vertex"], "tags": { "addr:housenumber": "*" }, "add_tags": {}, "match_score": 0.5, "fields": ["street", "housenumber", "postcode", "city"] }
+  ]
+}

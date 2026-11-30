@@ -1,0 +1,322 @@
+/*
+ * Mapache — a map style for editing.
+ *
+ * Dark, like the app around it, and built for mapping rather than for
+ * looking at: every object is visible, line types are told apart by
+ * shape (dashes, casings, widths) as well as by color, areas are filled
+ * only along their edges when large so what is inside stays clear, and
+ * common problems can light up as you work (Settings → Map → options).
+ *
+ * Draw layers (z-index), as in Mapache's own styles; layers 0–8 hide
+ * when zoomed far out:
+ *   0 land · 1 streams · 2 water · 3 buildings · 4 other · 5 paths
+ *   6 minor roads · 7 railways · 8 secondary roads · 9 major roads
+ *   10 on top (crossings, problems)
+ *
+ * Zoom levels used: |z-14 far, |z15-16 middle, |z17- close (editing).
+ */
+
+meta {
+    title: "Mapache";
+    description: "A dark style for editing: every object visible, problems highlighted";
+    author: "Mapache";
+    version: "1.0";
+}
+
+canvas {
+    fill-color: #121417;
+    selected-color: #ff4d6a;
+    hover-color: #ffd24d;
+    vertex-color: #e6d75a;
+    new-color: #5fe0a0;
+}
+
+/* ------------------------------------------------------------ options */
+
+settings::map { label: tr("Map"); }
+settings::checks { label: tr("Checks"); }
+
+setting::oneway_arrows { type: boolean; label: tr("Arrows on one-way roads"); default: true; group: "map"; }
+setting::partial_fills { type: boolean; label: tr("Fill large areas only along their edges"); default: true; group: "map"; }
+setting::housenumbers { type: boolean; label: tr("House numbers"); default: true; group: "map"; }
+setting::sidewalk_sides { type: boolean; label: tr("Sidewalks tagged on streets, as lines along their sides"); default: false; group: "map"; }
+setting::lifecycle { type: boolean; label: tr("Fade disused, abandoned and planned things"); default: true; group: "map"; }
+
+setting::qa_fixme { type: boolean; label: tr("fixme tags"); default: true; group: "checks"; }
+setting::qa_untagged { type: boolean; label: tr("Untagged ways and lone untagged points"); default: true; group: "checks"; }
+setting::qa_overlap { type: boolean; label: tr("Buildings crossing buildings"); default: true; group: "checks"; }
+setting::qa_road_building { type: boolean; label: tr("Roads crossing buildings"); default: false; group: "checks"; }
+setting::qa_noname { type: boolean; label: tr("Streets without a name"); default: false; group: "checks"; }
+setting::qa_addr { type: boolean; label: tr("House numbers without a street"); default: false; group: "checks"; }
+
+/* ------------------------------------------------------------ defaults */
+
+way { color: #7d828c; width: 1; z-index: 4; }
+way:tagged { color: #b4b9c2; }
+node { symbol-shape: circle; symbol-size: 4.5; symbol-fill-color: #e6d75a; }
+node:tagged { symbol-shape: circle; symbol-size: 6; symbol-fill-color: #8fb0ff; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1; }
+
+/* A layer tag orders crossing objects of the same kind. */
+way[layer] { object-z-index: eval(to_float(tag("layer"))); }
+
+/* ------------------------------------------------------------ land */
+
+way[landuse], way[leisure], way[natural], way[amenity][!highway], way[place] { color: #6a8f6a; width: 1; z-index: 0; }
+area[landuse] { fill-color: #8a8f99; fill-opacity: 0.08; }
+area[landuse=residential] { fill-color: #8a8f99; fill-opacity: 0.07; color: #5d626b; }
+area[landuse=commercial], area[landuse=retail] { fill-color: #c0708f; fill-opacity: 0.1; color: #9a5a73; }
+area[landuse=industrial], area[landuse=railway], area[landuse=garages] { fill-color: #9a82b0; fill-opacity: 0.1; color: #7b6890; }
+area[landuse=construction], area[landuse=brownfield] { fill-color: #b8a05a; fill-opacity: 0.1; color: #9a8648; dashes: 6,3; }
+area[landuse=religious], area[amenity=place_of_worship] { fill-color: #a08f70; fill-opacity: 0.12; }
+area[landuse=grass], area[landuse=meadow], area[landuse=village_green], area[landuse=recreation_ground],
+area[leisure=park], area[leisure=garden], area[leisure=common], area[natural=grassland] { fill-color: #5fae5f; fill-opacity: 0.18; color: #4f904f; }
+area[landuse=flowerbed] { fill-color: #c86aa8; fill-opacity: 0.22; color: #a0558a; }
+area[landuse=forest], area[natural=wood] { fill-color: #2f8f4f; fill-opacity: 0.28; color: #2a7a44; }
+area[natural=scrub], area[natural=heath] { fill-color: #6f9a4f; fill-opacity: 0.22; color: #5d8242; }
+area[landuse=farmland], area[landuse=orchard], area[landuse=vineyard], area[landuse=allotments] { fill-color: #b8a860; fill-opacity: 0.12; color: #978a4f; }
+area[landuse=cemetery], area[amenity=grave_yard] { fill-color: #5f8f6f; fill-opacity: 0.2; color: #4d7559; }
+area[natural=sand], area[natural=beach], area[natural=bare_rock], area[natural=scree] { fill-color: #d8c27a; fill-opacity: 0.16; color: #b09e63; }
+area[leisure=pitch] { fill-color: #3fbf8f; fill-opacity: 0.24; color: #35a079; }
+area[leisure=playground] { fill-color: #e0a05f; fill-opacity: 0.22; color: #bd874f; }
+area[leisure=sports_centre], area[leisure=stadium], area[leisure=track] { fill-color: #4fa0a0; fill-opacity: 0.16; color: #428585; }
+area[leisure=outdoor_seating] { fill-color: #d09a6a; fill-opacity: 0.18; color: #b08259; dashes: 3,2; }
+area[amenity=parking], area[amenity=bicycle_parking], area[amenity=motorcycle_parking] { fill-color: #8a8aa8; fill-opacity: 0.18; color: #74748f; }
+area[amenity=school], area[amenity=university], area[amenity=college], area[amenity=hospital] { fill-color: #d0b070; fill-opacity: 0.1; color: #a8905c; }
+
+/* Large areas: only a band inside the edge, so what is inside stays clear.
+   Small ones (where the band would cover most of them) stay filled. */
+area[landuse][setting("partial_fills")], area[natural][!water][natural!=water][setting("partial_fills")],
+area[leisure=park][setting("partial_fills")], area[leisure=nature_reserve][setting("partial_fills")],
+area[amenity=school][setting("partial_fills")], area[amenity=university][setting("partial_fills")], area[amenity=hospital][setting("partial_fills")] {
+    fill-extent: 14;
+    fill-extent-threshold: 0.7;
+}
+
+way[boundary=administrative] { color: #c08ad8; width: 2; dashes: 10,3,2,3; opacity: 0.6; z-index: 0; }
+area[boundary] { fill-opacity: 0; }
+way[place] { color: #9a9ad8; dashes: 2,4; }
+area[place] { fill-opacity: 0; }
+
+way[natural=cliff] { color: #c9b59b; width: 1.5; repeat-image: "images/cliff.svg"; repeat-image-width: 8; repeat-image-height: 6; repeat-image-spacing: 3; repeat-image-align: top; z-index: 4; }
+way[man_made=embankment], way[embankment=yes] { repeat-image: "images/embankment.svg"; repeat-image-width: 6; repeat-image-height: 5; repeat-image-spacing: 4; repeat-image-align: top; }
+way[natural=tree_row] { color: #3fa35a; width: 5; dashes: 1,6; opacity: 0.8; z-index: 0; }
+
+/* ------------------------------------------------------------ water */
+
+way[waterway] { color: #4a8cff; width: 1.4; z-index: 1; }
+way[waterway=river] { width: 3; z-index: 2; }
+way[waterway=river]|z17- { width: 5; }
+way[waterway=canal] { width: 2.5; z-index: 2; }
+way[waterway=ditch], way[waterway=drain] { width: 1; dashes: 4,2; }
+way[waterway][tunnel] { opacity: 0.5; dashes: 4,3; }
+way[waterway=dam], way[waterway=weir] { color: #b8c0cc; width: 3; z-index: 2; }
+way[natural=water], way[waterway=riverbank], way[landuse=reservoir], way[landuse=basin] { color: #4a8cff; width: 1; z-index: 2; }
+area[natural=water], area[water], area[waterway=riverbank], area[landuse=reservoir], area[landuse=basin], area[leisure=swimming_pool], area[amenity=fountain] { fill-color: #2f6ee0; fill-opacity: 0.4; }
+way[natural=coastline] { color: #4a8cff; width: 2; right-casing-width: 6; right-casing-color: #2f6ee0; right-casing-opacity: 0.45; z-index: 2; }
+area[natural=coastline] { fill-opacity: 0; }
+
+/* ------------------------------------------------------------ buildings */
+
+way[building], way[building:part] { color: #d79c86; width: 1; z-index: 3; }
+way[building]|z-15 { width: 0.7; }
+area[building] { fill-color: #a8705f; fill-opacity: 0.2; }
+area[building]|z-16 { fill-opacity: 0.14; }
+area[building=construction] { dashes: 4,3; fill-opacity: 0.15; }
+area[building=roof] { fill-opacity: 0.14; dashes: 6,3; }
+area[building=church], area[building=cathedral], area[building=chapel], area[building=temple], area[building=mosque] { fill-color: #8f6f9f; }
+area[building=kiosk] { fill-color: #c08a50; }
+way[building:part][!building] { color: #c08a78; width: 0.8; dashes: 3,2; }
+area[building:part][!building] { fill-opacity: 0; }
+node[entrance], node[building=entrance] { symbol-shape: square; symbol-size: 6; symbol-fill-color: #ffb347; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1; z-index: 10; }
+
+/* ------------------------------------------------------------ barriers */
+
+way[barrier] { color: #b4b4b4; width: 1; z-index: 4; }
+way[barrier=fence] { dashes: 3,2; }
+way[barrier=wall], way[barrier=city_wall] { color: #d0c0b0; width: 2; }
+way[barrier=retaining_wall] { color: #c9b59b; width: 1.5; repeat-image: "images/retaining-wall.svg"; repeat-image-width: 6; repeat-image-height: 4; repeat-image-spacing: 2; repeat-image-align: top; }
+way[barrier=hedge] { color: #5fae5f; width: 3; opacity: 0.85; }
+way[barrier=kerb] { color: #9a9a9a; width: 1; }
+way[barrier=guard_rail] { color: #c8c8c8; width: 1.2; dashes: 6,1; }
+node[barrier] { symbol-shape: square; symbol-size: 5; symbol-fill-color: #c8c8c8; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1; }
+node[barrier=gate], node[barrier=swing_gate] { symbol-size: 7; symbol-fill-color: #f0c060; }
+node[barrier=lift_gate] { symbol-shape: triangle; symbol-size: 9; symbol-fill-color: #f0c060; }
+node[barrier=kerb][kerb=lowered], node[barrier=kerb][kerb=flush] { symbol-shape: circle; symbol-fill-color: #8fd18f; }
+node[barrier=kerb][kerb=raised] { symbol-shape: circle; symbol-fill-color: #e07f7f; }
+
+/* ------------------------------------------------------------ railways */
+
+way[railway] { color: #c8ccd2; width: 1.5; z-index: 7; }
+way[railway=rail], way[railway=preserved], way[railway=narrow_gauge] { color: #c8ccd2; width: 3; dashes: 10,10; dashes-background-color: #5b616b; casing-width: 0.8; casing-color: #0c0d10; }
+way[railway=rail][service] { width: 2; dashes: 6,6; }
+way[railway=light_rail] { color: #b48ae0; width: 2.5; }
+way[railway=tram] { color: #d77fd0; width: 1.8; }
+way[railway=subway] { color: #8a7be0; width: 2.5; dashes: 6,4; }
+way[railway][tunnel=yes] { opacity: 0.55; casing-width: 0; }
+way[railway=platform], way[public_transport=platform][!highway] { color: #9aa0b0; width: 2; z-index: 7; }
+area[railway=platform], area[public_transport=platform] { fill-color: #9aa0b0; fill-opacity: 0.3; }
+way[railway=abandoned], way[railway=disused], way[railway=razed] { color: #6b7078; width: 1.5; dashes: 2,4; }
+way[railway=construction] { color: #f2d16b; width: 2; dashes: 6,4; }
+node[railway=subway_entrance], node[railway=train_station_entrance] { symbol-shape: square; symbol-size: 8; symbol-fill-color: #8a7be0; symbol-stroke-color: #ffffff; symbol-stroke-width: 1; z-index: 10; }
+node[railway=station], node[public_transport=station] { symbol-shape: square; symbol-size: 10; symbol-fill-color: #8a7be0; symbol-stroke-color: #ffffff; symbol-stroke-width: 1.5; }
+
+/* ------------------------------------------------------------ paths */
+
+way[highway=footway], way[highway=pedestrian][!area], way[highway=path], way[highway=steps],
+way[highway=cycleway], way[highway=bridleway], way[highway=track], way[highway=corridor] { z-index: 5; }
+way[highway=footway], way[highway=corridor] { color: #ff8f80; width: 1.6; dashes: 3,2; }
+way[highway=footway]|z17- { width: 2; }
+way[highway=footway][footway=sidewalk] { color: #f0a6c0; dashes: 4,2; }
+way[highway=footway][footway=crossing], way[highway=cycleway][cycleway=crossing], way[highway=path][path=crossing] {
+    color: #ffffff; width: 3; dashes: 2,2; dashes-background-color: #2a2d33; z-index: 10;
+}
+way[highway=path] { color: #d6b07a; width: 1.4; dashes: 2,3; }
+way[highway=cycleway] { color: #4ea3ff; width: 2; dashes: 5,3; }
+way[highway=bridleway] { color: #6fbf6f; width: 1.4; dashes: 4,2; }
+way[highway=steps] { color: #ff8f80; width: 4; dashes: 1.2,1.5; }
+way[highway=track] { color: #b8864b; width: 2; dashes: 6,3; }
+way[highway=track][tracktype=grade1] { dashes: 12,2; }
+way[highway=pedestrian] { color: #c4bce6; width: 3; casing-width: 0.8; casing-color: #0c0d10; z-index: 6; }
+way[highway=pedestrian]|z17- { width: 5; }
+area[highway=pedestrian], area[area:highway], area[highway][area=yes] { fill-color: #8f86b8; fill-opacity: 0.22; }
+
+/* ------------------------------------------------------------ roads */
+
+way[highway=service], way[highway=unclassified], way[highway=residential], way[highway=living_street], way[highway=road] {
+    color: #d6d6d6; width: 2; casing-width: 0.8; casing-color: #0c0d10; z-index: 6;
+}
+way[highway=service] { color: #a7b0bf; width: 1.2; }
+way[highway=service][service] { width: 1; }
+way[highway=living_street] { color: #c9c9e8; }
+way[highway=road] { color: #b8b8b8; dashes: 8,2; }
+way[highway=tertiary], way[highway=tertiary_link] { color: #f2e08a; width: 2.6; casing-width: 0.9; casing-color: #0c0d10; z-index: 8; }
+way[highway=secondary], way[highway=secondary_link] { color: #f4b66a; width: 3; casing-width: 0.9; casing-color: #0c0d10; z-index: 8; }
+way[highway=primary], way[highway=primary_link] { color: #f08a6a; width: 3.4; casing-width: 1; casing-color: #0c0d10; z-index: 9; }
+way[highway=trunk], way[highway=trunk_link] { color: #6cc49a; width: 3.8; casing-width: 1; casing-color: #0c0d10; z-index: 9; }
+way[highway=motorway], way[highway=motorway_link] { color: #7aa6e0; width: 3.8; casing-width: 1; casing-color: #0c0d10; z-index: 9; }
+
+/* Wider close up, where they are edited. */
+way[highway=service]|z17- { width: 2.5; }
+way[highway=service][service]|z17- { width: 1.8; }
+way[highway=unclassified]|z17-, way[highway=residential]|z17-, way[highway=living_street]|z17-, way[highway=road]|z17- { width: 4.5; }
+way[highway=tertiary]|z17- { width: 5; }
+way[highway=secondary]|z17- { width: 5.5; }
+way[highway=primary]|z17- { width: 6; }
+way[highway=trunk]|z17-, way[highway=motorway]|z17- { width: 7; }
+way[highway=~/_link$/]|z17- { width: 3.5; }
+/* Thinner far out. */
+way[highway=service]|z-14, way[highway=residential]|z-14, way[highway=unclassified]|z-14, way[highway=living_street]|z-14 { width: 1; casing-width: 0; }
+
+way[highway=construction] { color: #f2d16b; width: 2.5; dashes: 6,4; dashes-background-color: #3a3a3a; z-index: 6; }
+way[highway=proposed] { color: #9a9a9a; width: 1.5; dashes: 2,6; opacity: 0.5; z-index: 4; }
+
+/* Bridges: a light edge. Tunnels and covered ways: faded, dashed edge. */
+way[highway][bridge][bridge!=no], way[railway][bridge][bridge!=no] { casing-color: #d8dbe0; casing-width: 1.2; }
+way[highway][tunnel][tunnel!=no], way[highway][covered=yes] { opacity: 0.5; casing-dashes: 4,3; }
+
+/* One-way roads. */
+way[highway][oneway=yes][setting("oneway_arrows")]|z16-, way[highway][oneway=true][setting("oneway_arrows")]|z16-,
+way[highway][oneway="1"][setting("oneway_arrows")]|z16-, way[junction=roundabout][!oneway][setting("oneway_arrows")]|z16- {
+    repeat-image: "images/oneway.svg"; repeat-image-width: 12; repeat-image-height: 6; repeat-image-spacing: 70; repeat-image-phase: 30;
+}
+way[highway][oneway="-1"][setting("oneway_arrows")]|z16- {
+    repeat-image: "images/oneway-back.svg"; repeat-image-width: 12; repeat-image-height: 6; repeat-image-spacing: 70; repeat-image-phase: 30;
+}
+
+/* Sidewalks tagged on the street, drawn along its sides. */
+way[highway][sidewalk=both][setting("sidewalk_sides")]|z17-, way[highway][sidewalk:both=yes][setting("sidewalk_sides")]|z17- {
+    left-casing-width: 1.5; left-casing-color: #f0a6c0; right-casing-width: 1.5; right-casing-color: #f0a6c0;
+}
+way[highway][sidewalk=left][setting("sidewalk_sides")]|z17-, way[highway][sidewalk:left=yes][setting("sidewalk_sides")]|z17- { left-casing-width: 1.5; left-casing-color: #f0a6c0; }
+way[highway][sidewalk=right][setting("sidewalk_sides")]|z17-, way[highway][sidewalk:right=yes][setting("sidewalk_sides")]|z17- { right-casing-width: 1.5; right-casing-color: #f0a6c0; }
+way[highway][sidewalk=separate][setting("sidewalk_sides")]|z17-, way[highway][sidewalk:both=separate][setting("sidewalk_sides")]|z17- {
+    left-casing-width: 1; left-casing-color: #f0a6c0; left-casing-dashes: 2,3; right-casing-width: 1; right-casing-color: #f0a6c0; right-casing-dashes: 2,3;
+}
+
+/* ------------------------------------------------------------ other lines */
+
+way[power=line] { color: #b07ad0; width: 1; z-index: 4; }
+way[power=minor_line], way[power=cable] { color: #b07ad0; width: 0.8; dashes: 4,3; }
+node[power=tower], node[power=pole] { symbol-shape: square; symbol-size: 4; symbol-fill-color: #b07ad0; }
+way[aerialway] { color: #d0d0d0; width: 1; dashes: 1,4; z-index: 7; }
+way[man_made=pipeline] { color: #8f9fb0; width: 1.5; dashes: 8,2,2,2; }
+way[route=ferry] { color: #7fb0ff; width: 1.5; dashes: 6,4; z-index: 2; }
+way[aeroway=runway] { color: #c8c8d0; width: 8; z-index: 6; }
+way[aeroway=taxiway] { color: #b0b0bc; width: 3; z-index: 6; }
+
+/* ------------------------------------------------------------ points */
+
+node[natural=tree] { symbol-shape: circle; symbol-size: 8; symbol-fill-color: #3fa35a; symbol-fill-opacity: 0.65; symbol-stroke-color: #1d5a2e; symbol-stroke-width: 1; }
+node[highway=street_lamp] { symbol-shape: circle; symbol-size: 4; symbol-fill-color: #ffe066; symbol-stroke-width: 0; }
+node[highway=traffic_signals] { symbol-shape: hexagon; symbol-size: 9; symbol-fill-color: #ffbf3f; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1.5; z-index: 10; }
+node[highway=stop] { symbol-shape: octagon; symbol-size: 9; symbol-fill-color: #e5484d; symbol-stroke-color: #ffffff; symbol-stroke-width: 1; }
+node[highway=give_way] { symbol-shape: triangle; symbol-size: 10; symbol-fill-color: #ffffff; symbol-stroke-color: #e5484d; symbol-stroke-width: 2; }
+node[highway=crossing], node[footway=crossing], node[railway=crossing], node[railway=level_crossing] { symbol-shape: square; symbol-size: 7; symbol-fill-color: #ffffff; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1; z-index: 10; }
+node[highway=crossing][crossing=unmarked], node[crossing=no] { symbol-fill-opacity: 0; symbol-stroke-color: #ffffff; symbol-stroke-width: 1.5; }
+node[railway=level_crossing], node[railway=crossing] { symbol-fill-color: #c8ccd2; }
+node[traffic_calming] { symbol-shape: triangle; symbol-size: 8; symbol-fill-color: #ffa64d; symbol-stroke-color: #0c0d10; symbol-stroke-width: 1; }
+node[noexit=yes] { symbol-shape: circle; symbol-size: 5; symbol-fill-color: #ff4d4d; }
+node[highway=turning_circle], node[highway=turning_loop] { symbol-shape: circle; symbol-size: 9; symbol-fill-opacity: 0; symbol-stroke-color: #c8c8c8; symbol-stroke-width: 1.5; }
+node[highway=bus_stop], node[public_transport=platform], node[public_transport=stop_position] { symbol-shape: square; symbol-size: 8; symbol-fill-color: #4ea3ff; symbol-stroke-color: #ffffff; symbol-stroke-width: 1; }
+node[highway=elevator], node[highway=motorway_junction] { symbol-shape: square; symbol-size: 7; symbol-fill-color: #c8c8c8; }
+node[addr:housenumber][!name][!amenity][!shop][!craft][!office][!tourism] { symbol-shape: circle; symbol-size: 4; symbol-fill-color: #e0a58f; symbol-stroke-width: 0; }
+
+/* ------------------------------------------------------------ lifecycle */
+
+*[/^(disused|abandoned|razed|demolished|was|proposed|planned):/][setting("lifecycle")],
+*[disused=yes][setting("lifecycle")], *[abandoned=yes][setting("lifecycle")] {
+    opacity: 0.35; fill-opacity: 0.06; symbol-fill-opacity: 0.35;
+}
+
+/* ------------------------------------------------------------ labels */
+
+way[highway][name]|z16-, way[highway][!name][ref]|z15- {
+    text: eval(coalesce(tag("name"), tag("ref")));
+    font-size: 11; text-color: #f2f2f2; text-halo-color: #121417; text-halo-radius: 2; text-position: line;
+}
+way[highway=~/^(motorway|trunk|primary|secondary)$/][name]|z15- { font-weight: bold; font-size: 12; }
+way[highway=~/^(footway|path|steps|cycleway|track|bridleway)$/][name]|z17- { font-size: 10; text-color: #ffc2b8; }
+way[waterway][name]|z15- { text: name; font-size: 11; text-color: #8fb8ff; text-halo-color: #121417; text-halo-radius: 2; text-position: line; }
+way[railway][name]|z16- { text: name; font-size: 10; text-color: #c8ccd2; text-halo-color: #121417; text-halo-radius: 2; text-position: line; }
+
+area[name]|z16- { text: name; font-size: 10; text-color: #d0d3d8; text-halo-color: #121417; text-halo-radius: 1.5; text-position: center; }
+area[leisure][name]|z16-, area[landuse=~/^(grass|forest|meadow|recreation_ground)$/][name]|z16-, area[natural=wood][name]|z16- { text-color: #9fe09f; }
+area[natural=water][name]|z15-, area[water][name]|z15- { text-color: #8fb8ff; }
+area[building][name]|z17- { font-size: 10; text-color: #f0d0c4; }
+area[building][addr:housenumber][!name][setting("housenumbers")]|z18- { text: "addr:housenumber"; font-size: 9; text-color: #d8a898; text-halo-radius: 1.5; text-position: center; }
+node[addr:housenumber][!name][setting("housenumbers")]|z18- { text: "addr:housenumber"; font-size: 9; text-color: #d8a898; text-halo-radius: 1.5; }
+
+node[name]|z17- { text: name; font-size: 10; text-color: #e8e8e8; text-halo-color: #121417; text-halo-radius: 1.5; }
+node[place=~/^(city|town)$/] { text: name; font-size: 18; font-weight: bold; text-color: #ffffff; text-halo-radius: 2.5; symbol-size: 0; }
+node[place=~/^(village|suburb|borough|quarter)$/]|z12- { text: name; font-size: 14; font-weight: bold; text-color: #d8d8ff; text-halo-radius: 2; symbol-size: 0; }
+node[place=~/^(neighbourhood|hamlet|locality|isolated_dwelling|square)$/]|z15- { text: name; font-size: 12; text-color: #c8c8ee; text-halo-radius: 2; symbol-size: 0; }
+
+/* ------------------------------------------------------------ checks */
+
+/* fixme: a magenta dashed edge, a magenta ring. */
+way[fixme][setting("qa_fixme")], way[FIXME][setting("qa_fixme")] {
+    casing-width: 2.5; casing-color: #ff3dcf; casing-opacity: 0.7; casing-dashes: 4,3;
+}
+node[fixme][setting("qa_fixme")], node[FIXME][setting("qa_fixme")] {
+    symbol-shape: circle; symbol-size: 13; symbol-fill-opacity: 0.3; symbol-stroke-color: #ff3dcf; symbol-stroke-width: 2.5; z-index: 10;
+}
+
+/* Untagged ways not in a relation, and lone untagged points: red. */
+relation > way:untagged { set .member; }
+way:untagged!.member[setting("qa_untagged")] { color: #ff4d4d; width: 1.5; dashes: 3,3; z-index: 10; }
+node:untagged:unconnected[setting("qa_untagged")] { symbol-shape: circle; symbol-size: 7; symbol-fill-color: #ff4d4d; symbol-stroke-color: #ffffff; symbol-stroke-width: 1; }
+
+/* Buildings crossing each other, roads through buildings. */
+area[building] ⧉ area[building][setting("qa_overlap")] { color: #ff4d4d; width: 2.5; z-index: 10; }
+area[building] ⧉ way[highway][!tunnel][!covered][highway!=footway][highway!=corridor][setting("qa_road_building")] {
+    casing-width: 2.5; casing-color: #ff4d4d; casing-opacity: 0.8;
+}
+
+/* Streets with no name (and no ref or noname=yes). */
+way[highway=~/^(residential|unclassified|living_street|tertiary|secondary|primary)$/][!name][!ref][noname!=yes][setting("qa_noname")] {
+    casing-width: 2; casing-color: #ffa64d; casing-dashes: 2,2;
+}
+
+/* House numbers that don't say their street. */
+node[addr:housenumber][!addr:street][!addr:place][setting("qa_addr")] { symbol-size: 9; symbol-stroke-color: #ffa64d; symbol-stroke-width: 2; }
+way[addr:housenumber][!addr:street][!addr:place][setting("qa_addr")] { casing-width: 2; casing-color: #ffa64d; }

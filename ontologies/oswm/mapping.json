@@ -1,0 +1,1559 @@
+{
+  "format": "mapache-ontology-mapping/1",
+  "pack": {
+    "id": "oswm",
+    "name": {
+      "en": "OpenSidewalkMap pathways",
+      "es": "Caminos de OpenSidewalkMap"
+    },
+    "description": {
+      "en": "OpenSidewalkMap's pathway ontology with its data quality checks: sidewalks, crossings, kerbs and other footways",
+      "es": "La ontología de caminos de OpenSidewalkMap con sus comprobaciones de calidad: aceras, cruces, bordillos y otros caminos peatonales"
+    },
+    "version": "2026-11-11.2",
+    "licence": "MIT",
+    "attribution": "Kauê de Moraes Vestena (OpenSidewalkMap); mapping to OSM by Mapache contributors",
+    "source": "https://github.com/kauevestena/oswm_codebase/blob/6f811852641f5dfab29d522535556999c683d8eb/other/onthology/pathways_oswm.owl",
+    "homepage": "https://github.com/kauevestena/oswm_codebase",
+    "assessments": {
+      "levels": [
+        {
+          "level": 0,
+          "label": {
+            "en": "No detected hazard",
+            "es": "Sin peligro detectado"
+          },
+          "description": {
+            "en": "No rule matched the available evidence."
+          },
+          "colour": "#ffffff"
+        },
+        {
+          "level": 1,
+          "label": {
+            "en": "Uncomfortable",
+            "es": "Incómodo"
+          },
+          "description": {
+            "en": "May reduce comfort or require additional effort."
+          },
+          "colour": "#fee08b"
+        },
+        {
+          "level": 2,
+          "label": {
+            "en": "Unfavorable",
+            "es": "Desfavorable"
+          },
+          "description": {
+            "en": "Meaningfully degrades pedestrian accessibility."
+          },
+          "colour": "#fdae61"
+        },
+        {
+          "level": 3,
+          "label": {
+            "en": "Dangerous",
+            "es": "Peligroso"
+          },
+          "description": {
+            "en": "May create a serious safety or mobility hazard."
+          },
+          "colour": "#f46d43"
+        },
+        {
+          "level": 4,
+          "label": {
+            "en": "Critical",
+            "es": "Crítico"
+          },
+          "description": {
+            "en": "Potential barrier or extreme contextual safety risk."
+          },
+          "colour": "#a50026"
+        }
+      ],
+      "profiles": [
+        {
+          "id": "pedestrian",
+          "label": {
+            "en": "Pedestrian",
+            "es": "Peatón"
+          },
+          "description": {
+            "en": "General walking comfort and safety."
+          }
+        },
+        {
+          "id": "wheelchair",
+          "label": {
+            "en": "Wheelchair user",
+            "es": "Usuario de silla de ruedas"
+          },
+          "description": {
+            "en": "Continuous rollable access with manageable gradients."
+          }
+        },
+        {
+          "id": "blind",
+          "label": {
+            "en": "Blind or low-vision pedestrian",
+            "es": "Peatón ciego o con baja visión"
+          },
+          "description": {
+            "en": "Detectable, orientable and predictable transitions."
+          }
+        },
+        {
+          "id": "elderly",
+          "label": {
+            "en": "Older or reduced-mobility pedestrian",
+            "es": "Peatón mayor o con movilidad reducida"
+          },
+          "description": {
+            "en": "Stability, effort and fall-risk oriented assessment."
+          }
+        }
+      ],
+      "categories": [
+        {
+          "id": "longitudinal_slope",
+          "label": {
+            "en": "Longitudinal slope",
+            "es": "Pendiente longitudinal"
+          }
+        },
+        {
+          "id": "cross_slope",
+          "label": {
+            "en": "Cross slope",
+            "es": "Pendiente transversal"
+          }
+        },
+        {
+          "id": "kerb",
+          "label": {
+            "en": "Kerb transition",
+            "es": "Transición de bordillo"
+          }
+        },
+        {
+          "id": "tactile_orientation",
+          "label": {
+            "en": "Tactile and orientation",
+            "es": "Táctil y orientación"
+          }
+        },
+        {
+          "id": "surface",
+          "label": {
+            "en": "Surface",
+            "es": "Superficie"
+          }
+        },
+        {
+          "id": "barrier",
+          "label": {
+            "en": "Barrier",
+            "es": "Barrera"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "id": "barrier_steps",
+          "category": "barrier",
+          "description": {
+            "en": "Steps interrupt step-free movement."
+          },
+          "confidence": 95,
+          "when": [
+            "highway=steps"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Additional effort"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Step-free passage blocked"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Level change requires care"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High effort and fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "barrier_wheelchair_no",
+          "category": "barrier",
+          "description": {
+            "en": "OSM explicitly marks wheelchair access as unavailable."
+          },
+          "confidence": 95,
+          "when": [
+            "wheelchair=no"
+          ],
+          "effects": {
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Wheelchair access explicitly blocked"
+              },
+              "impassable": true
+            }
+          }
+        },
+        {
+          "id": "surface_impassable",
+          "category": "barrier",
+          "description": {
+            "en": "OSM explicitly describes the surface as impassable."
+          },
+          "confidence": 95,
+          "when": [
+            "smoothness=impassable"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 4,
+              "impact": {
+                "en": "Passage explicitly impassable"
+              },
+              "impassable": true
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Passage explicitly impassable"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 4,
+              "impact": {
+                "en": "Passage explicitly impassable"
+              },
+              "impassable": true
+            },
+            "elderly": {
+              "level": 4,
+              "impact": {
+                "en": "Passage explicitly impassable"
+              },
+              "impassable": true
+            }
+          }
+        },
+        {
+          "id": "kerb_raised",
+          "category": "kerb",
+          "description": {
+            "en": "A raised kerb is associated with the crossing."
+          },
+          "confidence": 90,
+          "class": "Crossing",
+          "node_when": [
+            "kerb=raised"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Abrupt level change"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Kerb blocks independent passage"
+              },
+              "impassable": true
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "Trip and fall hazard"
+              }
+            }
+          }
+        },
+        {
+          "id": "kerb_ambiguous_yes",
+          "category": "kerb",
+          "description": {
+            "en": "A kerb is mapped without a traversable kerb type."
+          },
+          "confidence": 70,
+          "class": "Crossing",
+          "node_when": [
+            "kerb=yes"
+          ],
+          "effects": {
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Kerb traversability uncertain"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Potential abrupt level change"
+              }
+            }
+          }
+        },
+        {
+          "id": "kerb_rolled",
+          "category": "kerb",
+          "description": {
+            "en": "A rolled kerb can still require substantial effort."
+          },
+          "confidence": 85,
+          "class": "Crossing",
+          "node_when": [
+            "kerb=rolled"
+          ],
+          "effects": {
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Difficult rolling transition"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Weakly defined transition"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Unstable transition"
+              }
+            }
+          }
+        },
+        {
+          "id": "flush_without_tactile",
+          "category": "tactile_orientation",
+          "description": {
+            "en": "A flush kerb is explicitly paired with absent tactile paving."
+          },
+          "confidence": 95,
+          "class": "Crossing",
+          "node_when": [
+            "kerb=flush",
+            "tactile_paving=no"
+          ],
+          "effects": {
+            "blind": {
+              "level": 4,
+              "impact": {
+                "en": "Street boundary may be undetectable"
+              }
+            },
+            "elderly": {
+              "level": 1,
+              "impact": {
+                "en": "Transition lacks tactile cue"
+              }
+            }
+          }
+        },
+        {
+          "id": "lowered_without_tactile",
+          "category": "tactile_orientation",
+          "description": {
+            "en": "A lowered kerb is explicitly paired with absent tactile paving."
+          },
+          "confidence": 90,
+          "class": "Crossing",
+          "node_when": [
+            "kerb=lowered",
+            "tactile_paving=no"
+          ],
+          "effects": {
+            "blind": {
+              "level": 3,
+              "impact": {
+                "en": "Street boundary has weak tactile detection"
+              }
+            }
+          }
+        },
+        {
+          "id": "crossing_tactile_no",
+          "category": "tactile_orientation",
+          "description": {
+            "en": "Tactile paving is explicitly absent at the crossing."
+          },
+          "confidence": 90,
+          "class": "Crossing",
+          "node_when": [
+            "tactile_paving=no"
+          ],
+          "effects": {
+            "blind": {
+              "level": 3,
+              "impact": {
+                "en": "No mapped tactile warning at street transition"
+              }
+            }
+          }
+        },
+        {
+          "id": "smoothness_very_horrible",
+          "category": "surface",
+          "description": {
+            "en": "Very horrible smoothness indicates an extreme unevenness."
+          },
+          "confidence": 90,
+          "when": [
+            "smoothness=very_horrible"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 3,
+              "impact": {
+                "en": "Extreme unevenness"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Independent rolling may be impossible"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 3,
+              "impact": {
+                "en": "Severe trip and orientation hazard"
+              }
+            },
+            "elderly": {
+              "level": 4,
+              "impact": {
+                "en": "Extreme fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "smoothness_horrible",
+          "category": "surface",
+          "description": {
+            "en": "Horrible smoothness indicates severe unevenness."
+          },
+          "confidence": 90,
+          "when": [
+            "smoothness=horrible"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "Severe unevenness"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Rolling may be effectively blocked"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 3,
+              "impact": {
+                "en": "Severe trip hazard"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "smoothness_very_bad",
+          "category": "surface",
+          "description": {
+            "en": "Very bad smoothness creates substantial mobility difficulty."
+          },
+          "confidence": 90,
+          "when": [
+            "smoothness=very_bad"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "Substantial unevenness"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Very difficult rolling surface"
+              }
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Substantial trip hazard"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High instability"
+              }
+            }
+          }
+        },
+        {
+          "id": "smoothness_bad",
+          "category": "surface",
+          "description": {
+            "en": "Bad smoothness creates a meaningful mobility penalty."
+          },
+          "confidence": 90,
+          "when": [
+            "smoothness=bad"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Uneven walking surface"
+              }
+            },
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Difficult rolling surface"
+              }
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Trip hazard"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Instability and fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_sand",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 55,
+          "when": [
+            "surface=sand"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "Loose surface"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Wheels may become immobilized"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Unstable surface"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High instability"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_grass",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 55,
+          "when": [
+            "surface=grass"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Variable natural surface"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "High rolling resistance"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Variable surface"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Unstable footing"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_ground_earth_dirt",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 55,
+          "when": [
+            "surface=ground|earth|dirt|unpaved"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Weather-sensitive surface"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "High or variable rolling resistance"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Irregular surface"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Unstable footing"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_gravel",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 55,
+          "when": [
+            "surface=gravel"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Loose aggregate"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Difficult rolling surface"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Loose aggregate"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Unstable footing"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_cobble_sett",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 55,
+          "when": [
+            "surface=cobblestone|unhewn_cobblestone|sett"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Uneven joints"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Difficult vibration-heavy rolling"
+              }
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Irregular trip-prone surface"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Trip and instability hazard"
+              }
+            }
+          }
+        },
+        {
+          "id": "surface_compacted_fine_gravel",
+          "category": "surface",
+          "description": {
+            "en": "Surface material is a provisional mobility proxy."
+          },
+          "confidence": 50,
+          "when": [
+            "surface=compacted|fine_gravel"
+          ],
+          "effects": {
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Increased rolling resistance"
+              }
+            },
+            "elderly": {
+              "level": 1,
+              "impact": {
+                "en": "Potentially loose footing"
+              }
+            }
+          }
+        },
+        {
+          "id": "cross_slope_over_5",
+          "category": "cross_slope",
+          "description": {
+            "en": "Explicit cross slope exceeds 5%."
+          },
+          "confidence": 95,
+          "when": [
+            "|incline:across|>5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "Strong lateral imbalance"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "High tip or drift risk"
+              }
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Strong lateral imbalance"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "cross_slope_3_to_5",
+          "category": "cross_slope",
+          "description": {
+            "en": "Explicit cross slope is greater than 3% and at most 5%."
+          },
+          "confidence": 95,
+          "when": [
+            "|incline:across|>3%",
+            "|incline:across|<=5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Lateral imbalance"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Substantial drift or tip risk"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Lateral imbalance"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Instability"
+              }
+            }
+          }
+        },
+        {
+          "id": "cross_slope_2_to_3",
+          "category": "cross_slope",
+          "description": {
+            "en": "Explicit cross slope is greater than 2% and at most 3%."
+          },
+          "confidence": 95,
+          "when": [
+            "|incline:across|>2%",
+            "|incline:across|<=3%"
+          ],
+          "effects": {
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Noticeable lateral effort"
+              }
+            },
+            "elderly": {
+              "level": 1,
+              "impact": {
+                "en": "Mild lateral instability"
+              }
+            }
+          }
+        },
+        {
+          "id": "uphill_over_12_5",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction rises by more than 12.5%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>12.5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 3,
+              "impact": {
+                "en": "Extreme climbing effort"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Independent ascent may be impossible"
+              },
+              "impassable": true
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Extreme climbing effort"
+              }
+            },
+            "elderly": {
+              "level": 4,
+              "impact": {
+                "en": "Extreme exertion and fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "uphill_8_33_to_12_5",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction rises by more than 8.33% and at most 12.5%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>8.33%",
+            "|incline|<=12.5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "High climbing effort"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Very difficult ascent"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "High climbing effort"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High exertion"
+              }
+            }
+          }
+        },
+        {
+          "id": "uphill_5_to_8_33",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction rises by more than 5% and at most 8.33%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>5%",
+            "|incline|<=8.33%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Increased climbing effort"
+              }
+            },
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Difficult ascent"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Increased exertion"
+              }
+            }
+          }
+        },
+        {
+          "id": "downhill_over_12_5",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction descends by more than 12.5%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>12.5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 3,
+              "impact": {
+                "en": "Extreme braking and fall risk"
+              }
+            },
+            "wheelchair": {
+              "level": 4,
+              "impact": {
+                "en": "Loss-of-control risk"
+              }
+            },
+            "blind": {
+              "level": 3,
+              "impact": {
+                "en": "Extreme descent hazard"
+              }
+            },
+            "elderly": {
+              "level": 4,
+              "impact": {
+                "en": "Extreme fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "downhill_8_33_to_12_5",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction descends by more than 8.33% and at most 12.5%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>8.33%",
+            "|incline|<=12.5%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 2,
+              "impact": {
+                "en": "High braking effort"
+              }
+            },
+            "wheelchair": {
+              "level": 3,
+              "impact": {
+                "en": "Substantial loss-of-control risk"
+              }
+            },
+            "blind": {
+              "level": 2,
+              "impact": {
+                "en": "Steep descent hazard"
+              }
+            },
+            "elderly": {
+              "level": 3,
+              "impact": {
+                "en": "High fall risk"
+              }
+            }
+          }
+        },
+        {
+          "id": "downhill_5_to_8_33",
+          "category": "longitudinal_slope",
+          "description": {
+            "en": "Travel direction descends by more than 5% and at most 8.33%."
+          },
+          "confidence": 80,
+          "when": [
+            "|incline|>5%",
+            "|incline|<=8.33%"
+          ],
+          "effects": {
+            "pedestrian": {
+              "level": 1,
+              "impact": {
+                "en": "Increased braking effort"
+              }
+            },
+            "wheelchair": {
+              "level": 2,
+              "impact": {
+                "en": "Difficult controlled descent"
+              }
+            },
+            "blind": {
+              "level": 1,
+              "impact": {
+                "en": "Increased descent care"
+              }
+            },
+            "elderly": {
+              "level": 2,
+              "impact": {
+                "en": "Increased fall risk"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "ignore": [
+    "http://example.com/IRI",
+    "http://example.com/functional",
+    "http://example.com/domain",
+    "http://example.com/range",
+    "rdf:type owl:ObjectProperty",
+    "rdfs:domain",
+    "rdfs:range"
+  ],
+  "classes": {
+    "Pathway": {
+      "label": {
+        "en": "Pathway",
+        "es": "Camino"
+      },
+      "abstract": true,
+      "geometry": [
+        "line"
+      ],
+      "properties": {
+        "surface": {
+          "need": "expected",
+          "reason": {
+            "en": "Surface tag is recommended to assess accessibility",
+            "es": "La superficie se recomienda para evaluar la accesibilidad"
+          }
+        },
+        "kerb": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "same_as": "sw_kerb_on_way",
+          "reason": {
+            "en": "kerbs are points, footways are lines",
+            "es": "los bordillos son puntos y los caminos, líneas"
+          }
+        },
+        "building": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "footways are not buildings",
+            "es": "los caminos no son edificios"
+          }
+        }
+      }
+    },
+    "Footway": {
+      "label": {
+        "en": "Footway",
+        "es": "Camino peatonal"
+      },
+      "match": [
+        "highway=footway|pedestrian|living_street|steps"
+      ]
+    },
+    "Sidewalk": {
+      "label": {
+        "en": "Sidewalk",
+        "es": "Acera"
+      },
+      "match": [
+        "footway=sidewalk"
+      ],
+      "properties": {
+        "surface": {
+          "need": "expected",
+          "same_as": "sw_surface"
+        },
+        "kerb": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "same_as": "sw_kerb_on_way",
+          "reason": {
+            "en": "sidewalks are drawn at the path's axis; kerb access points belong literally at the kerb",
+            "es": "las aceras se dibujan por el eje del camino; los bordillos van justo en el bordillo"
+          }
+        },
+        "opening_hours": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "if it has opening hours it may be a private pathway, not a sidewalk",
+            "es": "si tiene horario puede ser un camino privado, no una acera"
+          }
+        },
+        "paving_stones": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "paving stones is a value of the surface key",
+            "es": "paving_stones es un valor de la clave surface"
+          }
+        },
+        "crossing": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "it's inappropriate for sidewalks, probably tagged by mistake",
+            "es": "no corresponde a una acera; probablemente es un error"
+          }
+        },
+        "barrier": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "a barrier may be a node on the sidewalk, but not the sidewalk itself",
+            "es": "una barrera puede ser un nodo de la acera, pero no la acera misma"
+          }
+        },
+        "building": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "sidewalks are not buildings",
+            "es": "las aceras no son edificios"
+          }
+        },
+        "traffic_signals": {
+          "need": "suspicious",
+          "reason": {
+            "en": "may be meant for crossings",
+            "es": "puede ser propio de los cruces"
+          }
+        },
+        "name": {
+          "need": "suspicious",
+          "reason": {
+            "en": "most sidewalks don't have a name of their own",
+            "es": "la mayoría de las aceras no tienen nombre propio"
+          }
+        }
+      }
+    },
+    "Crossing": {
+      "label": {
+        "en": "Crossing",
+        "es": "Cruce"
+      },
+      "match": [
+        "footway=crossing"
+      ],
+      "properties": {
+        "surface": {
+          "need": "expected",
+          "same_as": "sw_surface"
+        },
+        "kerb": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "same_as": "sw_kerb_on_way",
+          "reason": {
+            "en": "kerbs are points, crossings are lines",
+            "es": "los bordillos son puntos y los cruces, líneas"
+          }
+        },
+        "barrier": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "a crossing with a barrier may not be an actual crossing",
+            "es": "un cruce con barrera puede no ser un cruce de verdad"
+          }
+        },
+        "name": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "most crossings have no name",
+            "es": "la mayoría de los cruces no tienen nombre"
+          }
+        },
+        "building": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "crossings are not buildings",
+            "es": "los cruces no son edificios"
+          }
+        },
+        "level": {
+          "need": "suspicious",
+          "reason": {
+            "en": "the wiki says it's for indoor features or ones bound to a floor",
+            "es": "según la wiki es para interiores o elementos ligados a una planta"
+          }
+        },
+        "crossing": {
+          "replace": {
+            "marked": {
+              "tags": [
+                "crossing=uncontrolled"
+              ],
+              "reason": {
+                "en": "should use the tag crossing=uncontrolled",
+                "es": "debería usar crossing=uncontrolled"
+              }
+            },
+            "zebra": {
+              "tags": [
+                "crossing=uncontrolled"
+              ],
+              "reason": {
+                "en": "should use the tag crossing=uncontrolled",
+                "es": "debería usar crossing=uncontrolled"
+              }
+            },
+            "island": {
+              "tags": [
+                "crossing:island=yes"
+              ],
+              "reason": {
+                "en": "should use the tag crossing:island=yes",
+                "es": "debería usar crossing:island=yes"
+              }
+            }
+          }
+        }
+      }
+    },
+    "Stairway": {
+      "label": {
+        "en": "Stairway",
+        "es": "Escalera"
+      },
+      "match": [
+        "highway=steps"
+      ]
+    },
+    "Road": {
+      "label": {
+        "en": "Road",
+        "es": "Calle"
+      },
+      "abstract": true
+    },
+    "Informal_Footway": {
+      "label": {
+        "en": "Informal footway",
+        "es": "Camino peatonal informal"
+      },
+      "match": [
+        "highway=residential|unclassified|service|tertiary|tertiary_link|road",
+        "foot=yes|permissive"
+      ]
+    },
+    "Potential_Footways": {
+      "label": {
+        "en": "Potential footway",
+        "es": "Posible camino peatonal"
+      },
+      "match": [
+        "highway=path|track"
+      ]
+    },
+    "Other_Pathways": {
+      "label": {
+        "en": "Other pathways",
+        "es": "Otros caminos"
+      },
+      "abstract": true
+    },
+    "TraversibleAreas": {
+      "label": {
+        "en": "Traversable area",
+        "es": "Área transitable"
+      },
+      "abstract": true,
+      "geometry": [
+        "area"
+      ]
+    },
+    "PedestrianAreas": {
+      "label": {
+        "en": "Pedestrian area",
+        "es": "Área peatonal"
+      },
+      "match": [
+        "highway=pedestrian|footway"
+      ]
+    },
+    "UtilityPoint": {
+      "label": {
+        "en": "Utility point",
+        "es": "Punto de servicio"
+      },
+      "abstract": true,
+      "geometry": [
+        "vertex",
+        "point"
+      ]
+    },
+    "KerbAccessPoint": {
+      "label": {
+        "en": "Kerb access point",
+        "es": "Bordillo"
+      },
+      "match": [
+        "barrier=kerb"
+      ],
+      "properties": {
+        "kerb": {
+          "need": "expected",
+          "values": [
+            "lowered",
+            "raised",
+            "flush",
+            "rolled",
+            "no",
+            "yes"
+          ]
+        },
+        "opening_hours": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "a crossing may have opening hours (bridges?), but not a kerb",
+            "es": "un cruce puede tener horario (¿puentes?), pero no un bordillo"
+          }
+        },
+        "crossing": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "it's inappropriate for kerbs, it's for crossings",
+            "es": "no corresponde a un bordillo; es de los cruces"
+          }
+        },
+        "crossing_ref": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "it's inappropriate for kerbs, it's for crossings",
+            "es": "no corresponde a un bordillo; es de los cruces"
+          }
+        },
+        "name": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "most kerbs have no name",
+            "es": "la mayoría de los bordillos no tienen nombre"
+          }
+        },
+        "building": {
+          "need": "forbidden",
+          "element": "non_quantitative_attribute",
+          "reason": {
+            "en": "kerbs are not buildings",
+            "es": "los bordillos no son edificios"
+          }
+        },
+        "button_operated": {
+          "need": "suspicious",
+          "reason": {
+            "en": "it may refer to the crossing; may be fine",
+            "es": "puede referirse al cruce; puede estar bien"
+          }
+        },
+        "traffic_signals:sound": {
+          "need": "suspicious",
+          "reason": {
+            "en": "it may refer to the crossing; may be fine",
+            "es": "puede referirse al cruce; puede estar bien"
+          }
+        },
+        "traffic_signals:vibration": {
+          "need": "suspicious",
+          "reason": {
+            "en": "it may refer to the crossing; may be fine",
+            "es": "puede referirse al cruce; puede estar bien"
+          }
+        },
+        "crossing:island": {
+          "need": "suspicious",
+          "reason": {
+            "en": "fine if it's in the middle of a crossing",
+            "es": "está bien si está en medio de un cruce"
+          }
+        }
+      }
+    }
+  },
+  "rules": [
+    {
+      "nodes_of": {
+        "class": "Crossing",
+        "node_class": "KerbAccessPoint",
+        "min": 2,
+        "at": "any"
+      },
+      "same_as": "sw_crossing_kerbs",
+      "reason": {
+        "en": "generally each crossing should connect to at least 2 kerbs",
+        "es": "en general cada cruce debería unir al menos 2 bordillos"
+      }
+    },
+    {
+      "on": {
+        "class": "KerbAccessPoint",
+        "way_class": "Crossing"
+      },
+      "reason": {
+        "en": "kerbs are generally drawn on crossings; check the map",
+        "es": "los bordillos suelen dibujarse sobre los cruces; revisa el mapa"
+      }
+    },
+    {
+      "connected": {
+        "class": "Sidewalk",
+        "to": [
+          "Pathway"
+        ]
+      },
+      "reason": {
+        "en": "sidewalks are part of an interconnected network: they should connect to other linear features",
+        "es": "las aceras forman una red: deberían unirse a otros elementos lineales"
+      }
+    },
+    {
+      "connected": {
+        "class": "Crossing",
+        "to": [
+          "Pathway"
+        ]
+      },
+      "same_as": "sw_crossing_loose",
+      "reason": {
+        "en": "crossings are designed to be part of a network; some are mapped apart, so watch out for false positives",
+        "es": "los cruces forman parte de una red; algunos se mapean aparte, así que ojo con los falsos positivos"
+      }
+    },
+    {
+      "older_than": {
+        "class": "Pathway",
+        "years": 5
+      },
+      "reason": {
+        "en": "not updated in over five years: potentially outdated",
+        "es": "sin actualizar en más de cinco años: puede estar desfasado"
+      }
+    },
+    {
+      "older_than": {
+        "class": "KerbAccessPoint",
+        "years": 5
+      },
+      "reason": {
+        "en": "not updated in over five years: potentially outdated",
+        "es": "sin actualizar en más de cinco años: puede estar desfasado"
+      }
+    }
+  ]
+}

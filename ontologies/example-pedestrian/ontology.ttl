@@ -1,0 +1,98 @@
+# An example ontology for Mapache: a few pedestrian features in OWL
+# (classes, hierarchy) and SHACL (what each carries), with mapache: terms
+# for what neither says (OSM tags, need levels, reasons, replacements).
+# See ../README.md for the vocabulary. CC0-1.0.
+
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix key: <https://wiki.openstreetmap.org/wiki/Key:> .
+@prefix mapache: <https://w3id.org/mapache/ontology#> .
+@prefix : <https://w3id.org/mapache/ontologies/example-pedestrian#> .
+
+: a owl:Ontology ;
+    dcterms:title "Pedestrian example"@en, "Ejemplo peatonal"@es ;
+    dcterms:description "A few pedestrian features, to show how an ontology for Mapache is written"@en ;
+    owl:versionInfo "1" ;
+    dcterms:license <https://spdx.org/licenses/CC0-1.0> ;
+    dcterms:creator "Mapache contributors" .
+
+# --- Classes (OWL) -------------------------------------------------------
+
+:Path a owl:Class ;
+    rdfs:label "Path"@en, "Camino"@es ;
+    mapache:abstract true ;
+    mapache:geometry "line" .
+
+:Sidewalk a owl:Class ;
+    rdfs:subClassOf :Path ;
+    rdfs:label "Sidewalk"@en, "Acera"@es ;
+    rdfs:comment "A footway along a street"@en ;
+    mapache:osmTag "highway=footway", "footway=sidewalk" ;
+    owl:disjointWith :CurbRamp .
+
+:Crossing a owl:Class ;
+    rdfs:subClassOf :Path ;
+    rdfs:label "Crossing"@en, "Cruce"@es ;
+    mapache:osmTag "highway=footway", "footway=crossing" .
+
+:CurbRamp a owl:Class ;
+    rdfs:label "Curb ramp"@en, "Bordillo rebajado"@es ;
+    mapache:osmTag "barrier=kerb", "kerb=lowered" ;
+    mapache:geometry "vertex", "point" .
+
+# --- What each carries (SHACL) -------------------------------------------
+
+:PathShape a sh:NodeShape ;
+    sh:targetClass :Path ;
+    sh:property [
+        sh:path key:surface ;
+        sh:in ( "asphalt" "concrete" "paving_stones" ) ;
+        mapache:need "expected" ;
+        mapache:open true
+    ] ;
+    sh:property [
+        sh:path key:width ;
+        sh:datatype xsd:decimal ;
+        mapache:unit "m" ;
+        sh:minInclusive 0 ;
+        sh:maxInclusive 50
+    ] .
+
+:SidewalkShape a sh:NodeShape ;
+    sh:targetClass :Sidewalk ;
+    sh:property [
+        sh:path key:surface ;
+        sh:minCount 1 ;
+        sh:message "Sidewalks need a surface for routing"@en, "Las aceras necesitan su superficie para calcular rutas"@es
+    ] ;
+    sh:property [
+        sh:path key:kerb ;
+        sh:maxCount 0 ;
+        mapache:reason "kerbs are points where the sidewalk meets the road"@en, "los bordillos son puntos donde la acera se encuentra con la calzada"@es
+    ] ;
+    sh:property [
+        sh:path key:name ;
+        mapache:need "suspicious" ;
+        mapache:reason "most sidewalks have no name of their own"@en, "la mayoría de las aceras no tienen nombre propio"@es
+    ] .
+
+:CrossingShape a sh:NodeShape ;
+    sh:targetClass :Crossing ;
+    sh:property [
+        sh:path key:crossing ;
+        mapache:replace [
+            mapache:value "zebra" ;
+            mapache:tags "crossing=uncontrolled", "crossing:markings=zebra"
+        ]
+    ] .
+
+:CurbRampShape a sh:NodeShape ;
+    sh:targetClass :CurbRamp ;
+    sh:property [
+        sh:path key:tactile_paving ;
+        sh:in ( "yes" "no" "contrasted" "primitive" ) ;
+        mapache:need "expected"
+    ] .

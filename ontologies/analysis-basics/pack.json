@@ -1,0 +1,53 @@
+{
+  "format": "mapache-ontology/1",
+  "id": "analysis-basics",
+  "name": { "en": "Mapping basics", "es": "Lo básico del mapeo" },
+  "description": { "en": "What common kinds of objects usually carry: streets, buildings, addresses, shops and food, crossings, bus stops. Profiles for the analysis module; expected keys are information, never errors.", "es": "Lo que suelen llevar los tipos de objeto más comunes: calles, edificios, direcciones, tiendas y comida, cruces, paradas de autobús. Perfiles para el módulo de análisis; las claves esperadas son información, nunca errores." },
+  "version": "1",
+  "licence": "CC0-1.0",
+  "attribution": "Mapache contributors",
+  "classes": [
+    { "id": "street", "label": { "en": "Street", "es": "Calle" },
+      "match": ["highway=residential|living_street|unclassified"], "geometry": ["line"],
+      "properties": {
+        "name": { "need": "expected" },
+        "surface": { "need": "optional" }, "maxspeed": { "need": "optional" }, "lit": { "need": "optional" },
+        "sidewalk|sidewalk:*": { "need": "optional" } } },
+    { "id": "main_road", "label": { "en": "Main road", "es": "Carretera principal" },
+      "match": ["highway=trunk|primary|secondary|tertiary"], "geometry": ["line"],
+      "properties": {
+        "name|ref": { "need": "expected" }, "maxspeed": { "need": "expected" }, "lanes": { "need": "expected" }, "surface": { "need": "expected" },
+        "lit": { "need": "optional" }, "sidewalk|sidewalk:*": { "need": "optional" } } },
+    { "id": "building", "label": { "en": "Building", "es": "Edificio" },
+      "match": ["building"], "geometry": ["area"],
+      "properties": {
+        "building:levels": { "need": "expected" },
+        "height": { "need": "optional" }, "roof:shape": { "need": "optional" } } },
+    { "id": "address", "label": { "en": "Address", "es": "Dirección" },
+      "match": ["addr:housenumber"],
+      "properties": {
+        "addr:street|addr:place": { "need": "expected" }, "addr:postcode": { "need": "expected" },
+        "addr:city": { "need": "optional" } } },
+    { "id": "shop", "label": { "en": "Shop", "es": "Tienda" },
+      "match": ["shop"],
+      "properties": {
+        "name": { "need": "expected" }, "opening_hours": { "need": "expected" },
+        "website|contact:website": { "need": "optional" }, "phone|contact:phone": { "need": "optional" }, "wheelchair": { "need": "optional" } } },
+    { "id": "food", "label": { "en": "Food and drink", "es": "Comida y bebida" },
+      "match": ["amenity=restaurant|cafe|fast_food|bar|pub|ice_cream"],
+      "properties": {
+        "name": { "need": "expected" }, "opening_hours": { "need": "expected" },
+        "cuisine": { "need": "optional" }, "website|contact:website": { "need": "optional" }, "phone|contact:phone": { "need": "optional" },
+        "wheelchair": { "need": "optional" }, "outdoor_seating": { "need": "optional" } } },
+    { "id": "crossing", "label": { "en": "Crossing", "es": "Cruce" },
+      "match": ["highway=crossing"], "geometry": ["vertex", "point"],
+      "properties": {
+        "crossing|crossing:markings": { "need": "expected" },
+        "tactile_paving": { "need": "optional" }, "crossing:island": { "need": "optional" } } },
+    { "id": "bus_stop", "label": { "en": "Bus stop", "es": "Parada de autobús" },
+      "match": ["highway=bus_stop"],
+      "properties": {
+        "name": { "need": "expected" },
+        "shelter": { "need": "optional" }, "bench": { "need": "optional" }, "tactile_paving": { "need": "optional" }, "route_ref": { "need": "optional" } } }
+  ]
+}

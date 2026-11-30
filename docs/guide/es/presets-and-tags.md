@@ -1,0 +1,54 @@
+# Preajustes y etiquetas
+
+[English](../presets-and-tags.md) · Español
+
+Los preajustes le dan a cada tipo de cosa un nombre y un formulario. Así
+puedes etiquetar una cafetería o una parada de autobús sin tener que
+recordar sus claves. Mapache incluye todos los preajustes y campos de iD.
+
+## Preajustes
+
+Con **Cambiar tipo…**, en las propiedades, ves tus preajustes favoritos
+(los que marcaste con la estrella) y los que usaste hace poco. Si escribes,
+los busca, y los favoritos salen primero. La estrella junto a un preajuste
+lo añade o lo quita de favoritos. Los que no sirven para el tipo de objeto
+seleccionado aparecen en gris, para que sepas por qué no puedes elegirlos
+(por ejemplo, Edificio no sirve para un punto, solo para un área).
+
+![Búsqueda con ⌘K, el preajuste de panadería entre los resultados, y a la derecha los campos de la tienda seleccionada](images/presets-search.jpg)
+
+Los campos te ayudan en los casos más comunes.
+- Las listas de sí/no (formas de pago, combustibles…) aparecen como
+  etiquetas que activas con «+ Añadir».
+- El nombre en otros idiomas se añade con «+ Idioma».
+- Los campos de Wikidata buscan en Wikidata y te muestran el elemento por
+  su nombre.
+- Los campos de fecha tienen un botón «Hoy».
+
+**Preajustes de JOSM.** En Ajustes → Preajustes puedes añadir un archivo de
+preajustes de JOSM (`.xml`, desde tu equipo o desde una dirección web) o un
+pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
+
+## Etiquetas y el wiki de etiquetas
+
+![La ficha del wiki de highway=residential, su estado, dónde se usa, cuánto se usa y con qué suele ir](images/tag-wiki.jpg)
+
+- Mientras escribes una clave o un valor, Mapache te sugiere opciones
+  sacadas de los datos que tienes abiertos, de taginfo (con cuántas veces se
+  usan) y de los preajustes. ⌘C y ⌘V copian y pegan etiquetas como líneas
+  `clave=valor`.
+- En la tabla, las etiquetas que añadiste en esta sesión salen en verde y
+  los valores que cambiaste, en naranja. Pasa el ratón por encima para ver
+  qué había antes.
+- Si un objeto tiene etiquetas obsoletas, verás un aviso encima de la tabla
+  con el botón **Actualizar etiquetas**.
+- El icono del libro en una fila de etiqueta (o junto al nombre de un campo)
+  abre la ficha del wiki de OSM de esa etiqueta, con su descripción, su estado,
+  cuánto se usa, en qué tipo de objetos va, qué implica, con qué suele usarse
+  y el botón **Abrir en el wiki**. También puedes abrirla con ⌘K escribiendo,
+  por ejemplo, `highway=residential`.
+- En Ajustes → Interfaz → Ayuda al etiquetar puedes desactivar estas
+  consultas en línea (el texto libre, como los nombres, nunca se envía) y
+  usar **Descargar el wiki para usarlo sin conexión**. Con el wiki descargado,
+  la tabla también te avisa de las etiquetas implícitas y te propone en
+  **Suele ir con** etiquetas que puedes añadir con un clic.

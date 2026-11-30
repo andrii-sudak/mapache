@@ -1,0 +1,40 @@
+{
+  "id": "basic",
+  "name": "Basic",
+  "version": "0.1.0",
+  "description": "Streets, paths, water and common points of interest",
+  "fields": {
+    "name": { "key": "name", "label": "Name", "type": "text" },
+    "ref": { "key": "ref", "label": "Reference", "type": "text" },
+    "oneway": { "key": "oneway", "label": "One way", "type": "check" },
+    "maxspeed": { "key": "maxspeed", "label": "Speed limit", "type": "number", "placeholder": "50" },
+    "lanes": { "key": "lanes", "label": "Lanes", "type": "number" },
+    "surface": { "key": "surface", "label": "Surface", "type": "combo", "options": ["asphalt", "paved", "unpaved", "concrete", "paving_stones", "sett", "gravel", "dirt", "grass"] },
+    "lit": { "key": "lit", "label": "Lit", "type": "check" },
+    "opening_hours": { "key": "opening_hours", "label": "Opening hours", "type": "text", "placeholder": "Mo-Fr 09:00-18:00" },
+    "cuisine": { "key": "cuisine", "label": "Cuisine", "type": "combo", "options": ["spanish", "regional", "pizza", "burger", "chinese", "japanese", "mexican", "italian"] },
+    "website": { "key": "website", "label": "Website", "type": "text" },
+    "backrest": { "key": "backrest", "label": "Backrest", "type": "check" }
+  },
+  "presets": [
+    { "id": "highway/motorway", "name": "Motorway", "terms": ["freeway", "highway", "expressway"], "geometry": ["line"], "tags": { "highway": "motorway" }, "fields": ["ref", "name", "maxspeed", "lanes", "oneway"] },
+    { "id": "highway/primary", "name": "Primary road", "geometry": ["line"], "tags": { "highway": "primary" }, "fields": ["name", "ref", "maxspeed", "lanes", "oneway", "surface"] },
+    { "id": "highway/secondary", "name": "Secondary road", "geometry": ["line"], "tags": { "highway": "secondary" }, "fields": ["name", "ref", "maxspeed", "lanes", "oneway", "surface"] },
+    { "id": "highway/tertiary", "name": "Tertiary road", "geometry": ["line"], "tags": { "highway": "tertiary" }, "fields": ["name", "ref", "maxspeed", "lanes", "oneway", "surface"] },
+    { "id": "highway/residential", "name": "Residential road", "terms": ["street", "urban road"], "geometry": ["line"], "tags": { "highway": "residential" }, "fields": ["name", "maxspeed", "oneway", "surface", "lit"] },
+    { "id": "highway/living_street", "name": "Living street", "terms": ["home zone", "woonerf", "shared street"], "geometry": ["line"], "tags": { "highway": "living_street" }, "fields": ["name", "oneway", "surface"] },
+    { "id": "highway/service", "name": "Service road", "terms": ["access", "driveway", "parking aisle"], "geometry": ["line"], "tags": { "highway": "service" }, "fields": ["name", "oneway", "surface"] },
+    { "id": "highway/pedestrian", "name": "Pedestrian street", "geometry": ["line", "area"], "tags": { "highway": "pedestrian" }, "fields": ["name", "surface", "lit"] },
+    { "id": "highway/footway", "name": "Footway", "terms": ["sidewalk", "path", "footpath"], "geometry": ["line"], "tags": { "highway": "footway" }, "fields": ["name", "surface", "lit"] },
+    { "id": "highway/cycleway", "name": "Cycleway", "terms": ["bike lane", "bicycle", "bike path"], "geometry": ["line"], "tags": { "highway": "cycleway" }, "fields": ["name", "surface", "oneway", "lit"] },
+    { "id": "highway/track", "name": "Track", "terms": ["dirt road", "farm track"], "geometry": ["line"], "tags": { "highway": "track" }, "fields": ["name", "surface"] },
+    { "id": "highway/crossing", "name": "Pedestrian crossing", "terms": ["zebra", "crosswalk"], "geometry": ["vertex"], "tags": { "highway": "crossing" }, "fields": [] },
+    { "id": "waterway/river", "name": "River", "geometry": ["line"], "tags": { "waterway": "river" }, "fields": ["name"] },
+    { "id": "natural/water", "name": "Water", "terms": ["lake", "pond"], "geometry": ["area"], "tags": { "natural": "water" }, "fields": ["name"] },
+    { "id": "leisure/park", "name": "Park", "terms": ["garden"], "geometry": ["area", "point"], "tags": { "leisure": "park" }, "fields": ["name", "opening_hours"] },
+    { "id": "amenity/bench", "name": "Bench", "terms": ["seat"], "geometry": ["point", "vertex", "line"], "tags": { "amenity": "bench" }, "fields": ["backrest"] },
+    { "id": "amenity/restaurant", "name": "Restaurant", "terms": ["food", "dining"], "geometry": ["point", "area"], "tags": { "amenity": "restaurant" }, "fields": ["name", "cuisine", "opening_hours", "website"] },
+    { "id": "amenity/cafe", "name": "Cafe", "terms": ["coffee", "bar"], "geometry": ["point", "area"], "tags": { "amenity": "cafe" }, "fields": ["name", "opening_hours", "website"] },
+    { "id": "shop", "name": "Shop", "terms": ["store", "retail"], "geometry": ["point", "area"], "tags": { "shop": "*" }, "fields": ["name", "opening_hours", "website"] }
+  ]
+}

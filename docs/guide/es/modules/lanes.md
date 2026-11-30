@@ -1,0 +1,64 @@
+# Carriles (módulo)
+
+[English](../../modules/lanes.md) · Español
+
+Dibuja y etiqueta los carriles de una calle tal como los ves desde arriba, con
+cuántos hay en cada sentido, sus flechas de giro, los carriles bus y bici,
+y el estacionamiento. Actívalo en Ajustes → Módulos. Después, al
+seleccionar una calle, el panel de propiedades muestra **Carriles**.
+
+![Una calle seleccionada, el panel Carriles con sus carriles en cada sentido, y el mapa dibujándolos uno a uno, con carriles bus y flechas de giro](../images/lanes.jpg)
+
+## En el panel Carriles
+
+El panel dibuja la calle vista en el sentido de la vía, el que marcan sus
+flechas en el mapa.
+
+- Con más y menos eliges cuántos carriles hay en cada sentido, y una
+  casilla añade un carril central de giro. Si la calle no tiene etiquetas
+  de carriles, verás 0 carriles hasta que los añadas.
+- **Haz clic en un carril** para darle flechas de giro, convertirlo en
+  carril bus, indicar quién más puede usarlo o fijar su anchura. También
+  puedes indicar si se puede salir de él para cambiar de carril (**A la
+  izquierda** o **A la derecha**). Con **Toda la vía**, o con un segundo
+  clic, vuelves a los campos de la calle entera.
+- **Línea central**, en las calles de doble sentido, y **La vía va por**,
+  que indica en qué parte de la calle está dibujada la vía (`placement`).
+- **Carriles bici y estacionamiento** de cada lado. La bici puede no tener
+  nada, tener un carril o una ciclovía separada. El estacionamiento puede
+  estar en un carril, en una bahía o en la acera; además, indicas cómo se
+  colocan los vehículos y qué restricciones tiene.
+- **Cambiar carriles desde aquí** corta la calle donde haces clic. Así, el
+  tramo siguiente puede tener sus propios carriles.
+- **Ajustar bordillos a los bordes** lleva los bordillos de los cruces
+  peatonales de la calle a los bordes de la calzada tal como está dibujada.
+
+El módulo escribe `lanes`, `lanes:forward|backward`, `turn:lanes`,
+`bus:lanes`, `cycleway:left|right` y las claves de estacionamiento. Al
+leer, entiende todas las formas habituales de etiquetarlos.
+
+## Conexiones de carriles
+
+Si seleccionas el nodo de una intersección donde se juntan calles con
+carriles, el panel muestra **Conexiones de carriles**, un dibujo de la
+intersección con los carriles de cada calle numerados. Haz clic primero en
+la calle por la que llegas, luego en uno de sus carriles y después en los
+carriles a los que lleva. Cada clic más en un carril va pasando por
+conectado, conectado con cambio de carril y no conectado. Con eso, Mapache
+escribe una relación `type=connectivity`.
+
+Las calles tienen que terminar en la intersección. Si alguna la atraviesa,
+**Dividir las calles aquí** la divide en ese punto.
+
+## En el mapa
+
+Vista → Calles con sus carriles (activado por defecto) dibuja, cuando te
+acercas, las calles que tienen los carriles etiquetados. Las verás tan
+anchas como sus carriles, con sus marcas viales y sus flechas de giro, los
+carriles bus en rojo, los carriles bici en verde y bien encajadas en sus
+intersecciones. Vista → Pasos de cebra pinta encima los pasos de peatones
+marcados.
+
+Según el país, se circula por la derecha o por la izquierda. Si
+una calle tiene su propia etiqueta `driving_side`, manda esa. Además, en
+Ajustes → Módulos → Carriles puedes fijar un mismo lado para todas partes.

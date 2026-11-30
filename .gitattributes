@@ -1,0 +1,13 @@
+# Text files with Unix line ends everywhere (a Windows checkout too): the
+# translation template is built by scanning the sources, and the .po files
+# are embedded as they are.
+* text=auto
+*.rs text eol=lf
+*.po text eol=lf
+*.pot text eol=lf
+*.mapcss text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.sh text eol=lf

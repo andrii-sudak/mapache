@@ -1,0 +1,438 @@
+//! Universal search (⌘K): one field for actions, presets, tag queries and
+//! object ids. Every result runs an action, so the palette doubles as a
+//! discoverable index of everything the app can do, with its shortcut.
+
+use eframe::egui::{self, Color32, Key};
+
+use mapache_core::{BBox, LatLon, OsmId};
+use mapache_io::geocode::{self, Place};
+use mapache_editor::query::Query;
+use mapache_editor::{ActionCall, Editor};
+use mapache_presets::fold;
+use serde_json::{json, Value};
+use crate::i18n::{tr, trf};
+
+/// App-level commands that are not editor actions (view, dialogs).
+pub struct AppCommand {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub shortcut: Option<&'static str>,
+    pub icon: &'static str,
+}
+
+pub const APP_COMMANDS: &[AppCommand] = &[
+    AppCommand { id: "app.open_dialog", name: "Open file…", shortcut: Some("Cmd+O"), icon: "folder-open" },
+    AppCommand { id: "app.download_area", name: "Download area… (drag a rectangle)", shortcut: Some("D"), icon: "cloud-download" },
+    AppCommand { id: "app.download_view", name: "Download visible area", shortcut: Some("Alt+D"), icon: "cloud-download" },
+    AppCommand { id: "app.download_selected_polygon", name: "Download OSM data inside the selected polygon", shortcut: None, icon: "cloud-download" },
+    AppCommand { id: "app.download_along_selected", name: "Download OSM data along the selected line", shortcut: None, icon: "route" },
+    AppCommand { id: "app.open_reference", name: "Open reference layer (GeoJSON, KML, Shapefile)…", shortcut: Some("Cmd+Shift+O"), icon: "map" },
+    AppCommand { id: "app.save", name: "Save", shortcut: Some("Cmd+S"), icon: "save" },
+    AppCommand { id: "app.save_as", name: "Save as…", shortcut: Some("Cmd+Shift+S"), icon: "save" },
+    AppCommand { id: "view.zoom_data", name: "Zoom to all data", shortcut: Some("Home"), icon: "maximize" },
+    AppCommand { id: "view.zoom_selection", name: "Zoom to selection (frame selected)", shortcut: Some("F"), icon: "scan" },
+    AppCommand { id: "view.isolate", name: "Show only the selection (again: everything)", shortcut: None, icon: "focus" },
+    AppCommand { id: "view.zoom_area", name: "Zoom to an area (drag a rectangle)", shortcut: Some("Z"), icon: "zoom-in" },
+    AppCommand { id: "ui.toggle_left", name: "Show/hide the left panel", shortcut: Some("Cmd+B"), icon: "panel-left" },
+    AppCommand { id: "ui.toggle_right", name: "Show/hide the right panel", shortcut: Some("Cmd+Alt+B"), icon: "panel-right" },
+    AppCommand { id: "ui.toggle_download_bounds", name: "Shade where data isn't downloaded: show/hide", shortcut: None, icon: "square-dashed" },
+    AppCommand { id: "ui.toggle_way_direction", name: "Direction of selected ways: show/hide", shortcut: None, icon: "move-right" },
+    AppCommand { id: "ui.toggle_oneway_arrows", name: "One-way arrows: show/hide", shortcut: None, icon: "triangle" },
+    AppCommand { id: "ui.toggle_new_highlight", name: "Highlight new objects: on/off", shortcut: None, icon: "sparkles" },
+    AppCommand { id: "ui.toggle_wireframe", name: "Wireframe: on/off", shortcut: None, icon: "scan" },
+    AppCommand { id: "ui.toggle_panels", name: "Show/hide both panels", shortcut: Some("Cmd+\\"), icon: "columns-3" },
+    AppCommand { id: "app.export_journal", name: "Save steps as script (JSON)…", shortcut: None, icon: "file-code" },
+    AppCommand { id: "app.building_mode", name: "Draw buildings (rectangles: corner, corner, width)", shortcut: Some("B"), icon: "rectangle-horizontal" },
+    AppCommand { id: "app.history", name: "History of the selected object", shortcut: Some("H"), icon: "history" },
+    AppCommand { id: "app.buildings_3d", name: "3D view around the selection (or the map's middle)", shortcut: None, icon: "box" },
+    AppCommand { id: "app.query_download", name: "Download with a query (Overpass)…", shortcut: None, icon: "search" },
+    AppCommand { id: "app.copy", name: "Copy objects (⌘C on the map)", shortcut: None, icon: "clipboard-copy" },
+    AppCommand { id: "app.paste", name: "Paste objects at the pointer (⌘V on the map)", shortcut: None, icon: "clipboard-paste" },
+    AppCommand { id: "app.paste_in_place", name: "Paste objects at their original position (⌥⌘V)", shortcut: None, icon: "clipboard-paste" },
+    AppCommand { id: "app.add_panoramax", name: "Add layer: Panoramax photos", shortcut: None, icon: "camera" },
+    AppCommand { id: "app.add_mapillary", name: "Add layer: Mapillary photos", shortcut: None, icon: "camera" },
+    AppCommand { id: "app.add_photo_folder", name: "Add layer: your photos (folder)", shortcut: None, icon: "folder-open" },
+    AppCommand { id: "app.add_notes", name: "Add layer: OSM notes", shortcut: None, icon: "message-square" },
+    AppCommand { id: "app.new_note", name: "New OSM note (then click where it goes)", shortcut: Some("N"), icon: "message-square-plus" },
+    AppCommand { id: "app.settings", name: "Settings (keymap, theme, account)…", shortcut: Some("Cmd+,"), icon: "settings" },
+    AppCommand { id: "app.review", name: "Review & upload changes…", shortcut: Some("Cmd+Shift+U"), icon: "cloud-upload" },
+    AppCommand { id: "app.review_selection", name: "Upload selection…", shortcut: None, icon: "cloud-upload" },
+    AppCommand { id: "app.changesets", name: "Your changesets…", shortcut: None, icon: "git-commit-horizontal" },
+    AppCommand { id: "app.open_session", name: "Open session…", shortcut: None, icon: "folder-open" },
+    AppCommand { id: "app.save_session", name: "Save session…", shortcut: None, icon: "archive" },
+    AppCommand { id: "app.licenses", name: "Third-party licenses", shortcut: None, icon: "scale" },
+    AppCommand { id: "app.agents", name: "AI agents: allow, connect, disconnect…", shortcut: None, icon: "bot" },
+    AppCommand { id: "app.automation_guide", name: "Automation guide (on the web)", shortcut: None, icon: "book-open" },
+];
+
+pub enum Pick {
+    Action(ActionCall),
+    App(&'static str),
+    /// Center the map on this area.
+    GoTo(BBox),
+}
+
+struct Item {
+    icon: String,
+    label: String,
+    detail: String,
+    shortcut: Option<String>,
+    disabled: Option<String>,
+    pick: PickKind,
+}
+
+enum PickKind {
+    Action(ActionCall),
+    App(&'static str),
+    SearchPlaces(String),
+    GoTo(BBox),
+}
+
+type PlaceResult = Result<Vec<Place>, String>;
+
+#[derive(Default)]
+pub struct Palette {
+    pub open: bool,
+    query: String,
+    cursor: usize,
+    just_opened: bool,
+    /// Results of the last place search, and the text they are for.
+    places: Option<(String, PlaceResult)>,
+    searching: Option<(String, crate::loader::Pending<PlaceResult>)>,
+}
+
+/// A small box around a point, to frame it.
+fn around(p: LatLon) -> BBox {
+    let d = 15_000; // ≈ 150 m
+    BBox {
+        min: LatLon { lat: p.lat - d, lon: p.lon - d },
+        max: LatLon { lat: p.lat + d, lon: p.lon + d },
+    }
+}
+
+impl Palette {
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        self.query.clear();
+        self.cursor = 0;
+        self.just_opened = self.open;
+    }
+
+    pub fn open_with(&mut self, q: &str) {
+        self.open = true;
+        self.query = q.to_string();
+        self.cursor = 0;
+        self.just_opened = true;
+    }
+
+    fn items(&self, editor: &Editor) -> Vec<Item> {
+        let q = self.query.trim();
+        let fq = fold(q);
+        let mut items = Vec::new();
+        // Places: coordinates right away; names through Nominatim on request.
+        let coords = geocode::parse_coordinates(q);
+        if let Some(p) = coords {
+            items.push(Item {
+                icon: "locate".into(),
+                label: trf("Go to {lat}, {lon}", &[("lat", &format!("{:.6}", p.lat())), ("lon", &format!("{:.6}", p.lon()))]),
+                detail: tr("coordinates").into(),
+                shortcut: None,
+                disabled: None,
+                pick: PickKind::GoTo(around(p)),
+            });
+        }
+        if let Some((_, result)) = self.places.as_ref().filter(|(pq, _)| !q.is_empty() && pq == q) {
+            match result {
+                Ok(list) if list.is_empty() => items.push(Item {
+                    icon: "map-pin-off".into(),
+                    label: trf("No places found for “{q}”", &[("q", &q)]),
+                    detail: String::new(),
+                    shortcut: None,
+                    disabled: Some(tr("Try other words or add the city").into()),
+                    pick: PickKind::App("none"),
+                }),
+                Ok(list) => {
+                    for p in list {
+                        items.push(Item {
+                            icon: "map-pin".into(),
+                            label: p.name.clone(),
+                            detail: p.kind.clone(),
+                            shortcut: None,
+                            disabled: None,
+                            pick: PickKind::GoTo(p.bbox.unwrap_or_else(|| around(p.at))),
+                        });
+                    }
+                }
+                Err(e) => items.push(Item {
+                    icon: "triangle-alert".into(),
+                    label: e.clone(),
+                    detail: String::new(),
+                    shortcut: None,
+                    disabled: Some(e.clone()),
+                    pick: PickKind::App("none"),
+                }),
+            }
+        }
+        if q.is_empty() {
+            // fall through: show everything
+        } else if let Ok(id) = q.parse::<OsmId>() {
+            // Loaded: go there. Not loaded: get it from the server.
+            match editor.resolve(q) {
+                Ok(_) => items.push(Item {
+                    icon: "locate".into(),
+                    label: trf("Go to {id}", &[("id", &id)]),
+                    detail: tr("select and center").into(),
+                    shortcut: None,
+                    disabled: None,
+                    pick: PickKind::Action(ActionCall::new("selection.set", json!({ "ids": [q] }))),
+                }),
+                Err(_) => items.push(Item {
+                    icon: "cloud-download".into(),
+                    label: trf("Download {id}", &[("id", &id)]),
+                    detail: trf("from {server}", &[("server", &tr(&editor.data_server().name))]),
+                    shortcut: None,
+                    disabled: (id.id <= 0).then(|| tr("New objects aren't on the server").to_string()),
+                    pick: PickKind::Action(ActionCall::new("osm.download_object", json!({ "ids": [id.to_string()] }))),
+                }),
+            }
+        }
+        // A tag query: explicit syntax, or a bare word that exists in the data
+        // (offered after actions and presets).
+        let bare_key = !q.is_empty()
+            && !q.contains(' ')
+            && q.chars().all(|c| c.is_ascii_lowercase() || c == ':' || c == '_')
+            && editor.layer().is_some_and(|l| l.ds.sym(q).is_some());
+        let tag_query = (Query::looks_like_query(q) || bare_key).then(|| Item {
+            icon: "search".into(),
+            label: trf("Select: {q}", &[("q", &q)]),
+            detail: tr("tag query").into(),
+            shortcut: None,
+            disabled: Query::parse(q).err().or_else(|| editor.layer().is_none().then(|| tr("No data").to_string())),
+            pick: PickKind::Action(ActionCall::new("selection.query", json!({ "query": q }))),
+        });
+        let explicit_query = Query::looks_like_query(q);
+        let mut tag_query = tag_query;
+        if explicit_query {
+            items.extend(tag_query.take());
+        }
+        // "key" or "key=value" (or "wiki key=value"): its wiki card.
+        let wiki_q = q.strip_prefix("wiki ").unwrap_or(q).trim();
+        let simple_tag = !wiki_q.is_empty() && !wiki_q.contains(' ') && wiki_q.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && wiki_q.chars().filter(|&c| c == '=').count() <= 1;
+        if simple_tag && (q.starts_with("wiki ") || wiki_q.contains('=') || bare_key) {
+            let (k, v) = wiki_q.split_once('=').map_or((wiki_q, None), |(k, v)| (k, Some(v)));
+            items.push(Item {
+                icon: "book-open".into(),
+                label: trf("Wiki: {tag}", &[("tag", &wiki_q)]),
+                detail: tr("what the OSM wiki says").into(),
+                shortcut: None,
+                disabled: None,
+                pick: PickKind::Action(ActionCall::new("tag.wiki", json!({ "key": k, "value": v }))),
+            });
+        }
+        // Names match in the interface language and in English.
+        let matches = |name: &str, id: &str| fq.is_empty() || fold(tr(name)).contains(&fq) || fold(name).contains(&fq) || id.contains(&fq);
+        for c in APP_COMMANDS {
+            if matches(c.name, c.id) {
+                items.push(Item {
+                    icon: c.icon.into(),
+                    label: tr(c.name).into(),
+                    detail: if c.id.starts_with("view.") { tr("View").into() } else { tr("App").into() },
+                    shortcut: crate::keymap::display(c.id),
+                    disabled: None,
+                    pick: PickKind::App(c.id),
+                });
+            }
+        }
+        for a in editor.actions() {
+            // Actions that need typed parameters are reached through the UI.
+            let needs_params = a.params.iter().any(|p| p.required);
+            if needs_params || !matches(&a.name, &a.id) {
+                continue;
+            }
+            items.push(Item {
+                icon: a.icon.clone().unwrap_or_default(),
+                label: tr(&a.name).into(),
+                detail: tr(&a.category).into(),
+                shortcut: crate::keymap::display(&a.id),
+                disabled: editor.check(&a.id).err().map(|e| tr(&e).to_string()),
+                pick: PickKind::Action(ActionCall::new(a.id.clone(), Value::Null)),
+            });
+        }
+        if !q.is_empty() {
+            let has_sel = !editor.selection().is_empty();
+            for r in editor.presets.search(q, None).into_iter().take(8) {
+                let p = editor.presets.get(r);
+                items.push(Item {
+                    icon: "shapes".into(),
+                    label: trf("Apply preset: {name}", &[("name", &p.name)]),
+                    detail: tr(&editor.presets.pack_of(r).name).into(),
+                    shortcut: None,
+                    disabled: (!has_sel).then(|| tr("Select something first").to_string()),
+                    pick: PickKind::Action(ActionCall::new("preset.apply", json!({ "preset": p.id }))),
+                });
+            }
+        }
+        items.extend(tag_query);
+        let searching = self.searching.as_ref().is_some_and(|(s, _)| s == q);
+        if searching {
+            items.push(Item {
+                icon: "loader".into(),
+                label: trf("Searching places for “{q}”…", &[("q", &q)]),
+                detail: "OpenStreetMap Nominatim".into(),
+                shortcut: None,
+                disabled: Some("Searching".into()),
+                pick: PickKind::App("none"),
+            });
+        } else if q.chars().count() >= 3 && coords.is_none() && self.places.as_ref().is_none_or(|(pq, _)| pq != q) {
+            items.push(Item {
+                icon: "map-pin".into(),
+                label: trf("Search places for “{q}”", &[("q", &q)]),
+                detail: "OpenStreetMap Nominatim".into(),
+                shortcut: Some("Enter".into()),
+                disabled: None,
+                pick: PickKind::SearchPlaces(q.to_string()),
+            });
+        }
+        // Enabled first, keeping relative order.
+        items.sort_by_key(|i| i.disabled.is_some());
+        items
+    }
+
+    /// Returns what was picked, and the tool id under the cursor (for the
+    /// live preview).
+    pub fn ui(&mut self, ctx: &egui::Context, editor: &Editor) -> (Option<Pick>, Option<String>) {
+        if !self.open {
+            return (None, None);
+        }
+        // A finished place search shows its results in the list.
+        if let Some((q, rx)) = &self.searching {
+            if let Some(r) = rx.take() {
+                self.places = Some((q.clone(), r));
+                self.searching = None;
+                self.cursor = 0;
+            }
+        }
+        let items = self.items(editor);
+        self.cursor = self.cursor.min(items.len().saturating_sub(1));
+        let (up, down, enter, esc) = ctx.input(|i| {
+            (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape))
+        });
+        if up {
+            self.cursor = self.cursor.saturating_sub(1);
+        }
+        if down {
+            self.cursor = (self.cursor + 1).min(items.len().saturating_sub(1));
+        }
+        // The list follows the cursor only when the keys or a new search
+        // move it: scrolling with the mouse leaves it where it was.
+        let mut follow = up || down;
+        let mut picked: Option<usize> = None;
+        let mut hovered_tool = None;
+        let modal = egui::Modal::new(egui::Id::unique("palette")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text(tr("Action, preset, place, coordinates, tag query (highway=residential) or id (w123)…"))
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Heading),
+            );
+            if self.just_opened {
+                r.request_focus();
+                self.just_opened = false;
+            }
+            if r.changed() {
+                self.cursor = 0;
+                follow = true;
+            }
+            ui.add_space(crate::theme::space::M);
+            egui::ScrollArea::vertical().max_height(420.0).auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
+                for (i, it) in items.iter().enumerate() {
+                    let active = i == self.cursor;
+                    // One full-width row: label, its source, the shortcut at
+                    // the right; highlighted when it's the cursor or hovered.
+                    let (rect, resp) = crate::theme::row(ui, crate::theme::ROW + crate::theme::space::S, active);
+                    let v = ui.visuals();
+                    let (strong, weak) = if active {
+                        (v.selection.stroke.color, v.selection.stroke.color.gamma_multiply(0.75))
+                    } else if it.disabled.is_some() {
+                        (Color32::GRAY, v.weak_text_color())
+                    } else {
+                        (v.text_color(), v.weak_text_color())
+                    };
+                    let pad = crate::theme::space::M;
+                    let mut right = rect.right() - pad;
+                    if let Some(s) = &it.shortcut {
+                        let g = ui.painter().layout_no_wrap(crate::icons::shortcut(s), egui::FontId::proportional(crate::theme::size::BODY), weak);
+                        right -= g.size().x;
+                        ui.painter().galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, weak);
+                        right -= pad;
+                    }
+                    let fit = |text: String, size: f32, color: Color32, width: f32| {
+                        let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(size), color);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
+                    let mut x = rect.left() + pad;
+                    let g = fit(crate::icons::with(&it.icon, &it.label), crate::theme::size::BODY, strong, right - x);
+                    let w = g.size().x;
+                    ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, strong);
+                    x += w + pad;
+                    if !it.detail.is_empty() && right - x > 40.0 {
+                        let g = fit(it.detail.clone(), crate::theme::size::SMALL, weak, right - x);
+                        ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, weak);
+                    }
+                    let resp = match &it.disabled {
+                        Some(why) => resp.on_hover_text(why),
+                        None => resp,
+                    };
+                    if active && follow {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.hovered() || active {
+                        if let PickKind::Action(c) = &it.pick {
+                            if c.action.starts_with("tool.") && it.disabled.is_none() {
+                                hovered_tool = Some(c.action[5..].to_string());
+                            }
+                        }
+                    }
+                    if resp.clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
+        });
+        if enter && !items.is_empty() {
+            picked = Some(self.cursor);
+        }
+        if esc || modal.should_close() {
+            self.open = false;
+        }
+        let pick = picked.and_then(|i| items.into_iter().nth(i)).and_then(|it| {
+            if it.disabled.is_some() {
+                return None;
+            }
+            match it.pick {
+                PickKind::SearchPlaces(q) => {
+                    // Stay open; results replace the list when they arrive.
+                    let query = q.clone();
+                    self.searching = Some((q, crate::loader::Pending::spawn(ctx, move || geocode::search(&query))));
+                    None
+                }
+                PickKind::GoTo(b) => {
+                    self.open = false;
+                    Some(Pick::GoTo(b))
+                }
+                PickKind::Action(c) => {
+                    self.open = false;
+                    Some(Pick::Action(c))
+                }
+                PickKind::App(id) => {
+                    self.open = false;
+                    Some(Pick::App(id))
+                }
+            }
+        });
+        (pick, hovered_tool)
+    }
+}

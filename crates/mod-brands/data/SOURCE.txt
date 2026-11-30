@@ -1,0 +1,11 @@
+borders.json: country-coder 6.0.0 (src/data/borders.json), ISC License,
+Copyright (c) 2026, country-coder contributors —
+https://github.com/rapideditor/country-coder
+
+Used as is to tell which countries and regions a place is in, so a brand
+of the Name Suggestion Index is offered only where it exists.
+
+The Name Suggestion Index itself (BSD-3-Clause, Copyright 2026,
+name-suggestion-index contributors) is not shipped: it is downloaded on use from
+https://cdn.jsdelivr.net/npm/name-suggestion-index@9/dist/json/ and kept
+in the cache folder — https://github.com/osmlab/name-suggestion-index

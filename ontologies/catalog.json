@@ -1,0 +1,71 @@
+{
+  "format": "mapache-ontology-catalog/1",
+  "entries": [
+    {
+      "id": "example-pedestrian",
+      "name": {
+        "en": "Pedestrian example",
+        "es": "Ejemplo peatonal"
+      },
+      "description": {
+        "en": "A few pedestrian features, to show how an ontology for Mapache is written",
+        "es": "Unos pocos elementos peatonales, para mostrar cómo se escribe una ontología para Mapache"
+      },
+      "licence": "CC0-1.0",
+      "attribution": "Mapache contributors",
+      "format": "turtle",
+      "url": "example-pedestrian/ontology.ttl",
+      "version": "1"
+    },
+    {
+      "id": "oswm",
+      "name": {
+        "en": "OpenSidewalkMap pathways",
+        "es": "Caminos de OpenSidewalkMap"
+      },
+      "description": {
+        "en": "OpenSidewalkMap's pathway ontology with its data quality checks: improper and suspicious keys, values to replace, missing surface, crossings without kerbs, kerbs off crossings, loose sidewalks, old data",
+        "es": "La ontología de caminos de OpenSidewalkMap con sus comprobaciones de calidad: claves impropias y sospechosas, valores a sustituir, superficie que falta, cruces sin bordillos, bordillos fuera de cruces, aceras sueltas, datos viejos"
+      },
+      "licence": "MIT",
+      "attribution": "Kauê de Moraes Vestena (OpenSidewalkMap); mapping to OSM by Mapache contributors",
+      "format": "owl-xml",
+      "url": "oswm/pathways_oswm.owl",
+      "mapping": "oswm/mapping.json",
+      "version": "2026-11-11.2",
+      "homepage": "https://github.com/kauevestena/oswm_codebase"
+    },
+    {
+      "id": "opensidewalks-0.3",
+      "name": {
+        "en": "OpenSidewalks Schema 0.3"
+      },
+      "description": {
+        "en": "The pedestrian network as the OpenSidewalks project describes it: its kinds of features with their OSM tags, values and ranges",
+        "es": "La red peatonal tal como la describe el proyecto OpenSidewalks: sus tipos de elementos con sus tags de OSM, valores y rangos"
+      },
+      "licence": "CC-BY-ND-4.0",
+      "attribution": "Taskar Center for Accessible Technology, University of Washington",
+      "format": "jsonschema-osw",
+      "url": "https://raw.githubusercontent.com/OpenSidewalks/OpenSidewalks-Schema/0.3/opensidewalks.schema.json",
+      "version": "0.3",
+      "homepage": "https://github.com/OpenSidewalks/OpenSidewalks-Schema"
+    },
+    {
+      "id": "analysis-basics",
+      "name": {
+        "en": "Mapping basics",
+        "es": "Lo básico del mapeo"
+      },
+      "description": {
+        "en": "What common objects usually carry (streets, buildings, addresses, shops and food, crossings, bus stops): profiles for the analysis module",
+        "es": "Lo que suelen llevar los objetos comunes (calles, edificios, direcciones, tiendas y comida, cruces, paradas): perfiles para el módulo de análisis"
+      },
+      "licence": "CC0-1.0",
+      "attribution": "Mapache contributors",
+      "format": "native",
+      "url": "analysis-basics/pack.json",
+      "version": "1"
+    }
+  ]
+}

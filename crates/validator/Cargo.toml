@@ -1,0 +1,20 @@
+[package]
+name = "mapache-validator"
+description = "Data checks with fixes, run while editing and before upload"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mapache-core.workspace = true
+mapache-mapcss.workspace = true
+mapache-presets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustc-hash.workspace = true
+rayon = "1.12.0"
+regex = "1"
+
+[dev-dependencies]
+mapache-core = { workspace = true, features = ["testkit"] }

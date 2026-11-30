@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2026.11.29"
+edition = "2024"
+license = "GPL-3.0-or-later"
+# Not on crates.io: Mapache is an application (and cargo-about leaves its
+# own crates out of the third-party licenses).
+publish = false
+
+[workspace.dependencies]
+mapache-core = { path = "crates/core" }
+mapache-io = { path = "crates/io" }
+mapache-tools = { path = "crates/tools" }
+mapache-presets = { path = "crates/presets" }
+mapache-editor = { path = "crates/editor" }
+mapache-render = { path = "crates/render" }
+mapache-mapcss = { path = "crates/mapcss" }
+mapache-validator = { path = "crates/validator" }
+mapache-mod-transit = { path = "crates/mod-transit" }
+mapache-mod-turns = { path = "crates/mod-turns" }
+mapache-mod-sidewalks = { path = "crates/mod-sidewalks" }
+mapache-mod-buildings = { path = "crates/mod-buildings" }
+mapache-mod-lanes = { path = "crates/mod-lanes" }
+mapache-mod-hours = { path = "crates/mod-hours" }
+mapache-mod-shapes = { path = "crates/mod-shapes" }
+mapache-mod-brands = { path = "crates/mod-brands" }
+mapache-mod-ontology = { path = "crates/mod-ontology" }
+mapache-mod-analysis = { path = "crates/mod-analysis" }
+mapache-mod-view3d = { path = "crates/mod-view3d" }
+mapache-mcp = { path = "crates/mcp" }
+mapache-modules = { path = "crates/modules" }
+rustc-hash = "2"
+geographiclib-rs = "0.2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+quick-xml = "0.42.0"
+bzip2 = "0.6.1"
+eframe = "0.37.0"
+egui-wgpu = "0.37.0"
+bytemuck = { version = "1", features = ["derive"] }
+rfd = "0.18.0"
+
+# Debug builds stay usable on country-sized files. Our crates keep line
+# numbers for backtraces; dependencies no debug info (most of target/'s
+# size, and slower links).
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Line tables for profiling release builds locally; the builds CI hands
+# out leave them out (CARGO_PROFILE_RELEASE_DEBUG=0 in build.yml).
+[profile.release]
+debug = 1

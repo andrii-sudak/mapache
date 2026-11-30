@@ -1,0 +1,57 @@
+/* Mapache light: for bright rooms and imagery-free work. Same layers as
+   the dark style (see dark.mapcss). */
+
+meta { title: "Light"; }
+canvas { fill-color: #f2efe9; selected-color: #e0303a; hover-color: #e8900c; vertex-color: #5a5a5a; new-color: #11905a; }
+
+way { color: #8c8c8c; width: 1; z-index: 4; }
+way:tagged { color: #6e6e6e; }
+node { symbol-fill-color: #5a5a5a; symbol-size: 4.5; }
+node:tagged { symbol-fill-color: #3050d0; symbol-size: 6; }
+/* Untagged: what still needs mapping stands out (see dark.mapcss). */
+way:untagged { color: #303030; width: 2; casing-width: 1; casing-color: #ffffff; }
+relation > way:untagged { color: #8c8c8c; width: 1; casing-width: 0; }
+node:untagged { symbol-fill-color: #f0c419; symbol-size: 7; symbol-stroke-color: #303030; symbol-stroke-width: 1.5; }
+
+way[landuse], way[leisure], way[natural] { color: #8fb88a; z-index: 0; }
+way[boundary] { color: #a070c0; z-index: 0; }
+area[landuse] { fill-color: #d0ccc4; fill-opacity: 0.4; }
+area[natural], area[leisure] { fill-color: #c8dfb8; fill-opacity: 0.5; }
+area[landuse=commercial], area[landuse=retail], area[landuse=industrial] { fill-color: #ecd6dc; fill-opacity: 0.6; }
+area[landuse=grass], area[landuse=meadow], area[landuse=recreation_ground], area[landuse=village_green],
+area[landuse=allotments], area[landuse=cemetery],
+area[leisure=park], area[leisure=garden], area[leisure=pitch], area[leisure=playground], area[leisure=nature_reserve] { fill-color: #b9dea4; fill-opacity: 0.6; }
+area[landuse=forest], area[natural=wood], area[natural=scrub] { fill-color: #9cc68a; fill-opacity: 0.6; }
+area[amenity=parking] { fill-color: #dcdce4; fill-opacity: 0.7; }
+area[boundary], area[natural=coastline], area[area=no] { fill-opacity: 0; }
+
+way[waterway] { color: #4a86d8; width: 1; z-index: 1; }
+way[waterway=river], way[waterway=canal], way[waterway=riverbank], way[waterway=dock] { width: 1.8; z-index: 2; }
+way[natural=water] { color: #4a86d8; width: 1.5; z-index: 2; }
+area[natural=water], area[water], area[landuse=reservoir], area[landuse=basin] { fill-color: #9ec8ea; fill-opacity: 0.8; }
+
+way[building], way[building:part] { color: #a8968c; width: 1; z-index: 3; }
+area[building], area[building:part] { fill-color: #d6cbc2; fill-opacity: 0.8; }
+
+way[railway] { color: #555555; width: 1.8; z-index: 7; }
+
+way[highway] { color: #9a9a9a; width: 1; z-index: 5; }
+way[highway=footway], way[highway=path], way[highway=steps], way[highway=bridleway] { color: #d0506a; width: 1.5; }
+way[highway=cycleway] { color: #2a5ee0; width: 2; }
+/* Crossings: over the road they cross, a little wider. */
+way[highway][footway=crossing], way[highway][cycleway=crossing], way[highway][path=crossing], way[highway=crossing] { width: 2.5; z-index: 10; }
+way[highway=track] { color: #8a6a30; width: 1.5; }
+way[highway=service] { color: #a8a8a8; width: 1.2; z-index: 6; }
+way[highway=pedestrian] { color: #9a9ab8; width: 2; z-index: 6; }
+way[highway=unclassified], way[highway=residential], way[highway=living_street], way[highway=road] { color: #7c7c7c; width: 2; z-index: 6; }
+way[highway=tertiary], way[highway=tertiary_link] { color: #b0a838; width: 2.5; z-index: 8; }
+way[highway=secondary], way[highway=secondary_link] { color: #d8a030; width: 3; z-index: 8; }
+way[highway=primary], way[highway=primary_link] { color: #e07848; width: 3; z-index: 9; }
+way[highway=trunk], way[highway=trunk_link] { color: #c85870; width: 3.5; z-index: 9; }
+way[highway=motorway], way[highway=motorway_link] { color: #d04878; width: 3.5; z-index: 9; }
+area[highway][area=yes] { fill-color: #dcdcec; fill-opacity: 0.7; }
+
+/* names, when zoomed in */
+way[highway][name]|z16- { text: name; font-size: 10; text-halo-radius: 1.5; }
+area[name]|z16-, area[building][addr:housenumber]|z18- { text: auto; font-size: 10; text-halo-radius: 1.5; }
+node[name]|z17- { text: name; font-size: 10; text-halo-radius: 1.5; }

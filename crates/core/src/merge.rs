@@ -1,0 +1,794 @@
+//! Merging downloaded data into an existing data set (JOSM: "download
+//! into the active layer"), so an area can be grown piece by piece.
+//!
+//! Rules, per primitive (matched by OSM id):
+//! - not present locally → added;
+//! - present only as an incomplete placeholder → filled in;
+//! - present and unmodified locally → replaced if the server version is
+//!   newer;
+//! - modified locally → local data kept; if the server also has a newer
+//!   version it counts as a conflict (resolving it is the upload's job).
+//!
+//! Merging is not an undoable edit (downloads never are, in JOSM either).
+
+use crate::dataset::{flags, DataSet, Member, Meta, NodeIdx, OsmId, Prim, RelIdx, WayIdx};
+use crate::OsmType;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MergeStats {
+    pub added: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    /// Modified locally and changed on the server since.
+    pub conflicts: usize,
+}
+
+enum Action {
+    Add,
+    Replace,
+    Keep,
+}
+
+fn decide(local: Option<&Meta>, incoming: &Meta, stats: &mut MergeStats) -> Action {
+    match local {
+        None => {
+            stats.added += 1;
+            Action::Add
+        }
+        Some(l) if l.is_incomplete() => {
+            stats.added += 1;
+            Action::Replace
+        }
+        Some(l) if l.is_modified() => {
+            if incoming.version > l.version {
+                stats.conflicts += 1;
+            } else {
+                stats.unchanged += 1;
+            }
+            Action::Keep
+        }
+        Some(l) if incoming.version > l.version => {
+            stats.updated += 1;
+            Action::Replace
+        }
+        Some(_) => {
+            stats.unchanged += 1;
+            Action::Keep
+        }
+    }
+}
+
+/// How a merge updates the indexes: object by object (a download of a
+/// few objects into a big layer costs what it brings), or rebuilt whole
+/// when it brings about as much as there is.
+struct Reindex {
+    incremental: bool,
+    /// Nodes whose referrers may have changed.
+    nodes: Vec<NodeIdx>,
+}
+
+impl Reindex {
+    fn new(here: &DataSet, other: &DataSet) -> Self {
+        let size = |ds: &DataSet| ds.node_count() + ds.way_count() + ds.relation_count();
+        Reindex { incremental: size(other) * 4 < size(here), nodes: Vec::new() }
+    }
+}
+
+impl DataSet {
+    /// Merge `other` (typically a fresh download) into `self`.
+    pub fn merge(&mut self, other: &DataSet) -> MergeStats {
+        let mut stats = MergeStats::default();
+        let user = |ds: &mut DataSet, m: &Meta| {
+            let mut m = *m;
+            let uid = other.uid(m.user);
+            m.user = ds.intern(other.str(m.user));
+            if let Some(uid) = uid {
+                ds.set_uid(m.user, uid);
+            }
+            m
+        };
+        let tags = |ds: &mut DataSet, p: Prim| {
+            let pairs: Vec<(&str, &str)> = other.tag_pairs(p).collect();
+            ds.make_tags(pairs)
+        };
+
+        // Nodes first: ways and relations refer to them.
+        let mut ix = Reindex::new(self, other);
+        let mut touched: Vec<Prim> = Vec::new();
+        for on in other.node_indices() {
+            let n = other.node(on);
+            if n.meta.is_incomplete() {
+                continue;
+            }
+            let local = self.find_node(n.meta.id);
+            match decide(local.map(|l| self.node(l).meta.get()).as_ref(), &n.meta.get(), &mut stats) {
+                Action::Keep => {}
+                Action::Add | Action::Replace => {
+                    if let Some(l) = local.filter(|_| ix.incremental) {
+                        self.unindex_for_load(Prim::Node(l), &mut ix);
+                    }
+                    let m = user(self, &n.meta.get());
+                    let t = tags(self, Prim::Node(on));
+                    let idx = self.load_node(Meta { flags: m.flags & !flags::MODIFIED, ..m }, t, n.coord);
+                    touched.push(Prim::Node(idx));
+                }
+            }
+        }
+        let node_ref = |ds: &mut DataSet, n: NodeIdx| ds.load_node_ref(other.node(n).meta.id);
+        for ow in other.way_indices() {
+            let w = other.way(ow);
+            if w.meta.is_incomplete() {
+                continue;
+            }
+            let local = self.find_way(w.meta.id);
+            match decide(local.map(|l| self.way(l).meta.get()).as_ref(), &w.meta.get(), &mut stats) {
+                Action::Keep => {}
+                Action::Add | Action::Replace => {
+                    if let Some(l) = local.filter(|_| ix.incremental) {
+                        self.unindex_for_load(Prim::Way(l), &mut ix);
+                    }
+                    let m = user(self, &w.meta.get());
+                    let t = tags(self, Prim::Way(ow));
+                    let nodes: Vec<NodeIdx> = w.nodes.clone().into_iter().map(|n| node_ref(self, n)).collect();
+                    let idx = self.load_way(Meta { flags: m.flags & !flags::MODIFIED, ..m }, t, nodes);
+                    touched.push(Prim::Way(idx));
+                }
+            }
+        }
+        for or in other.relation_indices() {
+            let r = other.relation(or);
+            if r.meta.is_incomplete() {
+                continue;
+            }
+            let local = self.find_relation(r.meta.id);
+            match decide(local.map(|l| self.relation(l).meta.get()).as_ref(), &r.meta.get(), &mut stats) {
+                Action::Keep => {}
+                Action::Add | Action::Replace => {
+                    if let Some(l) = local.filter(|_| ix.incremental) {
+                        self.unindex_for_load(Prim::Relation(l), &mut ix);
+                    }
+                    let m = user(self, &r.meta.get());
+                    let t = tags(self, Prim::Relation(or));
+                    let members: Vec<Member> = r
+                        .members
+                        .iter()
+                        .map(|mm| {
+                            let id = other.osm_id(mm.prim);
+                            let prim = match id.kind {
+                                OsmType::Node => Prim::Node(self.load_node_ref(id.id)),
+                                OsmType::Way => Prim::Way(self.load_way_ref(id.id)),
+                                OsmType::Relation => Prim::Relation(self.load_relation_ref(id.id)),
+                            };
+                            Member { prim, role: self.intern(other.str(mm.role)) }
+                        })
+                        .collect();
+                    let idx = self.load_relation(Meta { flags: m.flags & !flags::MODIFIED, ..m }, t, members);
+                    touched.push(Prim::Relation(idx));
+                }
+            }
+        }
+        // Downloading an area again (an update) doesn't add it twice.
+        for b in &other.bounds {
+            if !self.bounds.contains(b) {
+                self.bounds.push(*b);
+            }
+        }
+
+        // Bring referrers and the spatial index up to date, then report
+        // what changed so views refresh just those parts.
+        self.reindex_loaded(&touched, ix);
+        if stats.updated > 0 {
+            self.outside_history += 1;
+        }
+        stats
+    }
+
+    /// Merge another layer's data into this one (JOSM's Merge layers),
+    /// edits included: its new objects get new ids here; an object both
+    /// have is taken from `other` when edited only there (or newer and
+    /// untouched here), and kept as it is here when edited in both
+    /// (counted as a conflict). Not undoable, like a download.
+    pub fn merge_layer(&mut self, other: &DataSet) -> MergeStats {
+        let mut stats = MergeStats::default();
+        // Other's new objects go below this layer's: -1 there becomes the
+        // next free id here, and so on.
+        let base = self.next_new_id + 1;
+        let id = |i: i64| if i < 0 { base + i } else { i };
+        let take = |local: Option<Meta>, incoming: &Meta, stats: &mut MergeStats| match local {
+            None => {
+                stats.added += 1;
+                true
+            }
+            Some(l) if l.is_incomplete() => {
+                stats.added += 1;
+                true
+            }
+            Some(l) if l.is_modified() => {
+                if incoming.is_modified() || incoming.version > l.version {
+                    stats.conflicts += 1;
+                } else {
+                    stats.unchanged += 1;
+                }
+                false
+            }
+            Some(l) if incoming.is_modified() || incoming.version > l.version => {
+                stats.updated += 1;
+                true
+            }
+            Some(_) => {
+                stats.unchanged += 1;
+                false
+            }
+        };
+        let user = |ds: &mut DataSet, m: &Meta| {
+            let mut m = *m;
+            let uid = other.uid(m.user);
+            m.user = ds.intern(other.str(m.user));
+            if let Some(uid) = uid {
+                ds.set_uid(m.user, uid);
+            }
+            m.id = id(m.id);
+            m
+        };
+        let tags = |ds: &mut DataSet, p: Prim| {
+            let pairs: Vec<(&str, &str)> = other.tag_pairs(p).collect();
+            ds.make_tags(pairs)
+        };
+        let mut ix = Reindex::new(self, other);
+        let mut touched: Vec<Prim> = Vec::new();
+        for on in other.node_indices() {
+            let n = other.node(on);
+            let m = n.meta.get();
+            if m.is_incomplete() || (m.is_new() && m.is_deleted()) {
+                continue;
+            }
+            let here = self.find_node(id(m.id));
+            let local = here.map(|l| self.node(l).meta.get());
+            if take(local, &m, &mut stats) {
+                if let Some(l) = here.filter(|_| ix.incremental) {
+                    self.unindex_for_load(Prim::Node(l), &mut ix);
+                }
+                let m = user(self, &m);
+                let t = tags(self, Prim::Node(on));
+                touched.push(Prim::Node(self.load_node(m, t, n.coord)));
+            }
+        }
+        for ow in other.way_indices() {
+            let w = other.way(ow);
+            let m = w.meta.get();
+            if m.is_incomplete() || (m.is_new() && m.is_deleted()) {
+                continue;
+            }
+            let here = self.find_way(id(m.id));
+            let local = here.map(|l| self.way(l).meta.get());
+            if take(local, &m, &mut stats) {
+                if let Some(l) = here.filter(|_| ix.incremental) {
+                    self.unindex_for_load(Prim::Way(l), &mut ix);
+                }
+                let m = user(self, &m);
+                let t = tags(self, Prim::Way(ow));
+                let nodes: Vec<NodeIdx> = w.nodes.iter().map(|&n| self.load_node_ref(id(other.node(n).meta.id))).collect();
+                touched.push(Prim::Way(self.load_way(m, t, nodes)));
+            }
+        }
+        for or in other.relation_indices() {
+            let r = other.relation(or);
+            let m = r.meta.get();
+            if m.is_incomplete() || (m.is_new() && m.is_deleted()) {
+                continue;
+            }
+            let here = self.find_relation(id(m.id));
+            let local = here.map(|l| self.relation(l).meta.get());
+            if take(local, &m, &mut stats) {
+                if let Some(l) = here.filter(|_| ix.incremental) {
+                    self.unindex_for_load(Prim::Relation(l), &mut ix);
+                }
+                let m = user(self, &m);
+                let t = tags(self, Prim::Relation(or));
+                let members: Vec<Member> = r
+                    .members
+                    .iter()
+                    .map(|mm| {
+                        let mid = other.osm_id(mm.prim);
+                        let prim = match mid.kind {
+                            OsmType::Node => Prim::Node(self.load_node_ref(id(mid.id))),
+                            OsmType::Way => Prim::Way(self.load_way_ref(id(mid.id))),
+                            OsmType::Relation => Prim::Relation(self.load_relation_ref(id(mid.id))),
+                        };
+                        Member { prim, role: self.intern(other.str(mm.role)) }
+                    })
+                    .collect();
+                touched.push(Prim::Relation(self.load_relation(m, t, members)));
+            }
+        }
+        for b in &other.bounds {
+            if !self.bounds.contains(b) {
+                self.bounds.push(*b);
+            }
+        }
+        if self.server.is_none() {
+            self.server = other.server.clone();
+        }
+        self.reindex_loaded(&touched, ix);
+        self.generation += 1;
+        self.outside_history += 1;
+        stats
+    }
+
+    /// Before `p` is loaded over: take what its current version put in
+    /// the referrers and the spatial index out.
+    fn unindex_for_load(&mut self, p: Prim, ix: &mut Reindex) {
+        match p {
+            Prim::Node(n) => {
+                if self.node_in_index(n) {
+                    let c = self.coord(n);
+                    self.index.remove_node(n, c);
+                    self.set_node_in_index(n, false);
+                }
+            }
+            Prim::Way(w) if self.is_live(p) => {
+                for k in 0..self.ways[w.0 as usize].nodes.len() {
+                    let n = self.ways[w.0 as usize].nodes[k];
+                    self.node_ways.remove(n, w);
+                    ix.nodes.push(n);
+                }
+                self.index.set_way(w, None);
+            }
+            Prim::Relation(r) if self.is_live(p) => {
+                for k in 0..self.relations[r.0 as usize].members.len() {
+                    let m = self.relations[r.0 as usize].members[k].prim;
+                    self.remove_rel_ref(m, r);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// After a merge loaded `touched` (taken out first with
+    /// `unindex_for_load`): put them in the indexes, and in `changed`.
+    /// Big merges rebuild everything instead; edits not yet taken by
+    /// the views stay in `changed` either way.
+    fn reindex_loaded(&mut self, touched: &[Prim], mut ix: Reindex) {
+        if !ix.incremental {
+            let pending = std::mem::take(&mut self.changed);
+            self.finish_load();
+            self.changed = pending;
+            self.changed.extend(touched);
+            return;
+        }
+        for &p in touched {
+            match p {
+                Prim::Node(n) => ix.nodes.push(n),
+                Prim::Way(w) if self.is_live(p) => {
+                    for k in 0..self.ways[w.0 as usize].nodes.len() {
+                        let n = self.ways[w.0 as usize].nodes[k];
+                        self.node_ways.add(n, w);
+                        ix.nodes.push(n);
+                    }
+                }
+                Prim::Relation(r) if self.is_live(p) => {
+                    for k in 0..self.relations[r.0 as usize].members.len() {
+                        let m = self.relations[r.0 as usize].members[k].prim;
+                        self.rel_refs.entry(m).or_default().push(r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Nodes that became (or stopped being) points, moved or appeared.
+        ix.nodes.sort_unstable();
+        ix.nodes.dedup();
+        for &n in &ix.nodes {
+            self.sync_node_index(n);
+        }
+        // Boxes: the ways loaded, and those of the nodes loaded (moved, or
+        // placeholders filled in).
+        let mut ways: Vec<WayIdx> = Vec::new();
+        for &p in touched {
+            match p {
+                Prim::Way(w) => ways.push(w),
+                Prim::Node(n) => ways.extend(self.node_ways.get(n)),
+                Prim::Relation(_) => {}
+            }
+        }
+        ways.sort_unstable();
+        ways.dedup();
+        for w in ways {
+            self.reindex_way(w);
+        }
+        self.changed.extend(touched);
+        // Edits and merges pile node referrers up in an overlay map: fold
+        // it back into the compact form once it's large.
+        if self.node_ways.overlay_len() > self.nodes.len() / 8 + 4096 {
+            self.build_node_ways();
+        }
+        self.generation += 1;
+    }
+
+    /// Objects the server says it no longer has (deleted there since they
+    /// were downloaded), by id: those untouched here and used by nothing
+    /// live are marked deleted, not as a change to upload (as a download
+    /// would, and not undoable either). Returns them, and the ones kept:
+    /// edited here (the upload will meet the conflict) or still used by
+    /// another object.
+    pub fn forget_deleted_on_server(&mut self, ids: &[OsmId]) -> (Vec<OsmId>, Vec<OsmId>) {
+        let (mut forgotten, mut kept) = (Vec::new(), Vec::new());
+        // Parents first: a way gone frees its nodes, gone too.
+        let mut ids = ids.to_vec();
+        ids.sort_by_key(|i| match i.kind {
+            OsmType::Relation => 0,
+            OsmType::Way => 1,
+            OsmType::Node => 2,
+        });
+        for id in ids {
+            let prim = match id.kind {
+                OsmType::Node => self.find_node(id.id).map(Prim::Node),
+                OsmType::Way => self.find_way(id.id).map(Prim::Way),
+                OsmType::Relation => self.find_relation(id.id).map(Prim::Relation),
+            };
+            let Some(p) = prim.filter(|&p| self.is_live(p)) else { continue };
+            let used = !self.relations_of(p).is_empty() || matches!(p, Prim::Node(n) if self.ways_of(n).next().is_some());
+            if self.meta(p).is_modified() || used {
+                kept.push(id);
+                continue;
+            }
+            self.apply_all(vec![crate::Edit::Flags { prim: p, flags: (self.meta(p).flags | flags::DELETED) & !flags::MODIFIED }]);
+            forgotten.push(id);
+        }
+        self.generation += 1;
+        if !forgotten.is_empty() {
+            self.outside_history += 1;
+        }
+        (forgotten, kept)
+    }
+
+    /// Objects here that a fresh download of `area` (`other`) should have
+    /// brought and didn't: untouched nodes inside it, untouched ways with
+    /// a node inside it. The server may have deleted them; ask for them by
+    /// id to know (JOSM's "potentially deleted"). Relations aren't checked.
+    pub fn absent_from(&self, other: &DataSet, area: &crate::BBox) -> Vec<OsmId> {
+        let untouched = |m: Meta| m.id > 0 && m.is_live() && !m.is_modified() && !m.is_incomplete();
+        let mut out = Vec::new();
+        for n in self.nodes_in(area) {
+            let m = self.node(n).meta.get();
+            if untouched(m) && other.find_node(m.id).is_none() {
+                out.push(OsmId { kind: OsmType::Node, id: m.id });
+            }
+        }
+        for w in self.ways_in(area) {
+            let m = self.way(w).meta.get();
+            if untouched(m) && other.find_way(m.id).is_none() && self.way(w).nodes.iter().any(|&n| area.contains(self.coord(n))) {
+                out.push(OsmId { kind: OsmType::Way, id: m.id });
+            }
+        }
+        out
+    }
+
+    /// What is missing to have relation `r` whole: members that are only
+    /// placeholders, and member ways whose nodes are. Ids are deduplicated,
+    /// in member order; objects created locally are never missing.
+    pub fn missing_members(&self, r: RelIdx) -> Vec<OsmId> {
+        let mut out: Vec<OsmId> = Vec::new();
+        for m in &self.relation(r).members {
+            let missing = match m.prim {
+                Prim::Way(w) if !self.way(w).meta.is_incomplete() => {
+                    self.way(w).meta.is_live() && self.way(w).nodes.iter().any(|&n| self.node(n).meta.is_incomplete())
+                }
+                p => self.meta(p).is_incomplete(),
+            };
+            let id = self.osm_id(m.prim);
+            if missing && id.id > 0 && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// What downloading the members of `r` fetches: its missing members
+    /// and, for a route master, those of its routes too. `then`: routes not
+    /// loaded yet, whose members are fetched once they are.
+    pub fn members_to_download(&self, r: RelIdx) -> (Vec<OsmId>, Vec<OsmId>) {
+        let mut ids = self.missing_members(r);
+        let mut then = Vec::new();
+        if self.tag(Prim::Relation(r), "type") == Some("route_master") {
+            for m in &self.relation(r).members {
+                let Prim::Relation(route) = m.prim else { continue };
+                if self.meta(m.prim).is_incomplete() {
+                    let id = self.osm_id(m.prim);
+                    if id.id > 0 && !then.contains(&id) {
+                        then.push(id);
+                    }
+                } else if self.meta(m.prim).is_live() {
+                    for id in self.missing_members(route) {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        (ids, then)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Edit, LatLon, Tags};
+
+    fn node_ds(entries: &[(i64, u32, f64)]) -> DataSet {
+        let mut ds = DataSet::new();
+        for &(id, version, lat) in entries {
+            ds.load_node(Meta { id, version, ..Default::default() }, Tags::default(), LatLon::from_degrees(lat, 0.0));
+        }
+        ds.finish_load();
+        ds
+    }
+
+    /// Everything the indexes answer, to compare an incremental update
+    /// with a rebuild.
+    #[allow(clippy::type_complexity)]
+    fn indexes(ds: &DataSet) -> (Vec<Option<crate::BBox>>, Vec<Vec<WayIdx>>, Vec<Vec<RelIdx>>, Vec<bool>, Vec<Vec<NodeIdx>>, Vec<Vec<WayIdx>>) {
+        let boxes = [crate::BBox::from_degrees(-90.0, -180.0, 90.0, 180.0), crate::BBox::from_degrees(0.0, -1.0, 0.035, 1.0), crate::BBox::from_degrees(4.0, -1.0, 6.0, 1.0)];
+        let prims = ds.prims();
+        (
+            ds.way_indices().map(|w| ds.way_bbox(w)).collect(),
+            ds.node_indices().map(|n| ds.parent_ways(n)).collect(),
+            prims
+                .map(|p| {
+                    let mut v = ds.relations_of(p).to_vec();
+                    v.sort_unstable();
+                    v
+                })
+                .collect(),
+            ds.node_indices().map(|n| ds.node_in_index(n)).collect(),
+            boxes.iter().map(|b| ds.nodes_in(b)).collect(),
+            boxes.iter().map(|b| ds.ways_in(b)).collect(),
+        )
+    }
+
+    /// A layer with ways, a placeholder and a relation (plus filler so a
+    /// small download counts as small), and a download that moves a node,
+    /// tags another, changes a way's nodes and a relation's members, fills
+    /// the placeholder and brings new objects.
+    fn layer_and_download() -> (DataSet, DataSet) {
+        let m = |id, version| Meta { id, version, ..Default::default() };
+        let mut ds = DataSet::new();
+        let mut n: Vec<NodeIdx> = (1..=5).map(|i| ds.load_node(m(i, 1), Tags::default(), LatLon::from_degrees(i as f64 * 0.005, 0.0))).collect();
+        let tagged = ds.make_tags([("amenity", "bench")]);
+        n.push(ds.load_node(m(6, 1), tagged, LatLon::from_degrees(0.03, 0.0)));
+        let ph = ds.load_node_ref(7);
+        let w10 = ds.load_way(m(10, 1), Tags::default(), vec![n[0], n[1], n[2]]);
+        let w11 = ds.load_way(m(11, 1), Tags::default(), vec![n[2], n[3]]);
+        ds.load_way(m(12, 1), Tags::default(), vec![n[4], ph]);
+        let role = ds.intern("");
+        ds.load_relation(m(20, 1), Tags::default(), vec![Member { prim: Prim::Way(w10), role }, Member { prim: Prim::Node(n[5]), role }]);
+        let _ = w11;
+        for i in 0..200 {
+            ds.load_node(m(1000 + i, 1), Tags::default(), LatLon::from_degrees(10.0, i as f64 * 0.01));
+        }
+        ds.finish_load();
+
+        let mut dl = DataSet::new();
+        let d2 = dl.load_node(m(2, 2), Tags::default(), LatLon::from_degrees(5.0, 0.0));
+        let bench = dl.make_tags([("highway", "crossing")]);
+        let d3 = dl.load_node(m(3, 2), bench, LatLon::from_degrees(0.015, 0.0));
+        // Node 4, unchanged, leaves way 11: a point now.
+        dl.load_node(m(4, 1), Tags::default(), LatLon::from_degrees(0.02, 0.0));
+        dl.load_node(m(7, 1), Tags::default(), LatLon::from_degrees(0.035, 0.0));
+        let d8 = dl.load_node(m(8, 1), Tags::default(), LatLon::from_degrees(0.04, 0.0));
+        let d9 = dl.load_node_ref(9);
+        let dw11 = dl.load_way(m(11, 2), Tags::default(), vec![d3, d8]);
+        let dw13 = dl.load_way(m(13, 1), Tags::default(), vec![d8, d9]);
+        let role = dl.intern("");
+        dl.load_relation(m(20, 2), Tags::default(), vec![Member { prim: Prim::Way(dw11), role }, Member { prim: Prim::Node(d2), role }]);
+        dl.load_relation(m(21, 1), Tags::default(), vec![Member { prim: Prim::Way(dw13), role }]);
+        dl.finish_load();
+        (ds, dl)
+    }
+
+    #[test]
+    fn a_small_download_updates_the_indexes_as_a_rebuild_would() {
+        for layer in [false, true] {
+            let (mut ds, dl) = layer_and_download();
+            // An edit the views haven't taken yet.
+            let n1 = ds.find_node(1).unwrap();
+            ds.apply_all(vec![Edit::Coord { node: n1, coord: LatLon::from_degrees(0.001, 0.0) }]);
+            assert!(Reindex::new(&ds, &dl).incremental);
+            if layer {
+                ds.merge_layer(&dl);
+            } else {
+                ds.merge(&dl);
+            }
+            assert!(ds.changed.contains(&Prim::Node(n1)), "a merge keeps pending changes for the views");
+            let n2 = ds.find_node(2).unwrap();
+            assert!(ds.changed.contains(&Prim::Node(n2)));
+            let incremental = indexes(&ds);
+            ds.finish_load();
+            assert_eq!(incremental, indexes(&ds), "merge_layer: {layer}");
+        }
+    }
+
+    #[test]
+    fn a_big_download_rebuilds_and_keeps_pending_changes() {
+        let mut local = node_ds(&[(1, 1, 1.0)]);
+        let n1 = local.find_node(1).unwrap();
+        local.apply_all(vec![Edit::Coord { node: n1, coord: LatLon::from_degrees(1.5, 0.0) }]);
+        let server = node_ds(&[(2, 1, 2.0), (3, 1, 3.0)]);
+        local.merge(&server);
+        assert!(local.changed.contains(&Prim::Node(n1)));
+        assert_eq!(local.nodes_in(&crate::BBox::from_degrees(0.0, -1.0, 4.0, 1.0)).len(), 3);
+    }
+
+    #[test]
+    fn merge_adds_updates_and_keeps_local_edits() {
+        let mut local = node_ds(&[(1, 1, 1.0), (2, 1, 2.0), (3, 1, 3.0)]);
+        // Edit node 3 locally.
+        let n3 = local.find_node(3).unwrap();
+        local.apply_all(vec![Edit::Coord { node: n3, coord: LatLon::from_degrees(30.0, 0.0) }]);
+
+        // Server: node 1 unchanged, node 2 newer, node 3 newer (conflict), node 4 new.
+        let server = node_ds(&[(1, 1, 1.0), (2, 2, 20.0), (3, 2, 3.5), (4, 1, 4.0)]);
+        let stats = local.merge(&server);
+        assert_eq!(stats, MergeStats { added: 1, updated: 1, unchanged: 1, conflicts: 1 });
+        assert_eq!(local.coord(local.find_node(2).unwrap()).lat(), 20.0);
+        assert_eq!(local.coord(n3).lat(), 30.0, "local edit kept");
+        assert!(local.find_node(4).is_some());
+        assert!(!local.meta(Prim::Node(local.find_node(4).unwrap())).is_modified());
+    }
+
+    #[test]
+    fn merge_brings_users_uids() {
+        let mut local = node_ds(&[(1, 1, 0.0)]);
+        let mut server = DataSet::new();
+        let ana = server.intern("Ana");
+        server.set_uid(ana, 42);
+        server.load_node(Meta { id: 2, version: 1, user: ana, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 0.0));
+        server.finish_load();
+        local.merge(&server);
+        let n = local.find_node(2).unwrap();
+        let user = local.meta(crate::Prim::Node(n)).user;
+        assert_eq!((local.str(user), local.uid(user)), ("Ana", Some(42)));
+    }
+
+    #[test]
+    fn merge_fills_placeholders_and_links_ways() {
+        // Local has a way whose second node was outside the first download.
+        let mut local = DataSet::new();
+        let a = local.load_node(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = local.load_node_ref(2);
+        let w = local.load_way(Meta { id: 10, version: 1, ..Default::default() }, Tags::default(), vec![a, b]);
+        local.finish_load();
+        assert!(local.node(b).meta.is_incomplete());
+
+        let server = node_ds(&[(2, 1, 0.001)]);
+        local.merge(&server);
+        assert!(local.node(b).meta.is_live(), "placeholder filled in");
+        assert_eq!(local.parent_ways(b), vec![w]);
+        assert!(local.way_bbox(w).is_some());
+    }
+
+    #[test]
+    fn missing_members_lists_placeholders_and_half_ways() {
+        let mut ds = DataSet::new();
+        let a = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node_ref(2);
+        let half = ds.load_way(Meta { id: 10, version: 1, ..Default::default() }, Tags::default(), vec![a, b]);
+        let whole = ds.load_way(Meta { id: 11, version: 1, ..Default::default() }, Tags::default(), vec![a]);
+        let gone = ds.load_way_ref(12);
+        let child = ds.load_relation_ref(5);
+        let members = [Prim::Way(half), Prim::Way(whole), Prim::Way(gone), Prim::Relation(child), Prim::Way(gone), Prim::Node(a)]
+            .into_iter()
+            .map(|prim| Member { prim, role: ds.intern("") })
+            .collect();
+        let r = ds.load_relation(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), members);
+        ds.finish_load();
+        let ids: Vec<String> = ds.missing_members(r).iter().map(|i| i.to_string()).collect();
+        assert_eq!(ids, ["w10", "w12", "r5"]);
+    }
+
+    #[test]
+    fn a_route_masters_routes_come_whole() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        let a = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node_ref(2);
+        let half = ds.load_way(m(10), Tags::default(), vec![a, b]);
+        let role = ds.intern("");
+        let route = ds.make_tags([("type", "route")]);
+        let loaded = ds.load_relation(m(20), route, vec![Member { prim: Prim::Way(half), role }, Member { prim: Prim::Node(a), role }]);
+        let unloaded = ds.load_relation_ref(21);
+        let master = ds.make_tags([("type", "route_master")]);
+        let members = vec![Member { prim: Prim::Relation(loaded), role }, Member { prim: Prim::Relation(unloaded), role }];
+        let rm = ds.load_relation(m(30), master, members.clone());
+        let other = ds.load_relation(m(31), Tags::default(), members);
+        ds.finish_load();
+        let ids = |v: Vec<OsmId>| v.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        let (now, then) = ds.members_to_download(rm);
+        assert_eq!((ids(now), ids(then)), (vec!["r21".to_string(), "w10".into()], vec!["r21".to_string()]));
+        // Any other relation: one level.
+        let (now, then) = ds.members_to_download(other);
+        assert_eq!((ids(now), then.len()), (vec!["r21".to_string()], 0));
+    }
+
+    #[test]
+    fn objects_deleted_on_the_server_are_forgotten_unless_edited_or_used() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        let lone = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let edited = ds.load_node(m(2), Tags::default(), LatLon::from_degrees(0.0, 0.001));
+        let a = ds.load_node(m(3), Tags::default(), LatLon::from_degrees(0.0, 0.002));
+        let b = ds.load_node(m(4), Tags::default(), LatLon::from_degrees(0.0, 0.003));
+        let w = ds.load_way(m(10), Tags::default(), vec![a, b]);
+        ds.finish_load();
+        ds.apply_all(vec![Edit::Coord { node: edited, coord: LatLon::from_degrees(0.0, 0.0015) }]);
+        let id = |kind, id| OsmId { kind, id };
+        let (gone, kept) = ds.forget_deleted_on_server(&[id(OsmType::Node, 1), id(OsmType::Node, 2), id(OsmType::Node, 3), id(OsmType::Way, 10), id(OsmType::Node, 99)]);
+        assert_eq!(gone, [id(OsmType::Way, 10), id(OsmType::Node, 1), id(OsmType::Node, 3)], "the way first, which frees its node");
+        assert_eq!(kept, [id(OsmType::Node, 2)], "edited here");
+        assert!(!ds.is_live(Prim::Node(lone)) && !ds.is_live(Prim::Way(w)));
+        // A node still in a live way stays.
+        let c = ds.load_node(m(5), Tags::default(), LatLon::from_degrees(0.0, 0.004));
+        ds.load_way(m(11), Tags::default(), vec![b, c]);
+        ds.finish_load();
+        let (gone, kept) = ds.forget_deleted_on_server(&[id(OsmType::Node, 5)]);
+        assert!(gone.is_empty() && kept == [id(OsmType::Node, 5)], "{gone:?} {kept:?}");
+        assert!(ds.changes().deleted.is_empty(), "nothing to upload for them");
+        assert_eq!(ds.changes().modified, [Prim::Node(edited)]);
+    }
+
+    #[test]
+    fn what_a_fresh_download_lacks() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        let inside = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(0.5, 0.5));
+        let outside = ds.load_node(m(2), Tags::default(), LatLon::from_degrees(5.0, 5.0));
+        ds.load_way(m(10), Tags::default(), vec![inside, outside]);
+        ds.load_node(m(3), Tags::default(), LatLon::from_degrees(0.6, 0.6));
+        ds.finish_load();
+        // The download has node 3 only: node 1 and way 10 may be gone,
+        // node 2 is outside the area.
+        let fresh = node_ds(&[(3, 1, 0.6)]);
+        let area = crate::BBox::from_degrees(0.0, 0.0, 1.0, 1.0);
+        let mut absent = ds.absent_from(&fresh, &area);
+        absent.sort_by_key(|i| (i.kind, i.id));
+        assert_eq!(absent, [OsmId { kind: OsmType::Node, id: 1 }, OsmId { kind: OsmType::Way, id: 10 }]);
+    }
+
+    #[test]
+    fn merging_layers_keeps_edits_and_renumbers_new_objects() {
+        let m = |id, version| Meta { id, version, ..Default::default() };
+        // This layer: server node 1, and a new node -1.
+        let mut a = DataSet::new();
+        a.load_node(m(1, 1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        a.finish_load();
+        let mine = a.alloc_node(LatLon::from_degrees(1.0, 1.0));
+        a.apply_all(vec![a.create_edit(Prim::Node(mine))]);
+        // The other: node 1 moved there, node 2, and a new way of new nodes.
+        let mut b = DataSet::new();
+        let n1 = b.load_node(m(1, 1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        b.load_node(m(2, 1), Tags::default(), LatLon::from_degrees(0.5, 0.0));
+        b.finish_load();
+        let (p, q) = (b.alloc_node(LatLon::from_degrees(2.0, 2.0)), b.alloc_node(LatLon::from_degrees(2.0, 2.1)));
+        let nw = b.alloc_way();
+        b.apply_all(vec![
+            Edit::Coord { node: n1, coord: LatLon::from_degrees(0.0, 0.1) },
+            b.create_edit(Prim::Node(p)),
+            b.create_edit(Prim::Node(q)),
+            b.create_edit(Prim::Way(nw)),
+            Edit::WayNodes { way: nw, nodes: vec![p, q] },
+        ]);
+        let st = a.merge_layer(&b);
+        assert_eq!((st.added, st.updated, st.conflicts), (4, 1, 0), "{st:?}");
+        let c = a.changes();
+        assert_eq!((c.created.len(), c.modified.len()), (4, 1), "my node, the two new nodes and the way; node 1 moved");
+        assert!((a.coord(a.find_node(1).unwrap()).lon() - 0.1).abs() < 1e-9);
+        assert_eq!(a.node(mine).meta.id, -1, "this layer's new node keeps its id");
+        let way = a.find_way(-4).expect("the other layer's way, renumbered");
+        assert!(a.way(way).nodes.iter().all(|&n| a.node(n).meta.id < -1));
+        // Edited in both: this layer's version stays.
+        b.apply_all(vec![Edit::Coord { node: n1, coord: LatLon::from_degrees(0.0, 0.2) }]);
+        assert_eq!(a.merge_layer(&b).conflicts, 1);
+        assert!((a.coord(a.find_node(1).unwrap()).lon() - 0.1).abs() < 1e-9);
+    }
+}

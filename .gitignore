@@ -1,0 +1,6 @@
+/target
+.DS_Store
+*~lock~
+__pycache__/
+# Local build settings (the OAuth client ids: docs/building.md).
+/.cargo/config.toml

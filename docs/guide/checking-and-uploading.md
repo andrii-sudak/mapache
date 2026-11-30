@@ -1,0 +1,59 @@
+# Checking and uploading
+
+English · [Español](es/checking-and-uploading.md)
+
+Mapache checks your edits as you make them and shows you everything an
+upload would send before it goes. Uploads go to the OSM *development
+server* (a sandbox for testing) by default, until you pick
+openstreetmap.org in Settings → Account. The development server holds only
+scattered test data: to work on your area's real data, switch to
+openstreetmap.org first.
+
+## Issues
+
+The Issues tab (⚠ on the left) lists problems in what you created or
+modified: crossings without a junction, outdated tags, likely typos,
+duplicate nodes, unclosed areas, untagged objects. Click one to frame it;
+**Fix** repairs it as an undoable edit. The eye button ignores a warning
+(right-click: every one like it); errors can't be ignored.
+
+![The Issues tab with an outdated tag, its Fix button beside it](images/issues.jpg)
+
+## Review & Upload
+
+**Review & Upload** (cloud button, ⌘⇧U) lists the created, modified and
+deleted objects, highlighted on the map, with the validator's verdict
+(errors block the upload) and a suggested changeset comment. **Export
+.osc** saves the changes as a file instead. **Upload Selection…** (File
+menu) sends only the selected objects' changes.
+
+In that list, and in the Changes to upload tab, point at a modified
+object to see on the map what you changed in it: how it was (dashed),
+vertices you added (green), removed (red ✕) and moved (orange, with a line
+from where they were).
+
+If the connection drops and Mapache can't tell whether an upload arrived,
+it stops further uploads until you **Check the changeset again**:
+uploading blindly could create objects twice.
+
+![Review changes: three new objects, no problems found, the suggested changeset comment](images/review.jpg)
+
+## Accounts and changesets
+
+**Sign in** opens your browser; no password passes through Mapache.
+Settings → Account holds your accounts on each server; the one you pick
+decides where downloads come from and uploads go, and switching to
+openstreetmap.org asks first. **Your changesets** (File menu) lists your
+recent changesets, to see their discussion, comment, upload into an open
+one or close it.
+
+Tip: to add a second account on the same server, sign out of the website
+in your browser first, or it signs you in as the same account again.
+
+## Validation rules of your own
+
+Settings → Validation turns checks on and off and adds JOSM's tag-checker
+rules (**Get JOSM's rules**, a file or a web address). **My rules** makes
+a rule without writing MapCSS (which objects must or must not have which
+tags), and **Try on the data** shows what it would flag. They're saved as
+MapCSS, so JOSM can use them too.

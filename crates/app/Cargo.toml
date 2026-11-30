@@ -1,0 +1,53 @@
+[package]
+name = "mapache-app"
+description = "Mapache desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mapache"
+path = "src/main.rs"
+
+[dependencies]
+mapache-core.workspace = true
+mapache-editor.workspace = true
+mapache-modules.workspace = true
+mapache-mcp.workspace = true
+getrandom = "0.3"
+# "Today" in the user's time zone.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+mapache-io.workspace = true
+mapache-render.workspace = true
+mapache-presets.workspace = true
+mapache-validator.workspace = true
+mapache-tools.workspace = true
+mapache-mod-transit.workspace = true
+mapache-mod-turns.workspace = true
+mapache-mod-sidewalks.workspace = true
+mapache-mod-buildings.workspace = true
+mapache-mod-hours.workspace = true
+mapache-mod-shapes.workspace = true
+mapache-mod-brands.workspace = true
+mapache-mod-ontology.workspace = true
+mapache-mod-analysis.workspace = true
+mapache-mod-view3d.workspace = true
+mapache-mod-lanes.workspace = true
+eframe = { workspace = true, features = ["persistence"] }
+egui-wgpu.workspace = true
+bytemuck.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+webbrowser = "1.2"
+rustc-hash.workspace = true
+png = "0.18"
+ureq = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+resvg = { version = "0.48", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = "0.21"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSArray", "NSLocale", "NSNotification", "NSString", "NSURL"] }

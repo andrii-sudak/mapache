@@ -1,0 +1,147 @@
+//! "Find and Replace in Tags": regular expressions over tag values (of the
+//! keys a pattern matches) or over keys, in the selection or all data,
+//! narrowed by a query; what would change listed live, applied as one
+//! undo step (action `tag.replace`).
+
+use eframe::egui::{self, RichText};
+use mapache_editor::{ActionCall, Editor};
+use serde_json::{json, Value};
+
+use crate::i18n::{tr, tr_msg, trf, trn, trnf};
+use crate::icons;
+
+#[derive(Default)]
+pub struct ReplaceWindow {
+    pub open: bool,
+    key: String,
+    find: String,
+    replace: String,
+    /// Rename keys instead of changing values.
+    keys: bool,
+    /// All data instead of the selection.
+    all: bool,
+    query: String,
+    focus: bool,
+    /// The preview for (params, data generation), or why there is none.
+    preview: Option<(String, u64, Result<Value, String>)>,
+}
+
+impl ReplaceWindow {
+    pub fn show(&mut self, has_selection: bool) {
+        self.open = true;
+        self.focus = true;
+        self.all = !has_selection;
+    }
+
+    fn params(&self) -> Value {
+        json!({ "key": self.key, "find": self.find, "replace": self.replace, "keys": self.keys, "all": self.all, "query": self.query })
+    }
+
+    /// Returns the call to run when Apply is pressed, or one to select an
+    /// object of the preview.
+    pub fn ui(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<ActionCall> {
+        if !self.open {
+            return None;
+        }
+        let mut out = None;
+        let mut open = true;
+        let has_selection = !editor.selection().is_empty();
+        if !has_selection {
+            self.all = true;
+        }
+        egui::Window::new(tr("Find and replace in tags")).id(egui::Id::unique("replace_tags_window")).open(&mut open).collapsible(false).default_width(480.0).show(ctx, |ui| {
+            let field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| {
+                ui.label(crate::theme::hint(label));
+                ui.add(egui::TextEdit::singleline(text).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).hint_text(hint))
+            };
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::hint(tr("Replace in")));
+                crate::theme::switch(ui, &mut self.keys, tr("Values"), tr("Keys"));
+            });
+            ui.add_space(crate::theme::space::S);
+            if !self.keys {
+                field(ui, tr("Keys (whole key, a regular expression; empty: any)"), &mut self.key, "name|addr:street");
+            }
+            let f = field(ui, tr("Find (regular expression)"), &mut self.find, "^C/\\s*");
+            if std::mem::take(&mut self.focus) {
+                f.request_focus();
+            }
+            field(ui, tr("Replace with ($1 for a group; empty removes what matches)"), &mut self.replace, "Calle ");
+            ui.add_space(crate::theme::space::S);
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::hint(tr("Where")));
+                ui.add_enabled_ui(has_selection, |ui| {
+                    crate::theme::switch(ui, &mut self.all, tr("Selection"), tr("All data"));
+                });
+            });
+            field(ui, tr("Only objects matching (optional)"), &mut self.query, "highway type:way");
+
+            // What would change: worked out again when a field or the data
+            // changes.
+            let params = self.params();
+            let key = params.to_string();
+            let generation = editor.layer().map(|l| l.ds.generation()).unwrap_or(0);
+            if self.preview.as_ref().is_none_or(|(k, g, _)| *k != key || *g != generation) {
+                let r = if self.find.is_empty() {
+                    Err(String::new())
+                } else {
+                    // Checked here first: a half-typed pattern isn't news
+                    // for the status bar.
+                    mapache_editor::replace::Replace::from_params(&params).and_then(|_| editor.run(&ActionCall::new("tag.replace_preview", params.clone())))
+                };
+                self.preview = Some((key, generation, r));
+            }
+            ui.add_space(crate::theme::space::M);
+            let mut ready = false;
+            match &self.preview {
+                Some((_, _, Ok(v))) => {
+                    let objects = v["objects"].as_u64().unwrap_or(0);
+                    let tags = v["tags"].as_u64().unwrap_or(0);
+                    ready = objects > 0;
+                    ui.label(crate::theme::strong(trnf("{n} tag in {objects}", "{n} tags in {objects}", tags as usize, &[("objects", &trn("{n} object", "{n} objects", objects as usize))]), crate::theme::size::SECTION));
+                    egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                        for c in v["changes"].as_array().into_iter().flatten().take(200) {
+                            let id = c["id"].as_str().unwrap_or("");
+                            let from = c["from"].as_str().unwrap_or("");
+                            let to = c["to"].as_str().map_or_else(|| tr("(removed)").to_string(), str::to_string);
+                            let line = if self.keys { format!("{id}  {from} → {to}") } else { format!("{id}  {}: {from} → {to}", c["key"].as_str().unwrap_or("")) };
+                            let tip = format!("{line}\n{}", tr("Click: select it"));
+                            let r = ui.add(egui::Label::new(RichText::new(line).monospace().size(crate::theme::size::SMALL)).truncate().sense(egui::Sense::click()));
+                            if r.on_hover_text(tip).clicked() {
+                                out = Some(ActionCall::new("selection.set", json!({ "ids": [id] })));
+                            }
+                        }
+                        if tags > 200 {
+                            ui.label(crate::theme::hint(trf("… and {n} more", &[("n", &(tags - 200))])));
+                        }
+                    });
+                    let conflicts = v["conflicts"].as_array().map_or(0, Vec::len);
+                    if conflicts > 0 {
+                        ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::trn("{n} key not renamed: the object already has the new key with another value", "{n} keys not renamed: the objects already have the new key with another value", conflicts))).color(crate::theme::warning(ui)));
+                    }
+                }
+                Some((_, _, Err(e))) if !e.is_empty() => {
+                    ui.label(RichText::new(icons::with("triangle-alert", &tr_msg(e))).color(crate::theme::error(ui)));
+                }
+                _ => {
+                    ui.label(crate::theme::hint(tr("Type what to find: what would change shows here.")));
+                }
+            }
+            ui.add_space(crate::theme::space::M);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(ready, egui::Button::new(icons::with("replace", tr("Replace")))).on_hover_text(tr("All at once: one undo takes it back")).clicked() {
+                        out = Some(ActionCall::new("tag.replace", self.params()));
+                    }
+                    if ui.button(tr("Close")).clicked() {
+                        self.open = false;
+                    }
+                });
+            });
+        });
+        if !open {
+            self.open = false;
+        }
+        out
+    }
+}

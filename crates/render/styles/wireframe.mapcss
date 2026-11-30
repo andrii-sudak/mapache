@@ -1,0 +1,13 @@
+/* Mapache wireframe: the bare geometry, as JOSM's wireframe mode — every
+   way a thin line (tagged ones brighter), no fills, labels or icons,
+   nodes as small dots. For untangling dense data and checking
+   connections. */
+
+meta { title: "Wireframe"; }
+canvas { fill-color: #000000; selected-color: #ff4d4d; hover-color: #ffd24d; vertex-color: #e0e050; new-color: #5fe0a0; }
+
+way { color: #8a8a8a; width: 1; z-index: 9; }
+way:tagged { color: #e6e6e6; }
+area { fill-opacity: 0; }
+node { symbol-fill-color: #e0e050; symbol-size: 3; }
+node:tagged { symbol-fill-color: #ff7a3a; symbol-size: 4.5; }

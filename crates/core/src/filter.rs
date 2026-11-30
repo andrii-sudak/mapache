@@ -1,0 +1,271 @@
+//! View filters: hide or dim objects by query (`building`, `landuse |
+//! natural`, …) to work on one thing at a time. Hidden objects are not
+//! drawn and cannot be picked; dimmed ones are drawn faded and cannot be
+//! picked either. Filters never change the data.
+
+use crate::query::Query;
+use crate::{DataSet, OsmId, Prim};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Visibility {
+    Normal,
+    Dimmed,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterMode {
+    Hide,
+    Dim,
+}
+
+impl FilterMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "hide" => Some(FilterMode::Hide),
+            "dim" => Some(FilterMode::Dim),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            FilterMode::Hide => "hide",
+            FilterMode::Dim => "dim",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Filter {
+    pub text: String,
+    query: Query,
+    pub mode: FilterMode,
+    /// Apply to everything that does NOT match ("only roads").
+    pub invert: bool,
+    pub enabled: bool,
+}
+
+impl Filter {
+    pub fn new(text: &str, mode: FilterMode, invert: bool) -> Result<Self, String> {
+        Ok(Filter { text: text.trim().to_string(), query: Query::parse(text)?, mode, invert, enabled: true })
+    }
+}
+
+/// On a bridge (`bridge` other than no).
+pub fn is_bridge(ds: &DataSet, p: Prim) -> bool {
+    ds.tag(p, "bridge").is_some_and(|v| v != "no")
+}
+
+/// In a tunnel of any kind (`tunnel` other than no: a culvert, a passage
+/// through a building too): it passes under something.
+pub fn is_tunnel(ds: &DataSet, p: Prim) -> bool {
+    ds.tag(p, "tunnel").is_some_and(|v| v != "no")
+}
+
+/// Under the ground: in a tunnel other than a passage through a building
+/// (which is at ground level).
+pub fn is_underground(ds: &DataSet, p: Prim) -> bool {
+    is_tunnel(ds, p) && ds.tag(p, "tunnel") != Some("building_passage")
+}
+
+/// What level an object is on: its `layer`, else (a way) 1 on a bridge,
+/// -1 underground ([`is_underground`]), 0 on the ground.
+pub fn level(ds: &DataSet, p: Prim) -> i32 {
+    if let Some(l) = ds.layer(p) {
+        return l;
+    }
+    if !matches!(p, Prim::Way(_)) {
+        return 0;
+    }
+    if is_bridge(ds, p) {
+        1
+    } else if is_underground(ds, p) {
+        -1
+    } else {
+        0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FilterSet {
+    pub filters: Vec<Filter>,
+    /// Levels hidden (see `level`): the underground (a metro), bridges…
+    pub hidden_levels: Vec<i32>,
+    /// Show only these objects (empty: everything): a relation with its
+    /// members and their nodes, a way with its nodes, a node alone (by OSM
+    /// id, so they follow edits).
+    pub only: Vec<OsmId>,
+}
+
+impl FilterSet {
+    pub fn is_active(&self) -> bool {
+        !self.only.is_empty() || !self.hidden_levels.is_empty() || self.filters.iter().any(|f| f.enabled)
+    }
+
+    /// Is `p` the relation `r`, one of its members (or a member of a
+    /// member relation), or a node of a member way?
+    fn in_relation(ds: &DataSet, r: OsmId, p: Prim) -> bool {
+        let is_r = |x: &crate::RelIdx| ds.osm_id(Prim::Relation(*x)) == r;
+        let member_of = |q: Prim| ds.relations_of(q).iter().any(|x| is_r(x) || ds.relations_of(Prim::Relation(*x)).iter().any(is_r));
+        match p {
+            Prim::Relation(x) => is_r(&x) || member_of(p),
+            Prim::Way(_) => member_of(p),
+            Prim::Node(n) => member_of(p) || ds.parent_ways(n).into_iter().any(|w| member_of(Prim::Way(w))),
+        }
+    }
+
+    /// Is `p` part of what object `id` shows: itself, a way's nodes, a
+    /// relation's members?
+    fn shown_with(ds: &DataSet, id: OsmId, p: Prim) -> bool {
+        if ds.osm_id(p) == id {
+            return true;
+        }
+        match ds.find(id) {
+            Some(Prim::Relation(_)) => Self::in_relation(ds, id, p),
+            Some(Prim::Way(w)) => matches!(p, Prim::Node(n) if ds.way(w).nodes.contains(&n)),
+            _ => false,
+        }
+    }
+
+    /// The strongest effect of the enabled filters on `p`.
+    pub fn visibility(&self, ds: &DataSet, p: Prim) -> Visibility {
+        if !self.only.is_empty() && !self.only.iter().any(|&id| Self::shown_with(ds, id, p)) {
+            return Visibility::Hidden;
+        }
+        if !self.hidden_levels.is_empty() && self.hidden_levels.contains(&level(ds, p)) {
+            return Visibility::Hidden;
+        }
+        let mut v = Visibility::Normal;
+        for f in self.filters.iter().filter(|f| f.enabled) {
+            if f.query.matches(ds, p) != f.invert {
+                let e = match f.mode {
+                    FilterMode::Hide => Visibility::Hidden,
+                    FilterMode::Dim => Visibility::Dimmed,
+                };
+                v = v.max(e);
+                if v == Visibility::Hidden {
+                    break;
+                }
+            }
+        }
+        v
+    }
+
+    /// Whether a filter shows only what was edited ("Only changes"): what
+    /// was deleted is shown too then, as a ghost.
+    pub fn shows_edits(&self) -> bool {
+        self.filters.iter().any(|f| f.enabled && f.invert && f.query.asks_edits())
+    }
+
+    /// Whether `p` can be selected: drawn normally. A plain way vertex
+    /// follows its ways (pickable if any of them is).
+    pub fn pickable(&self, ds: &DataSet, p: Prim) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        if let Prim::Node(n) = p {
+            if ds.tags(p).is_empty() && !ds.is_standalone(n) {
+                return ds.parent_ways(n).into_iter().any(|w| self.visibility(ds, Prim::Way(w)) == Visibility::Normal);
+            }
+        }
+        self.visibility(ds, p) == Visibility::Normal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LatLon, Meta};
+
+    #[test]
+    fn a_building_passage_is_at_ground_level() {
+        let mut b = crate::testkit::Builder::new();
+        let (x, y) = (b.point(0.0, 0.0), b.point(0.0, 0.001));
+        let ways = [("bridge", "yes"), ("tunnel", "yes"), ("tunnel", "building_passage"), ("tunnel", "no")].map(|t| b.way(&[x, y], &[("highway", "service"), t]));
+        let ds = b.done();
+        let levels = ways.map(|w| level(&ds, Prim::Way(w)));
+        assert_eq!(levels, [1, -1, 0, 0]);
+        assert!(is_tunnel(&ds, Prim::Way(ways[2])), "still a tunnel: it passes under something");
+    }
+
+    #[test]
+    fn hide_dim_and_invert() {
+        let mut ds = DataSet::new();
+        let t = ds.make_tags([("building", "yes")]);
+        let a = ds.load_node(Meta { id: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node(Meta { id: 2, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.1));
+        let house = ds.load_way(Meta { id: 3, ..Default::default() }, t, vec![a, b]);
+        let r = ds.make_tags([("highway", "residential")]);
+        let road = ds.load_way(Meta { id: 4, ..Default::default() }, r, vec![a, b]);
+        ds.finish_load();
+        let mut f = FilterSet::default();
+        f.filters.push(Filter::new("building", FilterMode::Hide, false).unwrap());
+        assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Hidden);
+        assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
+        // The shared vertex stays pickable through the road.
+        assert!(f.pickable(&ds, Prim::Node(a)));
+        f.filters[0] = Filter::new("highway", FilterMode::Dim, true).unwrap(); // only roads
+        assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Dimmed);
+        assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
+        f.filters[0].enabled = false;
+        assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Normal);
+    }
+
+    #[test]
+    fn only_one_relation() {
+        use crate::Member;
+        let mut ds = DataSet::new();
+        let n = |ds: &mut DataSet, id| ds.load_node(Meta { id, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, id as f64 * 0.001));
+        let (a, b, c, d) = (n(&mut ds, 1), n(&mut ds, 2), n(&mut ds, 3), n(&mut ds, 4));
+        let inside = ds.load_way(Meta { id: 10, ..Default::default() }, Default::default(), vec![a, b]);
+        let outside = ds.load_way(Meta { id: 11, ..Default::default() }, Default::default(), vec![c, d]);
+        let role = ds.intern("");
+        let r = ds.load_relation(Meta { id: 5, ..Default::default() }, Default::default(), vec![Member { prim: Prim::Way(inside), role }]);
+        ds.finish_load();
+        let f = FilterSet { filters: Vec::new(), only: vec![ds.osm_id(Prim::Relation(r))], ..Default::default() };
+        assert!(f.is_active());
+        for p in [Prim::Relation(r), Prim::Way(inside), Prim::Node(a), Prim::Node(b)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Normal, "{p:?}");
+        }
+        for p in [Prim::Way(outside), Prim::Node(c)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
+        }
+        assert!(f.pickable(&ds, Prim::Node(a)) && !f.pickable(&ds, Prim::Node(d)));
+        // A way alone: it and its nodes.
+        let f = FilterSet { filters: Vec::new(), only: vec![ds.osm_id(Prim::Way(outside))], ..Default::default() };
+        for p in [Prim::Way(outside), Prim::Node(c), Prim::Node(d)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Normal, "{p:?}");
+        }
+        for p in [Prim::Way(inside), Prim::Node(a), Prim::Relation(r)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
+        }
+        // A node alone.
+        let f = FilterSet { filters: Vec::new(), only: vec![ds.osm_id(Prim::Node(a))], ..Default::default() };
+        assert_eq!(f.visibility(&ds, Prim::Node(a)), Visibility::Normal);
+        assert_eq!(f.visibility(&ds, Prim::Way(inside)), Visibility::Hidden);
+    }
+
+    #[test]
+    fn levels_hidden() {
+        use crate::{LatLon, Meta};
+        let mut ds = DataSet::new();
+        let a = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node(Meta { id: 2, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.001));
+        let way = |ds: &mut DataSet, id, tags: &[(&str, &str)]| {
+            let t = ds.make_tags(tags.iter().copied());
+            Prim::Way(ds.load_way(Meta { id, version: 1, ..Default::default() }, t, vec![a, b]))
+        };
+        let metro = way(&mut ds, 10, &[("railway", "subway"), ("tunnel", "yes")]);
+        let deep = way(&mut ds, 11, &[("railway", "subway"), ("layer", "-2")]);
+        let road = way(&mut ds, 12, &[("highway", "primary")]);
+        let bridge = way(&mut ds, 13, &[("highway", "primary"), ("bridge", "yes")]);
+        ds.finish_load();
+        assert_eq!([metro, deep, road, bridge].map(|p| level(&ds, p)), [-1, -2, 0, 1]);
+        let f = FilterSet { hidden_levels: vec![-1, -2], ..Default::default() };
+        assert!(f.is_active());
+        assert_eq!(f.visibility(&ds, metro), Visibility::Hidden);
+        assert_eq!(f.visibility(&ds, deep), Visibility::Hidden);
+        assert_eq!(f.visibility(&ds, road), Visibility::Normal);
+        assert_eq!(f.visibility(&ds, bridge), Visibility::Normal);
+    }
+}

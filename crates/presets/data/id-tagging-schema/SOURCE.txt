@@ -1,0 +1,1 @@
+id-tagging-schema 7.3.0 (https://github.com/openstreetmap/id-tagging-schema), dist/presets.min.json, dist/fields.min.json, dist/translations/en.min.json and es.min.json. ISC license: see LICENSE.md.

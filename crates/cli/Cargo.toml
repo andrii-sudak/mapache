@@ -1,0 +1,27 @@
+[package]
+name = "mapache-cli"
+description = "Run Mapache actions without a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mapache-core.workspace = true
+mapache-editor.workspace = true
+mapache-modules.workspace = true
+mapache-io.workspace = true
+mapache-mod-transit.workspace = true
+mapache-mod-turns.workspace = true
+mapache-mod-sidewalks.workspace = true
+mapache-mod-buildings.workspace = true
+mapache-mod-hours.workspace = true
+mapache-mod-shapes.workspace = true
+mapache-mod-brands.workspace = true
+mapache-mod-ontology.workspace = true
+mapache-mod-analysis.workspace = true
+mapache-mod-view3d.workspace = true
+mapache-mod-lanes.workspace = true
+mapache-validator.workspace = true
+mapache-mcp.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,35 @@
+# cargo-about: the third-party licenses of what mapache-app links
+# (scripts/third-party-licenses.sh), and the licenses it may link.
+
+# Permissive licenses (attribution at most): Mapache's own code is the only
+# copyleft in a build. Not here, on purpose: GPL, LGPL, AGPL, MPL (copyleft
+# of others: it would tie Mapache's terms to theirs; decide before adding),
+# CC BY-SA, CC BY-ND, CC BY-NC (share-alike, no derivatives, limited
+# purposes). A crate under anything else stops the build: decide on its
+# license before adding it here.
+accepted = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "CDLA-Permissive-2.0",
+    "bzip2-1.0.6",
+]
+
+# Only what ends up in the binary.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Mapache's own crates (publish = false): not third parties.
+private = { ignore = true }

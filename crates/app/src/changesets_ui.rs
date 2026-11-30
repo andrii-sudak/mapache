@@ -1,0 +1,274 @@
+//! The changeset manager (JOSM's): the signed-in mapper's latest
+//! changesets on the upload server; one opens to its tags, counts and
+//! discussion, to close it, comment on it, frame it, or upload into it.
+//! Its work is the editor's `changeset.*` actions, run on a thread
+//! (`loader::detached`).
+
+use std::collections::HashMap;
+use crate::loader::Pending;
+
+use eframe::egui::{self, RichText};
+use mapache_io::changesets::{Changeset, Comment};
+use mapache_editor::Editor;
+use mapache_io::osm_auth::Server;
+use serde_json::{json, Value};
+
+use crate::i18n::{tr, trf};
+use crate::icons;
+
+/// What the window asks the app to do.
+pub enum Ask {
+    /// Sign in again with the "comment on changesets" permission.
+    SignInForComments,
+    /// Frame these edits on the map.
+    Frame(mapache_core::BBox),
+    /// Upload the next changes into this open changeset (Review panel).
+    UploadInto(u64),
+}
+
+type Detail = Result<(Changeset, Vec<Comment>), String>;
+
+#[derive(Default)]
+pub struct ChangesetsWindow {
+    pub open: bool,
+    /// The list, for the user and server it was fetched for.
+    list: Option<(String, Result<Vec<Changeset>, String>)>,
+    list_rx: Option<Pending<Result<Vec<Changeset>, String>>>,
+    /// The changeset unfolded, its details as fetched.
+    shown: Option<u64>,
+    details: HashMap<u64, Detail>,
+    detail_rx: Option<Pending<(u64, Detail)>>,
+    /// A close or a comment on its way: the answer (ok: what happened).
+    write_rx: Option<Pending<(u64, Result<String, String>)>>,
+    note: Option<Result<String, String>>,
+    draft: String,
+}
+
+impl ChangesetsWindow {
+    /// Open changesets in the list (id, comment, changes so far), for the
+    /// Review panel's choice of where to upload.
+    pub fn open_ones(&self) -> Vec<(u64, String, usize)> {
+        match &self.list {
+            Some((_, Ok(v))) => v.iter().filter(|c| c.open).map(|c| (c.id, c.tag("comment").unwrap_or("").to_string(), c.changes as usize)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Fetch the list (again) for `user` on `server` (an account signed in
+    /// there: `changeset.list`).
+    pub fn refresh(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, user: &str) {
+        let key = format!("{}|{user}", server.key());
+        let rx = crate::loader::detached(editor, ctx, "changeset.list", json!({ "limit": 30, "account": user }), |r| r.and_then(|v| v.as_array().map(|a| a.iter().filter_map(Changeset::from_json).collect()).ok_or_else(|| "an unexpected answer".to_string())));
+        self.list_rx = Some(rx);
+        self.list = Some((key, self.list.take().map(|l| l.1).unwrap_or(Ok(Vec::new()))));
+    }
+
+    /// Fetch the list unless it is there (or on its way) for this user.
+    pub fn ensure(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, user: &str) {
+        let key = format!("{}|{user}", server.key());
+        if self.list_rx.is_none() && self.list.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.refresh(editor, ctx, server, user);
+        }
+    }
+
+    fn fetch_detail(&mut self, editor: &Editor, ctx: &egui::Context, id: u64) {
+        let parse = |v: Value| -> Option<(Changeset, Vec<Comment>)> { Some((Changeset::from_json(&v)?, v["discussion"].as_array()?.iter().filter_map(Comment::from_json).collect())) };
+        self.detail_rx = Some(crate::loader::detached(editor, ctx, "changeset.get", json!({ "id": id }), move |r| (id, r.and_then(|v| parse(v).ok_or_else(|| "an unexpected answer".to_string())))));
+    }
+
+    fn receive(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, user: &str) {
+        if let Some(r) = self.list_rx.as_ref().and_then(Pending::take) {
+            self.list_rx = None;
+            if let Some(l) = &mut self.list {
+                l.1 = r;
+            }
+        }
+        // (A lost answer only stops the waiting: its id went with it.)
+        if let Some(got) = self.detail_rx.as_ref().and_then(Pending::poll) {
+            self.detail_rx = None;
+            if let Ok((id, d)) = got {
+                self.details.insert(id, d);
+            }
+        }
+        if let Some(got) = self.write_rx.as_ref().and_then(Pending::poll) {
+            self.write_rx = None;
+            let (id, r) = got.unwrap_or_else(|e| (0, Err(e)));
+            if r.is_ok() {
+                self.draft.clear();
+                self.details.remove(&id);
+                self.fetch_detail(editor, ctx, id);
+                self.refresh(editor, ctx, server, user);
+            }
+            self.note = Some(r);
+        }
+    }
+
+    pub fn ui(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, account: Option<&mapache_editor::Account>) -> Option<Ask> {
+        if !self.open {
+            return None;
+        }
+        let mut ask = None;
+        let mut open = self.open;
+        let user = account.map(|a| a.user.clone());
+        if let Some(u) = &user {
+            self.ensure(editor, ctx, server, u);
+            self.receive(editor, ctx, server, u);
+        }
+        egui::Window::new(tr("Your changesets")).id(egui::Id::unique("changesets_window")).open(&mut open).default_width(460.0).default_height(520.0).show(ctx, |ui| {
+            let Some(account) = account else {
+                ui.label(RichText::new(tr("Sign in (Review & Upload) to see your changesets.")).weak());
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::hint(trf("{user} on the {server}", &[("user", &account.user), ("server", &tr(&server.name))])));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.list_rx.is_some() {
+                        ui.spinner();
+                    } else if ui.small_button(icons::with("refresh-cw", tr("Refresh"))).clicked() {
+                        self.refresh(editor, ctx, server, &account.user);
+                    }
+                });
+            });
+            if let Some(n) = &self.note {
+                let (text, color) = match n {
+                    Ok(t) => (crate::i18n::tr_msg(t), ui.visuals().weak_text_color()),
+                    Err(e) => (crate::i18n::tr_msg(e), crate::theme::warning(ui)),
+                };
+                ui.label(RichText::new(text).color(color).size(crate::theme::size::SMALL));
+            }
+            ui.add_space(crate::theme::space::S);
+            let list = match &self.list {
+                Some((_, Ok(v))) => v.clone(),
+                Some((_, Err(e))) => {
+                    crate::theme::problem(ui, e);
+                    return;
+                }
+                None => return,
+            };
+            if list.is_empty() && self.list_rx.is_none() {
+                ui.label(RichText::new(tr("No changesets yet.")).weak());
+                return;
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for c in &list {
+                    let comment = c.tag("comment").unwrap_or("").to_string();
+                    let unfolded = self.shown == Some(c.id);
+                    let row = ui.horizontal(|ui| {
+                        let state = if c.open { RichText::new(tr("open")).color(crate::theme::good(ui)).strong() } else { RichText::new(tr("closed")).weak() };
+                        let title = if comment.is_empty() { RichText::new(tr("(no comment)")).weak() } else { RichText::new(&comment) };
+                        let r = crate::theme::list_row(ui, unfolded, &format!("#{} · {}", c.id, title.text()), false);
+                        (r, state)
+                    });
+                    let (r, state) = row.inner;
+                    ui.horizontal(|ui| {
+                        ui.add_space(crate::theme::space::L);
+                        ui.label(state);
+                        let n = crate::i18n::trnf("{n} change · {date}", "{n} changes · {date}", c.changes as usize, &[("date", &c.created_at)]);
+                        ui.label(crate::theme::hint(n));
+                        if c.comments > 0 {
+                            ui.label(crate::theme::hint(icons::with("message-square", &c.comments.to_string())));
+                        }
+                    });
+                    if r.clicked() {
+                        self.shown = if unfolded { None } else { Some(c.id) };
+                        self.note = None;
+                        if !unfolded && !self.details.contains_key(&c.id) {
+                            self.fetch_detail(editor, ctx, c.id);
+                        }
+                    }
+                    if self.shown == Some(c.id) {
+                        if let Some(a) = self.detail(editor, ui, server, account, c) {
+                            ask = Some(a);
+                        }
+                    }
+                    ui.add_space(crate::theme::space::XS);
+                }
+            });
+        });
+        self.open = open;
+        ask
+    }
+
+    /// An unfolded changeset: its tags, the actions, its discussion.
+    fn detail(&mut self, editor: &Editor, ui: &mut egui::Ui, server: &Server, account: &mapache_editor::Account, c: &Changeset) -> Option<Ask> {
+        let mut ask = None;
+        crate::theme::block_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::Grid::new(("cs_tags", c.id)).num_columns(2).spacing([crate::theme::space::M, crate::theme::space::XS]).show(ui, |ui| {
+                for (k, v) in &c.tags {
+                    ui.label(RichText::new(k).monospace().weak());
+                    ui.label(RichText::new(v).monospace());
+                    ui.end_row();
+                }
+                if let Some(closed) = &c.closed_at {
+                    ui.label(crate::theme::hint(tr("closed at")));
+                    ui.label(crate::theme::hint(closed.as_str()));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(crate::theme::space::S);
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to(icons::with("external-link", tr("On the website")), mapache_io::url::changeset_page(&server.web, c.id));
+                if let Some(b) = c.bbox {
+                    if ui.small_button(icons::with("scan", tr("Frame"))).on_hover_text(tr("Show where its edits are")).clicked() {
+                        ask = Some(Ask::Frame(b));
+                    }
+                }
+                if c.open {
+                    if ui.small_button(icons::with("cloud-upload", tr("Upload into it"))).on_hover_text(tr("The next upload adds to this changeset (Review & Upload)")).clicked() {
+                        ask = Some(Ask::UploadInto(c.id));
+                    }
+                    let busy = self.write_rx.is_some();
+                    if ui.add_enabled(!busy, egui::Button::new(icons::with("lock", tr("Close it")))).on_hover_text(tr("No more changes go into it")).clicked() {
+                        self.write(editor, ui.ctx(), &account.user, c.id, None);
+                    }
+                }
+            });
+            ui.add_space(crate::theme::space::S);
+            ui.label(crate::theme::strong(tr("Discussion"), crate::theme::size::BODY));
+            match self.details.get(&c.id) {
+                None => {
+                    ui.spinner();
+                }
+                Some(Err(e)) => {
+                    crate::theme::problem(ui, e);
+                }
+                Some(Ok((_, comments))) => {
+                    if comments.is_empty() {
+                        ui.label(RichText::new(tr("No comments.")).weak());
+                    }
+                    for m in comments {
+                        ui.horizontal(|ui| {
+                            crate::theme::user_link(ui, &server.web, &m.user);
+                            ui.label(crate::theme::hint(m.date.as_str()));
+                        });
+                        ui.label(&m.text);
+                        ui.add_space(crate::theme::space::XS);
+                    }
+                }
+            }
+            // Comment: with the permission, else how to get it.
+            if account.can("allow_write_changeset_comments") {
+                ui.add(egui::TextEdit::multiline(&mut self.draft).desired_rows(2).desired_width(f32::INFINITY).hint_text(tr("Write a comment")));
+                let can = !self.draft.trim().is_empty() && self.write_rx.is_none();
+                if ui.add_enabled(can, egui::Button::new(icons::with("send", tr("Comment")))).clicked() {
+                    let text = self.draft.trim().to_string();
+                    self.write(editor, ui.ctx(), &account.user, c.id, Some(text));
+                }
+            } else if ui.small_button(icons::with("log-in", tr("Sign in to comment…"))).on_hover_text(tr("Opens the server's page to allow Mapache to comment on changesets")).clicked() {
+                ask = Some(Ask::SignInForComments);
+            }
+        });
+        ask
+    }
+
+    /// Close a changeset (`text` None) or comment on it, in the background
+    /// (`changeset.close`, `changeset.comment`).
+    fn write(&mut self, editor: &Editor, ctx: &egui::Context, user: &str, id: u64, text: Option<String>) {
+        let rx = match text {
+            None => crate::loader::detached(editor, ctx, "changeset.close", json!({ "id": id, "account": user }), move |r| (id, r.map(|_| format!("Closed changeset {id}")))),
+            Some(t) => crate::loader::detached(editor, ctx, "changeset.comment", json!({ "id": id, "text": t, "account": user }), move |r| (id, r.map(|_| format!("Commented on changeset {id}")))),
+        };
+        self.write_rx = Some(rx);
+    }
+}

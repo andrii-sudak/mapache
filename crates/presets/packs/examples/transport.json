@@ -1,0 +1,38 @@
+{
+  "id": "transport",
+  "name": "Public transport",
+  "version": "0.1.0",
+  "description": "Bus, tram and subway stops, platforms and routes (PTv2 scheme)",
+  "fields": {
+    "name": { "key": "name", "label": "Name", "type": "text" },
+    "ref": { "key": "ref", "label": "Line", "type": "text" },
+    "from": { "key": "from", "label": "From", "type": "text" },
+    "to": { "key": "to", "label": "To", "type": "text" },
+    "operator": { "key": "operator", "label": "Operator", "type": "text" },
+    "network": { "key": "network", "label": "Network", "type": "text" },
+    "colour": { "key": "colour", "label": "Color", "type": "text", "placeholder": "#E30613" },
+    "shelter": { "key": "shelter", "label": "Shelter", "type": "check" },
+    "bench": { "key": "bench", "label": "Bench", "type": "check" },
+    "local_ref": { "key": "local_ref", "label": "Stop code", "type": "text" }
+  },
+  "presets": [
+    { "id": "public_transport/platform_bus", "name": "Bus stop", "terms": ["bus", "shelter", "platform"], "geometry": ["point", "vertex"], "tags": { "public_transport": "platform", "bus": "yes" }, "add_tags": { "public_transport": "platform", "bus": "yes", "highway": "bus_stop" }, "fields": ["name", "local_ref", "shelter", "bench", "network", "operator"] },
+    { "id": "public_transport/stop_position_bus", "name": "Bus stopping location", "terms": ["bus", "stop position"], "geometry": ["vertex"], "tags": { "public_transport": "stop_position", "bus": "yes" }, "fields": ["name", "local_ref"] },
+    { "id": "public_transport/platform_tram", "name": "Tram platform", "geometry": ["point", "line", "area"], "tags": { "public_transport": "platform", "tram": "yes" }, "add_tags": { "public_transport": "platform", "tram": "yes", "railway": "platform" }, "fields": ["name", "local_ref", "shelter"] },
+    { "id": "public_transport/station_subway", "name": "Subway station", "terms": ["metro", "underground", "tube"], "geometry": ["point", "area"], "tags": { "public_transport": "station", "subway": "yes" }, "add_tags": { "public_transport": "station", "subway": "yes", "railway": "station", "station": "subway" }, "fields": ["name", "network", "operator"] },
+    { "id": "type/route/bus", "name": "Bus route", "terms": ["line", "bus", "itinerary"], "geometry": ["relation"], "tags": { "type": "route", "route": "bus" }, "add_tags": { "type": "route", "route": "bus", "public_transport:version": "2" }, "fields": ["ref", "name", "from", "to", "operator", "network", "colour"],
+      "roles": [
+        { "role": "stop", "label": "Stop position", "types": ["node"] },
+        { "role": "platform", "label": "Platform", "types": ["node", "way"] },
+        { "role": "", "label": "Route segment", "types": ["way"] }
+      ] },
+    { "id": "type/route/tram", "name": "Tram route", "terms": ["line"], "geometry": ["relation"], "tags": { "type": "route", "route": "tram" }, "add_tags": { "type": "route", "route": "tram", "public_transport:version": "2" }, "fields": ["ref", "name", "from", "to", "operator", "network", "colour"],
+      "roles": [
+        { "role": "stop", "label": "Stop position", "types": ["node"] },
+        { "role": "platform", "label": "Platform", "types": ["node", "way"] },
+        { "role": "", "label": "Route segment", "types": ["way"] }
+      ] },
+    { "id": "type/route_master/bus", "name": "Bus line (all variants)", "geometry": ["relation"], "tags": { "type": "route_master", "route_master": "bus" }, "fields": ["ref", "name", "operator", "network", "colour"],
+      "roles": [ { "role": "", "label": "Variant", "types": ["relation"] } ] }
+  ]
+}

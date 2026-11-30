@@ -1,0 +1,8 @@
+left_traffic.json: the regions where traffic drives on the left, taken
+from country-coder 6.0.0 (src/data/borders.json, the features with
+driveSide "left"), ISC License, Copyright (c) 2026, country-coder
+contributors — https://github.com/rapideditor/country-coder
+
+Coordinates rounded to 1e-4 degrees (stored ×10000 as integers), each
+polygon as rings of flat [lon, lat, lon, lat, …]; "n" is the region's
+English name.

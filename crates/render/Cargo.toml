@@ -1,0 +1,17 @@
+[package]
+name = "mapache-render"
+description = "GPU map renderer (wgpu) and map style"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mapache-core.workspace = true
+mapache-mapcss.workspace = true
+egui-wgpu.workspace = true
+egui = "0.37.0"
+bytemuck.workspace = true
+rustc-hash.workspace = true
+rayon = "1.12.0"
+regex = "1"

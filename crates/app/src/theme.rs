@@ -1,0 +1,729 @@
+//! Typography and visual style.
+//!
+//! Inter (UI) and JetBrains Mono (ids, coordinates, tags), both SIL OFL 1.1,
+//! embedded in the binary. egui's default fonts stay as fallbacks for
+//! symbols and emoji.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
+
+pub const SEMIBOLD: &str = "semibold";
+
+/// Spacing scale, in points. Panels, forms and lists use only these, so
+/// gaps line up across the app.
+pub mod space {
+    pub const XS: f32 = 2.0;
+    pub const S: f32 = 4.0;
+    pub const M: f32 = 8.0;
+    pub const L: f32 = 12.0;
+    pub const XL: f32 = 16.0;
+}
+
+/// Inner margin of side panels, windows and floating cards.
+pub const MARGIN: f32 = space::L;
+/// Height of one control: buttons, text fields, list and table rows.
+pub const ROW: f32 = 24.0;
+
+/// Warnings: outdated tags, problems found, risky choices.
+pub const WARNING: egui::Color32 = egui::Color32::from_rgb(0xe8, 0xb0, 0x3c);
+/// Red for errors and what goes, green for what is fine or new: the
+/// bright ones, for the map and icons; text takes `error`/`good`.
+pub const ERROR: egui::Color32 = egui::Color32::from_rgb(0xe0, 0x55, 0x55);
+pub const GOOD: egui::Color32 = egui::Color32::from_rgb(0x5c, 0xc8, 0x6e);
+
+/// Type scale: panel and dialog titles, section headers, body, small notes.
+pub mod size {
+    pub const TITLE: f32 = 15.0;
+    pub const SECTION: f32 = 13.0;
+    pub const BODY: f32 = 13.0;
+    pub const SMALL: f32 = 11.5;
+    /// Icon-only buttons.
+    pub const ICON: f32 = 15.0;
+    /// Small icon buttons inside list rows (eye, trash, ×).
+    pub const ROW_ICON: f32 = 14.0;
+}
+
+pub fn apply(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let mut add = |name: &str, bytes: &'static [u8]| {
+        fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
+    };
+    add("inter", include_bytes!("../assets/fonts/Inter-Regular.ttf"));
+    add("inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf"));
+    add("jetbrains-mono", include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"));
+    // Lucide only has glyphs in the private use area (scripts/update-lucide.sh
+    // cuts it down to that), so it goes first in every family (Inter also has
+    // PUA glyphs that would shadow the icons) and icons mix freely with text.
+    fonts.font_data.insert(
+        "lucide".to_string(),
+        Arc::new(FontData::from_static(include_bytes!("../assets/fonts/lucide.ttf")).tweak(egui::FontTweak {
+            scale: 1.1,
+            y_offset_factor: 0.08,
+            ..Default::default()
+        })),
+    );
+
+    let fallbacks_prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let fallbacks_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let with = |first: &str, rest: &[String]| -> Vec<String> {
+        std::iter::once(first.to_string()).chain(rest.iter().cloned()).collect()
+    };
+    fonts.families.insert(FontFamily::Proportional, with("inter", &fallbacks_prop));
+    fonts.families.insert(FontFamily::Monospace, with("jetbrains-mono", &fallbacks_mono));
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), with("inter-semibold", &fallbacks_prop));
+    for fam in fonts.families.values_mut() {
+        fam.insert(0, "lucide".to_string());
+    }
+    ctx.set_fonts(fonts);
+
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (TextStyle::Heading, FontId::new(size::TITLE, FontFamily::Name(SEMIBOLD.into()))),
+            (TextStyle::Body, FontId::new(size::BODY, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(size::BODY, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(size::SMALL, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
+        ]
+        .into();
+        style.spacing.item_spacing = egui::vec2(space::M, space::S);
+        style.spacing.button_padding = egui::vec2(space::M, space::S);
+        style.spacing.interact_size.y = ROW;
+        style.spacing.window_margin = egui::Margin::same(MARGIN as i8);
+        style.spacing.menu_margin = egui::Margin::same(space::S as i8);
+        style.spacing.indent = space::L + space::XS;
+        // Scroll bars still float (thin until hovered), but the content
+        // leaves them room: buttons at a row's right end aren't covered.
+        style.spacing.scroll.floating_allocated_width = style.spacing.scroll.bar_width + space::S;
+    });
+    set_colors(ctx, None, None);
+}
+
+/// The interface's colors, from the settings: the accent (selection,
+/// what is on) and links; None keeps the default.
+pub fn set_colors(ctx: &egui::Context, accent: Option<Color32>, link: Option<Color32>) {
+    let accent = accent.unwrap_or(ACCENT);
+    ctx.style_mut_of(egui::Theme::Dark, |s| palette(&mut s.visuals, false, accent, link));
+    ctx.style_mut_of(egui::Theme::Light, |s| palette(&mut s.visuals, true, accent, link));
+}
+
+/// The default link color of a theme.
+pub fn default_link(light: bool) -> Color32 {
+    if light { Color32::from_rgb(0, 59, 255) } else { Color32::from_rgb(0, 194, 255) }
+}
+
+/// Text and icons that read on `fill`: near-black on light colors,
+/// white on dark ones.
+pub fn ink_on(fill: Color32) -> Color32 {
+    let l = mapache_core::colour::linear;
+    let lum = 0.2126 * l(fill.r()) + 0.7152 * l(fill.g()) + 0.0722 * l(fill.b());
+    // Where white and near-black contrast equally with the fill.
+    if lum > 0.18 { Color32::from_rgb(0x1d, 0x1d, 0x20) } else { Color32::WHITE }
+}
+
+/// A hex colour (`#rrggbb` as kept in the settings; `core::colour::hex`).
+pub fn parse_hex(s: &str) -> Option<Color32> {
+    mapache_core::colour::hex(s).map(|[r, g, b, _]| Color32::from_rgb(r, g, b))
+}
+
+pub fn to_hex(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// Switch the interface between the dark and light palettes.
+pub fn set_light(ctx: &egui::Context, light: bool) {
+    ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
+}
+
+/// The accent, for what is selected or on: black in both themes (white
+/// text and icons on it). Choosing another is hidden for now.
+pub const ACCENT: Color32 = Color32::BLACK;
+
+/// Amber for what wants attention (a relation's members not downloaded),
+/// darker on the light theme so it reads on light greys.
+pub fn warning(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { WARNING } else { Color32::from_rgb(0xa8, 0x6a, 0x00) }
+}
+
+/// A problem said in a panel (a failed download, a refusal): translated
+/// ([`crate::i18n::tr_msg`]) in the warning colour of either theme.
+pub fn problem(ui: &mut egui::Ui, msg: &str) -> egui::Response {
+    let c = warning(ui);
+    ui.label(egui::RichText::new(crate::i18n::tr_msg(msg)).color(c))
+}
+
+/// Red for errors and what goes, darker on the light theme.
+pub fn error(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { ERROR } else { Color32::from_rgb(0xc0, 0x2a, 0x2a) }
+}
+
+/// Green for what is fine or new, darker on the light theme.
+pub fn good(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { GOOD } else { Color32::from_rgb(0x1e, 0x8a, 0x35) }
+}
+
+/// A validator issue's icon and color, alike in every panel.
+pub fn severity(ui: &egui::Ui, s: mapache_validator::Severity) -> (&'static str, Color32) {
+    use mapache_validator::Severity as S;
+    match s {
+        S::Error => ("circle-x", error(ui)),
+        S::Warning => ("triangle-alert", warning(ui)),
+        S::Info => ("info", ui.visuals().weak_text_color()),
+    }
+}
+
+/// Make `ui` draw text and icons for a row filled with the accent.
+pub fn on_accent(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    let ink = v.selection.stroke.color;
+    v.override_text_color = Some(ink);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+        w.fg_stroke.color = ink;
+    }
+}
+
+/// A text field's selection that shows: in the links' color, see-through,
+/// over the field's own text color (the highlight's black, egui's
+/// selection color, hardly shows on a field; on a highlighted row the
+/// field also gets its text color back).
+pub fn text_selection(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    v.override_text_color = None;
+    v.selection.bg_fill = v.hyperlink_color.gamma_multiply(0.45);
+    v.selection.stroke.color = v.strong_text_color();
+}
+
+/// Lines and outlines drawn to stand out in diagrams (what is picked):
+/// the strongest text color of the theme.
+pub fn emphasis(ui: &egui::Ui) -> Color32 {
+    ui.visuals().strong_text_color()
+}
+
+/// Colors: neutral greys, sunken text fields, and one accent (the logo's yellow by default) for selected items.
+fn palette(v: &mut egui::Visuals, light: bool, accent: Color32, link: Option<Color32>) {
+    // Dark greys mirror into light ones around the middle.
+    let grey = |g: u8| Color32::from_gray(if light { 255 - g / 2 - g / 4 + 8 } else { g });
+    let (panel, window, faint, sunken) = if light { (grey(43), grey(36), grey(51), Color32::from_gray(252)) } else { (grey(43), grey(48), grey(51), grey(29)) };
+    v.panel_fill = panel;
+    v.window_fill = window;
+    v.faint_bg_color = faint;
+    v.extreme_bg_color = sunken;
+    v.code_bg_color = sunken;
+    v.window_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(190) } else { grey(26) });
+    v.window_corner_radius = 6.0.into();
+    v.menu_corner_radius = 5.0.into();
+    v.selection.bg_fill = accent;
+    v.selection.stroke = egui::Stroke::new(1.0, ink_on(accent));
+    v.hyperlink_color = link.unwrap_or_else(|| default_link(light));
+    let (inactive, hovered, open) = if light {
+        (Color32::from_gray(214), Color32::from_gray(200), Color32::from_gray(214))
+    } else {
+        (grey(61), grey(74), grey(61))
+    };
+    for (w, fill) in [
+        (&mut v.widgets.noninteractive, panel),
+        (&mut v.widgets.inactive, inactive),
+        (&mut v.widgets.hovered, hovered),
+        // Pressed: a lighter grey (its text color is also egui's strong
+        // text, so it can't go dark on the accent).
+        (&mut v.widgets.active, if light { Color32::from_gray(186) } else { grey(92) }),
+        (&mut v.widgets.open, open),
+    ] {
+        w.corner_radius = 4.0.into();
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+    }
+    let text = if light { Color32::from_gray(28) } else { Color32::from_gray(230) };
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(205) } else { grey(36) });
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, text);
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text);
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text);
+    v.widgets.open.fg_stroke = egui::Stroke::new(1.0, text);
+    // egui also uses this for "strong" text, so light themes need it dark.
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, if light { Color32::BLACK } else { Color32::WHITE });
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(150) } else { grey(110) });
+    // Text fields: sunken fill with a faint outline even at rest, so
+    // editable cells read as editable.
+    v.text_edit_bg_color = Some(if light { Color32::WHITE } else { grey(32) });
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(185) } else { grey(58) });
+}
+
+/// Semibold text, for titles and emphasis inside a line.
+pub fn strong(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).font(FontId::new(size, FontFamily::Name(SEMIBOLD.into())))
+}
+
+/// Frame for the side panels: the panel fill and the standard margin.
+pub fn panel_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::side_top_panel(style).inner_margin(MARGIN)
+}
+
+/// Floating bars over the map (tools, download area, reference feature).
+pub fn bar_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::popup(style).inner_margin(space::S + space::XS)
+}
+
+/// Floating cards with text (loading, confirmations).
+pub fn card_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::popup(style).inner_margin(MARGIN)
+}
+
+/// An OSM user's name, linking to their profile on `web` (the server's
+/// site): their edits, notes, and a button to send them a message.
+pub fn user_link(ui: &mut egui::Ui, web: &str, user: &str) -> egui::Response {
+    let url = mapache_io::url::user_page(web, user);
+    let site = web.trim_start_matches("https://").trim_end_matches('/');
+    let color = ui.visuals().hyperlink_color;
+    ui.hyperlink_to(egui::RichText::new(user).color(color), url)
+        .on_hover_text(crate::i18n::trf("{user} on {site}: edits, notes, send a message", &[("user", &user), ("site", &site)]))
+}
+
+/// A question to answer before going on: a title, what it means
+/// (`body`), Cancel and `yes` (red when it destroys something). Some(true)
+/// for yes; Some(false) for Cancel, Escape or a click outside; None while
+/// it waits.
+pub fn confirm(ctx: &egui::Context, id: &str, title: &str, yes: &str, destroys: bool, body: impl FnOnce(&mut egui::Ui)) -> Option<bool> {
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::unique(("confirm", id))).show(ctx, |ui| {
+        ui.set_width(ROW * 17.5);
+        ui.label(strong(title, size::TITLE));
+        ui.add_space(space::S);
+        body(ui);
+        ui.add_space(space::L);
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                answer = Some(false);
+            }
+            let text = egui::RichText::new(yes);
+            if ui.button(if destroys { text.color(error(ui)) } else { text.strong() }).clicked() {
+                answer = Some(true);
+            }
+        });
+    });
+    answer.or_else(|| modal.should_close().then_some(false))
+}
+
+/// The card at the top of a panel that says what's shown (the selected
+/// object's type, id, version…): a filled box, never folded.
+pub fn header_card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    // At the panel's top margin, as other panels' titles.
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .corner_radius(ROW_RADIUS * 1.5)
+        .inner_margin(space::M)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = space::XS;
+            add(ui)
+        })
+        .inner
+}
+
+/// A block that reads as one piece (a module's panel): a thin border
+/// round it and some room inside.
+pub fn block_frame(ui: &egui::Ui) -> egui::Frame {
+    // Light on the dark theme (dark on the light one), so it shows.
+    let line = if ui.visuals().dark_mode { Color32::from_gray(120) } else { Color32::from_gray(170) };
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, line))
+        .corner_radius(ROW_RADIUS * 1.5)
+        .inner_margin(egui::Margin::same(space::M as i8))
+}
+
+/// A card for something that can be on or off (a module in Settings):
+/// on, the accent's border over a faint fill; off, a dim border and no
+/// fill, so the ones on stand out down a list.
+pub fn toggle_card(ui: &egui::Ui, on: bool) -> egui::Frame {
+    let v = ui.visuals();
+    let (stroke, fill) = if on {
+        (egui::Stroke::new(1.5, v.selection.bg_fill), v.faint_bg_color)
+    } else {
+        let line = if v.dark_mode { Color32::from_gray(70) } else { Color32::from_gray(205) };
+        (egui::Stroke::new(1.0, line), Color32::TRANSPARENT)
+    };
+    egui::Frame::new().stroke(stroke).fill(fill).corner_radius(ROW_RADIUS * 1.5).inner_margin(egui::Margin::same(space::M as i8))
+}
+
+/// A short label in a filled pill of the accent (a card's "On").
+/// Its own size whatever the row (a frame would stretch to a tall row).
+pub fn pill(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
+    let v = ui.visuals();
+    let (fill, ink) = (v.selection.bg_fill, v.selection.stroke.color);
+    let galley = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(size::SMALL), ink);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(space::M * 2.0, space::XS * 2.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, ROW_RADIUS * 2.0, fill);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    resp
+}
+
+/// A floating window's own title bar (egui's has no maximize button): its
+/// title in the middle, maximize (or restore) and close at the right, as
+/// the system's; a double click on it maximizes or restores. Dragging it
+/// moves the window (it takes clicks only).
+pub fn window_bar(ui: &mut egui::Ui, title: &str, maximized: &mut bool, open: &mut bool) {
+    let h = ROW + space::S;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(size::TITLE), ui.visuals().strong_text_color());
+    let b = egui::vec2(ROW, ROW);
+    let close = egui::Rect::from_center_size(egui::pos2(rect.right() - b.x / 2.0, rect.center().y), b);
+    let max = close.translate(egui::vec2(-b.x - space::XS, 0.0));
+    let icon = |ui: &mut egui::Ui, r: egui::Rect, name: &str, tip: &str| ui.put(r, egui::Button::new(egui::RichText::new(crate::icons::icon(name)).size(size::ICON)).frame(false)).on_hover_text(tip).clicked();
+    let tip = if *maximized { crate::i18n::tr("Restore") } else { crate::i18n::tr("Maximize") };
+    if icon(ui, max, if *maximized { "minimize-2" } else { "maximize-2" }, tip) || resp.double_clicked() {
+        *maximized = !*maximized;
+    }
+    if icon(ui, close, "x", crate::i18n::tr("Close")) {
+        *open = false;
+    }
+    ui.separator();
+}
+
+/// A panel or dialog title, one control tall so titles line up whether or
+/// not they have buttons; `right` adds those at the right edge.
+pub fn panel_title(ui: &mut egui::Ui, title: impl Into<String>, right: impl FnOnce(&mut egui::Ui)) {
+    header(ui, strong(title, size::TITLE), None, right);
+    ui.add_space(space::S);
+}
+
+/// A section header inside a panel: title, an optional count, buttons at
+/// the right. Starts with a gap that separates it from what's above.
+pub fn section_title(ui: &mut egui::Ui, title: impl Into<String>, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(space::M);
+    header(ui, strong(title, size::SECTION), count, right);
+}
+
+/// A collapsible section header (a panel bar): chevron, title,
+/// optional count, buttons at the right. A click on the chevron, title or
+/// count opens or closes it; the state is kept per `id` (across selections
+/// and sessions). Returns whether it's open: the caller draws the body.
+pub fn collapsible(ui: &mut egui::Ui, id: &str, title: impl Into<String>, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) -> bool {
+    collapsible_with(ui, id, title, count, true, right)
+}
+
+/// Which sections the user opened or folded, by id. Kept in the settings
+/// (egui's own memory doesn't survive a new build of the app).
+#[derive(Default)]
+struct Folds {
+    open: std::collections::BTreeMap<String, bool>,
+    changed: bool,
+}
+
+fn folds() -> std::sync::MutexGuard<'static, Folds> {
+    static F: std::sync::OnceLock<std::sync::Mutex<Folds>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The sections' states saved last time.
+pub fn load_folds(open: std::collections::BTreeMap<String, bool>) {
+    *folds() = Folds { open, changed: false };
+}
+
+/// The sections' states, when one changed since the last call (to save).
+pub fn take_folds() -> Option<std::collections::BTreeMap<String, bool>> {
+    let mut f = folds();
+    std::mem::take(&mut f.changed).then(|| f.open.clone())
+}
+
+/// Choices made in panels (a form's values), kept in the settings like
+/// the sections' states.
+#[derive(Default)]
+struct Prefs {
+    values: std::collections::BTreeMap<String, serde_json::Value>,
+    changed: bool,
+}
+
+fn prefs() -> std::sync::MutexGuard<'static, Prefs> {
+    static P: std::sync::OnceLock<std::sync::Mutex<Prefs>> = std::sync::OnceLock::new();
+    P.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn load_prefs(values: std::collections::BTreeMap<String, serde_json::Value>) {
+    *prefs() = Prefs { values, changed: false };
+}
+
+/// The choices, when one changed since the last call (to save).
+pub fn take_prefs() -> Option<std::collections::BTreeMap<String, serde_json::Value>> {
+    let mut p = prefs();
+    std::mem::take(&mut p.changed).then(|| p.values.clone())
+}
+
+/// A panel's choice kept under `id` (None until first set, or when it no
+/// longer reads as a `T`).
+pub fn pref<T: serde::de::DeserializeOwned>(id: &str) -> Option<T> {
+    prefs().values.get(id).and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+
+pub fn set_pref<T: serde::Serialize>(id: &str, value: &T) {
+    let Ok(v) = serde_json::to_value(value) else { return };
+    let mut p = prefs();
+    if p.values.get(id) != Some(&v) {
+        p.values.insert(id.to_string(), v);
+        p.changed = true;
+    }
+}
+
+/// Whether section `id` is open (`default` until the user says).
+pub fn is_open(id: &str, default: bool) -> bool {
+    folds().open.get(id).copied().unwrap_or(default)
+}
+
+pub fn set_open(id: &str, open: bool) {
+    let mut f = folds();
+    if f.open.get(id) != Some(&open) {
+        f.open.insert(id.to_string(), open);
+        f.changed = true;
+    }
+}
+
+/// A collapsible section that starts folded unless `open` (until the user
+/// opens or folds it).
+pub fn collapsible_with(ui: &mut egui::Ui, id: &str, title: impl Into<String>, count: Option<usize>, open: bool, right: impl FnOnce(&mut egui::Ui)) -> bool {
+    let open = is_open(id, open);
+    ui.add_space(space::S);
+    let w = ui.available_width();
+    let mut clicked = false;
+    ui.allocate_ui_with_layout(egui::vec2(w, ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_min_size(egui::vec2(w, ROW));
+        // Brighter under the pointer: the header folds and unfolds.
+        let hot = ui.rect_contains_pointer(ui.max_rect());
+        let bg = if hot { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().faint_bg_color };
+        ui.painter().rect_filled(ui.max_rect(), ROW_RADIUS, bg);
+        ui.spacing_mut().item_spacing.x = space::S;
+        // Buttons at the right first; the title gets what's left.
+        ui.add_space(space::XS);
+        right(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add_space(space::XS);
+            let click = |ui: &mut egui::Ui, label: egui::Label| ui.add(label.sense(egui::Sense::click()).selectable(false)).clicked();
+            clicked |= click(ui, egui::Label::new(egui::RichText::new(crate::icons::icon(if open { "chevron-down" } else { "chevron-right" })).size(size::ROW_ICON).weak()));
+            clicked |= click(ui, egui::Label::new(strong(title, size::SECTION)).truncate());
+            if let Some(n) = count {
+                clicked |= click(ui, egui::Label::new(hint(n.to_string())));
+            }
+        });
+    });
+    let open = if clicked {
+        set_open(id, !open);
+        !open
+    } else {
+        open
+    };
+    if open {
+        ui.add_space(space::XS);
+    }
+    open
+}
+
+/// A choice between two options: `left` (false) and `right` (true) on
+/// either side of a track whose knob points at the chosen one. Click a
+/// name to pick it, or the track to swap. Only for two different options
+/// (skip / draw); something just on or off is a checkbox.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, left: impl Into<String>, right: impl Into<String>) -> egui::Response {
+    let h = size::BODY + 1.0;
+    let track = egui::vec2(h * 1.75, h);
+    let before = *on;
+    let (strong, weak) = (ui.visuals().strong_text_color(), ui.visuals().weak_text_color());
+    let name = |text: String, chosen: bool| egui::Label::new(egui::RichText::new(text).color(if chosen { strong } else { weak })).sense(egui::Sense::click()).selectable(false);
+    let (left, right) = (left.into(), right.into());
+    let info = format!("{left} / {right}");
+    let inner = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S + space::XS;
+        let a = ui.add(name(left, !*on));
+        let (rect, t) = ui.allocate_exact_size(track, egui::Sense::click());
+        let b = ui.add(name(right, *on));
+        if a.clicked() {
+            *on = false;
+        }
+        if b.clicked() {
+            *on = true;
+        }
+        if t.clicked() {
+            *on = !*on;
+        }
+        if ui.is_rect_visible(rect) {
+            // Both sides are valid: the track stays neutral, the knob shows
+            // the choice.
+            let x = egui::lerp((rect.left() + h / 2.0)..=(rect.right() - h / 2.0), ui.ctx().animate_bool_responsive(t.id, *on));
+            let v = ui.style().interact(&t);
+            let p = ui.painter();
+            p.rect(rect, h / 2.0, ui.visuals().widgets.inactive.bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
+            p.circle_filled(egui::pos2(x, rect.center().y), h / 2.0 - 2.0, ui.visuals().selection.bg_fill);
+        }
+        a.union(t).union(b)
+    });
+    let mut resp = inner.inner;
+    if *on != before {
+        resp.mark_changed();
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, &info));
+    resp
+}
+
+fn header(ui: &mut egui::Ui, title: egui::RichText, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
+    header_lead(ui, title, count, |_| {}, right);
+}
+
+/// A panel title with a control before it (at the left), buttons at the
+/// right.
+pub fn panel_title_lead(ui: &mut egui::Ui, title: impl Into<String>, lead: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
+    header_lead(ui, strong(title, size::TITLE), None, lead, right);
+    ui.add_space(space::S);
+}
+
+fn header_lead(ui: &mut egui::Ui, title: egui::RichText, count: Option<usize>, lead: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
+    let w = ui.available_width();
+    // Buttons at the right first; the title gets what's left, cut with "…".
+    ui.allocate_ui_with_layout(egui::vec2(w, ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_min_size(egui::vec2(w, ROW));
+        right(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            lead(ui);
+            let full = title.text().to_string();
+            ui.add(egui::Label::new(title).truncate()).on_hover_text(full);
+            if let Some(n) = count {
+                ui.label(hint(n.to_string()));
+            }
+        });
+    });
+}
+
+/// `n` rows of height `row_h`, laid out in full (the enclosing scroll area
+/// scrolls them) but drawn only while on screen, so thousands cost nothing.
+pub fn virtual_rows(ui: &mut egui::Ui, row_h: f32, n: usize, mut row: impl FnMut(&mut egui::Ui, usize)) {
+    if n == 0 {
+        return;
+    }
+    let gap = ui.spacing().item_spacing.y;
+    let step = row_h + gap;
+    let w = ui.available_width();
+    let top = ui.cursor().top();
+    let clip = ui.clip_rect();
+    let first = (((clip.top() - top) / step).floor().max(0.0) as usize).min(n);
+    let last = ((((clip.bottom() - top) / step).ceil().max(0.0) as usize) + 1).min(n).max(first);
+    if first > 0 {
+        ui.allocate_space(egui::vec2(w, first as f32 * step - gap));
+    }
+    for i in first..last {
+        ui.allocate_ui_with_layout(egui::vec2(w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(egui::vec2(w, row_h));
+            row(ui, i);
+        });
+    }
+    if last < n {
+        ui.allocate_space(egui::vec2(w, (n - last) as f32 * step - gap));
+    }
+}
+
+/// A text field that writes when done: leaving it (Enter, Tab, a click
+/// elsewhere) gives the text typed, trimmed, when it differs from
+/// `shown`; Escape leaves the value as it was. What is typed is kept
+/// while the field has the keyboard, with the value it was typed over:
+/// if that value changes underneath (another object, an undo) the
+/// typing goes. `add` draws the field over the text (hint, width).
+pub fn commit_field(ui: &mut egui::Ui, id: egui::Id, shown: &str, add: impl FnOnce(&mut egui::Ui, &mut String) -> egui::Response) -> Option<String> {
+    let typed: Option<(String, String)> = ui.data(|d| d.get_temp(id)).filter(|(over, _): &(String, String)| over == shown);
+    let mut buf = typed.map_or_else(|| shown.to_string(), |(_, b)| b);
+    let r = add(ui, &mut buf);
+    // Asked first: inside data_mut the context is locked, and has_focus
+    // would wait on it for ever.
+    let focused = r.has_focus();
+    let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let done = r.lost_focus() && !escaped && buf.trim() != shown;
+    ui.data_mut(|d| {
+        if focused {
+            d.insert_temp(id, (shown.to_string(), buf.clone()));
+        } else {
+            d.remove::<(String, String)>(id);
+        }
+    });
+    done.then(|| buf.trim().to_string())
+}
+
+/// `s` at most `n` characters, a cut one ending in "…" (so two long
+/// values that start alike don't look the same).
+pub fn ellipsize(s: &str, n: usize) -> String {
+    if s.chars().count() > n { s.chars().take(n.saturating_sub(1)).chain(['…']).collect() } else { s.to_string() }
+}
+
+/// A small icon button without a frame (remove, reveal, go to…); its
+/// tooltip is the caller's (`.on_hover_text`).
+pub fn icon_button(ui: &mut egui::Ui, icon: &str) -> egui::Response {
+    icon_button_if(ui, true, icon)
+}
+
+/// The same, greyed out (and unclickable) unless `on`.
+pub fn icon_button_if(ui: &mut egui::Ui, on: bool, icon: &str) -> egui::Response {
+    ui.add_enabled(on, egui::Button::new(crate::icons::icon(icon)).frame(false))
+}
+
+/// A colour given as red, green and blue bytes.
+pub fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// White at `opacity` (0 to 1): what an image is drawn with to show it
+/// that see-through.
+pub fn tint(opacity: f32) -> Color32 {
+    Color32::from_white_alpha((opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// Where text `size` big goes so that, turned `angle` radians clockwise,
+/// its middle lands on `centre` (text turns about its top-left corner).
+pub fn turned_origin(centre: egui::Pos2, size: egui::Vec2, angle: f32) -> egui::Pos2 {
+    centre - egui::emath::Rot2::from_angle(angle) * (size / 2.0)
+}
+
+/// Laid-out text turned `angle` radians clockwise about its middle,
+/// which lands on `centre`.
+pub fn turned(g: Arc<egui::Galley>, centre: egui::Pos2, angle: f32, color: Color32) -> egui::Shape {
+    egui::Shape::Text(egui::epaint::TextShape::new(turned_origin(centre, g.size(), angle), g, color).with_angle(angle))
+}
+
+/// Secondary text: notes under a field, counts, ids, explanations.
+pub fn hint(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).weak().size(size::SMALL)
+}
+
+/// Corner radius of list rows and their highlight.
+pub const ROW_RADIUS: f32 = 4.0;
+
+/// A full-width row `h` tall that can be clicked: filled when selected or
+/// hovered. What goes in it is drawn by the caller, in the rect.
+pub fn row(ui: &mut egui::Ui, h: f32, selected: bool) -> (egui::Rect, egui::Response) {
+    row_sized(ui, egui::vec2(ui.available_width(), h), selected, false)
+}
+
+/// [`row`] of a given size; `soft`: a lighter fill when selected, for a
+/// list whose rows have their own colours (issues, changes). Hovered while
+/// the pointer is over it, over a button inside it too.
+pub fn row_sized(ui: &mut egui::Ui, size: egui::Vec2, selected: bool, soft: bool) -> (egui::Rect, egui::Response) {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let v = ui.visuals();
+    if selected {
+        let fill = if soft { v.selection.bg_fill.gamma_multiply(0.28) } else { v.selection.bg_fill };
+        ui.painter().rect_filled(rect, ROW_RADIUS, fill);
+    } else if ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(rect, ROW_RADIUS, v.widgets.hovered.weak_bg_fill);
+    }
+    (rect, resp)
+}
+
+/// A full-width list row, one control tall: highlighted when selected or
+/// hovered, its text cut with "…" when it doesn't fit.
+pub fn list_row(ui: &mut egui::Ui, selected: bool, text: &str, weak: bool) -> egui::Response {
+    let (rect, resp) = row(ui, ROW, selected);
+    let v = ui.visuals();
+    let color = if selected {
+        v.selection.stroke.color
+    } else if weak {
+        v.weak_text_color()
+    } else {
+        v.text_color()
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(size::BODY), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 2.0 * space::M);
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let pos = egui::pos2(rect.left() + space::M, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, color);
+    resp
+}

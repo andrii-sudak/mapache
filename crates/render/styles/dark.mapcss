@@ -1,0 +1,68 @@
+/* Mapache dark: the default style. Colors after JOSM's standard style,
+   tuned for a dark background. z-index is the draw layer:
+   0 landuse · 1 streams · 2 water · 3 buildings · 4 other · 5 paths
+   6 minor roads · 7 railways · 8 secondary roads · 9 major roads ·
+   10 on top (crossings).
+   Layers 0–8 hide when zoomed far out. */
+
+meta { title: "Dark"; }
+canvas { fill-color: #101114; selected-color: #ff4d4d; hover-color: #ffd24d; vertex-color: #d8d84a; new-color: #5fe0a0; }
+
+/* everything else */
+way { color: #7a7a7a; width: 1; z-index: 4; }
+way:tagged { color: #b0b0b0; }
+node { symbol-fill-color: #d8d84a; symbol-size: 4.5; }
+node:tagged { symbol-fill-color: #8fa8ff; symbol-size: 6; }
+/* Untagged: what still needs mapping stands out, also over imagery (a
+   relation's untagged members, such as a multipolygon's rings, don't). */
+way:untagged { color: #e6e6e6; width: 2; casing-width: 1; casing-color: #101114; }
+relation > way:untagged { color: #7a7a7a; width: 1; casing-width: 0; }
+node:untagged { symbol-fill-color: #f0e04a; symbol-size: 7; symbol-stroke-color: #101114; symbol-stroke-width: 1.5; }
+
+/* land */
+way[landuse], way[leisure], way[natural] { color: #4f7f4f; z-index: 0; }
+way[boundary] { color: #9a6fb0; z-index: 0; }
+area[landuse] { fill-color: #808080; fill-opacity: 0.09; }
+area[natural], area[leisure] { fill-color: #5f7f4f; fill-opacity: 0.14; }
+area[landuse=commercial], area[landuse=retail], area[landuse=industrial] { fill-color: #9f7f8f; fill-opacity: 0.11; }
+area[landuse=grass], area[landuse=meadow], area[landuse=recreation_ground], area[landuse=village_green],
+area[landuse=allotments], area[landuse=cemetery],
+area[leisure=park], area[leisure=garden], area[leisure=pitch], area[leisure=playground], area[leisure=nature_reserve] { fill-color: #5f9f4f; fill-opacity: 0.19; }
+area[landuse=forest], area[natural=wood], area[natural=scrub] { fill-color: #3f7f3f; fill-opacity: 0.24; }
+area[amenity=parking] { fill-color: #8a8a9a; fill-opacity: 0.16; }
+area[boundary], area[natural=coastline], area[area=no] { fill-opacity: 0; }
+
+/* water */
+way[waterway] { color: #4a78ff; width: 1; z-index: 1; }
+way[waterway=river], way[waterway=canal], way[waterway=riverbank], way[waterway=dock] { width: 1.8; z-index: 2; }
+way[natural=water] { color: #4a78ff; width: 1.5; z-index: 2; }
+area[natural=water], area[water], area[landuse=reservoir], area[landuse=basin] { fill-color: #4a78ff; fill-opacity: 0.31; }
+
+/* buildings */
+way[building], way[building:part] { color: #cb9999; width: 1; z-index: 3; }
+area[building], area[building:part] { fill-color: #cb9999; fill-opacity: 0.25; }
+
+/* railways */
+way[railway] { color: #b0b0b0; width: 1.8; z-index: 7; }
+
+/* roads */
+way[highway] { color: #a0a0a0; width: 1; z-index: 5; }
+way[highway=footway], way[highway=path], way[highway=steps], way[highway=bridleway] { color: #6fcf6f; width: 1.5; }
+way[highway=cycleway] { color: #4f7fff; width: 2; }
+/* Crossings: over the road they cross, a little wider. */
+way[highway][footway=crossing], way[highway][cycleway=crossing], way[highway][path=crossing], way[highway=crossing] { width: 2.5; z-index: 10; }
+way[highway=track] { color: #9b7a3c; width: 1.5; }
+way[highway=service] { color: #8a9bb5; width: 1.2; z-index: 6; }
+way[highway=pedestrian] { color: #b4b4d0; width: 2; z-index: 6; }
+way[highway=unclassified], way[highway=residential], way[highway=living_street], way[highway=road] { color: #c8c8c8; width: 2; z-index: 6; }
+way[highway=tertiary], way[highway=tertiary_link] { color: #f7f496; width: 2.5; z-index: 8; }
+way[highway=secondary], way[highway=secondary_link] { color: #fdbf6f; width: 3; z-index: 8; }
+way[highway=primary], way[highway=primary_link] { color: #fb805f; width: 3; z-index: 9; }
+way[highway=trunk], way[highway=trunk_link] { color: #7fc97f; width: 3.5; z-index: 9; }
+way[highway=motorway], way[highway=motorway_link] { color: #809bc0; width: 3.5; z-index: 9; }
+area[highway][area=yes] { fill-color: #b4b4d0; fill-opacity: 0.2; }
+
+/* names, when zoomed in */
+way[highway][name]|z16- { text: name; font-size: 10; text-halo-radius: 1.5; }
+area[name]|z16-, area[building][addr:housenumber]|z18- { text: auto; font-size: 10; text-halo-radius: 1.5; }
+node[name]|z17- { text: name; font-size: 10; text-halo-radius: 1.5; }

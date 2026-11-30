@@ -1,0 +1,17 @@
+[package]
+name = "mapache-core"
+description = "OSM data model, reversible edits, history and spatial index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+geographiclib-rs.workspace = true
+earcutr = "0.5.0"
+serde_json.workspace = true
+
+[features]
+# Test data builders for other crates' tests (`testkit::Builder`).
+testkit = []
