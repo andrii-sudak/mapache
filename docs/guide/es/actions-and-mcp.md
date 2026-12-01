@@ -2,7 +2,7 @@
 
 [English](../actions-and-mcp.md) · Español
 
-Todo lo que hace Mapache es una acción. Los menús, los atajos, ⌘K, los
+Todo lo que hace Mapache es una acción. Los menús, los atajos, Ctrl+K / ⌘K, los
 macros, `mapache-cli` y los agentes de IA ejecutan las mismas. Esta
 página reúne las herramientas que ve un agente de IA y todas las
 acciones. `mapache-cli describe <acción>` explica una a fondo. Cómo
@@ -14,7 +14,7 @@ conectar un agente o ejecutar acciones está en
 | Para | Herramientas |
 | --- | --- |
 | Ver y buscar | `get_view` (la vista, la selección, las capas), `search` (objetos, con la misma sintaxis que la app), `get_objects` (etiquetas y geometría) |
-| Lugares y mapa | `find_place` (como ⌘K), `download` (una zona, o un lugar, solo lo que queda dentro de su límite), `go_to`, `select`, `frame` (seleccionar y mostrar) |
+| Lugares y mapa | `find_place` (como Ctrl+K / ⌘K), `download` (una zona, o un lugar, solo lo que queda dentro de su límite), `go_to`, `select`, `frame` (seleccionar y mostrar) |
 | Editar | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (la caja de herramientas: dividir, unir, ortogonalizar…), `undo` (solo sus propias ediciones) |
 | Revisar | `validate`, `fix_issue`, `analyse` (el módulo de análisis), `changes` (lo que revisarás antes de subir) |
 | Todo lo demás | `list_actions`, `describe_action` y `run_action`, con cualquier acción de las de abajo |
@@ -33,7 +33,7 @@ página, con estos límites.
   desde la app.
 - Una acción que abre o guarda archivos o usa la red necesita ese
   acceso, y Mapache te lo pregunta en ese momento (Automatización →
-  Agentes de IA…).
+  Agentes de IA).
 - Solo deshace y rehace sus propios pasos. No puede moverse por tu
   historial (`edit.history_go`), empezar una sesión nueva
   (`session.reset`), fusionar capas (`layer.merge`) ni cerrar una capa con
@@ -258,23 +258,29 @@ necesita una acción además de los datos abiertos.
 | Editar con precisión | `shapes.edit` | [`ids`] [`at`] [`rotation`] |  |
 | Formas de precisión | `shapes.editor` | [`design`] |  |
 
-### Geometría
+### Transformación
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
 | Mover | `tool.move` | [`east`] [`north`] |  |
-| Invertir vía | `tool.reverse_way` |  |  |
+| Rotar | `tool.rotate` | [`angle`] |  |
+| Escalar | `tool.scale` | [`percent`] |  |
+| Reflejar horizontalmente | `tool.mirror` | [`north_south`] |  |
+| Reflejar verticalmente | `tool.mirror_vertical` |  |  |
+
+### Geometría
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
 | Alinear en línea | `tool.align_line` |  |  |
+| Distribuir nodos | `tool.distribute` |  |  |
 | Alinear en círculo | `tool.align_circle` |  |  |
+| Crear círculo | `tool.create_circle` | [`nodes`] |  |
 | Ortogonalizar | `tool.orthogonalize` |  |  |
 | Hacer perpendicular | `tool.perpendicular` |  |  |
 | Simplificar vía | `tool.simplify_way` | [`tolerance`] |  |
+| Invertir vía | `tool.reverse_way` |  |  |
 | Vía paralela | `tool.parallel` | [`distance`] |  |
-| Rotar | `tool.rotate` | [`angle`] |  |
-| Escalar | `tool.scale` | [`percent`] |  |
-| Reflejar | `tool.mirror` | [`north_south`] |  |
-| Distribuir nodos | `tool.distribute` |  |  |
-| Crear círculo | `tool.create_circle` | [`nodes`] |  |
 | Extruir | `tool.extrude` | [`distance`] |  |
 | Dividir una acera por fachadas | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
 | Unir partes | `tool.building_merge_parts` |  |  |
@@ -287,17 +293,22 @@ necesita una acción además de los datos abiertos.
 | Dividir vía | `tool.split_way` |  |  |
 | Combinar vías | `tool.combine_ways` |  |  |
 | Fusionar nodos | `tool.merge_nodes` |  |  |
+| Desconectar | `tool.unglue` |  |  |
 | Unir áreas | `tool.join_areas` |  |  |
 | Dividir área | `tool.split_area` |  |  |
-| Crear multipolígono | `tool.create_multipolygon` |  |  |
-| Actualizar multipolígono | `tool.update_multipolygon` |  |  |
-| Ordenar miembros | `tool.sort_members` |  |  |
-| Crear relación | `tool.create_relation` |  |  |
-| Desconectar | `tool.unglue` |  |  |
 | Unir en los cruces | `tool.join_crossings` |  |  |
 | Prolongar hasta la siguiente vía | `tool.extend_way` | [`max`] |  |
 | Recortar sobrante | `tool.trim_way` | [`max`] |  |
 | Conectar extremos sueltos | `tool.connect_ends` | [`max`] |  |
+
+### Relaciones
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
+| Crear relación | `tool.create_relation` |  |  |
+| Crear multipolígono | `tool.create_multipolygon` |  |  |
+| Actualizar multipolígono | `tool.update_multipolygon` |  |  |
+| Ordenar miembros | `tool.sort_members` |  |  |
 
 ### Transporte público
 

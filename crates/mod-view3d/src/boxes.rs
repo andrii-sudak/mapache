@@ -75,6 +75,15 @@ fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, to
     }
     for t in geom::triangulate(outer, holes) {
         m.tris.push(Tri3d { p: t.map(|q| v(q, top)), color: ROOF, prim: p, face: Face3d::Roof, under: false, guessed });
+        // Its underside, facing down (clockwise from above), when it
+        // starts above the ground: else it is open below.
+        if base > 0.05 {
+            let [a, mut b, mut c] = t;
+            if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0 {
+                std::mem::swap(&mut b, &mut c);
+            }
+            m.tris.push(Tri3d { p: [v(a, base), v(b, base), v(c, base)], color: WALL, prim: p, face: Face3d::Wall, under: false, guessed });
+        }
     }
 }
 
@@ -95,6 +104,25 @@ mod tests {
         assert_eq!(heights(&ds, l), (0.0, 15.0));
         assert_eq!(heights(&ds, none), (0.0, 3.0));
         assert_eq!(heights(&ds, raised), (4.0, 6.0));
+    }
+
+    /// Up high (a roof on pillars), a box is closed below, facing down.
+    #[test]
+    fn a_raised_box_has_an_underside() {
+        let mut ds = DataSet::new();
+        let a = node(&mut ds, 0.0, 0.0, &[]);
+        let b = node(&mut ds, 0.0001, 0.0, &[]);
+        let c = node(&mut ds, 0.0001, 0.0001, &[]);
+        let d = node(&mut ds, 0.0, 0.0001, &[]);
+        way(&mut ds, &[a, b, c, d, a], &[("building", "roof"), ("min_height", "4"), ("height", "6")]);
+        ds.finish_load();
+        let m = boxes(&ds, &scope(false));
+        let under: Vec<&Tri3d> = m.tris.iter().filter(|t| t.p.iter().all(|v| (v[2] - 4.0).abs() < 1e-4)).collect();
+        assert_eq!(under.len(), 2);
+        for t in under {
+            let [p, q, r] = t.p;
+            assert!((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) < 0.0, "facing down");
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ de lunes a domingo, más otra para los festivos. Si hay otras claves
 tiene su propia pestaña.
 
 - Haz clic en un día para elegirlo. Con ⇧ eliges un intervalo de días y con
-  ⌘/Ctrl, varios; también puedes usar lun–vie, Fin de semana o Todos los
+  Ctrl / ⌘, varios; también puedes usar lun–vie, Fin de semana o Todos los
   días. Después escribe su horario debajo (`9`, `9:30` y `0930` valen
   igual) o elige Cerrado, Todo el día o Sin indicar. En **Nota** va el
   comentario de esos días.

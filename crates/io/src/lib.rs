@@ -3,15 +3,16 @@
 //! Also everything that talks to servers and reads other files: the OSM
 //! API (`api`), OAuth 2 sign-in (`osm_auth`), upload and its conflicts
 //! (`upload`, `conflicts`, `osmchange`, `changesets`), Overpass
-//! (`overpass`, `along`), notes, object history, Nominatim, taginfo, the
-//! wiki and Wikidata, imagery offsets (`offsets`), reference layers
-//! (`vector`: GeoJSON, KML, Shapefile with `proj`, GPX), saved sessions
-//! (`session`) and map style catalogs (`styles`).
+//! (`overpass`), corridors and polygons as boxes to download (`cover`),
+//! notes, object history, Nominatim, taginfo, the wiki and Wikidata,
+//! imagery offsets (`offsets`), reference layers (`vector`: GeoJSON, KML,
+//! Shapefile with `proj`, GPX), saved sessions (`session`) and map style
+//! catalogs (`styles`).
 
-pub mod along;
 pub mod atomic;
 pub mod api;
 pub mod changesets;
+pub mod cover;
 pub mod styles;
 pub mod taginfo;
 pub mod traces;

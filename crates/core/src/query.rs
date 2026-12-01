@@ -73,6 +73,12 @@ impl Query {
         self.groups.iter().flatten().any(|t| *t == Term::Modified)
     }
 
+    /// Whether it asks for what exists only here: edits (`modified`) or
+    /// new objects (`new`), which a server can't select.
+    pub fn asks_local(&self) -> bool {
+        self.groups.iter().flatten().any(|t| matches!(t, Term::Modified | Term::New))
+    }
+
     /// Whether the text looks like a tag query (vs. a free-text search).
     pub fn looks_like_query(s: &str) -> bool {
         s.contains('=') || s.contains('~') || s.starts_with("type:")
@@ -122,12 +128,14 @@ impl Query {
 }
 
 impl Query {
-    /// The same query in Overpass QL, limited to `bbox`, with complete
-    /// results (ways' nodes, relations' members) and the metadata editing
-    /// needs: `[out:xml]…(group; group;);(._;>;);out meta;`.
-    pub fn to_overpass(&self, bbox: &crate::BBox) -> String {
+    /// The same query in Overpass QL, limited to `area` (a box as
+    /// [`crate::BBox::overpass`] writes it, or overpass-turbo's
+    /// `{{bbox}}`), with complete results (ways' nodes, relations'
+    /// members) and the metadata editing needs; a statement a line, to be
+    /// read and edited: `[out:xml]…( group; group; );(._;>;);out meta;`.
+    pub fn to_overpass(&self, area: &str) -> String {
         let q = crate::text::escape_quotes;
-        let bb = format!("({})", bbox.overpass());
+        let bb = format!("({area})");
         let mut statements = String::new();
         for g in &self.groups {
             let ty = g.iter().find_map(|t| if let Term::Type(ty) = t { Some(ty.name()) } else { None }).unwrap_or("nwr");
@@ -142,9 +150,9 @@ impl Query {
                     Term::Type(_) | Term::Modified | Term::New => String::new(),
                 });
             }
-            statements.push_str(&format!("{ty}{filters}{bb};"));
+            statements.push_str(&format!("  {ty}{filters}{bb};\n"));
         }
-        format!("[out:xml][timeout:120];({statements});(._;>;);out meta;")
+        format!("[out:xml][timeout:120];\n(\n{statements});\n(._;>;);\nout meta;")
     }
 }
 
@@ -202,11 +210,17 @@ mod tests {
 
     #[test]
     fn overpass_from_a_query() {
-        let b = crate::BBox::from_degrees(19.4, -99.2, 19.5, -99.1);
-        let ql = Query::parse(r#"highway=bus_stop | building -addr:housenumber type:way | name~"st. ana""#).unwrap().to_overpass(&b);
+        let ql = Query::parse(r#"highway=bus_stop | building -addr:housenumber type:way | name~"st. ana""#).unwrap().to_overpass("{{bbox}}");
         assert_eq!(
             ql,
-            r#"[out:xml][timeout:120];(nwr["highway"="bus_stop"](19.4000000,-99.2000000,19.5000000,-99.1000000);way["building"][!"addr:housenumber"](19.4000000,-99.2000000,19.5000000,-99.1000000);nwr["name"~"st\\. ana",i](19.4000000,-99.2000000,19.5000000,-99.1000000););(._;>;);out meta;"#
+            r#"[out:xml][timeout:120];
+(
+  nwr["highway"="bus_stop"]({{bbox}});
+  way["building"][!"addr:housenumber"]({{bbox}});
+  nwr["name"~"st\\. ana",i]({{bbox}});
+);
+(._;>;);
+out meta;"#
         );
     }
 

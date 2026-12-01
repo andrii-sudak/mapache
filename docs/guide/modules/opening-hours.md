@@ -8,7 +8,7 @@ anything else that opens and closes. Its hours show as a 24-hour bar per
 day, Monday to Sunday and public holidays; other `opening_hours:*` keys
 (kitchen, drive through…) get a tab each.
 
-- Click a day to pick it (⇧ a range, ⌘/Ctrl more; or Mon–Fri, Weekend,
+- Click a day to pick it (⇧ a range, Ctrl / ⌘ more; or Mon–Fri, Weekend,
   Every day) and type its hours below (`9`, `9:30`, `0930` all work), or
   choose Closed, All day or Leave out. A **Note** is the days' comment.
 - Drag across a bar to add a span; drag a span's end to move it.

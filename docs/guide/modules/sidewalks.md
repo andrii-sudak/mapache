@@ -38,7 +38,7 @@ to the street** and **Split by facades** (one piece per building).
 
 ## Many streets at once
 
-Select several streets (Shift+drag a box) and **Create sidewalk ways**
+Select several streets (⇧ + drag a box) and **Create sidewalk ways**
 draws sidewalks on each side not tagged `no`, crossings at the
 junctions and rounded corners: a connected network in one undo step.
 Generated crossings have no kind yet; review them.

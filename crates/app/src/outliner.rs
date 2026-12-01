@@ -505,7 +505,7 @@ impl Outliner {
             });
         }
 
-        crate::theme::section_title(ui, tr("Filters"), None, |ui| {
+        crate::theme::section_after_rule(ui, tr("Filters"), None, |ui| {
             if view.filters.is_active() && ui.small_button(tr("Clear")).on_hover_text(tr("Show everything")).clicked() {
                 calls.push(ActionCall::new("filter.clear", Value::Null));
             }
@@ -625,7 +625,7 @@ impl Outliner {
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
             // Data layers (active one highlighted, top of the list = last drawn).
             let n = editor.layers().len();
-            section_header(ui, tr("Data"), tr("Add data"), |ui| {
+            if section_header(ui, tr("Data"), tr("Add data"), Some(n), |ui| {
                 if ui.button(icons::with("folder-open", tr("Open file…"))).clicked() {
                     cmds.push("app.open_dialog");
                     ui.close();
@@ -647,9 +647,7 @@ impl Outliner {
                     cmds.push("app.query_download");
                     ui.close();
                 }
-            })
-            .body(|ui| {
-                none_if(ui, n == 0);
+            }) {
                 let active = editor.active_index();
                 for (i, l) in editor.layers().iter().enumerate() {
                     // Data from a server other than the one uploads go to
@@ -683,9 +681,9 @@ impl Outliner {
                     }
                     self.relations(ui, editor, i, active == Some(i), calls, cmds);
                 }
-            });
+            }
             let n = editor.references().len();
-            section_header(ui, tr("Reference"), tr("Add a reference layer"), |ui| {
+            if section_header(ui, tr("Reference"), tr("Add a reference layer"), Some(n), |ui| {
                 if ui.button(icons::with("map", tr("Open reference layer…"))).on_hover_text(tr("GeoJSON, KML, KMZ, Shapefile or GPX")).clicked() {
                     cmds.push("app.open_reference");
                     ui.close();
@@ -698,9 +696,7 @@ impl Outliner {
                     cmds.push("app.gpx_area");
                     ui.close();
                 }
-            })
-            .body(|ui| {
-                none_if(ui, n == 0);
+            }) {
                 for (i, r) in editor.references().iter().enumerate() {
                     let tip = crate::i18n::trn("{n} feature", "{n} features", r.data.features.len());
                     let o = self.row(ui, Kind::Reference, i, "map", &r.name, r.visible, false, &tip, None);
@@ -772,13 +768,14 @@ impl Outliner {
                         });
                     }
                 }
-            });
+            }
             // Imagery: listed top to bottom like the others (top = drawn last).
             let n = imagery.layers.len();
             let mut delete = None;
             let mut add_custom = None;
             let mut ask_offsets = None;
-            section_header(ui, tr("Imagery"), tr("Add imagery"), |ui| {
+            let imagery_n = imagery.layers.len();
+            if section_header(ui, tr("Imagery"), tr("Add imagery"), Some(imagery_n), |ui| {
                 for s in imagery::builtin() {
                     if ui.button(icons::with("image", &s.name)).clicked() {
                         imagery.add(s);
@@ -819,9 +816,7 @@ impl Outliner {
                     imagery.address.open = true;
                     ui.close();
                 }
-            })
-            .body(|ui| {
-                none_if(ui, n == 0);
+            }) {
                 for i in (0..n).rev() {
                     let (name, visible, mut opacity) = {
                         let l = &imagery.layers[i];
@@ -870,7 +865,7 @@ impl Outliner {
                     let c = crate::theme::warning(ui);
                     ui.label(RichText::new(crate::i18n::tr_msg(e)).small().color(c));
                 }
-            });
+            }
             if let Some(i) = delete {
                 imagery.layers.remove(i);
             }
@@ -886,7 +881,7 @@ impl Outliner {
             let Overlays { photos, notes, scale, notes_server, me } = overlays;
             let n = photos.layers.len() + notes.added as usize;
             let (mut toggle_photo, mut remove_photo) = (None, None);
-            section_header(ui, tr("Photos and notes"), tr("Add photos or notes"), |ui| {
+            if section_header(ui, tr("Photos and notes"), tr("Add photos or notes"), Some(n), |ui| {
                 if ui.button(icons::with("camera", tr("Panoramax photos"))).on_hover_text(tr("Street-level photos from Panoramax, shown when zoomed in")).clicked() {
                     cmds.push("app.add_panoramax");
                     ui.close();
@@ -904,9 +899,7 @@ impl Outliner {
                     cmds.push("app.add_notes");
                     ui.close();
                 }
-            })
-            .body(|ui| {
-                none_if(ui, n == 0);
+            }) {
                 for (i, &(source, visible)) in photos.layers.iter().enumerate() {
                     let tip = if source == crate::photos::Source::Local {
                         crate::i18n::trnf("{n} photo from {dirs}", "{n} photos from {dirs}", photos.local.len(), &[("dirs", &photos.local_dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", "))])
@@ -937,7 +930,7 @@ impl Outliner {
                     }
                     self.notes_tree(ui, notes, me.as_deref());
                 }
-            });
+            }
             if let Some((source, on)) = toggle_photo {
                 photos.set_visible(source, on);
             }
@@ -1392,34 +1385,17 @@ impl Outliner {
     }
 }
 
-/// A collapsible section.
-/// A group of layers: its title, folding, and at the right a + menu with
-/// what can be added to this group.
-fn section_header<'u>(ui: &'u mut egui::Ui, title: &str, add_tip: &str, add: impl FnOnce(&mut egui::Ui)) -> egui::collapsing_header::HeaderResponse<'u, ()> {
-    let id = ui.make_persistent_id(("layers_section", title));
-    // Remembered in the settings: a fold egui recorded (last frame's click)
-    // is taken in, else the saved one applies.
-    let key = format!("layers.{title}");
-    let saved = crate::theme::is_open(&key, true);
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, saved);
-    crate::theme::set_open(&key, state.is_open());
-    state.show_header(ui, |ui| {
-        ui.label(RichText::new(title).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Frameless and in line with the row icons (eye, trash) below.
-            ui.add_space(crate::theme::space::S);
-            let button = egui::Button::new(RichText::new(icons::icon("plus")).size(crate::theme::size::ROW_ICON)).frame(false);
-            egui::containers::menu::MenuButton::from_button(button).ui(ui, add).0.on_hover_text(add_tip);
-        });
+/// A group of layers: a section bar as the selected object's panel has
+/// (theme::collapsible_with: chevron, title, how many, folding kept in
+/// the settings) with a + menu at the right of what can be added to it.
+/// Whether it's open: the caller draws the layers.
+fn section_header(ui: &mut egui::Ui, title: &str, add_tip: &str, count: Option<usize>, add: impl FnOnce(&mut egui::Ui)) -> bool {
+    crate::theme::collapsible_with(ui, &format!("layers.{title}"), title, count, true, |ui| {
+        let button = egui::Button::new(RichText::new(icons::icon("plus")).size(crate::theme::size::ROW_ICON)).frame(false);
+        egui::containers::menu::MenuButton::from_button(button).ui(ui, add).0.on_hover_text(add_tip);
     })
 }
 
-/// "None" under an empty group.
-fn none_if(ui: &mut egui::Ui, empty: bool) {
-    if empty {
-        ui.label(RichText::new(tr("None")).weak().small());
-    }
-}
 
 /// Problems in what was created or modified, refreshed while editing.
 /// Click selects and frames the objects; Fix applies the suggestion.

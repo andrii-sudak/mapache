@@ -21,7 +21,7 @@ duplicate nodes, unclosed areas, untagged objects. Click one to frame it;
 
 ## Review & Upload
 
-**Review & Upload** (cloud button, ⌘⇧U) lists the created, modified and
+**Review & Upload** (cloud button, Ctrl+⇧+U / ⇧⌘U) lists the created, modified and
 deleted objects, highlighted on the map, with the validator's verdict
 (errors block the upload) and a suggested changeset comment. **Export
 .osc** saves the changes as a file instead. **Upload Selection…** (File

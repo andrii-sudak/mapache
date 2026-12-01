@@ -78,16 +78,23 @@ pub fn download_area(server: &Server, bbox: &BBox, progress: &Arc<Progress>) -> 
     let Some(overpass) = server.overpass() else {
         return Err(no_overpass(server));
     };
-    let (ds, st) = crate::overpass::download_bbox(overpass, bbox, progress)?;
+    let (ds, st) = crate::overpass::download_boxes(&overpass, &[*bbox], progress)?;
     Ok((ds, st, Source::Overpass))
 }
 
-/// Everything inside polygons: Overpass on openstreetmap.org. Servers
-/// without Overpass give everything in the polygons' bounding box instead
-/// (a superset), from the API.
+/// Everything inside polygons (outer rings; holes are ignored, so their
+/// contents come too): on openstreetmap.org, everything in the boxes that
+/// cover them ([`crate::cover::cover_ring`]) from Overpass. Servers
+/// without Overpass give everything in the polygons' bounding box instead,
+/// from the API. Either way a little more than the polygons, never less.
 pub fn download_inside(server: &Server, rings: &[&[LatLon]], progress: &Arc<Progress>) -> Result<(DataSet, ReadStats, Source), String> {
     if let Some(overpass) = server.overpass() {
-        let (ds, st) = crate::overpass::download_polygons(overpass, rings, progress)?;
+        let each = (crate::cover::MAX_POLYGON_BOXES / rings.len().max(1)).max(1);
+        let boxes: Vec<BBox> = rings.iter().flat_map(|r| crate::cover::cover_ring(r, each)).collect();
+        if boxes.is_empty() {
+            return Err("no polygon to download".into());
+        }
+        let (ds, st) = crate::overpass::download_boxes(&overpass, &boxes, progress)?;
         return Ok((ds, st, Source::Overpass));
     }
     let b = BBox::around(rings.iter().flat_map(|r| r.iter().copied()));
@@ -98,18 +105,19 @@ pub fn download_inside(server: &Server, rings: &[&[LatLon]], progress: &Arc<Prog
     Ok((ds, st, Source::Api))
 }
 
-/// Everything within `width_m` of lines: Overpass on openstreetmap.org;
-/// elsewhere the API, one small box after another along the lines.
+/// Everything within `width_m` of lines, as the boxes of their corridors
+/// ([`crate::cover::corridor_boxes`]): in one Overpass query on
+/// openstreetmap.org; elsewhere from the API, one box after another.
 pub fn download_along(server: &Server, lines: &[&[LatLon]], width_m: f64, progress: &Arc<Progress>) -> Result<(DataSet, ReadStats, Source), String> {
-    let boxes: Vec<BBox> = lines.iter().flat_map(|l| crate::along::corridor_boxes(l, width_m)).collect();
+    let boxes: Vec<BBox> = lines.iter().flat_map(|l| crate::cover::corridor_boxes(l, width_m)).collect();
     if boxes.is_empty() {
         return Err("no line to download along".into());
     }
     if let Some(overpass) = server.overpass() {
-        let (ds, st) = crate::overpass::download_along(overpass, lines, width_m, &boxes, progress)?;
+        let (ds, st) = crate::overpass::download_boxes(&overpass, &boxes, progress)?;
         return Ok((ds, st, Source::Overpass));
     }
-    if boxes.len() > crate::along::MAX_API_BOXES {
+    if boxes.len() > crate::cover::MAX_API_BOXES {
         return Err(format!("too long for the OSM API ({} requests); use a narrower corridor or a shorter line", boxes.len()));
     }
     let mut ds = DataSet::new();
@@ -180,8 +188,9 @@ pub const MAX_COMPLETE: usize = 10_000;
 /// administrative area can span a country. `overpass`: in one Overpass
 /// query when the server has one (openstreetmap.org), else in batches
 /// from the API. Returns how many relations were completed and how many
-/// were left (too many members to fetch).
-pub fn complete_relations(server: &Server, ds: &mut DataSet, overpass: bool) -> Result<(usize, usize), String> {
+/// were left (too many members to fetch). `progress`: cancelling, and the
+/// Overpass instance asked.
+pub fn complete_relations(server: &Server, ds: &mut DataSet, overpass: bool, progress: &Arc<Progress>) -> Result<(usize, usize), String> {
     use mapache_core::Prim;
     // (relations to fetch whole: it and a route master's routes, its
     // missing members, routes to fill once loaded)
@@ -217,11 +226,16 @@ pub fn complete_relations(server: &Server, ds: &mut DataSet, overpass: bool) -> 
     if let (true, Some(endpoint), false) = (overpass, server.overpass(), rels.is_empty()) {
         // The relations, their members and the nodes of member ways; if
         // Overpass is busy or down, the API below.
-        if let Ok((part, _)) = crate::overpass::download_ql(endpoint, &complete_ql(&rels), &crate::Progress::new(0)) {
-            ds.merge(&part);
-            return Ok((done, left));
+        match crate::overpass::download_ql(&endpoint, &complete_ql(&rels), progress) {
+            Ok((part, _)) => {
+                ds.merge(&part);
+                return Ok((done, left));
+            }
+            Err(e) if progress.is_cancelled() => return Err(e),
+            Err(_) => {}
         }
     }
+    progress.check()?;
     if !ids.is_empty() {
         let (part, _) = download_missing(server, &ids, &then)?;
         ds.merge(&part);
@@ -409,7 +423,7 @@ mod tests {
         ds.load_relation(Meta { id: 5, version: 1, ..Default::default() }, route, vec![Member { prim: Prim::Way(w10), role }]);
         ds.load_relation(Meta { id: 6, version: 1, ..Default::default() }, boundary, vec![Member { prim: Prim::Way(w20), role }]);
         ds.finish_load();
-        assert_eq!(complete_relations(&server, &mut ds, true).unwrap(), (1, 0), "no Overpass on this server: the API");
+        assert_eq!(complete_relations(&server, &mut ds, true, &Progress::new(0)).unwrap(), (1, 0), "no Overpass on this server: the API");
         let r5 = ds.find_relation(5).unwrap();
         assert!(ds.missing_members(r5).is_empty(), "the route came whole");
         let r6 = ds.find_relation(6).unwrap();

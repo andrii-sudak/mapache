@@ -25,8 +25,11 @@ pub use util::{bbox, bbox_param, bool_param, collect_nodes, insert_between, Pend
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Edit,
+    /// Move, turn, scale or flip the selection as it is.
+    Transform,
     Geometry,
     Topology,
+    Relations,
     /// Tools from the public transport module.
     Transit,
     /// Run from a module's panel with parameters it fills in (a turn in a
@@ -39,8 +42,10 @@ impl Category {
     pub fn label(self) -> &'static str {
         match self {
             Category::Edit => "Edit",
+            Category::Transform => "Transform",
             Category::Geometry => "Geometry",
             Category::Topology => "Topology",
+            Category::Relations => "Relations",
             Category::Transit => "Public transport",
             Category::Panel => "Panels",
         }
@@ -150,39 +155,41 @@ pub fn param_str(info: &ToolInfo, params: &Value, name: &str) -> String {
 
 /// Every built-in tool.
 pub fn builtin() -> Vec<Box<dyn Tool>> {
+    // In the order menus list them (by category).
     vec![
         Box::new(delete::Delete),
         Box::new(delete::Purge),
-        Box::new(geometry::Move),
-        Box::new(geometry::Reverse),
-        Box::new(geometry::AlignLine),
-        Box::new(geometry::AlignCircle),
-        Box::new(geometry::Orthogonalize),
-        Box::new(geometry::Perpendicular),
-        Box::new(geometry::Simplify),
-        Box::new(topology::Split),
-        Box::new(topology::Combine),
-        Box::new(topology::Merge),
-        Box::new(areas::JoinAreas),
-        Box::new(areas::SplitArea),
-        Box::new(relations::CreateMultipolygon),
-        Box::new(relations::UpdateMultipolygon),
-        Box::new(relations::SortMembers),
-        Box::new(relations::CreateRelation),
-        Box::new(more::Unglue),
-        Box::new(more::Parallel),
         Box::new(more::Duplicate),
+        Box::new(more::ExtractPoint),
+        Box::new(geometry::Move),
         Box::new(more::Rotate),
         Box::new(transform::Scale),
         Box::new(transform::Mirror),
+        Box::new(transform::MirrorVertical),
+        Box::new(geometry::AlignLine),
         Box::new(transform::Distribute),
+        Box::new(geometry::AlignCircle),
         Box::new(transform::CreateCircle),
+        Box::new(geometry::Orthogonalize),
+        Box::new(geometry::Perpendicular),
+        Box::new(geometry::Simplify),
+        Box::new(geometry::Reverse),
+        Box::new(more::Parallel),
         Box::new(transform::Extrude),
-        Box::new(more::ExtractPoint),
+        Box::new(topology::Split),
+        Box::new(topology::Combine),
+        Box::new(topology::Merge),
+        Box::new(more::Unglue),
+        Box::new(areas::JoinAreas),
+        Box::new(areas::SplitArea),
         Box::new(cad::JoinCrossings),
         Box::new(cad::Extend),
         Box::new(cad::Trim),
         Box::new(cad::ConnectEnds),
+        Box::new(relations::CreateRelation),
+        Box::new(relations::CreateMultipolygon),
+        Box::new(relations::UpdateMultipolygon),
+        Box::new(relations::SortMembers),
     ]
 }
 

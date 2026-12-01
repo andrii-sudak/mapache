@@ -272,7 +272,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("file.new", "New layer", "File", "Create an empty layer to draw on", Some("Cmd+N"), &[("name", "layer name", false)], true),
         spec("file.save", "Save", "File", "Save the active layer as .osm (JOSM compatible)", Some("Cmd+S"), &[("path", "path; defaults to the layer's own", false)], true),
         spec("osm.download", "Download area from OSM", "File", "Downloads an area from the configured server and merges it into the active layer (its API for small areas; on openstreetmap.org, Overpass for large ones)", None, &[("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false), ("server", "\"live\" (openstreetmap.org) or \"dev\"; default: the configured one", false), ("whole_relations", "true: also fetch the missing members of its relations (not boundaries)", false), ("relations_via", "\"api\" (default; batches of 200) or \"overpass\" (one query, openstreetmap.org only; the API if it fails)", false)], true),
-        spec("osm.download_query", "Download with a query", "File", "Download the objects matching a query (search syntax like building -addr:housenumber, or Overpass QL with {{bbox}}) in an area, from openstreetmap.org through Overpass", None, &[("query", "search syntax or Overpass QL", true), ("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false)], true),
+        spec("osm.download_query", "Download with a query", "File", "Download the objects matching a query (search syntax like building -addr:housenumber, or Overpass QL with {{bbox}}) in an area, from openstreetmap.org through Overpass, and select them", None, &[("query", "search syntax or Overpass QL", true), ("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false)], true),
         spec("osm.download_polygon", "Download OSM data inside a polygon", "File", "Downloads everything inside a polygon (via Overpass on openstreetmap.org; the polygon's bounding box from the API on the development server) and merges it into the active layer", None, &[("polygon", "[[lat, lon], ...] ring; default: the selected reference feature", false), ("new_layer", "download into a new layer instead", false), ("name", "the new layer's name", false), ("server", "\"live\" or \"dev\"; default: the configured one", false)], true),
         spec("osm.download_along", "Download OSM data along a line", "File", "Downloads everything within a distance of a line (default: the selected reference feature, e.g. a GPS trace): via Overpass on openstreetmap.org, in small boxes from the API on the development server", None, &[("line", "[[lat, lon], ...]; default: the selected reference feature", false), ("width", "metres on each side; default 100", false), ("new_layer", "download into a new layer instead", false), ("server", "\"live\" or \"dev\"; default: the configured one", false)], true),
         spec("reference.open", "Open reference layer", "Layers", "Opens a GeoJSON, KML, KMZ, Shapefile, GPX or OSM file as a read-only reference layer", None, &[("path", "file path", true), ("name", "the layer's name (default: the file's)", false), ("task_url", "a Tasking Manager task boundary's URL, when it is one", false), ("site", "that Tasking Manager's site", false)], true),
@@ -347,7 +347,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("note.reopen", "Reopen a note", "Data", "Reopen a closed OSM note, with an optional comment", None, &[("id", "note id", true), ("text", "why", false), ACCOUNT], false),
         spec("changeset.comment", "Comment on a changeset", "Data", "Add a comment to a changeset's discussion (needs the \"comment on changesets\" permission)", None, &[("id", "changeset id", true), ("text", "the comment", true), ACCOUNT], false),
         spec("osm.update", "Update selection", "Data", "Downloads the server's current version of the selected objects (ways with their nodes): newer versions replace untouched objects, edited ones are kept (the upload checks them), and objects deleted on the server since are dropped when untouched and unused", None, &[("ids", "objects; default: the selection", false)], true),
-        spec("osm.update_areas", "Update data", "Data", "Downloads the active layer's downloaded areas again and merges them; untouched objects the new download lacks are asked for by id and dropped if the server deleted them", None, &[], true),
+        spec("osm.update_areas", "Update data", "Data", "Downloads the active layer's downloaded areas again, and runs again the queries that brought data into it, and merges them; untouched objects the new download of an area lacks are asked for by id and dropped if the server deleted them", None, &[], true),
         spec("osm.download_referrers", "Download parent ways and relations", "Data", "Downloads the ways and relations that use the selected objects (a node's ways and relations, a way's or relation's relations), ways with their nodes", None, &[("ids", "objects; default: the selection", false)], true),
         spec("issue.ignore", "Ignore an issue", "Data", "Stop showing a warning or note of the last validation: this one (its check, on these objects) or, with all, every one like it. Errors can't be ignored", None, &[("index", "position in the issue list", true), ("all", "true: every issue of this kind", false)], true),
         spec("issue.unignore", "Show ignored issues again", "Data", "Take an ignored issue (by its key) or, without one, every ignored issue off the ignore list", None, &[("key", "the key issue.ignore answered", false)], true),
@@ -547,10 +547,11 @@ impl Editor {
         Ok(ids)
     }
 
-    /// The areas downloaded into the active layer, for `osm.update_areas`.
-    pub fn downloaded_areas(&self) -> Result<Vec<mapache_core::BBox>, String> {
+    /// What brought the active layer's data, for `osm.update_areas`: the
+    /// areas downloaded, and the queries (text and area).
+    pub fn update_sources(&self) -> Result<(Vec<mapache_core::BBox>, Vec<(String, mapache_core::BBox)>), String> {
         let l = self.layer().ok_or("no layer")?;
-        if l.server().is_none() || l.ds.bounds.is_empty() {
+        if l.server().is_none() || (l.ds.bounds.is_empty() && l.queries.is_empty()) {
             return Err("This layer has no downloaded areas to update".into());
         }
         let mut v: Vec<mapache_core::BBox> = Vec::new();
@@ -559,7 +560,7 @@ impl Editor {
                 v.push(*b);
             }
         }
-        Ok(v)
+        Ok((v, l.queries.clone()))
     }
 
     /// Merge the server's current versions (read elsewhere, e.g. on a
@@ -683,7 +684,7 @@ impl Editor {
             "file.save" if l.path.is_none() => Err("Specify a path with \"path\"".into()),
             "relation.download_members" => self.missing_members(&Value::Null).map(|_| ()),
             "osm.update" | "osm.download_referrers" => self.server_objects(&Value::Null).map(|_| ()),
-            "osm.update_areas" => self.downloaded_areas().map(|_| ()),
+            "osm.update_areas" => self.update_sources().map(|_| ()),
             "layer.merge" if self.layers.len() < 2 => Err("There is only one layer".into()),
             _ => match id.strip_prefix("tool.") {
                 Some(t) => self.tool(t).ok_or("unknown tool")?.check(&l.ds, &l.selection),
@@ -3331,8 +3332,8 @@ impl Editor {
     }
 }
 
-/// Douglas–Peucker on lat/lon points (`io::along::simplify`).
-use mapache_io::along::simplify as simplify_line;
+/// Douglas–Peucker on lat/lon points (`io::cover::simplify`).
+use mapache_io::cover::simplify as simplify_line;
 
 /// A new way through new nodes at `pts` (closed: back to the first).
 fn new_way(ds: &mut DataSet, cmd: &mut Command, pts: &[LatLon], closed: bool) -> Option<mapache_core::WayIdx> {

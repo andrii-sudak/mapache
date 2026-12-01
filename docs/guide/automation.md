@@ -36,7 +36,7 @@ or put its folder on your `PATH`.
 ## AI agents (MCP)
 
 `mapache-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
-server, so any MCP client can work with Mapache. Automation → AI Agents…
+server, so any MCP client can work with Mapache. Automation → AI Agents
 gives you what to put in the client's config, with the full path to
 `mapache-cli` on your computer and the access you choose: as JSON, or as a
 command and its arguments for clients that ask for those. Copy it into
@@ -134,7 +134,7 @@ needs: `--allow files,network`, or `--allow none`.
 ## If something doesn't work
 
 - **The agent says AI agents are turned off.** Turn them on in
-  Automation → AI Agents….
+  Automation → AI Agents.
 - **The agent works but you see nothing on the map.** Mapache wasn't open
   when it started, so it works on a session of its own. Open Mapache; its
   next call goes to the app.
@@ -142,7 +142,7 @@ needs: `--allow files,network`, or `--allow none`.
   window serves agents: the first one opened. Close the other one, or use
   it.
 - **A call needs files or the network.** Mapache asks you when it
-  happens. To stop being asked, tick them in Automation → AI Agents….
+  happens. To stop being asked, tick them in Automation → AI Agents.
 - **macOS won't run `mapache-cli` from the Terminal.** As with the app the
   first time, allow it in System Settings → Privacy & Security.
 - **The Automation Guide link doesn't open.** It is on the project's

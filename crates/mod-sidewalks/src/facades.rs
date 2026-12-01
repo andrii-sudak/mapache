@@ -209,7 +209,7 @@ impl Tool for SplitFacades {
     fn info(&self) -> ToolInfo {
         ToolInfo {
             id: "sidewalk_split_facades",
-            icon: "scissors",
+            icon: "panel-left-right-dashed",
             name: "Split a sidewalk by facades",
             description: "Split a sidewalk drawn as its own way where the building it faces changes: one piece per facade, and one per stretch with no building in front (params: way, else the selected sidewalk)",
             category: Category::Geometry,

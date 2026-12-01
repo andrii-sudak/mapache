@@ -90,7 +90,9 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(space::M, space::S);
         style.spacing.interact_size.y = ROW;
         style.spacing.window_margin = egui::Margin::same(MARGIN as i8);
-        style.spacing.menu_margin = egui::Margin::same(space::S as i8);
+        // Menus, context menus and dropdowns: a step of room round their
+        // items (S looked cramped).
+        style.spacing.menu_margin = egui::Margin::same(space::M as i8);
         style.spacing.indent = space::L + space::XS;
         // Scroll bars still float (thin until hovered), but the content
         // leaves them room: buttons at a row's right end aren't covered.
@@ -268,6 +270,20 @@ pub fn card_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::popup(style).inner_margin(MARGIN)
 }
 
+/// A dialog's title: a step more room under it than a panel's, as the
+/// card's margin round it.
+pub fn dialog_title(ui: &mut egui::Ui, title: impl Into<String>) {
+    ui.label(strong(title, size::TITLE));
+    ui.add_space(space::M);
+}
+
+/// A dialog over the whole window (confirmations, questions, a running
+/// upload), in a card's frame: egui's modal takes a menu's by default,
+/// a third of the margin. Every modal of the app goes through here.
+pub fn modal<R>(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::ModalResponse<R> {
+    egui::Modal::new(egui::Id::unique(id)).frame(card_frame(&ctx.global_style())).show(ctx, add)
+}
+
 /// An OSM user's name, linking to their profile on `web` (the server's
 /// site): their edits, notes, and a button to send them a message.
 pub fn user_link(ui: &mut egui::Ui, web: &str, user: &str) -> egui::Response {
@@ -284,10 +300,9 @@ pub fn user_link(ui: &mut egui::Ui, web: &str, user: &str) -> egui::Response {
 /// it waits.
 pub fn confirm(ctx: &egui::Context, id: &str, title: &str, yes: &str, destroys: bool, body: impl FnOnce(&mut egui::Ui)) -> Option<bool> {
     let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique(("confirm", id))).show(ctx, |ui| {
+    let modal = modal(ctx, ("confirm", id), |ui| {
         ui.set_width(ROW * 17.5);
-        ui.label(strong(title, size::TITLE));
-        ui.add_space(space::S);
+        dialog_title(ui, title);
         body(ui);
         ui.add_space(space::L);
         ui.horizontal(|ui| {
@@ -331,12 +346,13 @@ pub fn block_frame(ui: &egui::Ui) -> egui::Frame {
 }
 
 /// A card for something that can be on or off (a module in Settings):
-/// on, the accent's border over a faint fill; off, a dim border and no
-/// fill, so the ones on stand out down a list.
+/// on, a pure white border (pure black on the light theme) over a faint
+/// fill; off, a dim border and no fill, so the ones on stand out down a
+/// list.
 pub fn toggle_card(ui: &egui::Ui, on: bool) -> egui::Frame {
     let v = ui.visuals();
     let (stroke, fill) = if on {
-        (egui::Stroke::new(1.5, v.selection.bg_fill), v.faint_bg_color)
+        (egui::Stroke::new(1.5, if v.dark_mode { Color32::WHITE } else { Color32::BLACK }), v.faint_bg_color)
     } else {
         let line = if v.dark_mode { Color32::from_gray(70) } else { Color32::from_gray(205) };
         (egui::Stroke::new(1.0, line), Color32::TRANSPARENT)
@@ -385,10 +401,52 @@ pub fn panel_title(ui: &mut egui::Ui, title: impl Into<String>, right: impl FnOn
     ui.add_space(space::S);
 }
 
+/// A group of settings (or of a long form): its title, what it is about
+/// in an (i) after it ([`info`]) when that needs saying, then its
+/// controls a step below; an option's own explanation is an (i) after
+/// it. Groups are [`group_gap`] apart.
+pub fn group_title(ui: &mut egui::Ui, title: impl Into<String>, about: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.label(strong(title, size::TITLE));
+        if let Some(a) = about {
+            info(ui, a);
+        }
+    });
+    ui.add_space(space::M);
+}
+
+/// An (i) at the end of a title or an option: what it is about, shown
+/// on hover. Settings keep their explanations here, out of the way;
+/// what says how things are (counts, errors, nothing yet) stays in view.
+pub fn info(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
+    let text = text.into();
+    let i = egui::RichText::new(crate::icons::icon("info")).size(size::ROW_ICON).color(ui.visuals().weak_text_color());
+    ui.add(egui::Label::new(i).sense(egui::Sense::hover()).selectable(false)).on_hover_ui(|ui| {
+        ui.set_max_width(ROW * 14.0);
+        ui.label(text);
+    })
+}
+
+/// Between two groups ([`group_title`]) of a panel: a thin line across,
+/// [`space::L`] of room on each side.
+pub fn group_gap(ui: &mut egui::Ui) {
+    ui.add_space(space::L);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(r.x_range(), r.center().y, ui.visuals().widgets.noninteractive.bg_stroke);
+    ui.add_space(space::L);
+}
+
 /// A section header inside a panel: title, an optional count, buttons at
 /// the right. Starts with a gap that separates it from what's above.
 pub fn section_title(ui: &mut egui::Ui, title: impl Into<String>, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(space::M);
+    header(ui, strong(title, size::SECTION), count, right);
+}
+
+/// A section of a panel after another: the line between groups
+/// ([`group_gap`]), then its header as [`section_title`]'s.
+pub fn section_after_rule(ui: &mut egui::Ui, title: impl Into<String>, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
+    group_gap(ui);
     header(ui, strong(title, size::SECTION), count, right);
 }
 

@@ -43,7 +43,7 @@ corta en un tramo por edificio.
 
 ## Muchas calles a la vez
 
-Selecciona varias calles (Shift + arrastrar un recuadro) y pulsa **Crear
+Selecciona varias calles (⇧ + arrastrar un recuadro) y pulsa **Crear
 vías de acera**. De una sola vez, dibuja aceras en cada lado que no esté
 etiquetado `no`, cruces en las intersecciones y esquinas redondeadas. El
 resultado es una red conectada que puedes deshacer en un solo paso. Los

@@ -25,7 +25,7 @@ cambio, no se pueden ignorar.
 
 ## Revisar y subir
 
-**Revisar y subir** (el botón de la nube, ⌘⇧U) te muestra los objetos que
+**Revisar y subir** (el botón de la nube, Ctrl+⇧+U / ⇧⌘U) te muestra los objetos que
 creaste, modificaste y borraste, resaltados en el mapa. También ves lo que
 opina el validador (si hay errores, no puedes subir) y un comentario
 propuesto para el conjunto de cambios. Si prefieres guardar los cambios en

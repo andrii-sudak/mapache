@@ -4,8 +4,14 @@
 //! A handler is installed when the app is about to finish launching (AppKit
 //! installs its own default before that, and the event for the files that
 //! launched the app arrives right after); it queues the paths for the app.
+//!
+//! Quitting from the Dock, logging out or shutting down send a "quit
+//! application" Apple event, which AppKit turns into terminating the app
+//! there and then (winit doesn't ask the app first). A handler for it
+//! hands it to the app instead, which asks about unsaved edits first.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use eframe::egui;
@@ -15,6 +21,8 @@ use objc2::{class, define_class, msg_send, sel, ClassType};
 use objc2_foundation::{NSAppleEventDescriptor, NSNotification, NSNotificationCenter, NSString};
 
 static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// The system asked the app to quit (Dock, logout, shutdown).
+static QUIT: AtomicBool = AtomicBool::new(false);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
 const fn four_cc(c: &[u8; 4]) -> u32 {
@@ -23,6 +31,7 @@ const fn four_cc(c: &[u8; 4]) -> u32 {
 const CORE_EVENT_CLASS: u32 = four_cc(b"aevt");
 const OPEN_DOCUMENTS: u32 = four_cc(b"odoc");
 const DIRECT_OBJECT: u32 = four_cc(b"----");
+const QUIT_APPLICATION: u32 = four_cc(b"quit");
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -41,6 +50,21 @@ define_class!(
                     forEventClass: CORE_EVENT_CLASS,
                     andEventID: OPEN_DOCUMENTS
                 ];
+                let _: () = msg_send![
+                    &*manager,
+                    setEventHandler: self,
+                    andSelector: sel!(quitApplication:withReply:),
+                    forEventClass: CORE_EVENT_CLASS,
+                    andEventID: QUIT_APPLICATION
+                ];
+            }
+        }
+
+        #[unsafe(method(quitApplication:withReply:))]
+        fn quit_application(&self, _event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+            QUIT.store(true, Ordering::Relaxed);
+            if let Some(ctx) = CTX.get() {
+                ctx.request_repaint();
             }
         }
 
@@ -92,6 +116,11 @@ pub fn install() {
 /// So that files arriving while the app is idle wake it up.
 pub fn set_context(ctx: &egui::Context) {
     let _ = CTX.set(ctx.clone());
+}
+
+/// Whether the system asked the app to quit since the last call.
+pub fn take_quit() -> bool {
+    QUIT.swap(false, Ordering::Relaxed)
 }
 
 /// Files opened from Finder since the last call.

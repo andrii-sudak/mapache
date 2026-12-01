@@ -36,6 +36,18 @@ pub struct Settings {
     /// Shortcut overrides: action id → "Cmd+Shift+K", or "" to unbind.
     #[serde(default)]
     pub keymap: std::collections::BTreeMap<String, String>,
+    /// Whose default shortcuts the overrides go over: "josm", else
+    /// Mapache's.
+    #[serde(default)]
+    pub keymap_preset: String,
+    /// A left drag that starts on empty map: "pan" moves the map, else it
+    /// selects with a box (Shift + drag always does, Alt + drag lassos).
+    #[serde(default)]
+    pub empty_drag: String,
+    /// Two fingers moving on a trackpad: "pan" moves the map, else they
+    /// zoom (pinching zooms either way, and so does Cmd/Ctrl + scroll).
+    #[serde(default)]
+    pub trackpad_scroll: String,
     /// Don't answer JOSM remote control requests on port 8111.
     #[serde(default)]
     pub remote_control_off: bool,
@@ -69,6 +81,13 @@ pub struct Settings {
     /// all of OSM, outdated tags).
     #[serde(default)]
     pub tag_hints_off: bool,
+    /// The Overpass instance asked first (its endpoint); empty: the
+    /// default, `mapache_io::overpass::PUBLIC`'s first.
+    #[serde(default)]
+    pub overpass: String,
+    /// Don't follow a busy Overpass instance with the other public ones.
+    #[serde(default)]
+    pub overpass_no_fallback: bool,
     /// Panel sections opened or folded by the user (section id → open).
     #[serde(default)]
     pub open_sections: std::collections::BTreeMap<String, bool>,
@@ -161,6 +180,25 @@ pub struct Settings {
     /// starts) with nothing else.
     #[serde(default)]
     pub start_layer_off: bool,
+    /// No start window when the app opens (it still asks to recover
+    /// unsaved edits, on its own).
+    #[serde(default)]
+    pub start_window_off: bool,
+    /// Files and sessions opened or saved, the latest first.
+    #[serde(default)]
+    pub recent_files: Vec<Recent>,
+    /// Downloads asked for (areas, queries), the latest first.
+    #[serde(default)]
+    pub recent_downloads: Vec<RecentDownload>,
+    /// What was open when the app last closed, to pick it up again.
+    #[serde(default)]
+    pub last_work: Option<LastWork>,
+    /// The start window's next tip.
+    #[serde(default)]
+    pub tip_next: usize,
+    /// The version the app last opened as: another one says what's new.
+    #[serde(default)]
+    pub seen_version: String,
     /// Keys for imagery that needs one, by provider ("bing", "mapbox",
     /// "thunderforest").
     #[serde(default)]
@@ -381,6 +419,65 @@ fn lenient<T: Default + Serialize + for<'de> Deserialize<'de>>(value: serde_json
         }
     }
     serde_json::from_value(serde_json::Value::Object(good)).map(|t| (t, bad)).map_err(|e| e.to_string())
+}
+
+/// A file or a session opened or saved, and when (seconds since 1970).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub at: u64,
+}
+
+/// A download asked for: the action and its parameters (to ask it again),
+/// what it was, and when.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RecentDownload {
+    pub action: String,
+    pub params: serde_json::Value,
+    pub label: String,
+    pub at: u64,
+}
+
+/// What was open when the app closed: files (data, reference layers, a
+/// session), downloads to fetch again (fresh data, not the edits: those
+/// are saved, uploaded or autosaved), the imagery (as a session keeps
+/// it) and the view (lat, lon, meters per point).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct LastWork {
+    #[serde(default)]
+    pub files: Vec<PathBuf>,
+    #[serde(default)]
+    pub downloads: Vec<RecentDownload>,
+    #[serde(default)]
+    pub imagery: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub view: Option<(f64, f64, f64)>,
+}
+
+impl LastWork {
+    /// Nothing to pick up again.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.downloads.is_empty()
+    }
+}
+
+/// How many recent files and downloads are kept.
+pub const RECENT_FILES: usize = 12;
+pub const RECENT_DOWNLOADS: usize = 8;
+
+/// `path` first in the recent files (once), at most [`RECENT_FILES`].
+pub fn remember_file(list: &mut Vec<Recent>, path: &Path, at: u64) {
+    list.retain(|r| r.path != path);
+    list.insert(0, Recent { path: path.to_path_buf(), at });
+    list.truncate(RECENT_FILES);
+}
+
+/// `d` first in the recent downloads (once: the same action and
+/// parameters), at most [`RECENT_DOWNLOADS`].
+pub fn remember_download(list: &mut Vec<RecentDownload>, d: RecentDownload) {
+    list.retain(|r| !(r.action == d.action && r.params == d.params));
+    list.insert(0, d);
+    list.truncate(RECENT_DOWNLOADS);
 }
 
 impl Settings {
@@ -826,6 +923,49 @@ mod file_tests {
         std::fs::write(&path, r#"{"hide_lanes": true}"#).unwrap();
         assert!(load_settings(&path).hide_lanes);
         assert!(!d.join("settings.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn recent_files_once_latest_first_and_so_many() {
+        let mut list = Vec::new();
+        for i in 0..20 {
+            remember_file(&mut list, Path::new(&format!("/d/{i}.osm")), i);
+        }
+        assert_eq!(list.len(), RECENT_FILES);
+        assert_eq!(list[0].path, Path::new("/d/19.osm"));
+        remember_file(&mut list, Path::new("/d/15.osm"), 99);
+        assert_eq!((list[0].path.as_path(), list[0].at), (Path::new("/d/15.osm"), 99));
+        assert_eq!(list.iter().filter(|r| r.path == Path::new("/d/15.osm")).count(), 1);
+        assert_eq!(list.len(), RECENT_FILES);
+    }
+
+    #[test]
+    fn recent_downloads_once_by_what_they_ask() {
+        let d = |bbox: &str, at| RecentDownload { action: "osm.download".into(), params: serde_json::json!({ "bbox": bbox }), label: bbox.into(), at };
+        let mut list = Vec::new();
+        remember_download(&mut list, d("a", 1));
+        remember_download(&mut list, d("b", 2));
+        remember_download(&mut list, d("a", 3));
+        assert_eq!(list.iter().map(|r| (r.label.as_str(), r.at)).collect::<Vec<_>>(), [("a", 3), ("b", 2)]);
+        for i in 0..20 {
+            remember_download(&mut list, d(&i.to_string(), i));
+        }
+        assert_eq!(list.len(), RECENT_DOWNLOADS);
+    }
+
+    #[test]
+    fn mouse_and_trackpad_settings_are_kept() {
+        let d = temp("mouse");
+        let path = d.join("settings.json");
+        // Not set: a drag on empty selects, two fingers zoom.
+        std::fs::write(&path, "{}").unwrap();
+        let s = load_settings(&path);
+        assert_eq!((s.empty_drag.as_str(), s.trackpad_scroll.as_str()), ("", ""));
+        let s = Settings { empty_drag: "pan".into(), trackpad_scroll: "pan".into(), ..s };
+        std::fs::write(&path, serde_json::to_string(&s).unwrap()).unwrap();
+        let back = load_settings(&path);
+        assert_eq!((back.empty_drag.as_str(), back.trackpad_scroll.as_str()), ("pan", "pan"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

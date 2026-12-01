@@ -39,6 +39,9 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Props {
+    /// A left drag on empty map moves it (Settings > Map), for the hints
+    /// shown with nothing selected.
+    pub drag_pans: bool,
     /// The selection shown, and what is worked out for it.
     shown: Option<Shown>,
     /// What the panel button under the pointer would do, on the map.
@@ -1160,7 +1163,7 @@ impl Props {
             // mouse button pressed), what it does beside it.
             crate::theme::block_frame(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                gesture_hints(ui);
+                gesture_hints(ui, self.drag_pans);
             });
             return out;
         }
@@ -2137,23 +2140,35 @@ fn mouse(ui: &mut egui::Ui, left: bool) -> egui::Response {
     resp
 }
 
-/// The ways to start with nothing selected, drawn.
-fn gesture_hints(ui: &mut egui::Ui) {
+/// The ways to start with nothing selected, drawn; a drag on empty map
+/// as the setting has it (`drag_pans`: it moves the map, Shift + drag
+/// selects).
+fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool) {
     use Gesture::*;
     let mac = cfg!(target_os = "macos");
     let (shift, cmd) = if mac { ("⇧ Shift", "⌘") } else { ("Shift", "Ctrl") };
-    let rows: [(&[Gesture], &str); 9] = [
-        // Search first, then what the left button does, then the right.
-        (&[Key(cmd), Plus, Key("K")], "Search commands"),
-        (&[Key(cmd), Plus, Key("K"), Plus, Typed("place")], "Find a place"),
-        (&[Left], "Select"),
-        (&[Key(shift), Plus, Left], "Add to the selection"),
-        (&[Left, Plus, Drag], "Select an area (on empty space)"),
-        (&[Left, Twice], "Draw (on empty space)"),
+    let (search, place, add, shift_drag) = (
+        [Key(cmd), Plus, Key("K")],
+        [Key(cmd), Plus, Key("K"), Plus, Typed("place")],
+        [Key(shift), Plus, Left],
+        [Key(shift), Plus, Left, Plus, Drag],
+    );
+    // Search first, then what the left button does, then the right.
+    let mut rows: Vec<(&[Gesture], &str)> = vec![(&search, "Search commands"), (&place, "Find a place"), (&[Left], "Select"), (&add, "Add to the selection")];
+    if drag_pans {
+        rows.push((&[Left, Plus, Drag], "Move the map"));
+        rows.push((&shift_drag, "Select an area (on empty space)"));
+    } else {
+        rows.push((&[Left, Plus, Drag], "Select an area (on empty space)"));
+    }
+    rows.extend([
+        (&[Left, Twice][..], "Draw (on empty space)"),
         (&[Right], "Radial menu (tools)"),
         (&[Right, Plus, Drag], "Move the map"),
-        (&[Key("Space"), Plus, Left, Plus, Drag], "Move the map"),
-    ];
+    ]);
+    if !drag_pans {
+        rows.push((&[Key("Space"), Plus, Left, Plus, Drag], "Move the map"));
+    }
     gesture_rows(ui, "gesture_hints", &rows);
 }
 

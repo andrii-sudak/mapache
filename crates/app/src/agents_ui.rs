@@ -109,24 +109,26 @@ impl AgentsWindow {
         let mut open = self.open;
         egui::Window::new(tr("AI agents")).id(egui::Id::unique("agents_window")).open(&mut open).default_width(480.0).max_height(ctx.content_rect().height() * 0.85).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            // Groups, a line between them, explanations in an (i): as Settings.
             let mut on = st.on;
-            if ui.checkbox(&mut on, tr("Let AI agents work on the open data")).changed() {
-                out.push(Out::SetOn(on));
-            }
-            ui.label(crate::theme::hint(tr("Their edits are marked as theirs, and they never upload.")));
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut on, tr("Let AI agents work on the open data")).changed() {
+                    out.push(Out::SetOn(on));
+                }
+                crate::theme::info(ui, tr("Their edits are marked as theirs, and they never upload."));
+            });
 
-            ui.add_space(crate::theme::space::L);
-            ui.label(crate::theme::strong(tr("What agents may do"), crate::theme::size::TITLE));
-            ui.add_space(crate::theme::space::S);
+            crate::theme::group_gap(ui);
+            crate::theme::group_title(ui, tr("What agents may do"), None);
             let (mut files, mut network, mut ask) = (st.files, st.network, st.ask);
             let mut changed = ui.checkbox(&mut files, tr("Also open and save files")).changed();
             changed |= ui.checkbox(&mut network, tr("Also use the network (download data, look things up)")).changed();
-            changed |= ui.checkbox(&mut ask, tr("Ask before letting each agent in")).changed();
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut ask, tr("Ask before letting each agent in")).changed();
+                crate::theme::info(ui, tr("Any program on this computer that runs mapache-cli mcp gets in, with this access."));
+            });
             if changed {
                 out.push(Out::SetAccess { files, network, ask });
-            }
-            if !ask {
-                ui.label(crate::theme::hint(tr("Any program on this computer that runs mapache-cli mcp gets in, with this access.")));
             }
             if ask && !st.trusted.is_empty() {
                 ui.label(crate::theme::hint(tr("Let in without asking:")));
@@ -140,9 +142,8 @@ impl AgentsWindow {
                 }
             }
 
-            ui.add_space(crate::theme::space::L);
-            ui.label(crate::theme::strong(tr("Connected"), crate::theme::size::TITLE));
-            ui.add_space(crate::theme::space::S);
+            crate::theme::group_gap(ui);
+            crate::theme::group_title(ui, tr("Connected"), None);
             if st.on && st.elsewhere {
                 ui.label(crate::theme::hint(tr("AI agents connect to the other Mapache window; this one takes over when it closes")));
             } else if st.connected.is_empty() {
@@ -157,9 +158,8 @@ impl AgentsWindow {
                 });
             }
 
-            ui.add_space(crate::theme::space::L);
-            ui.label(crate::theme::strong(tr("Recent activity"), crate::theme::size::TITLE));
-            ui.add_space(crate::theme::space::S);
+            crate::theme::group_gap(ui);
+            crate::theme::group_title(ui, tr("Recent activity"), None);
             if st.activity.is_empty() {
                 ui.label(crate::theme::hint(tr("Nothing yet: what agents do shows here.")));
             } else {
@@ -177,7 +177,7 @@ impl AgentsWindow {
                 });
             }
 
-            ui.add_space(crate::theme::space::L);
+            crate::theme::group_gap(ui);
             egui::CollapsingHeader::new(crate::theme::strong(tr("Connect an MCP client"), crate::theme::size::TITLE)).id_salt("agents_connect").default_open(st.connected.is_empty() && st.activity.is_empty()).show(ui, |ui| {
             ui.label(crate::theme::hint(tr("Copy this into your client's config (with Mapache closed, the agent works on a session of its own, with the same access):")));
             let command = cli.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "mapache-cli".into());
@@ -191,12 +191,10 @@ impl AgentsWindow {
             copy_block(ui, &format!("mcp --allow {}", allow(st.files, st.network)));
             });
 
-            ui.add_space(crate::theme::space::L);
-            ui.label(crate::theme::strong(tr("For scripts"), crate::theme::size::TITLE));
-            ui.add_space(crate::theme::space::S);
+            crate::theme::group_gap(ui);
+            crate::theme::group_title(ui, tr("For scripts"), Some(tr("mapache-cli runs actions from the command line and your own programs.")));
             match &cli {
                 Some(p) => {
-                    ui.label(crate::theme::hint(tr("mapache-cli runs actions from the command line and your own programs. It is here:")));
                     copy_block(ui, &p.display().to_string());
                 }
                 None => {

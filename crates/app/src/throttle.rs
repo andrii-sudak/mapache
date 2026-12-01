@@ -27,6 +27,11 @@ impl<K: PartialEq, V> Throttled<K, V> {
         self.key.as_ref()
     }
 
+    /// The value kept, as worked out last.
+    pub fn value(&self) -> &V {
+        &self.value
+    }
+
     /// The value for `key`: worked out with `f` when the key changed and
     /// the last time was `every` ago or more (or never); else the one
     /// kept, with how long until it may be worked out again (to look

@@ -70,7 +70,7 @@ impl Tool for JoinAreas {
     fn info(&self) -> ToolInfo {
         ToolInfo {
             id: "join_areas",
-            icon: "combine",
+            icon: "squares-unite",
             name: "Join areas",
             description: "Join areas that overlap or touch into one outline, with nodes where their edges cross (holes left between them make a multipolygon); a multipolygon's outer rings join within it",
             category: Category::Topology,

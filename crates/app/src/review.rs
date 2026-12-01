@@ -606,11 +606,11 @@ pub fn change_rows(ui: &mut egui::Ui, l: &mapache_editor::Layer, web: &str, item
                             let (label, hint) = if last == all {
                                 (tr("Undo its changes").to_string(), trn("Undo its {n} step", "Undo its {n} steps", all))
                             } else if last > 0 {
-                                (trn("Undo its last {n} step", "Undo its last {n} steps", last), tr("Its earlier steps come before some of yours: undo those (⌘Z) to reach them").to_string())
+                                (trn("Undo its last {n} step", "Undo its last {n} steps", last), crate::i18n::trf("Its earlier steps come before some of yours: undo those ({undo}) to reach them", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             } else {
-                                (tr("Undo its changes").to_string(), tr("Your own steps come after its: undo those first (⌘Z)").to_string())
+                                (tr("Undo its changes").to_string(), crate::i18n::trf("Your own steps come after its: undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             };
-                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(tr("Your own steps come after its: undo those first (⌘Z)")).clicked() {
+                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(crate::i18n::trf("Your own steps come after its: undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
                                 out.push(Out::UndoAgent(last));
                             }
                         });

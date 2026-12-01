@@ -281,10 +281,13 @@ fn listed_names(c: &mut Collector) {
     for (label, ..) in crate::outliner::QUICK_FILTERS {
         c.text(label);
     }
+    for t in crate::tips::TIPS {
+        c.text(t);
+    }
     for cmd in crate::palette::APP_COMMANDS {
         c.text(cmd.name);
     }
-    for b in &crate::keymap::Keymap::new(&ed, Default::default()).bindings {
+    for b in &crate::keymap::Keymap::new(&ed, Default::default(), "mapache").bindings {
         c.text(&b.name);
         c.text(&b.category);
     }

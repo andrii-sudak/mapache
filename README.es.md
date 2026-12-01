@@ -39,7 +39,7 @@ comunidad.
   campos, para que etiquetes una cafetería o una parada de autobús sin
   recordar sus claves. También puedes añadir archivos de preajustes de
   JOSM.
-- **Un buscador para todo.** ⌘K (Ctrl+K en Windows y Linux) encuentra
+- **Un buscador para todo.** Ctrl+K / ⌘K encuentra
   cualquier comando, preajuste, etiqueta, lugar o coordenada, sin tener
   que recorrer los menús.
 - **Deshaz cualquier paso.** Avanza y retrocede por todas las ediciones de

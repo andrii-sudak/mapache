@@ -128,8 +128,8 @@ impl Notes {
                     if ui.small_button(icons::with("map-pin", tr("Move pin"))).on_hover_text(tr("Then click on the map where the note should go")).clicked() {
                         ask = Some(Ask::MovePin);
                     }
+                    crate::theme::info(ui, tr("Describe what's wrong or missing so a mapper can fix it. Notes are public."));
                 });
-                ui.label(crate::theme::hint(tr("Describe what's wrong or missing so a mapper can fix it. Notes are public.")));
                 ui.add(egui::TextEdit::multiline(&mut self.draft).desired_rows(4).desired_width(f32::INFINITY));
                 if let Some(e) = &self.error {
                     crate::theme::problem(ui, e);

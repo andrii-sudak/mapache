@@ -513,6 +513,57 @@ mod model_tests {
         assert!((top[2] - 9.0).abs() < 1e-3);
     }
 
+    /// Small parts are drawn: a pillar 30 cm a side under an overhang (a
+    /// facade's mullions, the letters of a sign are as small).
+    #[test]
+    fn a_pillar_is_drawn() {
+        use mapache_core::{DataSet, LatLon, Meta};
+        let mut ds = DataSet::new();
+        // Metres to degrees here (1e-5° ≈ 1.1 m).
+        let node = |ds: &mut DataSet, id: i64, x: f64, y: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(y / 1.1 * 1e-5, x / 1.1 * 1e-5));
+        let n: Vec<_> = [(0.0, 0.0), (0.3, 0.0), (0.3, 0.3), (0.0, 0.3)].iter().enumerate().map(|(i, &(x, y))| node(&mut ds, i as i64 + 1, x, y)).collect();
+        let t = ds.make_tags([("building:part", "yes"), ("height", "2"), ("building:colour", "#303030")]);
+        let pillar = ds.load_way(Meta { id: 10, version: 1, ..Default::default() }, t, vec![n[0], n[1], n[2], n[3], n[0]]);
+        ds.finish_load();
+        let scene = model::scene(&ds, LatLon::from_degrees(0.0, 0.0), 100.0, 50);
+        let of: Vec<_> = scene.tris.iter().filter(|t| t.prim == Prim::Way(pillar)).collect();
+        assert!(of.iter().any(|t| !t.roof) && of.iter().any(|t| t.roof), "walls and a top");
+        let top = of.iter().flat_map(|t| t.p).map(|v| v[2]).fold(0.0f32, f32::max);
+        assert!((top - 2.0).abs() < 1e-3, "{top}");
+    }
+
+    /// A part that starts up high (an overhang) is closed below: a flat
+    /// underside at its base, facing down, as big as its outline; one on
+    /// the ground has none.
+    #[test]
+    fn a_raised_part_has_an_underside() {
+        use mapache_core::{DataSet, LatLon, Meta};
+        let mut ds = DataSet::new();
+        let node = |ds: &mut DataSet, id: i64, x: f64, y: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(y * 1e-5, x * 1e-5));
+        let n: Vec<_> = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (20.0, 0.0), (30.0, 0.0), (30.0, 10.0), (20.0, 10.0)].iter().enumerate().map(|(i, &(x, y))| node(&mut ds, i as i64 + 1, x, y)).collect();
+        let raised = ds.make_tags([("building", "yes"), ("min_height", "6"), ("height", "10")]);
+        let ground = ds.make_tags([("building", "yes"), ("height", "10")]);
+        let r = ds.load_way(Meta { id: 10, version: 1, ..Default::default() }, raised, vec![n[0], n[1], n[2], n[3], n[0]]);
+        let g = ds.load_way(Meta { id: 11, version: 1, ..Default::default() }, ground, vec![n[4], n[5], n[6], n[7], n[4]]);
+        ds.finish_load();
+        let scene = model::scene(&ds, LatLon::from_degrees(5e-5, 15e-5), 100.0, 50);
+        // Flat triangles facing down: (prim, area, height).
+        let under: Vec<(Prim, f64, f32)> = scene
+            .tris
+            .iter()
+            .filter(|t| !t.roof)
+            .filter_map(|t| {
+                let [p, q, r] = t.p;
+                let z = (q[0] - p[0]) as f64 * (r[1] - p[1]) as f64 - (q[1] - p[1]) as f64 * (r[0] - p[0]) as f64;
+                (p[2] == q[2] && q[2] == r[2] && z < 0.0).then_some((t.prim, -z / 2.0, p[2]))
+            })
+            .collect();
+        assert!(under.iter().all(|&(p, _, z)| p == Prim::Way(r) && (z - 6.0).abs() < 1e-3), "{under:?}");
+        let area: f64 = under.iter().map(|u| u.1).sum();
+        assert!((area - 123.0).abs() < 10.0, "about 11 × 11 m: {area}");
+        assert!(!under.iter().any(|u| u.0 == Prim::Way(g)), "nothing under one on the ground");
+    }
+
     #[test]
     fn no_walls_between_neighbours() {
         use mapache_core::{DataSet, LatLon, Meta};
@@ -885,6 +936,9 @@ mod relation_tests {
         let low = |p: Prim| all.tris.iter().filter(|t| t.prim == p && t.under).flat_map(|t| t.p).map(|v| v[2]).fold(0.0f32, f32::min);
         assert!((low(Prim::Way(cellar)) + 6.0).abs() < 1e-3, "{}", low(Prim::Way(cellar)));
         assert!((low(Prim::Way(b)) + 3.0).abs() < 1e-3);
+        // Their tops a little under the ground, apart from what lies on it.
+        let high = all.tris.iter().filter(|t| t.under).flat_map(|t| t.p).map(|v| v[2]).fold(f32::MIN, f32::max);
+        assert!(high < -0.05, "{high}");
     }
 
     #[test]

@@ -25,7 +25,7 @@ parts; a part says which building it belongs to.
 
 ## Parts and drawing helps
 
-In the building panel (also ⌘K):
+In the building panel (also Ctrl+K / ⌘K):
 
 - **Split into parts**: click inside a building to cut it in two (⇧ cuts
   along its long side). A line drawn across a building also cuts it
@@ -46,7 +46,7 @@ corner or wall and share it, so a new house leans on the one next door.
 
 ![Buildings with their parts and roofs in the 3D view, beside the Ebro](../images/buildings-3d.jpg)
 
-The cube in the top bar (or ⌘K → "3D view") opens the
+The cube in the top bar (or Ctrl+K / ⌘K → "3D view") opens the
 [3D view](3d-view.md) with the buildings around the selection as
 solids with their roofs and parts, **Shaded**, in **Colour** or as
 **Wireframe**. Drag to turn, right-drag to move, scroll to zoom; a click

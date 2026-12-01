@@ -13,7 +13,7 @@ used lately; typing searches them, favorites first. The star next to a preset
 adds or removes it. Presets that fit only another geometry show greyed, so you
 see why one is missing (Building for a point: an area only).
 
-![Searching with ⌘K: the bakery preset among the results, the selected shop's fields on the right](images/presets-search.jpg)
+![Searching with Ctrl+K / ⌘K: the bakery preset among the results, the selected shop's fields on the right](images/presets-search.jpg)
 
 The fields help with common cases: yes/no lists (payment types, fuels…) as
 chips with "+ Add"; names in each language with "+ Language"; Wikidata fields
@@ -28,14 +28,14 @@ turned off or removed.
 ![The wiki card of highway=residential: its status, where it goes, how much it is used and what goes with it](images/tag-wiki.jpg)
 
 - Keys and values are suggested as you type, from the open data, taginfo
-  (with counts) and the presets. ⌘C / ⌘V copy and paste tags as `key=value`
-  lines.
+  (with counts) and the presets. Ctrl+C / ⌘C and Ctrl+V / ⌘V copy and paste tags
+  as `key=value` lines.
 - In the table, tags you added in this session are green and values you
   changed are orange; point at one to see what it was.
 - Outdated tags are flagged above the table, with **Upgrade tags**.
 - The book icon on a tag row (or a field's label) shows the OSM wiki's card
   for it: description, status, usage, what it goes on, what it implies and
-  is often used with, and **Open in the wiki**. ⌘K → `highway=residential`
+  is often used with, and **Open in the wiki**. Ctrl+K / ⌘K → `highway=residential`
   does the same.
 - Settings → Interface → Tagging help turns the online lookups off (free text
   such as names is never sent), and has **Download the wiki for offline

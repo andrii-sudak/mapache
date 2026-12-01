@@ -138,7 +138,7 @@ impl Tool for ExtendRoute {
     fn info(&self) -> ToolInfo {
         ToolInfo {
             id: "pt_extend_route",
-            icon: "route",
+            icon: "waypoints",
             name: "Extend route",
             description: "Add a way (with the path to it from the route's end) or a stop or platform (where it goes along the route)",
             category: Category::Transit,

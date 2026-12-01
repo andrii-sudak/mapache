@@ -1334,7 +1334,10 @@ impl Imagery {
         let mut apply = None;
         let name = self.layers.get(w.layer).map(|l| l.name.clone()).unwrap_or_default();
         egui::Window::new(tr("Offsets others measured")).id(egui::Id::unique("imagery_offsets")).open(&mut open).default_width(420.0).show(ctx, |ui| {
-            ui.label(crate::theme::hint(trf("For {name}, within 10 km of the map's middle, from the Imagery Offset Database (offsets.textual.ru, as JOSM's plugin)", &[("name", &name)])));
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::strong(&name, crate::theme::size::SECTION));
+                crate::theme::info(ui, trf("For {name}, within 10 km of the map's middle, from the Imagery Offset Database (offsets.textual.ru, as JOSM's plugin)", &[("name", &name)]));
+            });
             ui.add_space(crate::theme::space::S);
             match &w.list {
                 None => {
@@ -1394,10 +1397,12 @@ impl Imagery {
         let title = if self.address.editing.is_some() { tr("Edit imagery") } else { tr("Imagery from an address") };
         egui::Window::new(title).id(egui::Id::unique("imagery_address_window")).open(&mut open).default_width(460.0).collapsible(false).show(ctx, |ui| {
             let f = &mut self.address;
-            ui.label(crate::theme::hint(tr("A tile address with {zoom}, {x} and {y} (or {quadkey}), or a WMS one with {bbox}. JOSM's form (tms[22]:https://…) works too. Use only imagery whose terms allow mapping for OSM.")));
-            ui.add_space(crate::theme::space::S);
+
             egui::Grid::new("imagery_address").num_columns(2).spacing([crate::theme::space::M, crate::theme::space::S]).show(ui, |ui| {
-                ui.label(tr("Address"));
+                ui.horizontal(|ui| {
+                    ui.label(tr("Address"));
+                    crate::theme::info(ui, tr("A tile address with {zoom}, {x} and {y} (or {quadkey}), or a WMS one with {bbox}. JOSM's form (tms[22]:https://…) works too. Use only imagery whose terms allow mapping for OSM."));
+                });
                 if ui.add(egui::TextEdit::singleline(&mut f.url).hint_text("https://…/{zoom}/{x}/{y}.png").desired_width(340.0).font(egui::TextStyle::Monospace)).changed() {
                     // Pasted in JOSM's form, or plainly a WMS: say so.
                     let (url, wms, zoom) = parse_address(&f.url);

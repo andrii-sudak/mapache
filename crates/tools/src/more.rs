@@ -187,7 +187,7 @@ impl Tool for Rotate {
             icon: "rotate-cw",
             name: "Rotate",
             description: "Turn the selection around its center (clockwise degrees)",
-            category: Category::Geometry,
+            category: Category::Transform,
             shortcut: None,
             params: vec![ParamSpec { name: "angle", label: "Angle", kind: ParamKind::Number { default: 15.0, min: -180.0, max: 180.0, unit: "°" } }],
         }

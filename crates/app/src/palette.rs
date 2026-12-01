@@ -57,11 +57,11 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.settings", name: "Settings (keymap, theme, account)…", shortcut: Some("Cmd+,"), icon: "settings" },
     AppCommand { id: "app.review", name: "Review & upload changes…", shortcut: Some("Cmd+Shift+U"), icon: "cloud-upload" },
     AppCommand { id: "app.review_selection", name: "Upload selection…", shortcut: None, icon: "cloud-upload" },
-    AppCommand { id: "app.changesets", name: "Your changesets…", shortcut: None, icon: "git-commit-horizontal" },
+    AppCommand { id: "app.changesets", name: "Your changesets", shortcut: None, icon: "git-commit-horizontal" },
     AppCommand { id: "app.open_session", name: "Open session…", shortcut: None, icon: "folder-open" },
     AppCommand { id: "app.save_session", name: "Save session…", shortcut: None, icon: "archive" },
     AppCommand { id: "app.licenses", name: "Third-party licenses", shortcut: None, icon: "scale" },
-    AppCommand { id: "app.gpx_mine", name: "Your GPS traces on OpenStreetMap…", shortcut: None, icon: "route" },
+    AppCommand { id: "app.gpx_mine", name: "Your GPS traces on OpenStreetMap", shortcut: None, icon: "route" },
     AppCommand { id: "app.gpx_area", name: "GPS traces in view (reference layer)", shortcut: None, icon: "footprints" },
     AppCommand { id: "app.agents", name: "AI agents: allow, connect, disconnect…", shortcut: None, icon: "bot" },
     AppCommand { id: "app.automation_guide", name: "Automation guide (on the web)", shortcut: None, icon: "book-open" },
@@ -234,10 +234,15 @@ impl Palette {
         // Names match in the interface language and in English.
         let matches = |name: &str, id: &str| fq.is_empty() || fold(tr(name)).contains(&fq) || fold(name).contains(&fq) || id.contains(&fq);
         for c in APP_COMMANDS {
+            // The 3D view only with a module that draws in 3D.
+            if c.id == "app.buildings_3d" && !editor.has_3d() {
+                continue;
+            }
             if matches(c.name, c.id) {
                 items.push(Item {
                     icon: c.icon.into(),
-                    label: tr(c.name).into(),
+                    // Keys in a name (⌘C) as each system writes them.
+                    label: crate::i18n::tr_msg(c.name),
                     detail: if c.id.starts_with("view.") { tr("View").into() } else { tr("App").into() },
                     shortcut: crate::keymap::display(c.id),
                     disabled: None,

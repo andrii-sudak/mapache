@@ -53,7 +53,10 @@ impl SaveWindow {
         let mut save = None;
         let mut open = self.open;
         egui::Window::new(tr("Save Steps as Macro")).id(egui::Id::unique("save_script")).open(&mut open).default_width(520.0).show(ctx, |ui| {
-            ui.label(crate::theme::hint(tr("The actions you ran in this session. Opening and saving files and downloads are left out, so the macro works on whatever is open where it runs; tick them to keep them.")));
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::strong(tr("Steps of this session"), crate::theme::size::SECTION));
+                crate::theme::info(ui, tr("The actions you ran in this session. Opening and saving files and downloads are left out, so the macro works on whatever is open where it runs; tick them to keep them."));
+            });
             ui.add_space(crate::theme::space::S);
             if journal.is_empty() {
                 ui.label(crate::theme::hint(tr("Nothing done yet in this session.")));

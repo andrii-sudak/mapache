@@ -114,6 +114,23 @@ impl Autosave {
         if self.disabled || self.running.is_some() || !idle || self.last_run.elapsed() < every() {
             return err;
         }
+        self.write(editor, err)
+    }
+
+    /// Write now what changed since the last write, and wait for it: when
+    /// the app quits without its edits saved (the system quitting it),
+    /// so that the last minute isn't lost.
+    pub fn flush(&mut self, editor: &Editor) -> Option<String> {
+        let err = self.finish(true);
+        if self.disabled {
+            return err;
+        }
+        let err = self.write(editor, err);
+        self.finish(true).or(err)
+    }
+
+    /// Start writing the layers changed since the last write.
+    fn write(&mut self, editor: &Editor, err: Option<String>) -> Option<String> {
         self.last_run = Instant::now();
         let live: Vec<u64> = editor.layers().iter().map(|l| l.uid).collect();
         // Layers closed since: their files go.

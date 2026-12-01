@@ -43,9 +43,10 @@ abajo a la izquierda te dice qué se ocultó.
 
 ## Estilos y ajustes
 
-- **Ajustes** (⌘,). En Ajustes → Interfaz eliges el tema oscuro o claro y el
+- **Ajustes** (Ctrl+, / ⌘,). En Ajustes → Interfaz eliges el tema oscuro o claro y el
   idioma (inglés o español). También están los **atajos** (haz clic en uno y
-  pulsa las teclas nuevas) y tu cuenta de OSM.
+  pulsa las teclas nuevas; con **Atajos como** Mapache o JOSM partes de las
+  teclas de JOSM si estás acostumbrado a ellas) y tu cuenta de OSM.
 - En Ajustes → Mapa eliges el estilo del mapa (Oscuro, Claro, Wireframe o un
   archivo MapCSS), el fondo con el que se abre la app e **Iconos de puntos**, para
   cambiar o quitar el icono de algunos puntos.

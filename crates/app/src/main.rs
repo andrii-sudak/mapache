@@ -8,6 +8,9 @@ mod autosave;
 mod brands_ui;
 mod building_ui;
 mod cache;
+mod leave_ui;
+mod start_ui;
+mod tips;
 mod changesets_ui;
 mod continuity;
 mod debug;
@@ -183,6 +186,13 @@ struct App {
     before_wireframe: Option<String>,
     /// The changeset manager window.
     changesets: changesets_ui::ChangesetsWindow,
+    /// Whether the active layer has changes to upload (for Review &
+    /// Upload and the like), kept per layer and data generation.
+    to_upload: throttle::Throttled<(u64, u64), bool>,
+    /// The tools that apply to the selection (ids), for the layer, data
+    /// generation, selection and tools they were checked with: the column
+    /// and the radial menu ask every frame, a check can take a while.
+    applicable: std::cell::RefCell<Option<(ApplicableKey, Vec<&'static str>)>>,
     /// Buildings in 3D (buildings module).
     view3d: view3d::View3d,
     /// The precision shapes window (shapes module), and whether to open
@@ -342,6 +352,14 @@ struct App {
     quit_after_upload: bool,
     /// A new session was asked for with unsaved edits: asking.
     reset_asking: bool,
+    /// The start window (and the tip it shows).
+    start: start_ui::StartWindow,
+    /// This version, opened for the first time (the start window says
+    /// what's new).
+    new_version: Option<String>,
+    /// The downloads asked for since the session started, for picking the
+    /// work up again next time.
+    session_downloads: Vec<mapache_editor::config::RecentDownload>,
     /// Autosaves from a crashed session, offered at start.
     recover: Vec<(autosave::Found, bool)>,
     /// Autosaves being reopened, by file.
@@ -356,6 +374,12 @@ struct App {
 fn menu_ids(menus: &[menus::Menu]) -> Vec<String> {
     menus.iter().flat_map(|m| &m.entries).filter_map(|e| if let menus::Entry::Item { id, .. } = e { Some(id.clone()) } else { None }).chain(["app.settings".to_string()]).collect()
 }
+
+/// A tool as the column and the radial menu show it: id, name, key, icon.
+type ToolEntry = (String, String, Option<String>, &'static str);
+/// What the tools that apply were checked against: the layer, its data
+/// generation, the selection and how many tools there were.
+type ApplicableKey = (u64, u64, Vec<mapache_core::Prim>, usize);
 
 impl App {
     /// Point icons follow the settings (on, groups, the user's rules).
@@ -396,6 +420,7 @@ impl App {
     }
 
     fn new(files: Vec<PathBuf>, ctx: egui::Context) -> Self {
+        let opened_with_files = !files.is_empty();
         let mut editor = Editor::new();
         let settings = mapache_editor::config::Settings::load();
         // Every module, each as the user left it (opt-in ones off until
@@ -406,7 +431,7 @@ impl App {
         i18n::set(i18n::resolve(&settings.language));
         editor.set_language(i18n::current());
         editor.load_user_presets();
-        let keys = keymap::Keymap::new(&editor, settings.keymap.clone());
+        let keys = keymap::Keymap::new(&editor, settings.keymap.clone(), &settings.keymap_preset);
         let menus = menus::spec(&editor, &keys);
         // On macOS the system menu bar owns the Cmd shortcuts.
         #[cfg(target_os = "macos")]
@@ -421,6 +446,8 @@ impl App {
             timing: std::env::var_os("MAPACHE_TIMING").is_some(),
             before_wireframe: None,
             changesets: Default::default(),
+            to_upload: Default::default(),
+            applicable: Default::default(),
             view3d: Default::default(),
             shapes_win: Default::default(),
             shapes_reopen: false,
@@ -502,6 +529,9 @@ impl App {
             quit_confirmed: false,
             quit_after_upload: false,
             reset_asking: false,
+            start: start_ui::StartWindow::new(false, 0),
+            new_version: None,
+            session_downloads: Vec::new(),
             recover: Vec::new(),
             recovering: Vec::new(),
             view_version: u64::MAX,
@@ -534,6 +564,25 @@ impl App {
         app.outliner.rating = app.settings.accessibility_layer.as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string()));
         app.map.show_lanes = !app.settings.hide_lanes;
         app.map.show_zebras = !app.settings.hide_zebras;
+        app.map.drag_pans = app.settings.empty_drag == "pan";
+        app.map.pad_pans = app.settings.trackpad_scroll == "pan";
+        // The start window: unless turned off, or the app opened with
+        // files, or for a scripted run (MAPACHE_TAB=start shows it there).
+        let scripted = std::env::var_os("MAPACHE_SCREENSHOT").is_some() || std::env::var_os("MAPACHE_ACTIONS").is_some();
+        let start = std::env::var("MAPACHE_TAB").is_ok_and(|t| t == "start") || (!app.settings.start_window_off && !opened_with_files && !scripted);
+        app.start = start_ui::StartWindow::new(start, app.settings.tip_next);
+        let version = env!("MAPACHE_VERSION").to_string();
+        if app.settings.seen_version != version {
+            app.new_version = (!app.settings.seen_version.is_empty()).then(|| version.clone());
+        }
+        if start || app.settings.seen_version != version {
+            // The next tip next time; this version seen.
+            app.settings.tip_next = app.settings.tip_next.wrapping_add(usize::from(start));
+            app.settings.seen_version = version;
+            if !scripted {
+                app.save_settings();
+            }
+        }
         app.apply_poi_settings();
         app.props.favorites = app.settings.favorite_presets.clone();
         app.props.recent = app.settings.recent_presets.clone();
@@ -846,6 +895,7 @@ impl App {
                 if id == "osm.download_along" && params.get("width").is_none() {
                     params["width"] = json!(self.along_width);
                 }
+                self.remember_download(id, &params);
                 match self.editor.plan_download(id, &params) {
                     Some(Ok(d)) => self.queue_job(Job::Download(d)),
                     Some(Err(e)) => self.warn(e),
@@ -1105,6 +1155,8 @@ impl App {
 
     /// Open a file in the background (progress card, UI stays live).
     fn open_file(&mut self, path: PathBuf) {
+        self.remember_file(&path);
+        self.start.open = false;
         if is_session(&path) {
             return self.open_session(path);
         }
@@ -1153,6 +1205,12 @@ impl App {
     fn poll_loading(&mut self) {
         let Some(l) = &self.loading else { return };
         let Some(result) = l.poll() else { return };
+        // A query that failed goes back to its window, with why.
+        if let (Some(q), Err(e)) = (&l.query, &result)
+            && e != "cancelled"
+        {
+            self.query_win.show_failed(q, e);
+        }
         self.loading = None;
         let target = self.loading_for.take();
         match result {
@@ -1185,7 +1243,7 @@ impl App {
                 use mapache_editor::download::Fetched;
                 let had_layer = self.editor.layer().is_some();
                 let (data, bounds, source) = match &fetched {
-                    Fetched::Data { ds, source, millis, .. } => (true, ds.bounds.first().copied(), Some((*source, *millis))),
+                    Fetched::Data { ds, source, millis, .. } => (true, ds.bounds.first().copied(), Some((source.clone(), *millis))),
                     _ => (false, None, None),
                 };
                 // New data goes to the active layer (or a new one); what
@@ -1207,7 +1265,7 @@ impl App {
                 if let Some((source, millis)) = source {
                     // The editor's message already has the counts; add the source.
                     let msg = std::mem::take(&mut self.status.0);
-                    self.set_status(trf("{msg} · from {source} in {secs} s", &[("msg", &msg), ("source", &tr(source)), ("secs", &format!("{:.1}", millis as f64 / 1000.0))]));
+                    self.set_status(trf("{msg} · from {source} in {secs} s", &[("msg", &msg), ("source", &tr(&source)), ("secs", &format!("{:.1}", millis as f64 / 1000.0))]));
                 }
                 if let Some((ids, tags, frame)) = self.remote_after.take() {
                     self.remote_select(ids, tags, frame);
@@ -1525,10 +1583,9 @@ impl App {
     fn remote_consent(&mut self, ctx: &egui::Context) {
         let Some(what) = self.remote_pending.first().and_then(remote::Command::needs_consent) else { return };
         let mut choice = None;
-        egui::Modal::new(egui::Id::unique("remote-consent")).show(ctx, |ui| {
+        theme::modal(ctx, "remote-consent", |ui| {
             ui.set_width(460.0);
-            ui.label(theme::strong(icons::with("shield-alert", tr("Allow this remote control request?")), theme::size::TITLE));
-            ui.add_space(theme::space::S);
+            theme::dialog_title(ui, icons::with("shield-alert", tr("Allow this remote control request?")));
             ui.label(RichText::new(tr("A web page or another program on this computer asks Mapache to:")).weak());
             ui.add_space(theme::space::S);
             ui.label(RichText::new(&what).strong());
@@ -1659,10 +1716,9 @@ impl App {
             let mut decided = auto;
             if decided.is_none() {
                 let (choice, remember) = (&mut a.choice, &mut a.remember);
-                egui::Modal::new(egui::Id::unique("agent-consent")).show(ctx, |ui| {
+                theme::modal(ctx, "agent-consent", |ui| {
                     ui.set_width(480.0);
-                    ui.label(theme::strong(icons::with("bot", &trf("Let {client} work on your open data?", &[("client", &client)])), theme::size::TITLE));
-                    ui.add_space(theme::space::S);
+                    theme::dialog_title(ui, icons::with("bot", &trf("Let {client} work on your open data?", &[("client", &client)])));
                     ui.label(RichText::new(tr("An AI agent asks to read the data you have open and edit it. Each edit shows on the map, is marked as the agent's in the history and the changes, and can be undone. It can never upload: you review and upload.")).weak());
                     ui.add_space(theme::space::M);
                     ui.checkbox(&mut choice.files, tr("Also open and save files"));
@@ -1722,10 +1778,9 @@ impl App {
             let what: Vec<&str> = missing.iter().map(|m| if m == "network" { tr("use the network") } else { tr("open and save files") }).collect();
             let mut decided = None;
             let mut always = self.agents.as_ref().is_some_and(|a| a.remember);
-            egui::Modal::new(egui::Id::unique("agent-wants")).show(ctx, |ui| {
+            theme::modal(ctx, "agent-wants", |ui| {
                 ui.set_width(480.0);
-                ui.label(theme::strong(icons::with("bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))])), theme::size::TITLE));
-                ui.add_space(theme::space::S);
+                theme::dialog_title(ui, icons::with("bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))])));
                 ui.label(RichText::new(trf("It needs it for “{action}”. You gave it access to the open data only.", &[("action", &label)])).weak());
                 ui.add_space(theme::space::M);
                 ui.checkbox(&mut always, tr("From now on, for every agent (Automation → AI agents)"));
@@ -1778,10 +1833,9 @@ impl App {
                 Err(_) => std::env::var_os("MAPACHE_AGENT_CONSENT").map(|_| true),
             };
             if decided.is_none() {
-                egui::Modal::new(egui::Id::unique("agent-big-change")).show(ctx, |ui| {
+                theme::modal(ctx, "agent-big-change", |ui| {
                     ui.set_width(480.0);
-                    ui.label(theme::strong(icons::with("bot", &trnf("Let {client} change {n} object?", "Let {client} change {n} objects?", count, &[("client", &client), ("n", &count)])), theme::size::TITLE));
-                    ui.add_space(theme::space::S);
+                    theme::dialog_title(ui, icons::with("bot", &trnf("Let {client} change {n} object?", "Let {client} change {n} objects?", count, &[("client", &client), ("n", &count)])));
                     ui.label(RichText::new(trf("“{step}” changes more than {limit} objects at once. It was taken back until you decide; allowed, it is made again and can be undone.", &[("step", &name), ("limit", &agent::ASK_ABOVE)])).weak());
                     ui.add_space(theme::space::L);
                     ui.horizontal(|ui| {
@@ -2161,16 +2215,33 @@ impl App {
         }
     }
 
+    /// Whether the active layer has changes to upload, as worked out last
+    /// by [`Self::refresh_upload`] (for this layer: false until then).
+    fn has_upload(&self) -> bool {
+        let Some(l) = self.editor.layer() else { return false };
+        self.to_upload.key().is_some_and(|k| k.0 == l.uid) && *self.to_upload.value()
+    }
+
+    /// Works out again whether the active layer has changes to upload,
+    /// when its data changed (at most every [`throttle::EVERY`]).
+    fn refresh_upload(&mut self, ctx: &egui::Context) {
+        let Some(l) = self.editor.layer() else { return };
+        let (_, wait) = self.to_upload.get((l.uid, l.ds.generation()), std::time::Instant::now(), throttle::EVERY, || l.ds.has_changes_to_upload());
+        if let Some(wait) = wait {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
     /// Whether a menu item can run now.
     fn can_run(&self, id: &str) -> bool {
         match id {
             "app.save" | "app.save_as" | "app.export_journal" | "app.replace_tags" | "view.zoom_data" => self.editor.layer().is_some(),
-            "app.review" | "app.export_changes" => self.editor.layer().is_some_and(|l| l.is_dirty()),
-            "app.review_selection" => self.editor.layer().is_some_and(|l| l.is_dirty() && !l.selection.is_empty()),
+            // Changes to upload, saved to a file or not.
+            "app.review" | "app.export_changes" => self.has_upload(),
+            "app.review_selection" => self.has_upload() && self.editor.layer().is_some_and(|l| !l.selection.is_empty()),
             "app.download_view" => self.map.scale < 60.0,
-            // With data to show (without a module that draws in 3D the
-            // window says which to turn on).
-            "app.buildings_3d" => self.editor.layer().is_some(),
+            // With a module that draws in 3D, and data to show.
+            "app.buildings_3d" => self.editor.has_3d() && self.editor.layer().is_some(),
             "app.download_selected_polygon" => self.editor.selected_feature().is_some_and(|f| f.is_area()),
             "view.zoom_reference" => self.editor.selected_feature().is_some(),
             "app.download_along_selected" => self.editor.selected_feature().is_some_and(|f| !f.lines().is_empty()),
@@ -2212,6 +2283,11 @@ impl App {
             }
             "app.about" => self.show_about = true,
             "app.licenses" => self.licenses.open = true,
+            "app.start_window" => self.start.open = true,
+            "app.user_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url())),
+            "app.report_problem" => self.ctx.open_url(egui::OpenUrl::new_tab("https://github.com/oxcar/mapache/issues")),
+            // As closing the window: asks about unsaved edits first.
+            "app.quit" => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "app.agents" => self.agents_window.open = true,
             "app.gpx_mine" => self.traces.show(),
             // Every public trace in the view, together.
@@ -2255,6 +2331,9 @@ impl App {
                 };
                 if let Some(p) = path {
                     self.run(ActionCall::new("file.save", json!({ "path": p })));
+                    if p.exists() {
+                        self.remember_file(&p);
+                    }
                 }
             }
             "view.zoom_data" => {
@@ -2426,8 +2505,9 @@ impl App {
             }
             "app.settings" => self.settings_win.show(),
             // Around the selection, else the middle of the map.
-            // The 3D view with its buildings layer on.
-            "app.buildings_3d" => {
+            // The 3D view with its buildings layer on (with a module that
+            // draws in 3D: a key bound to it does nothing without one).
+            "app.buildings_3d" if self.editor.has_3d() => {
                 let at = self.view3d_place();
                 self.view3d.set_layer("buildings", true);
                 self.view3d.show_at(at);
@@ -2523,7 +2603,8 @@ impl App {
             return;
         }
         // The 3D window, when open, looks at it too.
-        self.view3d.look_at(&b);
+        let sel = self.editor.layer().map(|l| l.selection.clone()).unwrap_or_default();
+        self.view3d.look_at(&b, &sel);
         self.frame(b);
     }
 
@@ -2680,36 +2761,52 @@ impl App {
         self.preview = Some((key, r));
     }
 
-    /// Tools that apply to the current selection, for the contextual bar
-    /// and the radial menu.
-    /// The applicable tools in groups shown apart (the column and the radial
-    /// menu): Create relation, Delete, then those that change the geometry
-    /// and the rest. Empty groups are left out.
-    fn tool_groups(&self) -> Vec<Vec<(String, String, Option<String>, &'static str)>> {
-        let (mut relation, mut delete, mut rest) = (Vec::new(), Vec::new(), Vec::new());
-        for t in self.applicable_tools() {
-            match t.0.as_str() {
-                "create_relation" | "pt_new_route" => relation.push(t),
-                "delete" => delete.push(t),
-                _ => rest.push(t),
+    /// The tools that apply to the selection, in groups shown apart (the
+    /// column, the radial menu): the Tools menu's sections, then Delete
+    /// alone at the end. Move (dragging does it) and Purge (rare, and like
+    /// Delete to look at; in the Tools menu and the palette) are left out,
+    /// and so are empty groups.
+    fn tool_groups(&self) -> Vec<Vec<ToolEntry>> {
+        let Some(l) = self.editor.layer().filter(|l| !l.selection.is_empty()) else { return Vec::new() };
+        let key: ApplicableKey = (l.uid, l.ds.generation(), l.selection.clone(), self.editor.tools().len());
+        // While a button is held (a value dragged in the Adjust panel
+        // changes the data every frame), the last result for this layer and
+        // selection stands: worked out again once it's let go.
+        let held = self.ctx.input(|i| i.pointer.any_down());
+        let fresh = self.applicable.borrow().as_ref().is_some_and(|(k, _)| *k == key || (held && k.0 == key.0 && k.2 == key.2 && k.3 == key.3));
+        if !fresh {
+            let ids = self
+                .editor
+                .tools()
+                .iter()
+                .map(|t| t.info())
+                .filter(|i| i.category != mapache_tools::Category::Panel && !matches!(i.id, "move" | "purge"))
+                .map(|i| i.id)
+                .filter(|id| self.editor.check(&format!("tool.{id}")).is_ok())
+                .collect();
+            *self.applicable.borrow_mut() = Some((key, ids));
+        }
+        let cached = self.applicable.borrow();
+        let applies = |id: &str| cached.as_ref().is_some_and(|(_, ids)| ids.contains(&id));
+        let mut groups = Vec::new();
+        let mut delete = Vec::new();
+        for (_, list) in self.editor.tool_sections() {
+            let mut group = Vec::new();
+            for i in list {
+                if matches!(i.id, "move" | "purge") || !applies(i.id) {
+                    continue;
+                }
+                let t = (i.id.to_string(), i.name.to_string(), keymap::display(&format!("tool.{}", i.id)), i.icon);
+                if i.id == "delete" { delete.push(t) } else { group.push(t) }
+            }
+            if !group.is_empty() {
+                groups.push(group);
             }
         }
-        [relation, delete, rest].into_iter().filter(|g| !g.is_empty()).collect()
-    }
-
-    fn applicable_tools(&self) -> Vec<(String, String, Option<String>, &'static str)> {
-        if self.editor.selection().is_empty() {
-            return Vec::new();
+        if !delete.is_empty() {
+            groups.push(delete);
         }
-        self.editor
-            .tools()
-            .iter()
-            .map(|t| t.info())
-            // Purge stays in the Tools menu and the palette: rare, and close
-            // to Delete in what it looks like it does.
-            .filter(|i| !matches!(i.id, "move" | "purge") && i.category != mapache_tools::Category::Panel && self.editor.check(&format!("tool.{}", i.id)).is_ok())
-            .map(|i| (i.id.to_string(), i.name.to_string(), keymap::display(&format!("tool.{}", i.id)), i.icon))
-            .collect()
+        groups
     }
 }
 
@@ -2816,6 +2913,7 @@ impl App {
             Ok(()) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.set_status(i18n::trnf("Session saved to {name}: {n} data layer", "Session saved to {name}: {n} data layers", data.len(), &[("name", &name)]));
+                self.remember_file(&path);
                 self.session_path = Some(path);
                 self.update_title();
             }
@@ -2868,20 +2966,7 @@ impl App {
                 problems.push(trf("{name} isn't at {path} any more", &[("name", &r.name), ("path", &r.path.display().to_string())]));
             }
         }
-        for e in &file.imagery {
-            match imagery::Source::from_entry(&e.source, &self.imagery.keys) {
-                Ok(src) => {
-                    self.imagery.add(std::sync::Arc::new(src));
-                    if let Some(l) = self.imagery.layers.last_mut() {
-                        l.name = e.name.clone();
-                        l.visible = e.visible;
-                        l.opacity = e.opacity;
-                        l.offset = e.offset;
-                    }
-                }
-                Err(err) => problems.push(err),
-            }
-        }
+        problems.extend(self.restore_imagery(&file.imagery));
         for p in &file.photos {
             match p.as_str() {
                 "Panoramax" => self.run_app_command("app.add_panoramax"),
@@ -2927,8 +3012,160 @@ impl App {
         self.update_title();
     }
 
+    /// A file or session opened or saved, first in the recent ones.
+    fn remember_file(&mut self, path: &std::path::Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        mapache_editor::config::remember_file(&mut self.settings.recent_files, &path, cache::now());
+        self.save_settings();
+    }
+
+    /// A download asked for (an area, a query), first in the recent ones
+    /// and in this session's, to ask it again. Downloads of the selection
+    /// (inside a polygon, along a line) and updates aren't kept: they
+    /// depend on what is loaded.
+    fn remember_download(&mut self, action: &str, params: &Value) {
+        let Ok(Some(b)) = mapache_tools::bbox_param(params, "bbox") else { return };
+        let (c, size) = (b.center(), mapache_core::measure::format_box(&b));
+        let label = match action {
+            "osm.download" => format!("{size} · {:.3}, {:.3}", c.lat(), c.lon()),
+            "osm.download_query" => {
+                let q = params.get("query").and_then(Value::as_str).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+                let q = if q.chars().count() > 40 { format!("{}…", q.chars().take(40).collect::<String>()) } else { q };
+                format!("{q} · {size}")
+            }
+            _ => return,
+        };
+        let d = mapache_editor::config::RecentDownload { action: action.to_string(), params: params.clone(), label, at: cache::now() };
+        mapache_editor::config::remember_download(&mut self.session_downloads, d.clone());
+        mapache_editor::config::remember_download(&mut self.settings.recent_downloads, d);
+        self.save_settings();
+    }
+
+    /// What is open now, to pick it up again: the session file if the work
+    /// came from one, else the data and reference layers' files and this
+    /// session's downloads; the imagery and the view.
+    fn last_work(&self) -> mapache_editor::config::LastWork {
+        let center = LatLon::from_en(self.map.center);
+        let mut files: Vec<PathBuf> = Vec::new();
+        if let Some(s) = &self.session_path {
+            files.push(s.clone());
+        } else {
+            files.extend(self.editor.layers().iter().filter_map(|l| l.path.clone()));
+            files.extend(self.editor.references().iter().map(|r| r.path.clone()));
+        }
+        let imagery = self
+            .imagery
+            .layers
+            .iter()
+            .filter_map(|l| serde_json::to_value(session::ImageryEntry { source: l.source.entry(&self.imagery.keys), name: l.name.clone(), visible: l.visible, opacity: l.opacity, offset: l.offset }).ok())
+            .collect();
+        let downloads = if self.session_path.is_some() { Vec::new() } else { self.session_downloads.clone() };
+        mapache_editor::config::LastWork { files, downloads, imagery, view: Some((center.lat(), center.lon(), self.map.scale)) }
+    }
+
+    /// Open again what was open when the app last closed: the files, the
+    /// same downloads (fresh data), the imagery and the view.
+    fn resume(&mut self) {
+        let Some(w) = self.settings.last_work.clone() else { return };
+        if !w.imagery.is_empty() && !w.files.iter().any(|f| is_session(f)) {
+            let entries: Vec<session::ImageryEntry> = w.imagery.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
+            self.imagery.layers.clear();
+            for p in self.restore_imagery(&entries) {
+                self.warn(p);
+            }
+        }
+        for f in &w.files {
+            if f.exists() {
+                self.open_file(f.clone());
+            } else {
+                self.warn(trf("{path} isn't there any more", &[("path", &f.display().to_string())]));
+            }
+        }
+        for d in &w.downloads {
+            self.run(ActionCall::new(&d.action, d.params.clone()));
+        }
+        if let Some((lat, lon, scale)) = w.view {
+            self.set_view(lat, lon, scale);
+            self.zoom_pending = false;
+        }
+    }
+
+    /// The imagery layers a session (or the last work) lists, added; what
+    /// went wrong with any.
+    fn restore_imagery(&mut self, entries: &[session::ImageryEntry]) -> Vec<String> {
+        let mut problems = Vec::new();
+        for e in entries {
+            match imagery::Source::from_entry(&e.source, &self.imagery.keys) {
+                Ok(src) => {
+                    self.imagery.add(std::sync::Arc::new(src));
+                    if let Some(l) = self.imagery.layers.last_mut() {
+                        l.name = e.name.clone();
+                        l.visible = e.visible;
+                        l.opacity = e.opacity;
+                        l.offset = e.offset;
+                    }
+                }
+                Err(err) => problems.push(err),
+            }
+        }
+        problems
+    }
+
+    /// The start window, while open, and what it asks for.
+    fn start_window(&mut self, ctx: &egui::Context) {
+        if !self.start.open {
+            return;
+        }
+        let server = self.settings.server();
+        let dev = (!server.is_live()).then(|| server.web.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string());
+        let st = start_ui::StartState {
+            version: version_label(),
+            new_version: self.new_version.clone(),
+            dev_server: dev,
+            recover: &mut self.recover,
+            recent: &self.settings.recent_files,
+            downloads: &self.settings.recent_downloads,
+            last: self.settings.last_work.as_ref(),
+            show_at_start: !self.settings.start_window_off,
+        };
+        let outs = self.start.ui(ctx, st);
+        use start_ui::StartOut;
+        for o in outs {
+            match o {
+                StartOut::Recover => self.apply_recovery("recover"),
+                StartOut::Discard => self.apply_recovery("discard"),
+                StartOut::Open(p) => self.open_file(p),
+                StartOut::Forget(p) => {
+                    self.settings.recent_files.retain(|r| r.path != p);
+                    self.save_settings();
+                }
+                StartOut::ClearRecent => {
+                    self.settings.recent_files.clear();
+                    self.save_settings();
+                }
+                // Asked again, and the map fits its area (it may be anywhere).
+                StartOut::Download(d) => {
+                    let area = mapache_tools::bbox_param(&d.params, "bbox").ok().flatten();
+                    self.run(ActionCall::new(&d.action, d.params));
+                    if let Some(b) = area {
+                        self.map.zoom_to(b);
+                        self.zoom_pending = false;
+                    }
+                }
+                StartOut::Resume => self.resume(),
+                StartOut::ShowAtStart(on) => {
+                    self.settings.start_window_off = !on;
+                    self.save_settings();
+                }
+                StartOut::Settings(section) => self.settings_win.show_section(section),
+                StartOut::Url(u) => ctx.open_url(egui::OpenUrl::new_tab(u)),
+            }
+        }
+    }
+
     fn reset_app_session(&mut self) {
         self.session_path = None;
+        self.session_downloads.clear();
         self.update_title();
         self.open_queue.clear();
         self.autosave.clear_own();
@@ -2998,14 +3235,16 @@ impl App {
             return;
         }
         let names = self.unsaved_layers();
-        let yes = if names.is_empty() { tr("Start over") } else { tr("Discard and start over") };
-        let choice = theme::confirm(ctx, "reset_session", tr("Start a new session?"), yes, !names.is_empty(), |ui| {
-            if names.is_empty() {
-                ui.label(tr("Every layer closes (data, reference, photos and notes) and the map starts empty. Nothing unsaved is lost."));
-            } else {
-                ui.label(i18n::trnf("This layer is not saved or uploaded: {names}.", "These layers are not saved or uploaded: {names}.", names.len(), &[("names", &names.join(", "))]));
-                ui.label(RichText::new(tr("Every layer closes and the map starts empty. Save (⌘S) or upload (⌘⇧U) to keep them.")).weak());
+        if !names.is_empty() {
+            let Some(choice) = leave_ui::ask(ctx, leave_ui::Leaving::NewSession, &names, self.saving_asks_where()) else { return };
+            self.reset_asking = false;
+            if self.leave(choice) {
+                self.run(ActionCall::new("session.reset", json!({ "force": true })));
             }
+            return;
+        }
+        let choice = theme::confirm(ctx, "reset_session", tr("Start a new session?"), tr("Start over"), false, |ui| {
+            ui.label(tr("Every layer closes (data, reference, photos and notes) and the map starts empty. Nothing unsaved is lost."));
         });
         match choice {
             Some(true) => {
@@ -3035,10 +3274,9 @@ impl App {
         }
         if self.quit_after_upload {
             let mut stay = false;
-            egui::Modal::new(egui::Id::unique("quit-upload")).show(ctx, |ui| {
+            theme::modal(ctx, "quit-upload", |ui| {
                 ui.set_width(420.0);
-                ui.label(theme::strong(tr("Quitting when the upload ends"), theme::size::TITLE));
-                ui.add_space(theme::space::S);
+                theme::dialog_title(ui, tr("Quitting when the upload ends"));
                 ui.label(tr("Stopping an upload halfway can leave the server with part of it while this layer doesn't know, and the next upload would create those objects again."));
                 ui.add_space(theme::space::L);
                 if ui.button(tr("Keep Mapache open")).clicked() {
@@ -3065,31 +3303,86 @@ impl App {
             return;
         }
         let names = self.unsaved_layers();
-        let choice = theme::confirm(ctx, "quit", tr("Quit with unsaved edits?"), tr("Quit and discard"), true, |ui| {
-            ui.label(i18n::trnf("This layer is not saved or uploaded: {names}.", "These layers are not saved or uploaded: {names}.", names.len(), &[("names", &names.join(", "))]));
-            ui.label(RichText::new(tr("Save (⌘S) or upload (⌘⇧U) to keep them.")).weak());
-        });
-        match choice {
-            Some(true) => {
-                self.quit_confirmed = true;
-                self.quit_asking = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            Some(false) => self.quit_asking = false,
-            None => {}
+        let Some(choice) = leave_ui::ask(ctx, leave_ui::Leaving::Quit, &names, self.saving_asks_where()) else { return };
+        self.quit_asking = false;
+        if self.leave(choice) {
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// Do what was chosen about the unsaved edits; whether to go on
+    /// (quit, start over): saved, or let go.
+    fn leave(&mut self, choice: leave_ui::Leave) -> bool {
+        use leave_ui::Leave;
+        match choice {
+            Leave::Save => self.save_unsaved(),
+            Leave::SaveSession => {
+                let Some(p) = rfd::FileDialog::new().add_filter(tr("Mapache session"), &["mapache"]).set_file_name("session.mapache").save_file() else { return false };
+                self.save_session(p.clone());
+                self.session_path.as_ref() == Some(&p)
+            }
+            Leave::Review => {
+                self.run_app_command("app.review");
+                false
+            }
+            Leave::Discard => true,
+            Leave::Cancel => false,
+        }
+    }
+
+    /// Whether saving the unsaved layers asks where for some (they have
+    /// no .osm of their own to save into).
+    fn saving_asks_where(&self) -> bool {
+        self.editor.layers().iter().any(|l| l.is_dirty() && !l.ds.changes().is_empty() && !l.path.as_ref().is_some_and(|p| mapache_io::is_osm_xml(p)))
+    }
+
+    /// Save each layer with unsaved edits to its .osm, asking where for
+    /// those without one; the active layer stays. Whether all were saved
+    /// (a dialog cancelled or a write that failed stops it).
+    fn save_unsaved(&mut self) -> bool {
+        let active = self.editor.active_index();
+        let todo: Vec<usize> = self.editor.layers().iter().enumerate().filter(|(_, l)| l.is_dirty() && !l.ds.changes().is_empty()).map(|(i, _)| i).collect();
+        let mut all = true;
+        for i in todo {
+            self.run(ActionCall::new("layer.activate", json!({ "index": i })));
+            let Some(l) = self.editor.layer() else { continue };
+            let path = match &l.path {
+                Some(p) if mapache_io::is_osm_xml(p) => Some(p.clone()),
+                _ => {
+                    let base = mapache_io::base_name(&l.name);
+                    rfd::FileDialog::new().set_title(trf("Save {name}", &[("name", &l.name)])).add_filter("OSM XML", &["osm"]).set_file_name(format!("{base}.osm")).save_file()
+                }
+            };
+            let Some(path) = path else {
+                all = false;
+                break;
+            };
+            self.run(ActionCall::new("file.save", json!({ "path": path })));
+            if path.exists() {
+                self.remember_file(&path);
+            }
+            if self.editor.layer().is_some_and(|l| l.is_dirty()) {
+                all = false;
+                break;
+            }
+        }
+        if let Some(i) = active {
+            self.run(ActionCall::new("layer.activate", json!({ "index": i })));
+        }
+        all
     }
 
     /// Offer the autosaves of a session that ended badly.
     fn recovery_dialog(&mut self, ctx: &egui::Context) {
-        if self.recover.is_empty() {
+        // The start window has it, while open.
+        if self.recover.is_empty() || self.start.open {
             return;
         }
         let mut choice = None;
-        egui::Modal::new(egui::Id::unique("recover")).show(ctx, |ui| {
+        theme::modal(ctx, "recover", |ui| {
             ui.set_width(460.0);
-            ui.label(theme::strong(icons::with("life-buoy", tr("Recover unsaved edits?")), theme::size::TITLE));
-            ui.add_space(theme::space::S);
+            theme::dialog_title(ui, icons::with("life-buoy", tr("Recover unsaved edits?")));
             ui.label(RichText::new(tr("Mapache closed without saving these layers. Their last autosave can be reopened.")).weak());
             ui.add_space(theme::space::M);
             for (f, on) in &mut self.recover {
@@ -3113,7 +3406,15 @@ impl App {
         if std::env::var_os("MAPACHE_AUTO_RECOVER").is_some() {
             choice = Some("recover"); // test hook
         }
-        match choice {
+        if let Some(c) = choice {
+            self.apply_recovery(c);
+        }
+    }
+
+    /// Recover the autosaves ticked, discard them, or leave them for next
+    /// time ("later").
+    fn apply_recovery(&mut self, choice: &str) {
+        match Some(choice) {
             Some("recover") => {
                 for (f, on) in std::mem::take(&mut self.recover) {
                     if on {
@@ -3143,15 +3444,23 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        // What was open, to pick it up again next time.
+        if std::env::var_os("MAPACHE_SCREENSHOT").is_none() {
+            self.settings.last_work = Some(self.last_work()).filter(|w| !w.is_empty());
+            self.save_settings();
+        }
         // The 3D view's own window where it was left.
         if self.view3d.window_rect != self.settings.view3d_window_rect && std::env::var_os("MAPACHE_SCREENSHOT").is_none() {
             self.settings.view3d_window_rect = self.view3d.window_rect;
             self.save_settings();
         }
         // A clean exit leaves nothing to recover; with unsaved edits (no
-        // confirmation reached, e.g. the system quit) the autosave stays.
+        // confirmation reached: the system ended the app) the autosave
+        // stays, written once more so the last minute isn't lost.
         if (self.quit_confirmed || self.unsaved_layers().is_empty()) && !self.uploading() {
             self.autosave.clear_own();
+        } else if let Some(e) = self.autosave.flush(&self.editor) {
+            eprintln!("autosave at exit: {e}");
         }
     }
 
@@ -3174,10 +3483,16 @@ impl eframe::App for App {
             self.settings.open_sections = open;
             self.save_settings();
         }
-        // Files opened from Finder or dropped on the Dock icon.
+        // Files opened from Finder or dropped on the Dock icon; the system
+        // asking to quit (Dock, logout), as closing the window.
         #[cfg(target_os = "macos")]
-        for path in macos_open::take() {
-            self.open_file(path);
+        {
+            if macos_open::take_quit() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            for path in macos_open::take() {
+                self.open_file(path);
+            }
         }
         // Requests from "Edit in JOSM" links (remote control).
         let remote_cmds = self.remote.as_ref().map(|r| r.take()).unwrap_or_default();
@@ -3219,9 +3534,6 @@ impl eframe::App for App {
             if let Some(q) = self.debug.palette.take() {
                 self.palette.open_with(&q);
             }
-            if let Some(p) = self.debug.radial {
-                self.map.radial_at = Some(p);
-            }
             if let Some((way, dir, i)) = self.debug.lane_pick.take() {
                 lanes_ui::set_picked(ui.ctx(), &way, Some((dir, i)));
             }
@@ -3260,6 +3572,19 @@ impl eframe::App for App {
                     }
                 }
                 Some("imagery-address") => self.imagery.address.open = true,
+                // What quitting asks with unsaved edits (make some first).
+                Some("quit") => self.quit_asking = true,
+                Some("query") => {
+                    self.query_win.show();
+                    // MAPACHE_QUERY: something typed in it; MAPACHE_QUERY_ERROR:
+                    // back from Overpass with that error.
+                    if let Ok(q) = std::env::var("MAPACHE_QUERY") {
+                        match std::env::var("MAPACHE_QUERY_ERROR") {
+                            Ok(e) => self.query_win.show_failed(&q, &e),
+                            Err(_) => self.query_win.text = q,
+                        }
+                    }
+                }
                 Some(t) if t.starts_with("settings") => self.settings_win.show_section(t.trim_start_matches("settings").trim_start_matches(':')),
                 _ => {}
             }
@@ -3291,13 +3616,29 @@ impl eframe::App for App {
         self.poll_ontology_install();
         self.poll_wikidata_facts();
         self.map.loading = self.loading.is_some();
+        self.refresh_upload(&ctx);
         #[cfg(target_os = "macos")]
         {
             for id in self.native_menu.poll() {
+                // What might stop it, then what came of it.
+                if debug::menu_log() {
+                    eprintln!(
+                        "menu: {id} picked up (can run: {}, palette open: {}, asking to reset: {}, loading: {}, uploading: {}, keyboard in a field: {})",
+                        self.can_run(&id),
+                        self.palette.open,
+                        self.reset_asking,
+                        self.loading.as_ref().map_or("no".to_string(), |l| l.name.clone()),
+                        self.uploading(),
+                        ctx.egui_wants_keyboard_input()
+                    );
+                }
                 if self.settings_win.captured_from_menu(&mut self.keys, &id) {
                     self.apply_keys();
                 } else {
                     self.dispatch(&id);
+                    if debug::menu_log() {
+                        eprintln!("menu: {id} done (palette open: {}, asking to reset: {})", self.palette.open, self.reset_asking);
+                    }
                 }
             }
             let states: Vec<(String, bool)> = self
@@ -3324,9 +3665,14 @@ impl eframe::App for App {
                 menu_click = menus::egui_bar(ui, &self.menus, |id| self.can_run(id), |id| self.toggle_state(id));
             }
             ui.horizontal(|ui| {
+                // The tip: the menu's name and the command's key as the keymap
+                // has it now.
+                let key_tip = |name: &str, id: &str| match keymap::display(id) {
+                    Some(k) => format!("{name}  {}", icons::shortcut(&k)),
+                    None => name.to_string(),
+                };
                 let tool_button = |ui: &mut egui::Ui, icon: &str, tip: &str, enabled: bool| {
                     let b = egui::Button::new(RichText::new(icons::icon(icon)).size(theme::size::ICON + 1.0)).min_size(Vec2::new(28.0, 28.0));
-                    let tip = tr(tip);
                     ui.add_enabled(enabled, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
                 };
                 // Spaced as the left panel's tab buttons; groups apart.
@@ -3337,43 +3683,54 @@ impl eframe::App for App {
                     let color = ui.visuals().weak_text_color().gamma_multiply(0.6);
                     ui.painter().line_segment([egui::pos2(r.center().x, r.top() + 4.0), egui::pos2(r.center().x, r.bottom() - 4.0)], egui::Stroke::new(1.0, color));
                 };
-                if tool_button(ui, "folder-open", "Open… (⌘O)", true) {
+                if tool_button(ui, "folder-open", &key_tip(tr("Open…"), "app.open_dialog"), true) {
                     app_cmds.push("app.open_dialog");
                 }
-                if tool_button(ui, "save", "Save (⌘S)", self.editor.layer().is_some()) {
+                if tool_button(ui, "save", &key_tip(tr("Save"), "app.save"), self.editor.layer().is_some()) {
                     app_cmds.push("app.save");
                 }
                 group(ui);
-                if tool_button(ui, "cloud-download", "Download area: drag a rectangle (D)", true) {
+                if tool_button(ui, "cloud-download", &key_tip(tr("Download Area…"), "app.download_area"), true) {
                     app_cmds.push("app.download_area");
                 }
-                let dirty = self.editor.layer().is_some_and(|l| l.is_dirty());
-                if tool_button(ui, "cloud-upload", "Review and upload changes (⌘⇧U)", dirty) {
+                // As the menu: with changes to upload (or to close it).
+                if tool_button(ui, "cloud-upload", &key_tip(tr("Review & Upload Changes…"), "app.review"), self.has_upload() || self.review.open) {
                     app_cmds.push(if self.review.open { "app.review_close" } else { "app.review" });
                 }
                 group(ui);
-                if tool_button(ui, "undo-2", "Undo (⌘Z)", self.editor.check("edit.undo").is_ok()) {
+                if tool_button(ui, "undo-2", &key_tip(tr("Undo"), "edit.undo"), self.editor.check("edit.undo").is_ok()) {
                     calls.push(ActionCall::new("edit.undo", Value::Null));
                 }
-                if tool_button(ui, "redo-2", "Redo (⌘⇧Z)", self.editor.check("edit.redo").is_ok()) {
+                if tool_button(ui, "redo-2", &key_tip(tr("Redo"), "edit.redo"), self.editor.check("edit.redo").is_ok()) {
                     calls.push(ActionCall::new("edit.redo", Value::Null));
                 }
-                group(ui);
+                // A group for the 3D view and precision shapes, when either is there.
+                let shapes_on = self.editor.modules().any(|(m, on)| on && m.id == "shapes");
+                if self.editor.has_3d() || shapes_on {
+                    group(ui);
+                }
                 // The 3D view around the selection (or the map's middle),
-                // lit while it shows; again closes it.
+                // lit while it shows; again closes it. Only with a module
+                // that draws in 3D (3D view, Buildings): the window closes
+                // when the last one is turned off.
+                if !self.editor.has_3d() {
+                    self.view3d.open = false;
+                }
                 let open3d = self.view3d.open;
-                let tip = tr("3D view around the selection (or the map's middle)");
-                let b = egui::Button::new(RichText::new(icons::icon("box")).size(theme::size::ICON + 1.0)).selected(open3d).min_size(Vec2::new(28.0, 28.0));
-                if ui.add_enabled(self.editor.layer().is_some() || open3d, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
-                    if open3d {
-                        self.view3d.open = false;
-                    } else {
-                        app_cmds.push("app.buildings_3d");
+                if self.editor.has_3d() {
+                    let tip = key_tip(tr("3D view around the selection (or the map's middle)"), "app.buildings_3d");
+                    let b = egui::Button::new(RichText::new(icons::icon("box")).size(theme::size::ICON + 1.0)).selected(open3d).min_size(Vec2::new(28.0, 28.0));
+                    if ui.add_enabled(self.editor.layer().is_some() || open3d, b).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+                        if open3d {
+                            self.view3d.open = false;
+                        } else {
+                            app_cmds.push("app.buildings_3d");
+                        }
                     }
                 }
                 // The precision shapes window (its module on), beside it:
                 // lit while open; again closes it.
-                if self.editor.modules().any(|(m, on)| on && m.id == "shapes") {
+                if shapes_on {
                     // Areas selected (a box selection's nodes aside, a ring as
                     // its multipolygon): opened to edit, unless they are what
                     // the window edits already (then it closes).
@@ -3397,12 +3754,8 @@ impl eframe::App for App {
                 if self.notes.added && self.notes.enabled {
                     group(ui);
                     let placing = self.map.placing_note;
-                    let tip = match crate::keymap::display("app.new_note") {
-                        Some(k) => format!("{}  {}", tr("New note"), icons::shortcut(&k)),
-                        None => tr("New note").to_string(),
-                    };
                     let b = egui::Button::new(RichText::new(icons::icon("message-square-plus")).size(theme::size::ICON + 1.0)).selected(placing).min_size(Vec2::new(28.0, 28.0));
-                    if ui.add(b).on_hover_text(tip).clicked() {
+                    if ui.add(b).on_hover_text(key_tip(tr("New note"), "app.new_note")).clicked() {
                         if placing {
                             self.map.placing_note = false;
                         } else {
@@ -3417,7 +3770,7 @@ impl eframe::App for App {
                 let left = (row.center().x - bar_w / 2.0).max(ui.cursor().left() + theme::space::M);
                 ui.add_space(left - ui.cursor().left());
                 let search = ui.add(
-                    egui::Button::new(RichText::new(icons::with("search", tr("Search actions, presets, tags…   ⌘K"))).weak())
+                    egui::Button::new(RichText::new(icons::with("search", &trf("Search actions, presets, tags…   {keys}", &[("keys", &keymap::shown("ui.palette", "Cmd+K"))]))).weak())
                         .min_size(Vec2::new(bar_w, 28.0)),
                 );
                 if search.clicked() {
@@ -3441,22 +3794,22 @@ impl eframe::App for App {
                         p.line_segment([egui::pos2(split, frame.top()), egui::pos2(split, frame.bottom())], egui::Stroke::new(1.5, ink));
                         r.clicked()
                     };
-                    if toggle(ui, false, tr("Right panel (⌥⌘B)"), self.show_right) {
+                    if toggle(ui, false, &key_tip(tr("Right Panel"), "ui.toggle_right"), self.show_right) {
                         app_cmds.push("ui.toggle_right");
                     }
-                    if toggle(ui, true, tr("Left panel (⌘B)"), self.show_left) {
+                    if toggle(ui, true, &key_tip(tr("Left Panel"), "ui.toggle_left"), self.show_left) {
                         app_cmds.push("ui.toggle_left");
                     }
                     let hint = if self.map.placing_note {
                         tr("New note · click where it should go · Esc cancels")
                     } else if self.map.rect_mode.is_some() {
-                        tr("Buildings · click a corner, the next corner, then the width · ⌫ undoes a corner · Esc leaves")
+                        &trf("Buildings · click a corner, the next corner, then the width · {back} undoes a corner · Esc leaves", &[("back", &icons::shortcut("Backspace"))])
                     } else if self.map.pending_area.is_some() {
                         tr("Adjust the area by its handles · Enter downloads · Esc cancels")
                     } else if self.map.picking_area {
                         tr("Drag a rectangle to download it · Esc cancels")
                     } else if self.map.is_drawing() {
-                        tr("Drawing · click adds a node · ⇧ angle in 15° steps · type a length in m · F follows the way · Enter/Esc finishes · ⌫ takes back")
+                        &trf("Drawing · click adds a node · {shift} angle in 15° steps · type a length in m · F follows the way · Enter/Esc finishes · {back} takes back", &[("shift", &icons::shortcut("Shift")), ("back", &icons::shortcut("Backspace"))])
                     } else {
                         // Nothing going on: the properties panel says how to
                         // start, not the bar.
@@ -3597,6 +3950,7 @@ impl eframe::App for App {
                     // Street photos along a selected street (sidewalks module).
                     self.props.photo_layers = !self.photos.layers.is_empty();
                     self.props.photos_near = self.photos_along_selection();
+                    self.props.drag_pans = self.map.drag_pans;
                     calls.extend(self.props.ui(ui, &self.editor));
                     // Test hook: preview this tool call (JSON {action, params}).
                     if let Some(c) = std::env::var("MAPACHE_PREVIEW").ok().and_then(|s| serde_json::from_str::<ActionCall>(&s).ok()) {
@@ -3764,7 +4118,8 @@ impl eframe::App for App {
                                     }
                                 });
                                 if !what.is_empty() {
-                                    ui.label(tr(what));
+                                    // Keys in it as each system writes them.
+                                    ui.label(i18n::tr_msg(what));
                                 }
                                 if let Some(why) = &why {
                                     crate::theme::problem(ui, why);
@@ -3874,7 +4229,7 @@ impl eframe::App for App {
         // ---------------- reference feature bar
         if groups.is_empty() && !self.map.is_drawing() && self.map.pending_area.is_none() {
             if let Some(f) = self.editor.selected_feature() {
-                let label = Some(f.label()).filter(|l| !l.is_empty()).unwrap_or_else(|| "Selected feature".into());
+                let label = Some(f.label()).filter(|l| !l.is_empty()).unwrap_or_else(|| tr("Selected feature").into());
                 let is_area = f.is_area();
                 let has_lines = !f.lines().is_empty();
                 let pos = egui::pos2(self.map.rect.center().x, self.map.bottom_bars);
@@ -3897,17 +4252,15 @@ impl eframe::App for App {
                                     }
                                 });
                             }
-                            if ui.button(icons::with("file-input", tr("Convert to data"))).on_hover_text(tr("Copy it into the data layer as new ways or points (simplified), to tag and upload; only from sources whose license allows it in OSM")).clicked() {
-                                calls.push(ActionCall::new("reference.to_data", json!({})));
-                            }
-                            if ui
-                                .button(icons::with("square-dashed", tr("Rectangle")))
-                                .on_hover_text(tr("Ignore the polygon and drag a rectangle to download (⌘⇧D)"))
-                                .clicked()
-                            {
+                            if ui.button(icons::with("square-dashed", tr("Rectangle"))).on_hover_text(tr("Ignore the polygon and drag a rectangle to download")).clicked() {
                                 calls.push(ActionCall::new("reference.clear", Value::Null));
                                 app_cmds.push("app.download_area");
                             }
+                            ui.separator();
+                            if ui.button(icons::with("file-input", tr("Convert to data"))).on_hover_text(tr("Copy it into the data layer as new ways or points (simplified), to tag and upload; only from sources whose license allows it in OSM")).clicked() {
+                                calls.push(ActionCall::new("reference.to_data", json!({})));
+                            }
+                            ui.separator();
                             if ui.button(icons::icon("scan")).on_hover_text(tr("Zoom to it")).clicked() {
                                 app_cmds.push("view.zoom_reference");
                             }
@@ -3921,64 +4274,102 @@ impl eframe::App for App {
         }
 
         // ---------------- radial menu
+        // MAPACHE_RADIAL: opened once something is selected (a file opens
+        // in the background, after the start's actions).
+        if self.debug.radial.is_some() && !self.editor.selection().is_empty() {
+            self.map.radial_at = self.debug.radial.take();
+        }
         if let Some(center) = self.map.radial_at {
-            // Around the circle in the column's order, without Create
-            // relation and Delete (the column has them).
+            // Around the circle in the column's order and groups, without
+            // Create relation and Delete (the column has them); an empty
+            // place with a tick between groups.
             let groups = self.tool_groups();
-            let slots: Vec<&(String, String, Option<String>, &'static str)> = groups.iter().flatten().filter(|t| !matches!(t.0.as_str(), "create_relation" | "delete")).collect();
+            let mut slots: Vec<Option<&ToolEntry>> = Vec::new();
+            for g in &groups {
+                let tools: Vec<_> = g.iter().filter(|t| !matches!(t.0.as_str(), "create_relation" | "delete")).collect();
+                if tools.is_empty() {
+                    continue;
+                }
+                if !slots.is_empty() {
+                    slots.push(None);
+                }
+                slots.extend(tools.into_iter().map(Some));
+            }
+            // The last group and the first meet at the top: a gap there too.
+            if slots.contains(&None) {
+                slots.push(None);
+            }
             if slots.is_empty() {
-                self.map.radial_at = None;
+                // Opened on something not selected yet: the selection runs
+                // at the frame's end, the menu shows on the next one.
+                if calls.is_empty() {
+                    self.map.radial_at = None;
+                }
             } else {
                 let n = slots.len() as f32;
-                let radius = 70.0 + 6.0 * n;
-                // Keep the circle and its labels inside the map, clear of
+                // Round icon buttons on the ring, apart by a little more
+                // than their size: the ring grows with how many there are.
+                const D: f32 = 40.0;
+                let radius = (n * (D + 10.0) / std::f32::consts::TAU).max(72.0);
+                // Keep the circle and its buttons inside the map, clear of
                 // the panels: near an edge the menu moves inward.
-                let room = self.map.rect.shrink2(Vec2::new(radius + 170.0, radius + 24.0));
+                let room = self.map.rect.shrink(radius + D / 2.0 + theme::space::M);
                 let center = if room.is_positive() { room.clamp(center) } else { self.map.rect.center() };
                 let bg = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("radial_bg")));
                 // The circle plain to see over any map (the map inside left
-                // as it is): a clear ring, and a dot where it was opened.
+                // as it is): a clear ring.
                 bg.circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::from_white_alpha(140)));
-                bg.circle_filled(center, 3.0, Color32::from_white_alpha(200));
                 let mut close = false;
+                let mut pointed: Option<&ToolEntry> = None;
                 for (k, slot) in slots.iter().enumerate() {
                     let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * k as f32 / n;
                     let dir = Vec2::new(a.cos(), a.sin());
                     let p = center + dir * radius;
-                    let (id, name, _, icon) = slot;
-                    // Labels grow away from the circle (right side to the
-                    // right, left side to the left), so neighbours near the
-                    // top and bottom don't overlap.
-                    let pivot = if a.cos() > 0.15 {
-                        egui::Align2::LEFT_CENTER
-                    } else if a.cos() < -0.15 {
-                        egui::Align2::RIGHT_CENTER
-                    } else if a.sin() < 0.0 {
-                        egui::Align2::CENTER_BOTTOM
-                    } else {
-                        egui::Align2::CENTER_TOP
+                    let Some(tool) = slot else {
+                        bg.line_segment([p - dir * 6.0, p + dir * 6.0], egui::Stroke::new(2.0, Color32::from_white_alpha(140)));
+                        continue;
                     };
-                    egui::Area::new(egui::Id::unique(("radial", k))).fixed_pos(p).pivot(pivot).order(egui::Order::Foreground).show(&ctx, |ui| {
-                        // The name only: shortcuts are in the column's tips.
-                        // Always one line: near the window's edge the area
-                        // would otherwise wrap it to the room left.
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                        let label = icons::with(icon, tr(name));
+                    let (id, _, _, icon) = tool;
+                    egui::Area::new(egui::Id::unique(("radial", k))).fixed_pos(p).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).fade_in(false).show(&ctx, |ui| {
                         // A shadow under each, to stand apart from the map.
                         let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(150) };
-                        let r = egui::Frame::new()
-                            .corner_radius(14.0)
-                            .shadow(shadow)
-                            .show(ui, |ui| ui.add(egui::Button::new(label).corner_radius(14.0).min_size(Vec2::new(0.0, theme::ROW + theme::space::S))))
-                            .inner;
-                        if r.hovered() {
+                        // Drawn by hand: a button's padding and the icon
+                        // font's line height would set the icon off its
+                        // circle's middle.
+                        let (rect, r) = ui.allocate_exact_size(Vec2::splat(D), egui::Sense::click());
+                        let look = ui.style().interact(&r);
+                        let painter = ui.painter();
+                        painter.add(shadow.as_shape(rect, egui::CornerRadius::same((D / 2.0) as u8)));
+                        painter.circle(rect.center(), D / 2.0, look.bg_fill, look.bg_stroke);
+                        painter.text(rect.center(), egui::Align2::CENTER_CENTER, icons::icon(icon), egui::FontId::proportional(theme::size::ICON + 3.0), look.fg_stroke.color);
+                        if r.hovered() || self.debug.hover_tool.as_deref() == Some(id.as_str()) {
                             hovered_tool = Some(id.clone());
+                            pointed = Some(*tool);
                         }
                         if r.clicked() {
                             calls.push(ActionCall::new(format!("tool.{id}"), Value::Null));
                             close = true;
                         }
                     });
+                }
+                // The middle: the name (and key) of the tool pointed at,
+                // else a dot where the menu was opened.
+                match pointed {
+                    Some((_, name, key, _)) => {
+                        egui::Area::new(egui::Id::unique("radial_name")).fixed_pos(center).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).interactable(false).fade_in(false).show(&ctx, |ui| {
+                            theme::bar_frame(ui.style()).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(tr(name)).strong());
+                                    if let Some(k) = key {
+                                        ui.label(RichText::new(icons::shortcut(k)).weak());
+                                    }
+                                });
+                            });
+                        });
+                    }
+                    None => {
+                        bg.circle_filled(center, 3.0, Color32::from_white_alpha(200));
+                    }
                 }
                 if close {
                     self.map.radial_at = None;
@@ -4013,10 +4404,20 @@ impl eframe::App for App {
                             });
                         }
                     });
+                    // An Overpass instance silent for a while: another one.
+                    if l.can_skip() {
+                        ui.add_space(theme::space::S);
+                        ui.horizontal(|ui| {
+                            ui.label(theme::hint(tr("It may be busy.")));
+                            if ui.small_button(icons::with("refresh-cw", tr("Try another instance"))).on_hover_text(tr("Ask the next Overpass instance (Settings → Account sets which first)")).clicked() {
+                                l.progress.skip();
+                            }
+                        });
+                    }
             };
             if l.is_upload() {
                 // Modal: nothing may change while the server applies the upload.
-                egui::Modal::new(egui::Id::unique("uploading")).show(&ctx, |ui| card(ui, &mut cancel));
+                theme::modal(&ctx, "uploading", |ui| card(ui, &mut cancel));
             } else {
                 egui::Area::new(egui::Id::unique("loading")).fixed_pos(self.map.rect.center()).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).show(&ctx, |ui| {
                     theme::card_frame(ui.style()).show(ui, |ui| card(ui, &mut cancel));
@@ -4334,8 +4735,14 @@ impl eframe::App for App {
                     })
                     .collect(),
                 mapillary_token: &self.settings.mapillary_token,
+                keymap_preset: &self.settings.keymap_preset,
+                drag_pans: self.map.drag_pans,
+                pad_pans: self.map.pad_pans,
+                overpass: &self.settings.overpass,
+                overpass_fallback: !self.settings.overpass_no_fallback,
                 start_imagery: self.settings.start_imagery(),
                 start_layer: !self.settings.start_layer_off,
+                start_window: !self.settings.start_window_off,
                 imagery_keys: &self.settings.imagery_keys,
                 upload_live: server.is_live(),
                 remote_on: !self.settings.remote_control_off,
@@ -4356,6 +4763,21 @@ impl eframe::App for App {
                     }
                     settings_ui::Out::App(id) => app_cmds.push(id),
                     settings_ui::Out::KeymapChanged => self.apply_keys(),
+                    settings_ui::Out::SetDragPans(on) => {
+                        self.map.drag_pans = on;
+                        self.settings.empty_drag = if on { "pan".into() } else { String::new() };
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetPadPans(on) => {
+                        self.map.pad_pans = on;
+                        self.settings.trackpad_scroll = if on { "pan".into() } else { String::new() };
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetKeymapPreset(p) => {
+                        self.settings.keymap_preset = p.to_string();
+                        self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), p);
+                        self.apply_keys();
+                    }
                     settings_ui::Out::SetAccent(c) => {
                         self.settings.accent_color = c.map(theme::to_hex).unwrap_or_default();
                         theme::set_colors(&ctx, c, theme::parse_hex(&self.settings.link_color));
@@ -4379,6 +4801,16 @@ impl eframe::App for App {
                         self.editor.download_server = self.settings.download_server();
                         // The download bar follows the setting again.
                         self.download_from = None;
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetOverpass(url) => {
+                        mapache_io::overpass::set_endpoint(&url);
+                        self.settings.overpass = url;
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetOverpassFallback(on) => {
+                        mapache_io::overpass::set_fallback(on);
+                        self.settings.overpass_no_fallback = !on;
                         self.save_settings();
                     }
                     settings_ui::Out::SetTagHints(on) => {
@@ -4500,7 +4932,7 @@ impl eframe::App for App {
                                 }
                                 self.save_settings();
                                 // Its tools come and go: menus, keys, palette.
-                                self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone());
+                                self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), &self.settings.keymap_preset);
                                 self.apply_keys();
                             }
                             Err(e) => self.set_status(e),
@@ -4513,6 +4945,10 @@ impl eframe::App for App {
                         // Menus (also the macOS menu bar) are built with their texts.
                         self.apply_keys();
                         self.update_title();
+                    }
+                    settings_ui::Out::SetStartWindow(on) => {
+                        self.settings.start_window_off = !on;
+                        self.save_settings();
                     }
                     settings_ui::Out::SetStartLayer(on) => {
                         self.settings.start_layer_off = !on;
@@ -4590,6 +5026,12 @@ impl eframe::App for App {
         }
 
         // ---------------- run
+        // After this frame was drawn: the next one shows what they did
+        // (a selection, a tool's result, a menu closed) without waiting
+        // for the pointer to move.
+        if !calls.is_empty() || !app_cmds.is_empty() {
+            ctx.request_repaint();
+        }
         for c in calls {
             self.run(c);
         }
@@ -4618,6 +5060,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.had_focus = ctx.memory(|m| m.focused().is_some());
+        self.start_window(&ctx);
         self.recovery_dialog(&ctx);
         self.quit_guard(&ctx);
         self.reset_guard(&ctx);

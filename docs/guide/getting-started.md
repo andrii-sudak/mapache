@@ -25,7 +25,18 @@ Windows or Linux (x86_64, or arm64 for ARM processors). The licenses of what it 
 
 ## First steps
 
-1. **Open data**: File → Open (⌘O) opens `.osm`, `.osm.bz2` and `.osm.pbf`
+When Mapache opens, the **start window** offers what to do: edits a session
+that ended badly left unsaved (to recover or discard), **Pick up where you
+left off** (it opens the files again and downloads the same areas again,
+with fresh data, the imagery and the view), your recent files and
+sessions, your recent downloads (a click downloads one again and shows
+its area) and a tip. It also says what's new the first time a new version opens, and
+warns while uploads go to the development server. It closes as soon as you
+start; Help > Start Window opens it again, and Settings > Map > At start
+(or its own checkbox) turns it off. Unsaved edits to recover are offered
+even then.
+
+1. **Open data**: File → Open (Ctrl+O / ⌘O) opens `.osm`, `.osm.bz2` and `.osm.pbf`
    files, or **Download Area… (D)**: drag a rectangle on the map, Enter
    downloads it.
 2. **Edit**: select, draw and tag ([Editing](editing.md),

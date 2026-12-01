@@ -767,14 +767,19 @@ impl SplitAlong {
                 _ => {}
             }
         }
+        // Nothing else selected: the buildings and parts along the line,
+        // looked up segment by segment (a long line's box would take in a
+        // whole district); whether a building has parts only asked of
+        // those it goes through.
+        let mut found_near = false;
         if given.is_empty() {
-            let bb = mapache_core::BBox::around(ds.placed(&nodes));
-            for w in ds.ways_in(&bb) {
-                let p = Prim::Way(w);
-                match kind(ds, p) {
-                    Some(Kind::Part) => candidates.push(w),
-                    Some(Kind::Building) if body_parts(ds, p).is_empty() => candidates.push(w),
-                    _ => {}
+            found_near = true;
+            let mut seen = rustc_hash::FxHashSet::default();
+            for seg in nodes.windows(2) {
+                for w in ds.ways_in(&mapache_core::BBox::around(ds.placed(seg))) {
+                    if seen.insert(w) && matches!(kind(ds, Prim::Way(w)), Some(Kind::Part | Kind::Building)) {
+                        candidates.push(w);
+                    }
                 }
             }
         }
@@ -783,7 +788,15 @@ impl SplitAlong {
         candidates
             .into_iter()
             .filter(|&w| w != line)
-            .find_map(|w| cut_through(ds, &nodes, w).map(|(a, b)| (line, w, a, b)))
+            .find_map(|w| {
+                let cut = cut_through(ds, &nodes, w)?;
+                // A building found near the line with parts of its own: one
+                // of those is cut, not it.
+                if found_near && kind(ds, Prim::Way(w)) == Some(Kind::Building) && !body_parts(ds, Prim::Way(w)).is_empty() {
+                    return None;
+                }
+                Some((line, w, cut.0, cut.1))
+            })
             .ok_or_else(|| "The line doesn't go through a building or part (in on one side, out on another)".into())
     }
 }

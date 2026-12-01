@@ -37,8 +37,15 @@ top bar while the layer is on).
 
 ## Sessions
 
-**File → Save Session… / Open Session…** (also ⌘O) keep the whole work in one
-`.mapache` file, as JOSM's .joz: layers with their edits, imagery, the view and
-the open panels, but not the undo history. **New Session** (File menu) starts
-again from nothing. **Autosave** keeps unsaved edits every minute and offers
-them back after a crash. `.osc` files open as pending edits, ready to upload.
+**File → Save Session… / Open Session…** (also Ctrl+O / ⌘O) keep the whole work
+in one `.mapache` file, as JOSM's .joz: layers with their edits, imagery, the
+view and the open panels, but not the undo history. **New Session** (File menu)
+starts again from nothing. **Autosave** keeps unsaved edits every minute and
+offers them back after a crash. `.osc` files open as pending edits, ready to
+upload.
+
+Quitting (Ctrl+Q / ⌘Q, closing the window, or the Dock, logging out) or
+starting a new session with edits not saved or uploaded asks first: **Save**
+each layer to its file, **Save Session…**, **Review & Upload Changes…**, or go
+on without them. If the system ends Mapache anyway, the edits are autosaved
+once more and offered back next time.

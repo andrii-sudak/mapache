@@ -2,7 +2,7 @@
 
 English · [Español](es/actions-and-mcp.md)
 
-Everything Mapache does is an action: menus, shortcuts, ⌘K, macros,
+Everything Mapache does is an action: menus, shortcuts, Ctrl+K / ⌘K, macros,
 `mapache-cli` and AI agents all run the same ones. This page lists the
 tools an AI agent sees and every action. `mapache-cli describe <action>`
 explains one in full. How to connect an agent or run actions is in
@@ -13,7 +13,7 @@ explains one in full. How to connect an agent or run actions is in
 | To | Tools |
 | --- | --- |
 | See and find | `get_view` (the view, the selection, the layers), `search` (objects, in the same syntax as the app), `get_objects` (tags and geometry) |
-| Places and the map | `find_place` (as ⌘K), `download` (an area, or a place: only what is inside its boundary), `go_to`, `select`, `frame` (select and show) |
+| Places and the map | `find_place` (as Ctrl+K / ⌘K), `download` (an area, or a place: only what is inside its boundary), `go_to`, `select`, `frame` (select and show) |
 | Edit | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (the toolbox: split, merge, orthogonalize…), `undo` (only its own edits) |
 | Check | `validate`, `fix_issue`, `analyse` (the analysis module), `changes` (what you will review before uploading) |
 | Anything else | `list_actions`, `describe_action` and `run_action`: every action below |
@@ -30,7 +30,7 @@ limits:
 - It never uploads: an action that uploads is refused. Only you upload,
   from the app.
 - An action that opens or saves files or uses the network needs that
-  access; Mapache asks you when it happens (Automation → AI Agents…).
+  access; Mapache asks you when it happens (Automation → AI Agents).
 - It undoes and redoes only its own steps. It can't move through your
   history (`edit.history_go`), start a new session (`session.reset`),
   merge layers (`layer.merge`) or close a layer with unsaved edits.
@@ -254,23 +254,29 @@ besides the open data.
 | Edit precisely | `shapes.edit` | [`ids`] [`at`] [`rotation`] |  |
 | Precision shapes | `shapes.editor` | [`design`] |  |
 
-### Geometry
+### Transform
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
 | Move | `tool.move` | [`east`] [`north`] |  |
-| Reverse way | `tool.reverse_way` |  |  |
+| Rotate | `tool.rotate` | [`angle`] |  |
+| Scale | `tool.scale` | [`percent`] |  |
+| Mirror horizontally | `tool.mirror` | [`north_south`] |  |
+| Mirror vertically | `tool.mirror_vertical` |  |  |
+
+### Geometry
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
 | Align in line | `tool.align_line` |  |  |
+| Distribute nodes | `tool.distribute` |  |  |
 | Align in circle | `tool.align_circle` |  |  |
+| Create circle | `tool.create_circle` | [`nodes`] |  |
 | Orthogonalize | `tool.orthogonalize` |  |  |
 | Make perpendicular | `tool.perpendicular` |  |  |
 | Simplify way | `tool.simplify_way` | [`tolerance`] |  |
+| Reverse way | `tool.reverse_way` |  |  |
 | Parallel way | `tool.parallel` | [`distance`] |  |
-| Rotate | `tool.rotate` | [`angle`] |  |
-| Scale | `tool.scale` | [`percent`] |  |
-| Mirror | `tool.mirror` | [`north_south`] |  |
-| Distribute nodes | `tool.distribute` |  |  |
-| Create circle | `tool.create_circle` | [`nodes`] |  |
 | Extrude | `tool.extrude` | [`distance`] |  |
 | Split a sidewalk by facades | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
 | Merge parts | `tool.building_merge_parts` |  |  |
@@ -283,17 +289,22 @@ besides the open data.
 | Split way | `tool.split_way` |  |  |
 | Combine ways | `tool.combine_ways` |  |  |
 | Merge nodes | `tool.merge_nodes` |  |  |
+| Disconnect | `tool.unglue` |  |  |
 | Join areas | `tool.join_areas` |  |  |
 | Split area | `tool.split_area` |  |  |
-| Create multipolygon | `tool.create_multipolygon` |  |  |
-| Update multipolygon | `tool.update_multipolygon` |  |  |
-| Sort members | `tool.sort_members` |  |  |
-| Create relation | `tool.create_relation` |  |  |
-| Disconnect | `tool.unglue` |  |  |
 | Join at crossings | `tool.join_crossings` |  |  |
 | Extend to next way | `tool.extend_way` | [`max`] |  |
 | Trim overshoot | `tool.trim_way` | [`max`] |  |
 | Connect loose ends | `tool.connect_ends` | [`max`] |  |
+
+### Relations
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
+| Create relation | `tool.create_relation` |  |  |
+| Create multipolygon | `tool.create_multipolygon` |  |  |
+| Update multipolygon | `tool.update_multipolygon` |  |  |
+| Sort members | `tool.sort_members` |  |  |
 
 ### Public transport
 

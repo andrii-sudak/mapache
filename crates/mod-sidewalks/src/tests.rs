@@ -302,6 +302,31 @@ mod crossing_tests {
         assert_eq!(p.arms.iter().find(|a| a.id == now).unwrap().kerb, "lowered");
     }
 
+    #[test]
+    fn a_crossing_tagged_only_with_signals_and_markings() {
+        // No crossing=*, only crossing:signals and crossing:markings (as
+        // many are tagged): its kind is known, and setting its markings
+        // doesn't add crossing=marked against the signals.
+        let (mut ds, c) = crossroads(false);
+        let arm = east_arm(&ds, c);
+        run(&mut ds, c, &arm, "type", Some("traffic_signals"));
+        let arm = east_arm(&ds, c);
+        let a = mapache_mod_turns::junction::arms(&ds, c).into_iter().find(|x| x.id(&ds) == arm).unwrap();
+        let f = crossings::find(&ds, c, &a).unwrap();
+        for p in [Prim::Node(f.node), Prim::Way(f.way.unwrap())] {
+            let tags = ds.tags_with(p, [("crossing", None), ("crossing:markings", Some("zebra"))]);
+            ds.apply_all(vec![mapache_core::Edit::Tags { prim: p, tags }]);
+            assert_eq!((ds.tag(p, "crossing"), ds.tag(p, "crossing:signals")), (None, Some("yes")));
+        }
+        let panel = crossings::panel(&ds, c);
+        let a = panel.arms.iter().find(|a| a.id == arm).unwrap();
+        assert_eq!((a.crossing.as_str(), a.markings.as_str()), ("traffic_signals", "zebra"));
+        assert!(!super::check_tests::codes(&ds).contains(&"sw_crossing_kind"));
+        run(&mut ds, c, &arm, "markings", Some("lines"));
+        let wp = Prim::Way(f.way.unwrap());
+        assert_eq!((ds.tag(wp, "crossing"), ds.tag(wp, "crossing:markings")), (None, Some("lines")));
+    }
+
     fn east_arm(ds: &DataSet, c: NodeIdx) -> String {
         mapache_mod_turns::junction::arms(ds, c).into_iter().find(|a| (a.bearing - 90.0).abs() < 1.0).unwrap().id(ds)
     }
@@ -647,7 +672,7 @@ mod covered_tests {
 mod check_tests {
     use super::*;
 
-    fn codes(ds: &DataSet) -> Vec<&'static str> {
+    pub(super) fn codes(ds: &DataSet) -> Vec<&'static str> {
         let mut out = Vec::new();
         for i in 0..ds.way_count() {
             crate::checks::check(ds, Prim::Way(WayIdx(i as u32)), &mut out);

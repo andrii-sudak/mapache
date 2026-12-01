@@ -315,7 +315,7 @@ fn lone_crossing(ds: &DataSet, p: Prim) -> Option<Inspector> {
     };
     let both: Vec<Prim> = node.map(Prim::Node).into_iter().chain(way.map(Prim::Way)).collect();
     let ids: Vec<String> = ds.id_strings(both.iter().copied());
-    let kind = node.and_then(|n| ds.tag(Prim::Node(n), "crossing")).or_else(|| way.and_then(|w| ds.tag(Prim::Way(w), "crossing")));
+    let kind = node.and_then(|n| mapache_core::highway::crossing_kind(ds, Prim::Node(n))).or_else(|| way.and_then(|w| mapache_core::highway::crossing_kind(ds, Prim::Way(w))));
     let kerbs: Vec<mapache_core::NodeIdx> = way.map(|w| crossings::kerbs(ds, w)).unwrap_or_default();
     let kerb = kerbs.iter().find_map(|&k| ds.tag(Prim::Node(k), "kerb"));
     let mut rows = vec![match kind {

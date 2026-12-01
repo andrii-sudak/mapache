@@ -41,7 +41,7 @@ completa o añade su carpeta a tu `PATH`.
 
 `mapache-cli mcp` es un servidor de [Model Context Protocol](https://modelcontextprotocol.io),
 así que cualquier cliente MCP puede trabajar con Mapache. En
-Automatización → Agentes de IA… tienes lo que va en la configuración del
+Automatización → Agentes de IA tienes lo que va en la configuración del
 cliente, con la ruta completa de `mapache-cli` en tu equipo y el acceso
 que elijas. Está en JSON y también como comando y argumentos, para los
 clientes que los piden así. Cópialo en la configuración del cliente y
@@ -141,7 +141,7 @@ Si ejecutas `mapache-cli` sin ningún comando, te muestra esta lista.
 ## Si algo no funciona
 
 - **El agente dice que los agentes de IA están desactivados.** Actívalos
-  en Automatización → Agentes de IA….
+  en Automatización → Agentes de IA.
 - **El agente trabaja pero no ves nada en el mapa.** Mapache no estaba
   abierto cuando empezó, así que trabaja en una sesión propia. Abre
   Mapache y su siguiente llamada irá a la app.
@@ -150,7 +150,7 @@ Si ejecutas `mapache-cli` sin ningún comando, te muestra esta lista.
   la otra o usa esa.
 - **Una llamada necesita archivos o la red.** Mapache te lo pregunta en
   ese momento. Para que no te pregunte más, márcalos en Automatización →
-  Agentes de IA….
+  Agentes de IA.
 - **macOS no deja ejecutar `mapache-cli` desde la Terminal.** Igual que
   con la app la primera vez, permítelo en Ajustes del Sistema →
   Privacidad y seguridad.

@@ -555,7 +555,10 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
         }
     }
     for (p, rings, d) in basements {
-        let shape = Shape { base: -d, eaves: 0.0, top: 0.0, roof: "flat".into(), wall: [0x9a, 0x94, 0x8a], roof_color: [0x9a, 0x94, 0x8a], ..Default::default() };
+        // Its top a little under the ground: at the ground it would be
+        // level with whatever lies there (a part with no height, drawn
+        // flat), and the two would flicker in turns.
+        let shape = Shape { base: -d, eaves: -BASEMENT_GAP, top: -BASEMENT_GAP, roof: "flat".into(), wall: [0x9a, 0x94, 0x8a], roof_color: [0x9a, 0x94, 0x8a], ..Default::default() };
         let to_local = |ring: &[NodeIdx]| -> Vec<[f64; 2]> { ring[..ring.len().saturating_sub(1)].iter().map(|&n| local(&f, ds.coord(n))).collect() };
         let before = s.tris.len();
         for (outer, holes) in &rings {
@@ -568,6 +571,10 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
     }
     s
 }
+
+/// How far under the ground what is below ground stops (see
+/// [`scene_where`]).
+const BASEMENT_GAP: f64 = 0.1;
 
 // ---- geometry
 
@@ -1137,9 +1144,14 @@ fn split_where(t: [[f64; 3]; 3], busy: &dyn Fn(&[[f64; 3]; 3]) -> bool, max: f64
 /// (courtyards). `hidden`: stretches of the outline where another
 /// building stands against it, and up to what height (the wall starts
 /// there).
+/// The smallest outline drawn (m²): what is less is a slip, not a thing.
+/// Pillars, mullions, letters on a sign are a tenth of a square metre or
+/// so, and parts of their building.
+const MIN_AREA: f64 = 0.01;
+
 pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &Shape, prim: Prim, out: &mut Vec<Tri>, edges: &mut Vec<Edge>) {
     let mut ring = straighten(&clean(ring));
-    if ring.len() < 3 || signed_area(&ring).abs() < 0.5 {
+    if ring.len() < 3 || signed_area(&ring).abs() < MIN_AREA {
         return;
     }
     // Outline counter-clockwise, holes clockwise: walls then face out of
@@ -1156,7 +1168,7 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             }
             h
         })
-        .filter(|h| h.len() >= 3 && signed_area(h).abs() >= 0.5)
+        .filter(|h| h.len() >= 3 && signed_area(h).abs() >= MIN_AREA)
         .collect();
     let (base, eaves) = (shape.base, shape.eaves);
     let roof_h = shape.top - eaves;
@@ -1207,6 +1219,23 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             }
         }
     };
+
+    // Its underside, facing down, when it starts above the ground (an
+    // overhang, a part on pillars, a roof alone, whose underside is the
+    // roof's): without it the solid is open below and seen through.
+    // Facing down, it is never drawn from above (backs aren't), so it
+    // can't flicker on a roof it rests on.
+    if base > 0.05 {
+        let (color, roof) = if shape.roof_only { (shape.roof_color, true) } else { (shape.wall, false) };
+        let rings: Vec<Vec<V2>> = std::iter::once(ring.clone()).chain(holes.iter().cloned()).collect();
+        for [p, mut q, mut r] in triangulate_rings(&rings) {
+            // Clockwise seen from above.
+            if (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0.0 {
+                std::mem::swap(&mut q, &mut r);
+            }
+            out.push(tri([p, q, r].map(|v| [v[0], v[1], base]), color, roof));
+        }
+    }
 
     // Domes and onions: rings shrinking to a top (an onion bulging out
     // first), each ring the outline scaled around its middle.

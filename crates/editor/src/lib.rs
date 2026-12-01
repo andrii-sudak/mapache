@@ -68,6 +68,10 @@ pub struct Layer {
     pub visible: bool,
     /// `history.len_done()` when last saved.
     saved_at: Option<usize>,
+    /// The queries that brought data into it (`osm.download_query`: the
+    /// text and its area), asked again by `osm.update_areas`. Not saved
+    /// with the layer.
+    pub queries: Vec<(String, mapache_core::BBox)>,
 }
 
 impl Layer {
@@ -83,6 +87,7 @@ impl Layer {
             selection: Vec::new(),
             visible: true,
             saved_at: saved.then_some(0),
+            queries: Vec::new(),
         }
     }
 
@@ -172,6 +177,11 @@ pub struct Editor {
     layers: Vec<Layer>,
     active: Option<usize>,
     tools: Vec<Box<dyn Tool>>,
+    /// The tools in sections ([`Editor::tool_sections`]), worked out
+    /// again when the tools change (a module turned on or off).
+    tool_sections: Vec<(&'static str, Vec<mapache_tools::ToolInfo>)>,
+    /// Whether an enabled module draws in 3D ([`Editor::has_3d`]).
+    has_3d: bool,
     /// Registered modules and whether each is on.
     modules: Vec<(Box<dyn module::Module>, bool)>,
     pub presets: PresetIndex,
@@ -286,6 +296,25 @@ impl Account {
     }
 }
 
+/// [`Editor::tool_sections`] for these tools and modules.
+fn sections_of(tools: &[Box<dyn Tool>], modules: &[(Box<dyn module::Module>, bool)]) -> Vec<(&'static str, Vec<mapache_tools::ToolInfo>)> {
+    use mapache_tools::Category;
+    let by_module: Vec<(&'static str, Vec<&'static str>)> = modules
+        .iter()
+        .filter(|(_, on)| *on)
+        .map(|(m, _)| (m.info().name, m.tools().iter().map(|t| t.info().id).collect()))
+        .collect();
+    let infos: Vec<mapache_tools::ToolInfo> = tools.iter().map(|t| t.info()).filter(|i| i.category != Category::Panel).collect();
+    let of_module = |id: &str| by_module.iter().any(|(_, ids)| ids.contains(&id));
+    let mut sections: Vec<(&'static str, Vec<mapache_tools::ToolInfo>)> = [Category::Edit, Category::Transform, Category::Geometry, Category::Topology, Category::Relations, Category::Transit]
+        .into_iter()
+        .map(|c| (c.label(), infos.iter().filter(|i| i.category == c && !of_module(i.id)).cloned().collect()))
+        .collect();
+    sections.extend(by_module.iter().map(|(name, ids)| (*name, infos.iter().filter(|i| ids.contains(&i.id)).cloned().collect())));
+    sections.retain(|(_, list)| !list.is_empty());
+    sections
+}
+
 impl Editor {
     /// The account to reach the configured server with: of those signed
     /// in there, the one `name` names (display name or id), else the
@@ -391,12 +420,17 @@ impl Default for Editor {
 
 impl Editor {
     pub fn new() -> Self {
+        let settings = crate::config::Settings::load();
+        mapache_io::overpass::set_endpoint(&settings.overpass);
+        mapache_io::overpass::set_fallback(!settings.overpass_no_fallback);
         Editor {
             preview_allocs: None,
             acting: None,
             layers: Vec::new(),
             active: None,
             tools: mapache_tools::builtin(),
+            tool_sections: sections_of(&mapache_tools::builtin(), &[]),
+            has_3d: false,
             modules: Vec::new(),
             presets: PresetIndex::builtin(),
             user_presets: false,
@@ -409,8 +443,8 @@ impl Editor {
             ignored: Default::default(),
             ignored_hidden: 0,
             accounts: Vec::new(),
-            server: crate::config::Settings::load().server(),
-            download_server: crate::config::Settings::load().download_server(),
+            server: settings.server(),
+            download_server: settings.download_server(),
             clipboard: None,
             view: View { style: "dark".into(), ..Default::default() },
             conflicts: Vec::new(),
@@ -546,6 +580,8 @@ impl Editor {
                 quiet.extend(m.off_by_default());
             }
         }
+        self.tool_sections = sections_of(&self.tools, &self.modules);
+        self.has_3d = self.modules.iter().any(|(m, on)| *on && !m.layers_3d().is_empty());
         mapache_validator::set_checks(checks, catalog);
         mapache_validator::set_off_by_default(quiet);
         self.issues_for = None;
@@ -562,6 +598,20 @@ impl Editor {
 
     pub fn tools(&self) -> &[Box<dyn Tool>] {
         &self.tools
+    }
+    /// The tools in sections, as the Tools menu, the tool column and the
+    /// radial menu show them: the built-in ones by category (Edit,
+    /// Transform, Geometry, Topology, Relations), then each enabled
+    /// module's under its name; the section's title (English) and its
+    /// tools. Panel tools are left out, and so are empty sections.
+    pub fn tool_sections(&self) -> &[(&'static str, Vec<mapache_tools::ToolInfo>)] {
+        &self.tool_sections
+    }
+
+    /// Whether an enabled module draws in 3D (3D view, Buildings): without
+    /// one the 3D view has nothing to show.
+    pub fn has_3d(&self) -> bool {
+        self.has_3d
     }
     pub fn tool(&self, id: &str) -> Option<&dyn Tool> {
         self.tools.iter().find(|t| t.info().id == id).map(|t| t.as_ref())

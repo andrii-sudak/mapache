@@ -10,6 +10,9 @@ pub enum Entry {
     /// `toggle`: an on/off item, shown with a check mark while on.
     Item { id: String, label: String, shortcut: Option<String>, icon: Option<String>, toggle: bool },
     Separator,
+    /// A section's title (what the items below it belong to), in
+    /// capitals, not clickable.
+    Header(String),
 }
 
 /// Menu items that switch something on and off.
@@ -18,6 +21,33 @@ pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_d
 pub struct Menu {
     pub title: &'static str,
     pub entries: Vec<Entry>,
+}
+
+/// A tool's name as menus say it: in English in title case ("Join at
+/// Crossings"), as the other menus are; translated, as translated.
+fn menu_case(name: &str) -> String {
+    let t = tr(name);
+    if t != name {
+        return t.to_string();
+    }
+    title_case(name)
+}
+
+/// English title case: every word capitalized but articles,
+/// conjunctions and prepositions of four letters or less, unless first.
+fn title_case(name: &str) -> String {
+    const SMALL: &[&str] = &["a", "an", "the", "and", "or", "but", "nor", "at", "by", "for", "in", "of", "on", "to", "up", "as", "via", "into", "onto", "with", "from", "over"];
+    name.split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 && SMALL.contains(&w) {
+                return w.to_string();
+            }
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Menus show the configured shortcuts (see `keymap`); the shortcut
@@ -30,25 +60,23 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
         icon: icon.map(Into::into),
         toggle: TOGGLES.contains(&id),
     };
+    // Tools in sections, each under a header.
     let mut tools = Vec::new();
-    let mut last_cat = None;
-    for t in editor.tools() {
-        let i = t.info();
-        if i.category == mapache_tools::Category::Panel {
-            continue;
-        }
-        if last_cat.is_some_and(|c| c != i.category) {
+    for (title, list) in editor.tool_sections() {
+        if !tools.is_empty() {
             tools.push(Entry::Separator);
         }
-        last_cat = Some(i.category);
-        let id = format!("tool.{}", i.id);
-        tools.push(Entry::Item {
-            shortcut: keys.menu_accelerator(&id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(&id) }),
-            id,
-            label: tr(i.name).into(),
-            icon: Some(i.icon.into()),
-            toggle: false,
-        });
+        tools.push(Entry::Header(tr(title).to_uppercase()));
+        for i in list {
+            let id = format!("tool.{}", i.id);
+            tools.push(Entry::Item {
+                shortcut: keys.menu_accelerator(&id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(&id) }),
+                id,
+                label: menu_case(i.name),
+                icon: Some(i.icon.into()),
+                toggle: false,
+            });
+        }
     }
     vec![
         Menu {
@@ -56,8 +84,8 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
             entries: vec![
                 item("app.open_dialog", tr("Open…"), Some("Cmd+O"), Some("folder-open")),
                 item("file.new", tr("New Layer"), Some("Cmd+N"), Some("file-plus")),
-                item("session.reset", tr("New Session"), None, Some("rotate-ccw")),
                 item("app.open_reference", tr("Open Reference Layer…"), Some("Cmd+Shift+O"), Some("map")),
+                item("layer.close", tr("Close Layer"), Some("Cmd+W"), None),
                 Entry::Separator,
                 item("app.download_area", tr("Download Area…"), Some("D"), Some("cloud-download")),
                 item("app.download_view", tr("Download Visible Area"), Some("Alt+D"), Some("cloud-download")),
@@ -71,16 +99,15 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 Entry::Separator,
                 item("app.review", tr("Review & Upload Changes…"), Some("Cmd+Shift+U"), Some("cloud-upload")),
                 item("app.review_selection", tr("Upload Selection…"), None, Some("cloud-upload")),
-                item("app.changesets", tr("Your Changesets…"), None, Some("git-commit-horizontal")),
+                item("app.changesets", tr("Your Changesets"), None, Some("git-commit-horizontal")),
                 item("app.export_changes", tr("Export Changes (.osc)…"), None, Some("file-down")),
                 Entry::Separator,
                 item("app.save", tr("Save"), Some("Cmd+S"), Some("save")),
                 item("app.save_as", tr("Save As…"), Some("Cmd+Shift+S"), None),
                 Entry::Separator,
+                item("session.reset", tr("New Session"), None, Some("rotate-ccw")),
                 item("app.open_session", tr("Open Session…"), None, Some("folder-open")),
                 item("app.save_session", tr("Save Session…"), None, Some("archive")),
-                Entry::Separator,
-                item("layer.close", tr("Close Layer"), Some("Cmd+W"), None),
             ],
         },
         Menu {
@@ -91,9 +118,9 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 Entry::Separator,
                 // No native shortcuts: ⌘C/⌘V must keep working in text fields;
                 // on the map the app handles them.
-                item("app.copy", tr("Copy Objects  (⌘C)"), None, Some("clipboard-copy")),
-                item("app.paste", tr("Paste Objects  (⌘V)"), None, Some("clipboard-paste")),
-                item("app.paste_in_place", tr("Paste at Original Position  (⌥⌘V)"), None, Some("clipboard-paste")),
+                item("app.copy", &format!("{}  ({})", tr("Copy Objects"), crate::icons::shortcut("Cmd+C")), None, Some("clipboard-copy")),
+                item("app.paste", &format!("{}  ({})", tr("Paste Objects"), crate::icons::shortcut("Cmd+V")), None, Some("clipboard-paste")),
+                item("app.paste_in_place", &format!("{}  ({})", tr("Paste at Original Position"), crate::icons::shortcut("Cmd+Alt+V")), None, Some("clipboard-paste")),
                 Entry::Separator,
                 item("tool.delete", tr("Delete"), None, Some("trash-2")),
                 item("app.replace_tags", tr("Find and Replace in Tags…"), Some("Cmd+Shift+F"), Some("replace")),
@@ -128,7 +155,7 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
         Menu {
             title: tr("Automation"),
             entries: vec![
-                item("app.agents", tr("AI Agents…"), None, Some("bot")),
+                item("app.agents", tr("AI Agents"), None, Some("bot")),
                 Entry::Separator,
                 item("app.export_journal", tr("Save Steps as Macro…"), None, Some("file-code")),
                 item("app.run_script", tr("Run Macro…"), None, Some("play")),
@@ -151,6 +178,9 @@ pub fn egui_bar(ui: &mut egui::Ui, menus: &[Menu], enabled: impl Fn(&str) -> boo
                         Entry::Separator => {
                             ui.separator();
                         }
+                        Entry::Header(title) => {
+                            ui.label(crate::theme::strong(title, crate::theme::size::SMALL).weak());
+                        }
                         Entry::Item { id, label, shortcut, icon, toggle } => {
                             // Toggles show a check while on, in place of their icon.
                             let icon = match (toggle, checked(id)) {
@@ -172,6 +202,12 @@ pub fn egui_bar(ui: &mut egui::Ui, menus: &[Menu], enabled: impl Fn(&str) -> boo
             });
         }
         ui.menu_button(tr("Help"), |ui| {
+            for (id, label) in [("app.start_window", tr("Start Window")), ("app.user_guide", tr("User Guide")), ("app.report_problem", tr("Report a Problem"))] {
+                if ui.button(label).clicked() {
+                    clicked = Some(id.into());
+                }
+            }
+            ui.separator();
             if ui.button(tr("About Mapache")).clicked() {
                 clicked = Some("app.about".into());
             }
@@ -187,10 +223,45 @@ pub fn egui_bar(ui: &mut egui::Ui, menus: &[Menu], enabled: impl Fn(&str) -> boo
 pub mod native {
     use std::collections::HashMap;
     use std::sync::mpsc::{channel, Receiver};
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
 
     use eframe::egui;
     use muda::{AboutMetadata, CheckMenuItem, Menu as NsMenu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+
+    /// The headers (place, title) of the menu just appended to `bar`, as
+    /// macOS section headers (macOS 14 and later; before, they stay
+    /// greyed-out items).
+    fn section_headers(bar: &NsMenu, headers: &[(usize, String)]) {
+        use muda::ContextMenu;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send, sel};
+        use objc2_foundation::NSString;
+        if headers.is_empty() {
+            return;
+        }
+        // SAFETY: AppKit calls on the main thread (menus are built
+        // there), on the menu bar muda made and the menu it just added.
+        unsafe {
+            let cls = class!(NSMenuItem);
+            let can: bool = msg_send![cls, respondsToSelector: sel!(sectionHeaderWithTitle:)];
+            let Some(menu) = (bar.ns_menu() as *const AnyObject).as_ref() else { return };
+            if !can {
+                return;
+            }
+            let n: isize = msg_send![menu, numberOfItems];
+            let item: Option<Retained<AnyObject>> = msg_send![menu, itemAtIndex: n - 1];
+            let Some(sub) = item.and_then(|i| msg_send![&*i, submenu]) else { return };
+            let sub: Retained<AnyObject> = sub;
+            for (at, title) in headers {
+                let title = NSString::from_str(title);
+                let header: Retained<AnyObject> = msg_send![cls, sectionHeaderWithTitle: &*title];
+                let at = *at as isize;
+                let _: () = msg_send![&*sub, removeItemAtIndex: at];
+                let _: () = msg_send![&*sub, insertItem: &*header, atIndex: at];
+            }
+        }
+    }
 
     /// A plain item, or one with a check mark (toggles).
     enum Item {
@@ -210,6 +281,29 @@ pub mod native {
     use super::{Entry, Menu};
     use crate::i18n::tr;
 
+    /// The app's end of muda's event handler. muda keeps only the first
+    /// handler it is given (a later `set_event_handler` is ignored), so it
+    /// is set once and every menu bar built after reads from it: a new
+    /// channel per bar would leave the handler sending to a dropped one,
+    /// and the menus would flash without doing anything.
+    static EVENTS: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
+
+    fn events(ctx: &egui::Context) -> &'static Mutex<Receiver<String>> {
+        EVENTS.get_or_init(|| {
+            let (tx, rx) = channel();
+            let tx = Mutex::new(tx);
+            let ctx = ctx.clone();
+            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+                if crate::debug::menu_log() {
+                    eprintln!("menu: macOS sent {}", e.id.0);
+                }
+                let _ = tx.lock().unwrap().send(e.id.0);
+                ctx.request_repaint();
+            }));
+            Mutex::new(rx)
+        })
+    }
+
     /// The macOS menu bar. Shortcuts with Cmd are bound natively here;
     /// single-key tool shortcuts stay in the app (a native binding would
     /// swallow those keys while typing).
@@ -217,7 +311,7 @@ pub mod native {
         _menu: NsMenu,
         items: Vec<(String, Item)>,
         enabled: HashMap<String, bool>,
-        rx: Receiver<String>,
+        rx: &'static Mutex<Receiver<String>>,
     }
 
     impl NativeMenu {
@@ -244,6 +338,7 @@ pub mod native {
                 });
             let settings = MenuItem::with_id("app.settings", tr("Settings…"), true, settings_accel);
             let licenses = MenuItem::with_id("app.licenses", tr("Third-party licenses"), true, None);
+            let quit = MenuItem::with_id("app.quit", tr("Quit Mapache"), true, "Cmd+Q".parse().ok());
             let _ = app.append_items(&[
                 &PredefinedMenuItem::about(Some(tr("About Mapache")), Some(about)),
                 &licenses,
@@ -256,7 +351,9 @@ pub mod native {
                 &PredefinedMenuItem::hide_others(Some(tr("Hide Others"))),
                 &PredefinedMenuItem::show_all(Some(tr("Show All"))),
                 &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::quit(Some(tr("Quit Mapache"))),
+                // The app's own, not AppKit's (which would end the app
+                // there and then): it asks about unsaved edits first.
+                &quit,
             ]);
             let _ = bar.append(&app);
             let mut items = Vec::new();
@@ -272,10 +369,16 @@ pub mod native {
                     Some(Entry::Separator) => entries[..entries.len() - 1].to_vec(),
                     _ => entries,
                 };
-                for e in entries {
+                let mut headers = Vec::new();
+                for (at, e) in entries.into_iter().enumerate() {
                     match e {
                         Entry::Separator => {
                             let _ = sub.append(&PredefinedMenuItem::separator());
+                        }
+                        Entry::Header(title) => {
+                            // Greyed out where macOS has no section headers.
+                            let _ = sub.append(&MenuItem::new(title, false, None));
+                            headers.push((at, title.clone()));
                         }
                         Entry::Item { id, label, shortcut, toggle, .. } => {
                             let accel = shortcut.as_deref().filter(|s| s.contains("Cmd")).and_then(|s| s.parse().ok());
@@ -292,24 +395,27 @@ pub mod native {
                     }
                 }
                 let _ = bar.append(&sub);
+                section_headers(&bar, &headers);
             }
             let window = Submenu::new(tr("Window"), true);
             let _ = window.append_items(&[&PredefinedMenuItem::minimize(Some(tr("Minimize"))), &PredefinedMenuItem::fullscreen(Some(tr("Enter Full Screen")))]);
             let _ = bar.append(&window);
+            let help = Submenu::new(tr("Help"), true);
+            let _ = help.append_items(&[
+                &MenuItem::with_id("app.start_window", tr("Start Window"), true, None),
+                &MenuItem::with_id("app.user_guide", tr("User Guide"), true, None),
+                &MenuItem::with_id("app.report_problem", tr("Report a Problem"), true, None),
+            ]);
+            let _ = bar.append(&help);
             bar.init_for_nsapp();
             window.set_as_windows_menu_for_nsapp();
+            help.set_as_help_menu_for_nsapp();
 
-            let (tx, rx) = channel();
-            let tx = Mutex::new(tx);
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-                let _ = tx.lock().unwrap().send(e.id.0);
-                ctx.request_repaint();
-            }));
-            NativeMenu { _menu: bar, items, enabled: HashMap::new(), rx }
+            NativeMenu { _menu: bar, items, enabled: HashMap::new(), rx: events(&ctx) }
         }
 
         pub fn poll(&self) -> Vec<String> {
-            self.rx.try_iter().collect()
+            self.rx.lock().map(|rx| rx.try_iter().collect()).unwrap_or_default()
         }
 
         /// Check marks follow the real state (macOS flips a check item on
@@ -329,10 +435,74 @@ pub mod native {
             for (id, it) in &self.items {
                 let on = enabled(id);
                 if self.enabled.get(id) != Some(&on) {
+                    if crate::debug::menu_log() {
+                        eprintln!("menu: {id} {}", if on { "enabled" } else { "greyed out" });
+                    }
                     it.set_enabled(on);
                     self.enabled.insert(id.clone(), on);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// The 3D view (top bar, palette) only with a module that draws in 3D:
+    /// 3D view or Buildings, either one.
+    #[test]
+    fn three_d_only_with_a_module_that_draws_it() {
+        let mut ed = Editor::new();
+        for m in mapache_modules::all() {
+            ed.add_module(m, false);
+        }
+        assert!(!ed.has_3d());
+        for id in ["view3d", "buildings"] {
+            ed.set_module_enabled(id, true).unwrap();
+            assert!(ed.has_3d(), "{id}");
+            ed.set_module_enabled(id, false).unwrap();
+            assert!(!ed.has_3d(), "{id} off");
+        }
+    }
+
+    /// Tools in sections, each under a header: the built-in ones by
+    /// category, each module's under its name; every tool once.
+    #[test]
+    fn tools_in_sections_with_headers() {
+        let _turn = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ed = Editor::new();
+        for m in mapache_modules::all() {
+            ed.add_module(m, true);
+        }
+        let keys = crate::keymap::Keymap::new(&ed, BTreeMap::new(), "mapache");
+        let menus = spec(&ed, &keys);
+        let tools = &menus.iter().find(|m| m.title == tr("Tools")).unwrap().entries;
+        assert!(matches!(tools.first(), Some(Entry::Header(_))));
+        for (i, e) in tools.iter().enumerate() {
+            if matches!(e, Entry::Separator) {
+                assert!(matches!(tools.get(i + 1), Some(Entry::Header(_))), "a header after each separator");
+            }
+        }
+        let headers: Vec<&str> = tools.iter().filter_map(|e| if let Entry::Header(h) = e { Some(h.as_str()) } else { None }).collect();
+        for h in ["Edit", "Transform", "Geometry", "Topology", "Relations", "Buildings", "Public transport", "Sidewalks"] {
+            assert!(headers.contains(&tr(h).to_uppercase().as_str()), "{h} in {headers:?}");
+        }
+        let mut ids: Vec<&str> = tools.iter().filter_map(|e| if let Entry::Item { id, .. } = e { Some(id.as_str()) } else { None }).collect();
+        let shown = ed.tools().iter().filter(|t| t.info().category != mapache_tools::Category::Panel).count();
+        assert_eq!(ids.len(), shown);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), shown, "each tool once");
+    }
+
+    #[test]
+    fn tool_names_in_title_case() {
+        assert_eq!(title_case("Split into parts along a line"), "Split into Parts Along a Line");
+        assert_eq!(title_case("Join at crossings"), "Join at Crossings");
+        assert_eq!(title_case("Extend to next way"), "Extend to Next Way");
+        assert_eq!(title_case("Orthogonalize"), "Orthogonalize");
     }
 }

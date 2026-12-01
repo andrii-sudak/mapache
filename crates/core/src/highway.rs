@@ -55,6 +55,26 @@ pub fn is_crossing_way(ds: &DataSet, w: WayIdx) -> bool {
     ["footway", "cycleway", "path"].iter().any(|k| ds.tag(p, k) == Some("crossing"))
 }
 
+/// A crossing's kind: `crossing=*` as it says, else what the separate
+/// keys say (many crossings carry only those): `crossing:signals=yes` is
+/// `traffic_signals`; `crossing:markings` no or other is `unmarked` or
+/// `marked`; `crossing:signals=no` alone, `uncontrolled`. None when
+/// nothing says.
+pub fn crossing_kind(ds: &DataSet, p: Prim) -> Option<&str> {
+    if let Some(v) = ds.tag(p, "crossing") {
+        return Some(v);
+    }
+    if ds.tag(p, "crossing:signals") == Some("yes") {
+        return Some("traffic_signals");
+    }
+    match ds.tag(p, "crossing:markings") {
+        Some("no") => return Some("unmarked"),
+        Some(_) => return Some("marked"),
+        None => {}
+    }
+    (ds.tag(p, "crossing:signals") == Some("no")).then_some("uncontrolled")
+}
+
 /// The live crossing ways ([`is_crossing_way`]) through node `n`, but
 /// `except`.
 pub fn crossings_at(ds: &DataSet, n: crate::NodeIdx, except: Option<WayIdx>) -> Vec<WayIdx> {
@@ -133,6 +153,25 @@ mod tests {
         let (ds, ws) = ways(&cases.iter().map(|c| c.0).collect::<Vec<_>>());
         for ((tags, want), w) in cases.iter().zip(ws) {
             assert_eq!(oneway(&ds, w), *want, "{tags:?}");
+        }
+    }
+
+    #[test]
+    fn a_crossings_kind_from_either_scheme() {
+        type Case = (&'static [(&'static str, &'static str)], Option<&'static str>);
+        let cases: &[Case] = &[
+            (&[("footway", "crossing")], None),
+            (&[("footway", "crossing"), ("crossing", "zebra")], Some("zebra")),
+            (&[("footway", "crossing"), ("crossing", "marked"), ("crossing:signals", "yes")], Some("marked")),
+            (&[("footway", "crossing"), ("crossing:signals", "yes"), ("crossing:markings", "zebra")], Some("traffic_signals")),
+            (&[("footway", "crossing"), ("crossing:signals", "no"), ("crossing:markings", "zebra")], Some("marked")),
+            (&[("footway", "crossing"), ("crossing:markings", "no")], Some("unmarked")),
+            (&[("footway", "crossing"), ("crossing:signals", "no")], Some("uncontrolled")),
+            (&[("footway", "crossing"), ("crossing:island", "yes")], None),
+        ];
+        let (ds, ws) = ways(&cases.iter().map(|c| c.0).collect::<Vec<_>>());
+        for ((tags, want), w) in cases.iter().zip(ws) {
+            assert_eq!(crossing_kind(&ds, Prim::Way(w)), *want, "{tags:?}");
         }
     }
 

@@ -1,5 +1,6 @@
 //! Keyboard shortcuts: one per command, defaults from the actions, tools,
-//! app commands and menus, overridden by the user's settings. Everything
+//! app commands and menus (or JOSM's, for those coming from it: the
+//! preset `keymap_preset`), overridden by the user's settings. Everything
 //! that shows or handles a shortcut (keys, the macOS menu bar, the search
 //! palette, tool bars) reads it from here.
 
@@ -42,6 +43,42 @@ const MENU_COMMANDS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("layer.close", "Close layer", "Layers", "x", Some("Cmd+W")),
 ];
 
+/// JOSM's default shortcuts (josm.openstreetmap.de/wiki/Shortcuts, its
+/// Ctrl as Cmd) for the commands both editors have, where they differ
+/// from Mapache's; None: a key JOSM gives to something else, freed. The
+/// rest are alike already: C combine, M merge, O circle, P split, Q
+/// orthogonalize, R reverse, G unglue, L line, Shift+Y simplify, B
+/// buildings, Delete, Escape, Cmd+Z, Cmd+N/O/S. Written as [`format`]
+/// writes them (Cmd, Alt, Shift, then the key), so they compare as text.
+const JOSM: &[(&str, Option<&str>)] = &[
+    ("tool.create_multipolygon", Some("Cmd+B")),
+    ("ui.toggle_left", None),
+    ("tool.mirror", Some("Shift+M")),
+    ("tool.duplicate", Some("Cmd+D")),
+    ("tool.distribute", Some("Shift+B")),
+    ("tool.create_circle", Some("Shift+O")),
+    ("tool.parallel", Some("Shift+P")),
+    ("tool.join_areas", Some("Shift+J")),
+    ("tool.join_crossings", Some("Shift+I")),
+    ("tool.extrude", Some("X")),
+    ("tool.extend_way", None),
+    ("tool.purge", Some("Cmd+Shift+P")),
+    ("view.zoom_data", Some("1")),
+    ("view.zoom_selection", Some("3")),
+    ("app.download_area", Some("Cmd+Shift+Down")),
+    ("app.review", Some("Cmd+Shift+Up")),
+    ("app.review_selection", Some("Cmd+Alt+Shift+U")),
+    ("osm.update_areas", Some("Cmd+U")),
+    ("osm.update", Some("Cmd+Alt+U")),
+    ("osm.download_referrers", Some("Cmd+Alt+D")),
+    ("edit.redo", Some("Cmd+Y")),
+    ("ui.toggle_wireframe", Some("Cmd+W")),
+    ("layer.close", Some("Cmd+F4")),
+    ("view.go_to", Some("Cmd+J")),
+    ("data.validate", Some("Shift+V")),
+    ("app.changesets", Some("Cmd+Alt+C")),
+];
+
 pub fn parse(s: &str) -> Option<KeyboardShortcut> {
     let mut mods = Modifiers::NONE;
     let mut key = None;
@@ -80,13 +117,20 @@ pub struct Keymap {
 
 static CURRENT: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
 
+/// A command's key as texts show it, as the keymap has it now (⌘⇧U on
+/// macOS, Ctrl+Shift+U elsewhere); `fallback` when it has none.
+pub fn shown(id: &str, fallback: &str) -> String {
+    crate::icons::shortcut(&display(id).unwrap_or_else(|| fallback.to_string()))
+}
+
 /// The shortcut to show for a command (as configured), if any.
 pub fn display(id: &str) -> Option<String> {
     CURRENT.read().ok()?.as_ref()?.get(id).cloned()
 }
 
 impl Keymap {
-    pub fn new(editor: &Editor, overrides: BTreeMap<String, String>) -> Self {
+    /// `preset`: whose defaults ("josm", else Mapache's).
+    pub fn new(editor: &Editor, overrides: BTreeMap<String, String>, preset: &str) -> Self {
         let mut bindings: Vec<Binding> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut add = |b: Binding| {
@@ -107,6 +151,13 @@ impl Keymap {
                 continue;
             }
             add(Binding { id: a.id.clone(), name: a.name.clone(), category: a.category.clone(), icon: a.icon.clone().unwrap_or_default(), default: a.shortcut.clone() });
+        }
+        if preset == "josm" {
+            for (id, key) in JOSM {
+                if let Some(b) = bindings.iter_mut().find(|b| b.id == *id) {
+                    b.default = key.map(Into::into);
+                }
+            }
         }
         let k = Keymap { bindings, overrides };
         k.publish();
@@ -227,7 +278,7 @@ mod tests {
     #[test]
     fn overrides_conflicts_and_reset() {
         let ed = Editor::new();
-        let mut k = Keymap::new(&ed, BTreeMap::new());
+        let mut k = Keymap::new(&ed, BTreeMap::new(), "mapache");
         assert_eq!(k.get("view.zoom_selection").as_deref(), Some("F"));
         assert_eq!(k.get("tool.orthogonalize").as_deref(), Some("Q"));
         // Taking Q for zoom unbinds orthogonalize.
@@ -243,5 +294,45 @@ mod tests {
         assert_eq!(k.menu_accelerator("view.zoom_selection").as_deref(), Some("Cmd+E"));
         assert_eq!(format(Modifiers::COMMAND | Modifiers::SHIFT, Key::K), "Cmd+Shift+K");
         assert_eq!(parse("Cmd+,").map(|s| s.logical_key), Some(Key::Comma));
+    }
+
+    /// The presets of default shortcuts (`keymap_preset`).
+    const PRESETS: &[&str] = &["mapache", "josm"];
+
+    /// Every command with every module on, in a preset.
+    fn all(preset: &str) -> Keymap {
+        let mut ed = Editor::new();
+        for m in mapache_modules::all() {
+            ed.add_module(m, true);
+        }
+        Keymap::new(&ed, BTreeMap::new(), preset)
+    }
+
+    /// JOSM's keys where they differ, Mapache's where they agree, and in
+    /// either preset no key for two commands.
+    #[test]
+    fn the_josm_preset() {
+        let k = all("josm");
+        for (id, _) in JOSM {
+            assert!(k.bindings.iter().any(|b| b.id == *id), "{id} isn't a command");
+        }
+        assert_eq!(k.get("tool.create_multipolygon").as_deref(), Some("Cmd+B"));
+        assert_eq!(k.get("view.zoom_selection").as_deref(), Some("3"));
+        assert_eq!(k.get("tool.split_way").as_deref(), Some("P"), "alike in both");
+        assert_eq!(k.get("ui.toggle_left"), None, "Cmd+B is JOSM's multipolygon");
+        for (id, key) in JOSM.iter().filter_map(|(i, k)| Some((i, (*k)?))) {
+            assert_eq!(parse(key).map(|s| format(s.modifiers, s.logical_key)).as_deref(), Some(key), "{id}: written as format writes it");
+        }
+        for preset in PRESETS {
+            let k = all(preset);
+            let mut seen: HashMap<KeyboardShortcut, &str> = HashMap::new();
+            for b in &k.bindings {
+                if let Some(s) = k.get(&b.id).and_then(|s| parse(&s)) {
+                    assert!(seen.insert(s, &b.id).is_none(), "{preset}: {} and {} share a key", b.id, seen[&s]);
+                }
+            }
+        }
+        // Mapache's again: its own keys.
+        assert_eq!(all("mapache").get("tool.create_multipolygon").as_deref(), Some("Shift+M"));
     }
 }

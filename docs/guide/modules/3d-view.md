@@ -4,7 +4,7 @@ English · [Español](../es/modules/3d-view.md)
 
 See the data around you in 3D, to check heights, roofs, widths and
 bridges at a glance. Turn it on in Settings → Modules → 3D view, then
-open it with ⌘K → "3D view". It is the same window the
+open it with Ctrl+K / ⌘K → "3D view". It is the same window the
 [Buildings](buildings.md) module opens.
 
 ![The 3D view in Colour mode: the Basílica del Pilar in Zaragoza with its towers and domes, the streets around and the Ebro](../images/3d-view.jpg)

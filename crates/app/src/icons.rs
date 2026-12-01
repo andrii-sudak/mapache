@@ -35,24 +35,43 @@ pub fn with(name: &str, label: &str) -> String {
     }
 }
 
-/// Shortcut as users expect to read it: "⌘⇧Z", "⇧Y", "⌫" on macOS,
+/// Shortcut as users expect to read it: "⇧⌘Z", "⇧Y", "⌫" on macOS,
 /// "Ctrl+Shift+Z" elsewhere.
 pub fn shortcut(s: &str) -> String {
     if cfg!(target_os = "macos") {
-        s.split('+')
-            .map(|p| match p {
-                "Cmd" | "Ctrl" => "⌘",
-                "Shift" => "⇧",
-                "Alt" => "⌥",
-                "Delete" | "Backspace" => "⌫",
-                "Escape" => "Esc",
-                "Home" => "↖",
-                other => key_symbol(other),
-            })
-            .collect()
+        mac_shortcut(s)
     } else {
         s.split('+').map(|p| if p == "Cmd" { "Ctrl" } else { key_symbol(p) }).collect::<Vec<_>>().join("+")
     }
+}
+
+/// A shortcut as macOS writes it: modifier symbols in Apple's order
+/// (⌥ ⇧ ⌘, as the menu bar shows them, whatever order `s` gives),
+/// then the key: "Cmd+Shift+U" → "⇧⌘U".
+fn mac_shortcut(s: &str) -> String {
+    let rank = |p: &str| match p {
+        "Alt" => Some(0),
+        "Shift" => Some(1),
+        "Cmd" | "Ctrl" => Some(2),
+        _ => None,
+    };
+    let mut mods: Vec<&str> = s.split('+').filter(|p| rank(p).is_some()).collect();
+    mods.sort_by_key(|p| rank(p));
+    mods.dedup_by_key(|p| rank(p));
+    let keys = s.split('+').filter(|p| rank(p).is_none()).map(|p| match p {
+        "Delete" | "Backspace" => "⌫",
+        "Escape" => "Esc",
+        "Home" => "↖",
+        other => key_symbol(other),
+    });
+    mods.iter()
+        .map(|p| match *p {
+            "Alt" => "⌥",
+            "Shift" => "⇧",
+            _ => "⌘",
+        })
+        .chain(keys)
+        .collect()
 }
 
 /// "Comma" → ",", "Backslash" → "\\"…
@@ -195,6 +214,18 @@ pub fn relation(ds: &mapache_core::DataSet, p: mapache_core::Prim) -> &'static s
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mac_shortcuts_in_apples_order() {
+        use super::mac_shortcut;
+        assert_eq!(mac_shortcut("Cmd+Shift+U"), "⇧⌘U");
+        assert_eq!(mac_shortcut("Cmd+Alt+V"), "⌥⌘V");
+        assert_eq!(mac_shortcut("Cmd+Shift+Alt+B"), "⌥⇧⌘B");
+        assert_eq!(mac_shortcut("Shift+Y"), "⇧Y");
+        assert_eq!(mac_shortcut("Cmd+K"), "⌘K");
+        assert_eq!(mac_shortcut("Backspace"), "⌫");
+        assert_eq!(mac_shortcut("Ctrl+Z"), "⌘Z");
+    }
+
     #[test]
     fn app_icon_is_masked() {
         let (px, w, h) = super::app_icon();

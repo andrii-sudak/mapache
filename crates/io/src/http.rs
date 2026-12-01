@@ -43,6 +43,13 @@ pub fn slow_agent() -> &'static ureq::Agent {
     A.get_or_init(|| config(SLOW_READ).build().into())
 }
 
+/// As [`slow_agent`], with answers whatever their status (Overpass says
+/// why it refused a query in the body).
+pub fn slow_status_agent() -> &'static ureq::Agent {
+    static A: OnceLock<ureq::Agent> = OnceLock::new();
+    A.get_or_init(|| config(SLOW_READ).http_status_as_error(false).build().into())
+}
+
 /// An agent whose answers come whatever their status (the API's refusals
 /// carry their reason in the body): [`READ`], shared.
 pub fn status_agent() -> &'static ureq::Agent {

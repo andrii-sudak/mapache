@@ -36,7 +36,7 @@ make good data that follows the community's practices.
 - **All of iD's presets.** Its 1,700 presets and their fields are built in,
   so you can tag a café or a bus stop without remembering its keys. You can
   add JOSM presets files too.
-- **One search box for everything.** ⌘K (Ctrl+K on Windows and Linux)
+- **One search box for everything.** Ctrl+K / ⌘K
   finds any command, preset, tag, place or coordinate, without digging
   through menus.
 - **Undo any step.** Go back and forth through every edit of the session,

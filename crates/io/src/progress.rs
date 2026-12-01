@@ -20,6 +20,10 @@ pub struct Progress {
     pub total: AtomicU64,
     phase: AtomicU8,
     cancel: AtomicBool,
+    /// The service being asked now (an Overpass instance's host) and
+    /// since when, for the user; and their wish to leave it for another.
+    source: std::sync::Mutex<Option<(String, std::time::Instant)>>,
+    skip: AtomicBool,
 }
 
 impl Progress {
@@ -48,6 +52,23 @@ impl Progress {
     }
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+    /// Now asking `host` (from now on).
+    pub fn set_source(&self, host: &str) {
+        *self.source.lock().unwrap_or_else(|e| e.into_inner()) = Some((host.to_string(), std::time::Instant::now()));
+        self.skip.store(false, Ordering::Relaxed);
+    }
+    /// The service being asked and for how long, if one was named.
+    pub fn source(&self) -> Option<(String, std::time::Duration)> {
+        self.source.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(h, t)| (h.clone(), t.elapsed()))
+    }
+    /// Leave the service being waited for and ask another (Overpass).
+    pub fn skip(&self) {
+        self.skip.store(true, Ordering::Relaxed);
+    }
+    /// Whether a skip was asked (and forget it).
+    pub fn take_skip(&self) -> bool {
+        self.skip.swap(false, Ordering::Relaxed)
     }
     pub fn check(&self) -> Result<(), String> {
         if self.is_cancelled() {

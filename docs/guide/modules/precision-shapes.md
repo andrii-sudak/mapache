@@ -5,7 +5,7 @@ English · [Español](../es/modules/precision-shapes.md)
 Design areas on a plane in metres (exact sides,
 lined-up vertices, symmetry, holes), then place them on the map. Turn it
 on in Settings → Modules, then press the compass button in the top bar
-(or ⌘K → **Precision shapes**).
+(or Ctrl+K / ⌘K → **Precision shapes**).
 
 ![The Precision shapes window with a building opened from the map: its sides and angles measured, its size and turn as numbers](../images/precision-shapes.jpg)
 
@@ -23,7 +23,7 @@ on in Settings → Modules, then press the compass button in the top bar
   vertex and its mirror moving together.
 - **Axes** turns the axes the shapes are measured in.
 
-The window has its own undo (⌘Z, ⇧⌘Z with the pointer over it).
+The window has its own undo (Ctrl+Z / ⌘Z, Ctrl+⇧+Z / ⇧⌘Z with the pointer over it).
 
 ## Tracing
 

@@ -42,8 +42,11 @@ pub struct Download {
 /// What a download brought.
 pub enum Fetched {
     /// Data for a layer (an area, polygons, lines, a query, objects);
-    /// `select`: what to select once in.
-    Data { ds: DataSet, name: String, new_layer: bool, server: Server, source: &'static str, millis: u64, select: Option<Vec<OsmId>> },
+    /// `source`: where it came from, for the user (the OSM API, an
+    /// Overpass instance's host); `select`: what to select once in;
+    /// `query`: the query that brought it and its area, for the layer to
+    /// ask again.
+    Data { ds: DataSet, name: String, new_layer: bool, server: Server, source: String, millis: u64, select: Option<Vec<OsmId>>, query: Option<(String, BBox)> },
     /// The server's current versions (`gone`: deleted there).
     Update { ds: DataSet, gone: Vec<OsmId> },
     /// The layer's downloaded areas again.
@@ -61,11 +64,33 @@ pub struct Applied {
     pub then: Option<Download>,
 }
 
-fn source_name(s: mapache_io::api::Source) -> &'static str {
+/// Where data came from, for the user: the OSM API, or the Overpass
+/// instance that answered (named in `progress`).
+fn source_name(s: mapache_io::api::Source, progress: &Progress) -> String {
     match s {
-        mapache_io::api::Source::Api => "OSM API",
-        mapache_io::api::Source::Overpass => "Overpass",
+        mapache_io::api::Source::Api => "OSM API".into(),
+        mapache_io::api::Source::Overpass => progress.source().map_or_else(|| "Overpass".into(), |(host, _)| host),
     }
+}
+
+/// What a query brought that matched it, to select: in search syntax,
+/// what matches; in Overpass QL, what nothing else brought needs (not a
+/// way's nodes nor a relation's members).
+fn matched(ds: &DataSet, query: &str) -> Vec<OsmId> {
+    let prims: Vec<Prim> = if mapache_io::overpass::looks_ql(query.trim()) {
+        let mut child = std::collections::HashSet::new();
+        for w in ds.way_indices() {
+            child.extend(ds.way(w).nodes.iter().map(|&n| Prim::Node(n)));
+        }
+        for r in ds.relation_indices() {
+            child.extend(ds.relation(r).members.iter().map(|m| m.prim));
+        }
+        let all = ds.node_indices().map(Prim::Node).chain(ds.way_indices().map(Prim::Way)).chain(ds.relation_indices().map(Prim::Relation));
+        all.filter(|p| ds.is_live(*p) && !child.contains(p)).collect()
+    } else {
+        mapache_core::query::Query::parse(query).map(|q| q.run(ds)).unwrap_or_default()
+    };
+    prims.into_iter().map(|p| ds.osm_id(p)).collect()
 }
 
 fn millis(t: Instant) -> u64 {
@@ -126,10 +151,10 @@ impl Editor {
                     let t = Instant::now();
                     let (mut ds, _, source) = mapache_io::api::download_area(&s, &bbox, progress)?;
                     if whole {
-                        mapache_io::api::complete_relations(&s, &mut ds, overpass)?;
+                        mapache_io::api::complete_relations(&s, &mut ds, overpass, progress)?;
                     }
                     let name = crate::download_name(&ds, &bbox);
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source), millis: millis(t), select: None })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None })
                 }))
             }
             "osm.download_query" => {
@@ -137,14 +162,22 @@ impl Editor {
                 let query = crate::actions::str_param(p, "query")?.to_string();
                 let ql = mapache_io::overpass::ql_for(&query, &bbox)?;
                 let server = Server::live();
-                let endpoint = server.overpass().ok_or("no Overpass")?.to_string();
+                let endpoint = server.overpass().ok_or("no Overpass")?;
                 let s = server.clone();
-                // Its layer's name: the query's first line, short.
-                let name: String = query.trim().lines().next().unwrap_or("").chars().take(40).collect();
+                // Its layer's name: the query's first line, short; in
+                // Overpass QL the first statement after the settings and
+                // brackets (`nwr["shop"](…);`).
+                let line = query.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('[') && !l.chars().all(|c| "();".contains(c))).unwrap_or(query.trim());
+                let name: String = line.chars().take(40).collect();
                 plan(p.clone(), name.clone(), 0, server, Box::new(move |progress| {
                     let t = Instant::now();
                     let (ds, _) = mapache_io::overpass::download_ql(&endpoint, &ql, progress)?;
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: "Overpass", millis: millis(t), select: None })
+                    // Nothing: said, and no empty layer made.
+                    if ds.node_count() + ds.way_count() + ds.relation_count() == 0 {
+                        return Err("Nothing matches the query in this area".into());
+                    }
+                    let select = Some(matched(&ds, &query));
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(mapache_io::api::Source::Overpass, progress), millis: millis(t), select, query: Some((query, bbox)) })
                 }))
             }
             "osm.download_polygon" | "osm.download_along" => {
@@ -176,7 +209,7 @@ impl Editor {
                     let t = Instant::now();
                     let refs: Vec<&[LatLon]> = shapes.iter().map(|l| l.as_slice()).collect();
                     let (ds, _, source) = if along { mapache_io::api::download_along(&s, &refs, width, progress)? } else { mapache_io::api::download_inside(&s, &refs, progress)? };
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source), millis: millis(t), select: None })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None })
                 }))
             }
             "osm.update" | "osm.download_referrers" => {
@@ -193,16 +226,23 @@ impl Editor {
                 }))
             }
             "osm.update_areas" => {
-                let areas = self.downloaded_areas()?;
+                let (areas, queries) = self.update_sources()?;
                 let server = self.data_server();
                 let s = server.clone();
-                plan(json!({}), String::new(), areas.len(), server, Box::new(move |progress| {
+                plan(json!({}), String::new(), areas.len() + queries.len(), server, Box::new(move |progress| {
                     let mut ds = DataSet::new();
                     for b in &areas {
                         if progress.is_cancelled() {
                             return Err("cancelled".into());
                         }
                         let (part, _, _) = mapache_io::api::download_area(&s, b, progress)?;
+                        ds.merge(&part);
+                    }
+                    // The layer's queries again (only openstreetmap.org has Overpass).
+                    for (q, b) in &queries {
+                        progress.check()?;
+                        let endpoint = s.overpass().ok_or("no Overpass")?;
+                        let (part, _) = mapache_io::overpass::download_ql(&endpoint, &mapache_io::overpass::ql_for(q, b)?, progress)?;
                         ds.merge(&part);
                     }
                     Ok(Fetched::Areas { ds, areas })
@@ -219,7 +259,7 @@ impl Editor {
                 plan(with(p, "server", json!(server.key())), label, ids.len(), server, Box::new(move |_| {
                     let t = Instant::now();
                     let ds = mapache_io::api::download_objects(&s, &list)?;
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: "OSM API", millis: millis(t), select: Some(list) })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: "OSM API".into(), millis: millis(t), select: Some(list), query: None })
                 }))
             }
             "relation.download_members" => {
@@ -238,8 +278,14 @@ impl Editor {
     /// Put what a download brought into the session (the active layer).
     pub fn apply_download(&mut self, f: Fetched) -> Applied {
         let value = match f {
-            Fetched::Data { ds, name, new_layer, server, source, millis, select } => {
+            Fetched::Data { ds, name, new_layer, server, source, millis, select, query } => {
                 let mut r = self.add_downloaded(ds, &name, new_layer, &server);
+                // The layer it went into (the active one) asks it again on update.
+                if let (Some(q), Some(l)) = (query, self.layer_mut())
+                    && !l.queries.contains(&q)
+                {
+                    l.queries.push(q);
+                }
                 r["millis"] = json!(millis);
                 r["source"] = json!(source);
                 r["server"] = json!(server.web);
@@ -329,11 +375,37 @@ mod tests {
         let mut ds = DataSet::new();
         ds.load_node(Meta { id: 7, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 1.0));
         ds.finish_load();
-        let fetched = Fetched::Data { ds, name: "n7".into(), new_layer: false, server: Server::dev(), source: "OSM API", millis: 5, select: Some(vec!["n7".parse().unwrap()]) };
+        let fetched = Fetched::Data { ds, name: "n7".into(), new_layer: false, server: Server::dev(), source: "OSM API".into(), millis: 5, select: Some(vec!["n7".parse().unwrap()]), query: None };
         let a = e.apply_download(fetched);
         assert!(a.then.is_none());
         assert_eq!(a.value["source"], "OSM API");
         let l = e.layer().unwrap();
         assert_eq!(l.selection, [Prim::Node(l.ds.find_node(7).unwrap())]);
+    }
+
+    /// A query's result: what matched selected (not the way's nodes), and
+    /// the layer asks the query again when its data is updated.
+    #[test]
+    fn a_query_is_kept_to_ask_again_and_its_matches_selected() {
+        let mut b = mapache_core::testkit::Builder::new();
+        let n1 = b.point(1.0, 1.0);
+        let n2 = b.point(1.0, 1.001);
+        let w = b.way(&[n1, n2], &[("highway", "footway")]);
+        let cafe = b.node(1.0005, 1.0005, &[("amenity", "cafe")]);
+        let ds = b.done();
+        let id = |p| ds.osm_id(p);
+        let (w, cafe) = (id(Prim::Way(w)), id(Prim::Node(cafe)));
+        let mut both = matched(&ds, "node[amenity];way[highway];(._;>;);out meta;");
+        both.sort_by_key(|i| i.to_string());
+        let mut want = vec![w, cafe];
+        want.sort_by_key(|i| i.to_string());
+        assert_eq!(both, want, "Overpass QL: what nothing else needs");
+        assert_eq!(matched(&ds, "amenity=cafe"), [cafe], "search syntax: what matches");
+
+        let mut e = Editor::new();
+        let area = BBox::from_degrees(0.9, 0.9, 1.1, 1.1);
+        let fetched = Fetched::Data { ds, name: "q".into(), new_layer: false, server: Server::live(), source: "overpass.example.org".into(), millis: 5, select: Some(vec![cafe]), query: Some(("amenity=cafe".into(), area)) };
+        e.apply_download(fetched);
+        assert_eq!(e.update_sources().unwrap(), (Vec::new(), vec![("amenity=cafe".to_string(), area)]), "no areas, but the query");
     }
 }

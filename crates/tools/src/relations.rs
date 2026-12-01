@@ -33,7 +33,7 @@ impl Tool for CreateMultipolygon {
             icon: "square-square",
             name: "Create multipolygon",
             description: "An area with holes or several parts from the selected ways: rings inside others become inner, the area's tags move to the relation",
-            category: Category::Topology,
+            category: Category::Relations,
             shortcut: Some("Shift+M"),
             params: vec![],
         }
@@ -119,7 +119,7 @@ impl Tool for UpdateMultipolygon {
             icon: "square-plus",
             name: "Update multipolygon",
             description: "Add the selected ways to the selected multipolygon and give every ring its role by nesting (outer, inner); with only the multipolygon, fix its roles",
-            category: Category::Topology,
+            category: Category::Relations,
             shortcut: None,
             params: vec![],
         }
@@ -267,7 +267,7 @@ impl Tool for SortMembers {
             icon: "arrow-down-wide-narrow",
             name: "Sort members",
             description: "Order the selected relation's members: points first, then the ways chained end to end (a multipolygon's outer rings before its inner ones), then relations",
-            category: Category::Topology,
+            category: Category::Relations,
             shortcut: None,
             params: vec![],
         }
@@ -303,7 +303,7 @@ impl Tool for CreateRelation {
             icon: "network",
             name: "Create relation",
             description: "A new relation with the selection as members (then pick its type, e.g. a route)",
-            category: Category::Topology,
+            category: Category::Relations,
             shortcut: None,
             params: vec![],
         }

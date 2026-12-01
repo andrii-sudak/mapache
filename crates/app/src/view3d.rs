@@ -176,6 +176,47 @@ impl Tile {
     }
 }
 
+/// What F framed in the 3D view, in metres from the origin.
+struct Framing {
+    lo: [f32; 2],
+    hi: [f32; 2],
+    sel: FxHashSet<Prim>,
+    /// Where it put the camera (target, distance) the last time.
+    set: Option<([f32; 3], f32)>,
+    /// The tiles it was measured on (which, and how many times made).
+    tiles: u64,
+    since: Instant,
+}
+
+impl Framing {
+    /// Lowest and highest points of what it takes in: the selection's
+    /// triangles, and the buildings standing on its area (a building's
+    /// parts, which are other objects).
+    fn heights<'a>(&self, tiles: impl Iterator<Item = &'a Tile>) -> Option<(f32, f32)> {
+        let inside = |p: [f32; 3]| (self.lo[0]..=self.hi[0]).contains(&p[0]) && (self.lo[1]..=self.hi[1]).contains(&p[1]);
+        let mut z: Option<(f32, f32)> = None;
+        let mut add = |a: f32, b: f32| z = Some(z.map_or((a, b), |(lo, hi)| (lo.min(a), hi.max(b))));
+        for t in tiles {
+            let apart = t.hi[0] < self.lo[0] || t.lo[0] > self.hi[0] || t.hi[1] < self.lo[1] || t.lo[1] > self.hi[1];
+            if apart && !self.sel.iter().any(|p| t.prims.contains(p)) {
+                continue;
+            }
+            for (lo, hi) in &t.blocks {
+                let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, 0.0];
+                if inside(mid) {
+                    add(lo[2], hi[2]);
+                }
+            }
+            for tri in t.meshes.iter().flat_map(|m| &m.tris).filter(|tri| !tri.under && self.sel.contains(&tri.prim)) {
+                for p in tri.p {
+                    add(p[2], p[2]);
+                }
+            }
+        }
+        z
+    }
+}
+
 /// A tile being made on other threads.
 struct TileJob {
     id: TileId,
@@ -217,6 +258,9 @@ pub struct View3d {
     gpu: Option<crate::view3d_gpu::Gpu>,
     gpu_tiles: FxHashMap<TileId, u64>,
     back_key: Option<(bool, u64)>,
+    /// What F framed, while its height is still being measured (see
+    /// [`View3d::look_at`]).
+    framing: Option<Framing>,
     /// Objects the pointer is on in the panels.
     hover: Vec<Prim>,
     /// What is under the pointer in the window.
@@ -292,6 +336,7 @@ impl Default for View3d {
             gpu: None,
             gpu_tiles: Default::default(),
             back_key: None,
+            framing: None,
             hover: Vec::new(),
             pointed: None,
             below: std::env::var("MAPACHE_3D_BELOW").is_ok_and(|v| !v.is_empty()),
@@ -504,22 +549,60 @@ impl View3d {
         }
     }
 
-    /// Look at this area (the selection, framed with F): the view turns
-    /// to it, nearer or farther to take it in.
-    pub fn look_at(&mut self, b: &BBox) {
+    /// Look at this area (the selection, `sel`, framed with F): the view
+    /// turns to it, nearer or farther to take it in, its height too (a
+    /// tower whole, not cut at the top). The height comes from the tiles
+    /// shown: measured again each frame while tiles are still coming,
+    /// until the camera is moved.
+    pub fn look_at(&mut self, b: &BBox, sel: &[Prim]) {
         if !self.open {
             return;
         }
-        let mid = b.center();
-        self.place_origin(mid);
+        self.place_origin(b.center());
         let o = self.origin.expect("an origin");
         let (lo, hi) = (local(o, b.min), local(o, b.max));
-        let m = local(o, mid);
         if self.walk {
             self.set_walk(false);
         }
-        self.target = [m[0], m[1], 5.0];
-        self.dist = ((hi[0] - lo[0]).hypot(hi[1] - lo[1]) * 2.2).clamp(30.0, 2000.0);
+        let mut f = Framing { lo: [lo[0], lo[1]], hi: [hi[0], hi[1]], sel: sel.iter().copied().collect(), set: None, tiles: 0, since: Instant::now() };
+        self.frame(&mut f);
+        self.framing = Some(f);
+    }
+
+    /// The camera on a framing: at the middle of what it takes in, as far
+    /// as its size asks.
+    fn frame(&mut self, f: &mut Framing) {
+        f.tiles = self.shown_key();
+        let (z0, z1) = f.heights(self.shown.iter().filter_map(|id| self.tiles.get(id))).unwrap_or((0.0, 10.0));
+        let size = (f.hi[0] - f.lo[0]).hypot(f.hi[1] - f.lo[1]).hypot(z1 - z0);
+        self.target = [(f.lo[0] + f.hi[0]) / 2.0, (f.lo[1] + f.hi[1]) / 2.0, (z0 + z1) / 2.0];
+        self.dist = (size * 2.2).clamp(30.0, 2000.0);
+        f.set = Some((self.target, self.dist));
+    }
+
+    /// A framing measured again (tiles came in): kept while the camera
+    /// stays where it put it, for some seconds.
+    fn reframe(&mut self) {
+        let Some(mut f) = self.framing.take() else { return };
+        if f.set != Some((self.target, self.dist)) || f.since.elapsed().as_secs() > 10 || self.walk {
+            return;
+        }
+        if f.tiles != self.shown_key() {
+            self.frame(&mut f);
+        }
+        self.framing = Some(f);
+    }
+
+    /// Which tiles are shown and how many times each was made, in a number
+    /// that changes when they do.
+    fn shown_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        for id in &self.shown {
+            id.hash(&mut h);
+            self.tiles.get(id).map(|t| t.version).hash(&mut h);
+        }
+        h.finish()
     }
 
     /// Where it looks from, to keep in a session (when open).
@@ -839,6 +922,9 @@ impl View3d {
             ctx.request_repaint();
         }
         let mut out = Vec::new();
+        if self.open {
+            self.reframe();
+        }
         if !self.open {
             // Closed: its GPU textures and buffers go (the pipelines are small).
             if let (Some(gpu), Some(rs)) = (self.gpu.as_mut(), rs) {
@@ -985,7 +1071,7 @@ impl View3d {
             ui.checkbox(&mut self.select, tr("Select")).on_hover_text(tr("Point at things to light and name them, click to select them; off, the pointer only moves the view"));
             ui.checkbox(&mut self.follow, tr("Follow the map")).on_hover_text(tr("The view goes where the map's middle goes"));
             let mut walk = self.walk;
-            if ui.add(egui::Button::selectable(walk, crate::icons::with("footprints", tr("Walk")))).on_hover_text(tr("Walk at eye height: drag to look around, W A S D to move (⇧ faster)")).clicked() {
+            if ui.add(egui::Button::selectable(walk, crate::icons::with("footprints", tr("Walk")))).on_hover_text(crate::i18n::trf("Walk at eye height: drag to look around, W A S D to move ({shift} faster)", &[("shift", &crate::icons::shortcut("Shift"))])).clicked() {
                 walk = !walk;
                 self.set_walk(walk);
             }
@@ -1884,6 +1970,36 @@ mod tests {
         assert_eq!(tile_of([200.0, -200.0]), (1, -1));
         let (min, max) = square((-1, 2));
         assert_eq!((min, max), ([-200.0, 400.0], [0.0, 600.0]));
+    }
+
+    /// F on a tower takes it in whole: the camera aims at its middle
+    /// height and stands back by its height too, not only its footprint.
+    #[test]
+    fn framing_a_tower_takes_in_its_height() {
+        let mut v = View3d::default();
+        let o = LatLon::from_degrees(40.0, -3.0);
+        v.show_at(o);
+        let tower = Prim::Way(mapache_core::WayIdx(1));
+        // Its part, another object, standing on its footprint.
+        let part = Prim::Way(mapache_core::WayIdx(2));
+        let wall = |x: f32, top: f32, prim| Tri3d { p: [[x, -5.0, 0.0], [x, 5.0, 0.0], [x, 0.0, top]], color: [0; 3], prim, face: Face3d::Wall, under: false, guessed: false };
+        let m = Mesh3d { layer: "buildings", tris: vec![wall(-5.0, 40.0, tower), wall(0.0, 150.0, part)], ..Default::default() };
+        v.tiles.insert((0, 0), Tile::new(vec![m], 0, false, 1, false));
+        v.shown = vec![(0, 0)];
+        let b = BBox { min: place(o, [-5.0, -5.0]), max: place(o, [5.0, 5.0]) };
+        v.look_at(&b, &[tower]);
+        assert!((v.target[2] - 75.0).abs() < 1.0, "{:?}", v.target);
+        assert!(v.dist > 150.0 * 2.0, "{}", v.dist);
+        // Tiles coming later measure it again, until the camera is moved.
+        let short = v.dist;
+        v.tiles.insert((0, 0), Tile::new(vec![Mesh3d { layer: "buildings", tris: vec![wall(0.0, 300.0, part)], ..Default::default() }], 0, false, 2, false));
+        v.reframe();
+        assert!(v.dist > short);
+        v.dist += 1.0;
+        let moved = v.dist;
+        v.tiles.insert((0, 0), Tile::new(Vec::new(), 0, false, 3, false));
+        v.reframe();
+        assert_eq!(v.dist, moved);
     }
 
     #[test]

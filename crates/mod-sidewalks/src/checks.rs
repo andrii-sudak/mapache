@@ -49,7 +49,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
         out.push(issue(Severity::Info, "sw_surface", "Sidewalk or crossing without surface", "surface=* tells how accessible it is".into(), vec![p], None));
     }
     if is_crossing_way {
-        if ds.tag(p, "crossing").is_none() {
+        if mapache_core::highway::crossing_kind(ds, p).is_none() {
             out.push(issue(Severity::Warning, "sw_crossing_kind", "Crossing of unknown kind", "say whether it is marked, unmarked or has traffic lights".into(), vec![p], None));
         }
         loose_ends(ds, w, out);

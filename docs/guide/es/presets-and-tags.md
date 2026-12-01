@@ -15,7 +15,7 @@ lo añade o lo quita de favoritos. Los que no sirven para el tipo de objeto
 seleccionado aparecen en gris, para que sepas por qué no puedes elegirlos
 (por ejemplo, Edificio no sirve para un punto, solo para un área).
 
-![Búsqueda con ⌘K, el preajuste de panadería entre los resultados, y a la derecha los campos de la tienda seleccionada](images/presets-search.jpg)
+![Búsqueda con Ctrl+K / ⌘K, el preajuste de panadería entre los resultados, y a la derecha los campos de la tienda seleccionada](images/presets-search.jpg)
 
 Los campos te ayudan en los casos más comunes.
 - Las listas de sí/no (formas de pago, combustibles…) aparecen como
@@ -35,8 +35,8 @@ pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
 
 - Mientras escribes una clave o un valor, Mapache te sugiere opciones
   sacadas de los datos que tienes abiertos, de taginfo (con cuántas veces se
-  usan) y de los preajustes. ⌘C y ⌘V copian y pegan etiquetas como líneas
-  `clave=valor`.
+  usan) y de los preajustes. Ctrl+C / ⌘C y Ctrl+V / ⌘V copian y pegan etiquetas
+  como líneas `clave=valor`.
 - En la tabla, las etiquetas que añadiste en esta sesión salen en verde y
   los valores que cambiaste, en naranja. Pasa el ratón por encima para ver
   qué había antes.
@@ -45,8 +45,8 @@ pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
 - El icono del libro en una fila de etiqueta (o junto al nombre de un campo)
   abre la ficha del wiki de OSM de esa etiqueta, con su descripción, su estado,
   cuánto se usa, en qué tipo de objetos va, qué implica, con qué suele usarse
-  y el botón **Abrir en el wiki**. También puedes abrirla con ⌘K escribiendo,
-  por ejemplo, `highway=residential`.
+  y el botón **Abrir en el wiki**. También puedes abrirla con Ctrl+K / ⌘K
+  escribiendo, por ejemplo, `highway=residential`.
 - En Ajustes → Interfaz → Ayuda al etiquetar puedes desactivar estas
   consultas en línea (el texto libre, como los nombres, nunca se envía) y
   usar **Descargar el wiki para usarlo sin conexión**. Con el wiki descargado,

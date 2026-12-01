@@ -42,7 +42,7 @@ superior mientras la capa está activa.
 
 ## Sesiones
 
-Con **Archivo → Guardar sesión… / Abrir sesión…** (también ⌘O) guardas todo
+Con **Archivo → Guardar sesión… / Abrir sesión…** (también Ctrl+O / ⌘O) guardas todo
 tu trabajo en un solo archivo `.mapache`, como el .joz de JOSM. Ahí van las
 capas con sus ediciones, las imágenes, la vista y los paneles abiertos; el
 historial de deshacer, en cambio, no se guarda. Si quieres empezar de cero,
@@ -51,3 +51,10 @@ usa **Sesión nueva** (menú Archivo).
 El **autoguardado** guarda cada minuto las ediciones que aún no guardaste.
 Así, si la app se cierra de golpe, te las ofrece de nuevo. Por último, los
 archivos `.osc` se abren como ediciones pendientes, listas para subir.
+
+Si sales de Mapache (Ctrl+Q / ⌘Q, cerrando la ventana, desde el Dock o al cerrar
+sesión) o empiezas una sesión nueva con ediciones sin guardar ni subir,
+primero te pregunta qué hacer. Puedes **Guardar** cada capa en su archivo,
+**Guardar sesión…**, **Revisar y subir cambios…** o seguir sin ellas. Si
+aun así el sistema cierra Mapache, las ediciones se autoguardan una última
+vez y te las ofrece al volver a abrirlo.

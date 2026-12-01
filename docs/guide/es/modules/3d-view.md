@@ -4,7 +4,7 @@
 
 Mira en 3D los datos que tienes alrededor. Así revisas de un vistazo
 alturas, tejados, anchuras y puentes. Actívala en Ajustes → Módulos →
-Vista 3D y ábrela con ⌘K → "Vista 3D". Es la misma ventana que abre el
+Vista 3D y ábrela con Ctrl+K / ⌘K → "Vista 3D". Es la misma ventana que abre el
 módulo [Edificios](buildings.md).
 
 ![La vista 3D en modo Color, la Basílica del Pilar de Zaragoza con sus torres y cúpulas, las calles de alrededor y el Ebro](../images/3d-view.jpg)

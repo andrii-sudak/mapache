@@ -310,8 +310,18 @@ pub struct MapView {
     /// The drawn rectangle, editable until confirmed (projected min, max).
     pub pending_area: Option<(EastNorth, EastNorth)>,
     /// Panning with the right or middle button (or the left with Space
-    /// held): never touches the data.
+    /// held, or on empty map with [`Map::drag_pans`]): never touches the
+    /// data.
     button_pan: bool,
+    /// Settings > Map > Mouse and trackpad: a left drag on empty map
+    /// moves it (else it selects with a box), and so does one while
+    /// drawing a way.
+    pub drag_pans: bool,
+    /// Settings > Map > Mouse and trackpad: two fingers on a trackpad move
+    /// the map (else they zoom, as a wheel does).
+    pub pad_pans: bool,
+    /// The scroll going on comes from a trackpad (as of its last event).
+    scroll_from_pad: bool,
     gesture: Gesture,
     drawing: Option<Drawing>,
     /// Building mode: corners clicked so far (a, b; the third click sets
@@ -432,6 +442,9 @@ impl Default for MapView {
             show_zebras: true,
             pending_area: None,
             button_pan: false,
+            drag_pans: false,
+            pad_pans: false,
+            scroll_from_pad: false,
             gesture: Gesture::Idle,
             drawing: None,
             rect_mode: None,
@@ -1011,7 +1024,8 @@ impl MapView {
                 self.center.x -= d.x as f64 * self.scale;
                 self.center.y += d.y as f64 * self.scale;
             }
-            ui.ctx().set_cursor_icon(if space { CursorIcon::Grabbing } else { CursorIcon::Default });
+            let left = ui.input(|i| i.pointer.primary_down());
+            ui.ctx().set_cursor_icon(if space || left { CursorIcon::Grabbing } else { CursorIcon::Default });
             if response.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
                 self.button_pan = false;
             }
@@ -1093,7 +1107,12 @@ impl MapView {
             return;
         }
         let Some(l) = editor.layer().filter(|l| l.visible) else {
-            // Without (visible) data, the left button can still pick reference features.
+            // Without (visible) data a left drag moves the map (there is
+            // nothing to select), whatever the setting.
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.start_pan(ui, response);
+            }
+            // The left button can still pick reference features.
             if let (true, Some(p)) = (response.clicked(), response.interact_pointer_pos()) {
                 if !self.marker_click(p) {
                     out.push(self.reference_click(editor, p));
@@ -1193,6 +1212,12 @@ impl MapView {
         }
 
         // Drag start.
+        // While drawing a way, a left drag moves the map if drags on empty
+        // map do (else it does nothing): to follow a long way.
+        if response.drag_started_by(egui::PointerButton::Primary) && self.drawing.is_some() && self.drag_pans {
+            self.start_pan(ui, response);
+            return;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) && self.drawing.is_none() {
             // Where the button went down, not where the pointer is now: a
             // drag is only recognized a few pixels later, by when a node
@@ -1201,15 +1226,11 @@ impl MapView {
             let hit = self.pick(ds, press, &FxHashSet::default());
             let alt = ui.input(|i| i.modifiers.alt);
             let midpoint = self.midpoints(ds, &l.selection).into_iter().find(|m| m.2.distance(press) <= MIDPOINT_REACH);
-            self.gesture = match hit {
-                _ if midpoint.is_some() => {
-                    let (way, index, _) = midpoint.unwrap();
-                    Gesture::Insert { way, index, at: self.to_world(press) }
-                }
-                // Alt: a lasso instead of a box (Shift adds to the selection).
-                _ if alt && hit.is_none() => Gesture::Lasso(vec![press]),
-                _ if shift && hit.is_none() => Gesture::Box(press),
-                Some(h) => {
+            self.gesture = match (drag_start(self.drag_pans, hit.is_some(), midpoint.is_some(), shift, alt), hit, midpoint) {
+                (DragStart::Insert, _, Some((way, index, _))) => Gesture::Insert { way, index, at: self.to_world(press) },
+                (DragStart::Lasso, ..) => Gesture::Lasso(vec![press]),
+                (DragStart::Box, ..) => Gesture::Box(press),
+                (DragStart::Move, Some(h), _) => {
                     let p = h.prim();
                     let targets: Vec<Prim> = if l.selection.contains(&p) { l.selection.clone() } else { vec![p] };
                     if !l.selection.contains(&p) {
@@ -1218,9 +1239,11 @@ impl MapView {
                     let nodes = mapache_tools::collect_nodes(ds, &targets);
                     Gesture::Move { moving: nodes.iter().copied().collect(), nodes, from: self.to_world(press), delta: EastNorth::default(), snap: None, slide: None, partners: Vec::new() }
                 }
-                // Left drag on empty selects a box (Shift adds); the map is
-                // moved with the right/middle button, wheel and arrow keys.
-                None => Gesture::Box(press),
+                (DragStart::Pan, ..) => {
+                    self.start_pan(ui, response);
+                    return;
+                }
+                _ => Gesture::Idle,
             };
         }
         if response.dragged() {
@@ -1470,14 +1493,54 @@ impl MapView {
         }
     }
 
+    /// A left drag that moves the map, from this frame on: by what the
+    /// pointer moved since the button went down (a drag is only
+    /// recognized a few pixels later), then as any drag that pans.
+    fn start_pan(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        self.button_pan = true;
+        self.gesture = Gesture::Idle;
+        if let (Some(from), Some(now)) = (press_pos(ui, response), response.interact_pointer_pos()) {
+            let d = now - from;
+            self.center.x -= d.x as f64 * self.scale;
+            self.center.y += d.y as f64 * self.scale;
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+
     /// Zoom (wheel, two-finger scroll, pinch) at the cursor and pan with the
-    /// arrow keys. Works with or without data loaded.
+    /// arrow keys. Two fingers on a trackpad move the map instead with
+    /// [`Map::pad_pans`]. Works with or without data loaded.
     fn zoom_and_keys(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        // Where this frame's scrolling comes from: macOS tells a trackpad
+        // (and the scroll that goes on after the fingers lift); elsewhere a
+        // scroll in points (not in lines, as wheels go) is taken for one.
+        let pad = ui.input(|i| {
+            i.raw.events.iter().rev().find_map(|e| match e {
+                egui::Event::MouseWheel { unit, source, .. } => Some(match source {
+                    egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum => true,
+                    egui::MouseWheelSource::Wheel => false,
+                    egui::MouseWheelSource::Unknown => *unit == egui::MouseWheelUnit::Point,
+                }),
+                _ => None,
+            })
+        });
+        if let Some(pad) = pad {
+            self.scroll_from_pad = pad;
+        }
         if let Some(p) = response.hover_pos() {
             let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
-            let factor = pinch as f64 * (scroll.y as f64 / 180.0).exp();
-            if (factor - 1.0).abs() > 1e-6 {
-                self.zoom_at(p, factor);
+            if self.pad_pans && self.scroll_from_pad && scroll != Vec2::ZERO {
+                // The content follows the fingers.
+                self.center.x -= scroll.x as f64 * self.scale;
+                self.center.y += scroll.y as f64 * self.scale;
+                if (pinch - 1.0).abs() > 1e-6 {
+                    self.zoom_at(p, pinch as f64);
+                }
+            } else {
+                let factor = pinch as f64 * (scroll.y as f64 / 180.0).exp();
+                if (factor - 1.0).abs() > 1e-6 {
+                    self.zoom_at(p, factor);
+                }
             }
         }
         if !ui.ctx().egui_wants_keyboard_input() && !self.keys_elsewhere {
@@ -3517,7 +3580,7 @@ impl MapView {
                 }
             };
             shapes.push(Shape::circle_stroke(at, 8.0, Stroke::new(2.0, green)));
-            shapes.extend(map_tag(painter, crate::i18n::trf("{label} · ⌥ to place freely", &[("label", &crate::i18n::tr(label))]), None, |size| at + Vec2::new(12.0, -size.y - 8.0)));
+            shapes.extend(map_tag(painter, crate::i18n::trf("{label} · {alt} to place freely", &[("label", &crate::i18n::tr(label)), ("alt", &crate::icons::shortcut("Alt"))]), None, |size| at + Vec2::new(12.0, -size.y - 8.0)));
         }
         // Tool preview ghost.
         if let Some(cmd) = preview {
@@ -3607,7 +3670,7 @@ impl MapView {
                     let typed = &d.length;
                     let mut text = if typed.is_empty() { format!("{meters:.1} m · {angle}") } else { format!("{typed} m ⏎ · {angle}") };
                     if shift {
-                        text.push_str(" · ⇧ 15°");
+                        text.push_str(&format!(" · {} 15°", crate::icons::shortcut("Shift")));
                     }
                     shapes.extend(map_tag(painter, text, None, |_| cur + Vec2::new(14.0, 10.0)));
                 }
@@ -3774,6 +3837,34 @@ fn slide_line(ds: &DataSet, n: NodeIdx, toward: EastNorth) -> Option<(EastNorth,
     Some((ds.coord(p).project(), ds.coord(q).project()))
 }
 
+/// What a left drag starts as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragStart {
+    /// A node into the segment whose middle handle it started on.
+    Insert,
+    Lasso,
+    Box,
+    /// The object it started on (or the whole selection, if it is in it).
+    Move,
+    /// The map.
+    Pan,
+}
+
+/// What a left drag does, from where it started (on an object, on a
+/// selected segment's middle handle, or on empty map) and the keys held:
+/// the handle inserts a node; on empty map Alt lassos, Shift adds a box
+/// to the selection, and nothing else selects with a box or, with
+/// `drag_pans`, moves the map; an object moves.
+fn drag_start(drag_pans: bool, on_object: bool, on_midpoint: bool, shift: bool, alt: bool) -> DragStart {
+    match (on_midpoint, on_object) {
+        (true, _) => DragStart::Insert,
+        (false, true) => DragStart::Move,
+        (false, false) if alt => DragStart::Lasso,
+        (false, false) if shift || !drag_pans => DragStart::Box,
+        (false, false) => DragStart::Pan,
+    }
+}
+
 /// Where the pointer button went down (a drag starts being reported
 /// only once the pointer has moved away from there).
 fn press_pos(ui: &egui::Ui, response: &egui::Response) -> Option<Pos2> {
@@ -3890,7 +3981,7 @@ pub(crate) fn crossing_paint(crossing: Option<&str>, markings: Option<&str>) -> 
 /// A pedestrian crossing painted on the road at node `n`, and how.
 pub(crate) fn marked_crossing(ds: &DataSet, n: NodeIdx) -> Option<CrossingPaint> {
     let p = Prim::Node(n);
-    let (kind, crossing, markings) = (ds.tag(p, "highway"), ds.tag(p, "crossing"), ds.tag(p, "crossing:markings"));
+    let (kind, crossing, markings) = (ds.tag(p, "highway"), mapache_core::highway::crossing_kind(ds, p), ds.tag(p, "crossing:markings"));
     if kind != Some("crossing") && crossing.is_none() && markings.is_none() {
         return None;
     }
@@ -3982,6 +4073,27 @@ mod slide_tests {
         assert!(m.sync_prefer(&other));
         assert!(m.prefer.contains(&Prim::Way(WayIdx(3))) && !m.prefer.contains(&Prim::Node(NodeIdx(500))));
         assert!(m.sync_prefer(&[]) && m.prefer.is_empty());
+    }
+
+    #[test]
+    fn what_a_left_drag_does() {
+        use DragStart::*;
+        // (drag_pans, on an object, on a midpoint handle, Shift, Alt)
+        for pans in [false, true] {
+            // On empty map: Shift adds a box, Alt lassos, in both modes.
+            assert_eq!(drag_start(pans, false, false, true, false), Box, "shift, pans {pans}");
+            assert_eq!(drag_start(pans, false, false, false, true), Lasso, "alt, pans {pans}");
+            // On an object: it moves, keys or not, never the map.
+            for (shift, alt) in [(false, false), (true, false), (false, true)] {
+                assert_eq!(drag_start(pans, true, false, shift, alt), Move, "object, pans {pans}");
+            }
+            // A segment's middle handle inserts a node.
+            assert_eq!(drag_start(pans, true, true, false, false), Insert);
+            assert_eq!(drag_start(pans, false, true, false, true), Insert);
+        }
+        // A plain drag on empty map: a box, or the map with the setting.
+        assert_eq!(drag_start(false, false, false, false, false), Box);
+        assert_eq!(drag_start(true, false, false, false, false), Pan);
     }
 
     #[test]

@@ -174,6 +174,9 @@ enum Kind {
     Rules,
 }
 
+/// Seconds of silence from an Overpass instance before another is offered.
+const SKIP_AFTER: u64 = 15;
+
 pub struct Loading {
     pub name: String,
     pub progress: Arc<Progress>,
@@ -181,6 +184,9 @@ pub struct Loading {
     pub started: Instant,
     kind: Kind,
     rx: Receiver<Result<Done, String>>,
+    /// A query being run (`osm.download_query`): back to its window if
+    /// it fails.
+    pub query: Option<String>,
 }
 
 fn spawn(
@@ -200,7 +206,7 @@ fn spawn(
             ctx.request_repaint();
         });
     }
-    Loading { name, progress, preparing, started: Instant::now(), kind, rx }
+    Loading { name, progress, preparing, started: Instant::now(), kind, rx, query: None }
 }
 
 impl Loading {
@@ -240,8 +246,11 @@ impl Loading {
             "osm.download_referrers" => crate::i18n::trnf("Downloading what uses {n} object from {server}", "Downloading what uses {n} objects from {server}", d.count, &[("server", &server)]),
             _ => trf("Downloading from {server}", &[("server", &server)]),
         };
+        let query = (d.call.action == "osm.download_query").then(|| d.call.params["query"].as_str().unwrap_or("").to_string());
         let mapache_editor::download::Download { call, journal, work, .. } = d;
-        spawn(name, Kind::Download, ctx, move |progress, _| Ok(Done::Fetched { call, journal, fetched: work(progress)? }))
+        let mut l = spawn(name, Kind::Download, ctx, move |progress, _| Ok(Done::Fetched { call, journal, fetched: work(progress)? }));
+        l.query = query;
+        l
     }
 
     pub fn reference(path: PathBuf, meta: RefMeta, ctx: egui::Context) -> Self {
@@ -358,6 +367,12 @@ impl Loading {
         self.kind != Kind::Upload
     }
 
+    /// Whether to offer leaving the Overpass instance being waited for:
+    /// one has said nothing for a while.
+    pub fn can_skip(&self) -> bool {
+        self.kind == Kind::Download && self.progress.read.load(Ordering::Relaxed) == 0 && self.progress.source().is_some_and(|(_, waited)| waited.as_secs() >= SKIP_AFTER)
+    }
+
     pub fn is_upload(&self) -> bool {
         self.kind == Kind::Upload
     }
@@ -386,8 +401,15 @@ impl Loading {
             (Kind::Conflicts, _) => tr("Comparing versions").into(),
             (Kind::History, _) => tr("Asking the server").into(),
             (Kind::Rules, _) => tr("Downloading").into(),
-            (Kind::Download, Phase::Reading) if mb < 0.001 => tr("Waiting for the server").into(),
-            (Kind::Download, Phase::Reading) => trf("Receiving · {mb} MB", &[("mb", &format!("{mb:.1}"))]),
+            // Overpass names the instance it asks.
+            (Kind::Download, Phase::Reading) if mb < 0.001 => match self.progress.source() {
+                Some((host, _)) => trf("Waiting for {host}", &[("host", &host)]),
+                None => tr("Waiting for the server").into(),
+            },
+            (Kind::Download, Phase::Reading) => match self.progress.source() {
+                Some((host, _)) => trf("Receiving · {mb} MB from {host}", &[("mb", &format!("{mb:.1}")), ("host", &host)]),
+                None => trf("Receiving · {mb} MB", &[("mb", &format!("{mb:.1}"))]),
+            },
             (Kind::Reference, _) => tr("Reading").into(),
             (_, Phase::Reading) => tr("Reading").into(),
             (_, Phase::Indexing) => tr("Indexing").into(),

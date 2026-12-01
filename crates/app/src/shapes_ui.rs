@@ -553,10 +553,10 @@ impl ShapesWindow {
                 self.delete_selected();
             }
             ui.separator();
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new(icons::icon("undo-2"))).on_hover_text(tr("Undo in this window (⌘Z with the pointer here)")).clicked() {
+            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new(icons::icon("undo-2"))).on_hover_text(crate::i18n::trf("Undo in this window ({keys} with the pointer here)", &[("keys", &icons::shortcut("Cmd+Z"))])).clicked() {
                 self.step_back();
             }
-            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new(icons::icon("redo-2"))).on_hover_text(tr("Redo in this window (⇧⌘Z with the pointer here)")).clicked() {
+            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new(icons::icon("redo-2"))).on_hover_text(crate::i18n::trf("Redo in this window ({keys} with the pointer here)", &[("keys", &icons::shortcut("Cmd+Shift+Z"))])).clicked() {
                 self.step_forward();
             }
             ui.separator();
@@ -1206,7 +1206,7 @@ impl ShapesWindow {
             ui.label(crate::theme::hint(crate::i18n::trn("{n} vertex selected: Level, Plumb or Spread it above", "{n} vertices selected: Level, Plumb or Spread them above", self.sel.len())));
             ui.add_space(space::M);
         } else {
-            ui.label(crate::theme::hint(tr("Click a vertex to set it by numbers; Shift adds to the selection; double-click a side for a new vertex; right drag moves the plane")));
+            ui.label(crate::theme::hint(crate::i18n::trf("Click a vertex to set it by numbers; {shift} adds to the selection; double-click a side for a new vertex; right drag moves the plane", &[("shift", &icons::shortcut("Shift"))])));
             ui.add_space(space::M);
         }
 
@@ -1254,7 +1254,7 @@ impl ShapesWindow {
             if let Some(p) = &problem {
                 ui.label(crate::theme::hint(p));
             }
-            if r.on_hover_text(tr("One step on the map, undone with ⌘Z there: nodes moved, added or taken out; tags kept")).clicked() {
+            if r.on_hover_text(crate::i18n::trf("One step on the map, undone with {undo} there: nodes moved, added or taken out; tags kept", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
                 out.push(ActionCall::new("tool.shape_apply", json!({ "design": self.design, "at": [at.lat(), at.lon()], "rotation": rotation })));
             }
             if ui.button(icons::with("file-plus", tr("Make it a new design"))).on_hover_text(tr("Forget where it came from: placing it makes new areas")).clicked() {
@@ -1389,8 +1389,9 @@ impl ShapesWindow {
         if self.design.shapes.is_empty() {
             return;
         }
-        crate::theme::section_title(ui, tr("Axes"), None, |_| {});
-        ui.label(crate::theme::hint(tr("Turn the axes the shapes are measured in: here they turn with them, on the map they stay where they are")));
+        crate::theme::section_title(ui, tr("Axes"), None, |ui| {
+            crate::theme::info(ui, tr("Turn the axes the shapes are measured in: here they turn with them, on the map they stay where they are"));
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.button(icons::icon("rotate-ccw")).on_hover_text(tr("The axes a quarter turn to the right (the shapes turn left here)")).clicked() {
                 self.turn_plane(90.0);

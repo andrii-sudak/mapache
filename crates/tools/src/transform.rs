@@ -40,7 +40,7 @@ impl Tool for Scale {
             icon: "scaling",
             name: "Scale",
             description: "Make the selection larger or smaller around its center (100% keeps its size)",
-            category: Category::Geometry,
+            category: Category::Transform,
             shortcut: None,
             params: vec![ParamSpec { name: "percent", label: "Size", kind: ParamKind::Number { default: 110.0, min: 1.0, max: 1000.0, unit: "%" } }],
         }
@@ -64,17 +64,20 @@ impl Tool for Scale {
 
 // ---------------------------------------------------------------- Mirror
 
-/// Flip the selection around its center: east–west, or north–south.
+/// Flip the selection around its center: east–west, or north–south (for
+/// scripts; [`MirrorVertical`] is that one on its own).
 pub struct Mirror;
 
 impl Tool for Mirror {
     fn info(&self) -> ToolInfo {
         ToolInfo {
             id: "mirror",
-            icon: "flip-horizontal-2",
-            name: "Mirror",
+            // Lucide's names go by the axis: this one draws the vertical
+            // axis, east and west swapping across it.
+            icon: "flip-vertical-2",
+            name: "Mirror horizontally",
             description: "Flip the selection around its center, east to west (or north to south)",
-            category: Category::Geometry,
+            category: Category::Transform,
             shortcut: None,
             params: vec![ParamSpec { name: "north_south", label: "North to south", kind: ParamKind::Bool { default: false } }],
         }
@@ -90,6 +93,30 @@ impl Tool for Mirror {
         let c = centroid(&ns.iter().map(|&n| l.en(ds, n)).collect::<Vec<_>>());
         let name = mapache_core::text::trn("Mirror {n} node", "Mirror {n} nodes", ns.len());
         Ok(Output::new(moved(ds, &l, name, &ns, |p| if ns_flip { EastNorth::new(p.x, 2.0 * c.y - p.y) } else { EastNorth::new(2.0 * c.x - p.x, p.y) })))
+    }
+}
+
+/// [`Mirror`] north to south, as a tool of its own (beside it in the
+/// column and the menus).
+pub struct MirrorVertical;
+
+impl Tool for MirrorVertical {
+    fn info(&self) -> ToolInfo {
+        ToolInfo {
+            id: "mirror_vertical",
+            icon: "flip-horizontal-2",
+            name: "Mirror vertically",
+            description: "Flip the selection around its center, north to south",
+            category: Category::Transform,
+            shortcut: None,
+            params: Vec::new(),
+        }
+    }
+    fn check(&self, ds: &DataSet, sel: &[Prim]) -> Result<(), String> {
+        Mirror.check(ds, sel)
+    }
+    fn run(&self, ds: &mut DataSet, sel: &[Prim], _params: &Value) -> Result<Output, String> {
+        Mirror.run(ds, sel, &serde_json::json!({ "north_south": true }))
     }
 }
 
@@ -380,6 +407,8 @@ mod tests {
         assert!((lat_lon(&ds, p).1 - 0.003).abs() < 1e-6, "east and west swap");
         let out = Mirror.run(&mut ds, &[w(line)], &serde_json::json!({"north_south": true})).unwrap();
         assert!(out.command.edits.is_empty(), "an east–west line flipped north to south stays put");
+        let out = MirrorVertical.run(&mut ds, &[w(line)], &Value::Null).unwrap();
+        assert!(out.command.edits.is_empty(), "the vertical mirror is the same flip");
     }
 
     #[test]

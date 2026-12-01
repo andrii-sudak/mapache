@@ -79,9 +79,10 @@ impl Server {
         }
     }
     /// The Overpass endpoint with this server's data, if there is one
-    /// (only openstreetmap.org has).
-    pub fn overpass(&self) -> Option<&'static str> {
-        self.is_live().then_some(crate::overpass::DEFAULT_OVERPASS)
+    /// (only openstreetmap.org has): the instance chosen in Settings
+    /// ([`crate::overpass::endpoint`]).
+    pub fn overpass(&self) -> Option<String> {
+        self.is_live().then(crate::overpass::endpoint)
     }
 }
 

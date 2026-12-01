@@ -9,6 +9,7 @@
 //! there are any close by.
 
 use mapache_core::geodesy::Plane;
+use mapache_core::highway::crossing_kind as kind_of;
 use mapache_core::{Command, DataSet, Edit, LatLon, NodeIdx, Prim, WayIdx};
 use mapache_editor::module::{CrossingArm, Crossings};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
@@ -109,7 +110,7 @@ pub fn find(ds: &DataSet, n: NodeIdx, a: &Arm) -> Option<Found> {
         let m = path[k];
         let p = Prim::Node(m);
         let way = crossing_way_at(ds, m);
-        if ds.tag(p, "highway") == Some("crossing") || ds.tag(p, "crossing").is_some() || way.is_some() {
+        if ds.tag(p, "highway") == Some("crossing") || kind_of(ds, p).is_some() || way.is_some() {
             return Some(Found { node: m, way });
         }
         // The arm's next junction ends the search.
@@ -155,7 +156,7 @@ pub fn panel(ds: &DataSet, n: NodeIdx) -> Crossings {
                 Some(f) => {
                     let np = Prim::Node(f.node);
                     // A crossing whose kind nobody said yet: "unknown".
-                    let value = ds.tag(np, "crossing").or_else(|| f.way.and_then(|w| ds.tag(Prim::Way(w), "crossing"))).unwrap_or("unknown").to_string();
+                    let value = kind_of(ds, np).or_else(|| f.way.and_then(|w| kind_of(ds, Prim::Way(w)))).unwrap_or("unknown").to_string();
                     let markings = ds.tag(np, "crossing:markings").or_else(|| f.way.and_then(|w| ds.tag(Prim::Way(w), "crossing:markings"))).unwrap_or("").to_string();
                     let ks = f.way.map(|w| kerbs(ds, w)).unwrap_or_default();
                     let first = |k: &str| ks.iter().find_map(|&x| ds.tag(Prim::Node(x), k)).unwrap_or("").to_string();
@@ -234,6 +235,8 @@ impl Tool for SetCrossing {
                     // crossing=* follows where it would say the opposite,
                     // or says nothing yet: markings make it marked.
                     let kind = match (ds.tag(p, "crossing"), value.as_deref()) {
+                        // crossing:signals=yes says traffic lights already.
+                        (None, _) if ds.tag(p, "crossing:signals") == Some("yes") => None,
                         (None | Some("unknown" | "unmarked"), Some(m)) if m != "no" => Some("marked"),
                         (Some("marked"), Some("no")) => Some("unmarked"),
                         (k, _) => k,

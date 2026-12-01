@@ -28,7 +28,7 @@ pertenece.
 
 ## Partes y ayudas para dibujar
 
-Estas herramientas están en el panel del edificio (y también en ⌘K).
+Estas herramientas están en el panel del edificio (y también en Ctrl+K / ⌘K).
 
 - **Dividir en partes**. Haz clic dentro de un edificio para cortarlo en
   dos (con ⇧, lo corta a lo largo de su lado largo). También puedes
@@ -53,7 +53,7 @@ casa nueva queda pegada a la de al lado.
 
 ![Edificios con sus partes y tejados en la vista 3D, junto al Ebro](../images/buildings-3d.jpg)
 
-El cubo de la barra superior (o ⌘K → "Vista 3D") abre la
+El cubo de la barra superior (o Ctrl+K / ⌘K → "Vista 3D") abre la
 [vista 3D](3d-view.md). Ahí ves los edificios que rodean la selección
 como sólidos, con sus tejados y sus partes, en modo **Sombreado**,
 **Color** o **Wireframe**. Arrastra para girar, arrastra con el botón

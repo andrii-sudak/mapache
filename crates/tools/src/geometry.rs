@@ -29,7 +29,7 @@ impl Tool for Move {
             icon: "move",
             name: "Move",
             description: "Move the selection by a distance in meters",
-            category: Category::Geometry,
+            category: Category::Transform,
             shortcut: None,
             params: vec![
                 ParamSpec { name: "east", label: "East", kind: ParamKind::Number { default: 0.0, min: -10_000.0, max: 10_000.0, unit: "m" } },

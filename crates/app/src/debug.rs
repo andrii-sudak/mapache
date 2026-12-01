@@ -6,17 +6,22 @@
 //!   MAPACHE_VIEW='lat,lon,meters_per_point'                  set the view
 //!   MAPACHE_HOVER_TOOL=orthogonalize                         force a tool preview
 //!   MAPACHE_PALETTE='orto'                                   open the palette
-//!   MAPACHE_RADIAL='x,y'                                     open the radial menu
+//!   MAPACHE_RADIAL='x,y'                                     open the radial menu (once something is selected)
 //!   MAPACHE_LANE_PICK='w12:forward:0'                        pick a lane (lanes module)
 //!   MAPACHE_HOURS_PICK=31                                    pick days (hours module; bits, Monday first)
 //!   MAPACHE_CHANGE_HOVER=w12                                 point at a change's row (its before/after)
 //!   MAPACHE_TAB=issues                                       open a left-panel tab
-//!                                                            (or review, settings:keymap…)
+//!                                                            (or review, settings:keymap…;
+//!                                                            query, with MAPACHE_QUERY typed in it and
+//!                                                            MAPACHE_QUERY_ERROR as Overpass's refusal)
 //!   MAPACHE_SCREENSHOT=/path/shot.png                        save a screenshot and quit
 //!   MAPACHE_SHOT_FRAMES=60                                   frames to wait before it
 //!   MAPACHE_CONFORMANCE=1                                    the Conformance tab checks once
 //!   MAPACHE_RATING=oswm:wheelchair                           the map coloured by a pack's profile
 //!   MAPACHE_ANALYSIS=1 MAPACHE_ANALYSIS_MAP=incomplete       the Analysis tab measures once, its grid on the map
+//!   MAPACHE_DEBUG_MENU=1                                     print each command of the macOS menu
+//!                                                            (sent, run, and what might stop it) and
+//!                                                            each item greyed out or back
 //!   MAPACHE_SHOTS=/path/list.txt                             a screenshot of each view
 //!                                                            (lines `lat,lon,m_per_pt /out.png`),
 //!                                                            each once lanes are drawn; then quit
@@ -27,6 +32,13 @@ use std::sync::Arc;
 
 use eframe::egui;
 use mapache_editor::ActionCall;
+
+/// Whether to print what happens to the macOS menu's commands
+/// (`MAPACHE_DEBUG_MENU=1`), to find why one seems to do nothing.
+pub fn menu_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("MAPACHE_DEBUG_MENU").is_some_and(|v| !v.is_empty()))
+}
 
 /// `N` numbers written "a,b,c" (a test hook's value); None when there
 /// aren't exactly `N` or one doesn't read (never a shorter list).

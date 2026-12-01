@@ -33,9 +33,10 @@ aren't drawn; a note at the bottom left says which.
 
 ## Styles and settings
 
-- **Settings** (⌘,): the interface in a dark or a light theme and in
+- **Settings** (Ctrl+, / ⌘,): the interface in a dark or a light theme and in
   English or Spanish (Settings → Interface), the **keymap** (click a
-  shortcut and press the new one), your OSM account.
+  shortcut and press the new one; **Shortcuts like** Mapache or JOSM
+  starts from JOSM's keys if you're used to them), your OSM account.
 - Settings → Map: the map style (Dark, Light, Wireframe or a MapCSS file),
   the background at start, and **Point icons** to give some points another
   icon or none.
