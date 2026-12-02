@@ -123,6 +123,39 @@ share it) and ideas. I can't promise to review pull requests: before
 working on a change, open an issue saying what you'd like to do, to see
 whether it fits the project ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
+## Contributors
+
+Thanks to everyone who helps Mapache with bug reports 🪲, ideas 💡,
+translations 🌐 and documentation 📖 ([All Contributors](https://allcontributors.org)):
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/MoiraPrime"><img src="https://avatars.githubusercontent.com/u/11623577?v=4?s=80" width="80px;" alt="MoiraPrime"/><br /><sub><b>MoiraPrime</b></sub></a><br /><a href="#ideas-MoiraPrime" title="Ideas, Planning, & Feedback">💡</a> <a href="https://github.com/oxcar/mapache/issues?q=author%3AMoiraPrime" title="Bug reports">🪲</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/maxwellward"><img src="https://avatars.githubusercontent.com/u/13861522?v=4?s=80" width="80px;" alt="Max Ward"/><br /><sub><b>Max Ward</b></sub></a><br /><a href="https://github.com/oxcar/mapache/issues?q=author%3Amaxwellward" title="Bug reports">🪲</a> <a href="#ideas-maxwellward" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/matkoniecz"><img src="https://avatars.githubusercontent.com/u/899988?v=4?s=80" width="80px;" alt="Mateusz Konieczny"/><br /><sub><b>Mateusz Konieczny</b></sub></a><br /><a href="https://github.com/oxcar/mapache/issues?q=author%3Amatkoniecz" title="Bug reports">🪲</a> <a href="#ideas-matkoniecz" title="Ideas, Planning, & Feedback">💡</a> <a href="https://github.com/oxcar/mapache/commits?author=matkoniecz" title="Documentation">📖</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/claudiush"><img src="https://avatars.githubusercontent.com/u/428616?v=4?s=80" width="80px;" alt="Claudius"/><br /><sub><b>Claudius</b></sub></a><br /><a href="#translation-claudiush" title="Translation">🌐</a> <a href="https://github.com/oxcar/mapache/issues?q=author%3Aclaudiush" title="Bug reports">🪲</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/Justin7654"><img src="https://avatars.githubusercontent.com/u/95324492?v=4?s=80" width="80px;" alt="Justin Olsen"/><br /><sub><b>Justin Olsen</b></sub></a><br /><a href="#ideas-Justin7654" title="Ideas, Planning, & Feedback">💡</a> <a href="https://github.com/oxcar/mapache/issues?q=author%3AJustin7654" title="Bug reports">🪲</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/nicolasmaia"><img src="https://avatars.githubusercontent.com/u/23157217?v=4?s=80" width="80px;" alt="nicolasmaia"/><br /><sub><b>nicolasmaia</b></sub></a><br /><a href="https://github.com/oxcar/mapache/issues?q=author%3Anicolasmaia" title="Bug reports">🪲</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/wangi"><img src="https://avatars.githubusercontent.com/u/1731109?v=4?s=80" width="80px;" alt="Lee Kindness"/><br /><sub><b>Lee Kindness</b></sub></a><br /><a href="#ideas-wangi" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/Horizon206"><img src="https://avatars.githubusercontent.com/u/34448964?v=4?s=80" width="80px;" alt="Horizon"/><br /><sub><b>Horizon</b></sub></a><br /><a href="https://github.com/oxcar/mapache/issues?q=author%3AHorizon206" title="Bug reports">🪲</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/SlavenDj"><img src="https://avatars.githubusercontent.com/u/53652906?v=4?s=80" width="80px;" alt="SlavenDj"/><br /><sub><b>SlavenDj</b></sub></a><br /><a href="#ideas-SlavenDj" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/Zkir"><img src="https://avatars.githubusercontent.com/u/874906?v=4?s=80" width="80px;" alt="Kirill B. aka Zkir"/><br /><sub><b>Kirill B. aka Zkir</b></sub></a><br /><a href="#ideas-Zkir" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/arpadgabor"><img src="https://avatars.githubusercontent.com/u/9270494?v=4?s=80" width="80px;" alt="Arpad Gabor"/><br /><sub><b>Arpad Gabor</b></sub></a><br /><a href="#ideas-arpadgabor" title="Ideas, Planning, & Feedback">💡</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
 ## License
 
 Mapache is free software: you can redistribute it and/or modify it under

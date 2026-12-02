@@ -1,0 +1,139 @@
+{
+  "projectName": "mapache",
+  "projectOwner": "oxcar",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": [
+    "README.md",
+    "README.es.md"
+  ],
+  "imageSize": 80,
+  "commit": false,
+  "commitConvention": "none",
+  "contributorsPerLine": 6,
+  "linkToUsage": false,
+  "types": {
+    "bug": {
+      "symbol": "🪲",
+      "description": "Bug reports",
+      "link": "[<%= symbol %>](<%= url %> \"<%= description %>\"),"
+    },
+    "ideas": {
+      "symbol": "💡",
+      "description": "Ideas, Planning, & Feedback",
+      "link": "[<%= symbol %>](<%= url %> \"<%= description %>\"),"
+    },
+    "translation": {
+      "symbol": "🌐",
+      "description": "Translation",
+      "link": "[<%= symbol %>](<%= url %> \"<%= description %>\"),"
+    }
+  },
+  "contributors": [
+    {
+      "login": "MoiraPrime",
+      "name": "MoiraPrime",
+      "avatar_url": "https://avatars.githubusercontent.com/u/11623577?v=4",
+      "profile": "https://github.com/MoiraPrime",
+      "contributions": [
+        "ideas",
+        "bug"
+      ]
+    },
+    {
+      "login": "maxwellward",
+      "name": "Max Ward",
+      "avatar_url": "https://avatars.githubusercontent.com/u/13861522?v=4",
+      "profile": "https://github.com/maxwellward",
+      "contributions": [
+        "bug",
+        "ideas"
+      ]
+    },
+    {
+      "login": "matkoniecz",
+      "name": "Mateusz Konieczny",
+      "avatar_url": "https://avatars.githubusercontent.com/u/899988?v=4",
+      "profile": "https://github.com/matkoniecz",
+      "contributions": [
+        "bug",
+        "ideas",
+        "doc"
+      ]
+    },
+    {
+      "login": "claudiush",
+      "name": "Claudius",
+      "avatar_url": "https://avatars.githubusercontent.com/u/428616?v=4",
+      "profile": "https://github.com/claudiush",
+      "contributions": [
+        "translation",
+        "bug"
+      ]
+    },
+    {
+      "login": "Justin7654",
+      "name": "Justin Olsen",
+      "avatar_url": "https://avatars.githubusercontent.com/u/95324492?v=4",
+      "profile": "https://github.com/Justin7654",
+      "contributions": [
+        "ideas",
+        "bug"
+      ]
+    },
+    {
+      "login": "nicolasmaia",
+      "name": "nicolasmaia",
+      "avatar_url": "https://avatars.githubusercontent.com/u/23157217?v=4",
+      "profile": "https://github.com/nicolasmaia",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "wangi",
+      "name": "Lee Kindness",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1731109?v=4",
+      "profile": "https://github.com/wangi",
+      "contributions": [
+        "ideas"
+      ]
+    },
+    {
+      "login": "Horizon206",
+      "name": "Horizon",
+      "avatar_url": "https://avatars.githubusercontent.com/u/34448964?v=4",
+      "profile": "https://github.com/Horizon206",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "SlavenDj",
+      "name": "SlavenDj",
+      "avatar_url": "https://avatars.githubusercontent.com/u/53652906?v=4",
+      "profile": "https://github.com/SlavenDj",
+      "contributions": [
+        "ideas"
+      ]
+    },
+    {
+      "login": "Zkir",
+      "name": "Kirill B. aka Zkir",
+      "avatar_url": "https://avatars.githubusercontent.com/u/874906?v=4",
+      "profile": "https://github.com/Zkir",
+      "contributions": [
+        "ideas"
+      ]
+    },
+    {
+      "login": "arpadgabor",
+      "name": "Arpad Gabor",
+      "avatar_url": "https://avatars.githubusercontent.com/u/9270494?v=4",
+      "profile": "https://github.com/arpadgabor",
+      "contributions": [
+        "ideas"
+      ]
+    }
+  ]
+}
