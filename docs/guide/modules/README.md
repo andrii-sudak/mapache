@@ -20,4 +20,5 @@ have an "On" badge) with its options folded underneath. Those marked
 | [Turn restrictions](turn-restrictions.md) | what is allowed at a junction |
 | [Analysis](analysis.md) | **Early development** · how complete and good the data is, on a grid |
 | [Ontologies](ontologies.md) | **Early development** · packs that say what each kind of thing should carry |
+| [OpenGeofiction](geofiction.md) | **Early development** · a shared fictional world, its server and maps, kept apart from OpenStreetMap |
 | [Public transport](public-transport.md) | **Early development** · bus routes (PTv2), lines and stop areas |

@@ -8,6 +8,7 @@ mod autosave;
 mod brands_ui;
 mod building_ui;
 mod cache;
+mod servers;
 mod leave_ui;
 mod start_ui;
 mod tips;
@@ -299,7 +300,7 @@ struct App {
     photos: photos::Photos,
     /// Server picked in the download bar ("live" or "dev"); None: the
     /// configured one.
-    download_from: Option<&'static str>,
+    download_from: Option<String>,
     /// JOSM-compatible remote control (port 8111), if it could listen.
     remote: Option<remote::Remote>,
     /// AI agents' connections (`mapache-cli mcp`), unless turned off.
@@ -358,6 +359,12 @@ struct App {
     quit_after_upload: bool,
     /// A new session was asked for with unsaved edits: asking.
     reset_asking: bool,
+    /// A change of mode waiting for the user (ADR 0027): to another
+    /// world's server, which starts a new session.
+    mode_change: Option<ModeChange>,
+    /// A remote control link that didn't say which map it is for, while
+    /// another map can be used: asked.
+    link_choice: Option<remote::Command>,
     /// The start window (and the tip it shows).
     start: start_ui::StartWindow,
     /// This version, opened for the first time (the start window says
@@ -390,6 +397,19 @@ type ToolEntry = (String, String, Option<String>, &'static str);
 /// What the tools that apply were checked against: the layer, its data
 /// generation, the selection and how many tools there were.
 type ApplicableKey = (u64, u64, Vec<mapache_core::Prim>, usize);
+
+
+/// A change of mode asked for (ADR 0027): to the server `to` (a key),
+/// said to the user once confirmed, a module to turn off after it (the
+/// one whose server it leaves), and a link of that world to carry out.
+#[derive(Clone, Debug)]
+struct ModeChange {
+    to: String,
+    confirmed: bool,
+    then_off: Option<String>,
+    /// A remote control link of that world, carried out once in it.
+    then_link: Option<remote::Command>,
+}
 
 impl App {
     /// Point icons follow the settings (on, groups, the user's rules).
@@ -436,6 +456,8 @@ impl App {
         // Every module, each as the user left it (opt-in ones off until
         // turned on), with the settings they read.
         mapache_modules::register(&mut editor, &settings, mapache_modules::chosen(&settings));
+        // Their background maps, with the built-in ones.
+        imagery::set_from_modules(&editor.module_imagery());
         // Interface language: the setting, else the system's (with the
         // user's preset packs, read in it).
         i18n::set(i18n::resolve(&settings.language));
@@ -540,6 +562,8 @@ impl App {
             quit_confirmed: false,
             quit_after_upload: false,
             reset_asking: false,
+            mode_change: None,
+            link_choice: None,
             start: start_ui::StartWindow::new(false, 0),
             new_version: None,
             latest_version: None,
@@ -577,11 +601,19 @@ impl App {
         app.outliner.rating = app.settings.accessibility_layer.as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string()));
         app.map.show_lanes = !app.settings.hide_lanes;
         app.map.show_zebras = !app.settings.hide_zebras;
+        app.apply_lanes_look();
         app.map.lanes_opacity = f32::from(app.settings.lanes_opacity.clamp(20, 100)) / 100.0;
         app.map.drag_pans = app.settings.empty_drag == "pan";
         app.map.pad_pans = app.settings.trackpad_scroll == "pan";
         // UI checks (MAPACHE_PAD_ZOOMED=1): as if two fingers had zoomed.
         app.map.pad_zoomed = std::env::var_os("MAPACHE_PAD_ZOOMED").is_some();
+        // UI checks (MAPACHE_MODE_CHANGE=dev, a server's key): as if it had
+        // been chosen in Settings > Services, its change of mode asked.
+        if let Ok(k) = std::env::var("MAPACHE_MODE_CHANGE")
+            && app.changes_mode(&k)
+        {
+            app.mode_change = Some(ModeChange { to: k, confirmed: false, then_off: None, then_link: None });
+        }
         // The start window: unless turned off, or the app opened with
         // files, or for a scripted run (MAPACHE_TAB=start shows it there).
         let scripted = std::env::var_os("MAPACHE_SCREENSHOT").is_some() || std::env::var_os("MAPACHE_ACTIONS").is_some();
@@ -638,9 +670,7 @@ impl App {
         // settings choose another or none).
         app.imagery.keys = app.settings.imagery_keys.clone();
         app.imagery.custom = app.settings.custom_imagery.clone();
-        if let Some(src) = app.settings.start_imagery().and_then(|id| imagery::builtin().into_iter().find(|s| s.id == id)) {
-            app.imagery.add(src);
-        }
+        app.add_start_imagery();
         app.add_start_layer();
         app.sync_look();
         // Sessions named on the command line (Finder's come as events).
@@ -911,7 +941,7 @@ impl App {
                 let area = matches!(id, "osm.download" | "osm.download_polygon" | "osm.download_along");
                 // The Download Area bar's pick of a server, for this one.
                 if area && params.get("server").is_none() {
-                    if let Some(s) = self.download_from {
+                    if let Some(s) = &self.download_from {
                         params["server"] = json!(s);
                     }
                 }
@@ -979,7 +1009,9 @@ impl App {
                 if let Some(p) = path {
                     let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "script".into());
                     match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Vec<ActionCall>>(&s).map_err(|e| e.to_string())) {
-                        Ok(calls) if named.is_some() => self.run_script(&name, calls),
+                        Ok(calls) if named.is_some() => {
+                            self.run_script(&name, calls);
+                        }
                         Ok(calls) => {
                             let mut access: Vec<String> = calls.iter().flat_map(|c| self.editor.access_of(&c.action, &c.params)).collect();
                             access.sort();
@@ -1256,7 +1288,13 @@ impl App {
         match result {
             Ok(loader::Done::Opened(done)) => {
                 let recovered = self.recovering.iter().position(|f| f.osm == done.path).map(|i| self.recovering.remove(i));
-                let v = self.editor.open_loaded(done.path, done.ds, done.stats, done.millis);
+                // Data of the other mode doesn't open (ADR 0027); an
+                // autosave of it stays, to recover in that mode.
+                if let Err(e) = self.editor.open_loaded(done.path, done.ds, done.stats, done.millis) {
+                    self.warn(i18n::tr_msg(&e));
+                    self.start_next_load();
+                    return;
+                }
                 if let Some(uid) = self.editor.layer().map(|l| l.uid) {
                     self.map.adopt_scene(uid, done.scene, done.updates);
                 }
@@ -1276,7 +1314,6 @@ impl App {
                 }
                 self.zoom_pending = true;
                 // The counts are next to it in the status bar already.
-                let _ = &v;
                 self.set_status(trf("Opened in {s} s", &[("s", &format!("{:.1}", done.millis as f64 / 1000.0))]));
             }
             Ok(loader::Done::Fetched { call, journal, fetched }) => {
@@ -1459,32 +1496,69 @@ impl App {
     }
 
     fn download_server(&self, params: &Value) -> mapache_io::osm_auth::Server {
-        params.get("server").and_then(Value::as_str).or(self.download_from).and_then(mapache_io::osm_auth::Server::from_key).unwrap_or_else(|| self.settings.download_server())
+        params.get("server").and_then(Value::as_str).or(self.download_from.as_deref()).and_then(mapache_io::osm_auth::Server::from_key).unwrap_or_else(|| self.settings.download_server())
     }
 
     /// Carry out a remote control request (an "Edit in JOSM" link). The
-    /// links point at openstreetmap.org data, so downloads come from there,
+    /// links point at the data of the server whose sites sent them
+    /// (openstreetmap.org's from any other), so downloads come from there,
     /// into a layer of their own unless the active one is from there too.
     fn remote_command(&mut self, c: remote::Command, ctx: &egui::Context) {
         use remote::Command as C;
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         let tags_json = |tags: &[(String, String)]| Value::Object(tags.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+        if let C::LoadAndZoom { server, .. } | C::LoadObject { server, .. } = &c
+            && server.is_empty()
+        {
+            // Not said where from: the map in use's when it isn't
+            // OpenStreetMap's (its site sent it, most likely); in normal
+            // mode OpenStreetMap's, unless a module adds another map: then
+            // asked which.
+            let here = self.editor.server.clone();
+            let others = mapache_io::osm_auth::Server::known().into_iter().any(|s| s.world() != mapache_io::osm_auth::OSM_WORLD);
+            if here.world() != mapache_io::osm_auth::OSM_WORLD {
+                return self.remote_command(c.with_server(&here.key()), ctx);
+            }
+            if others {
+                self.link_choice = Some(c);
+                return;
+            }
+            return self.remote_command(c.with_server("live"), ctx);
+        }
+        if let C::LoadAndZoom { server, .. } | C::LoadObject { server, .. } = &c {
+            // From the sites of a map whose module is off: not loaded.
+            if let Some(module) = server.strip_prefix(remote::MODULE_OFF) {
+                let name = self.editor.modules().find(|(m, _)| m.id == module).map(|(m, _)| tr(m.name).to_string()).unwrap_or_default();
+                self.warn(trf("This link is from {map}: turn on its module in Settings > Modules to edit there", &[("map", &name)]));
+                return;
+            }
+            // Another world's: its mode, asked first; the link once in it.
+            // Back to OpenStreetMap's, the development server stays the one
+            // in use (U1): the link downloads from openstreetmap.org into
+            // its own layer, as always.
+            if self.changes_mode(server) {
+                let osm = mapache_io::osm_auth::Server::from_key(server).is_some_and(|s| s.world() == mapache_io::osm_auth::OSM_WORLD);
+                let to = if osm { "dev".to_string() } else { server.clone() };
+                self.mode_change = Some(ModeChange { to, confirmed: false, then_off: None, then_link: Some(c) });
+                return;
+            }
+        }
         match c {
-            C::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset } => {
+            C::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, server } => {
                 self.review.set_hints(changeset.comment);
                 self.zoom_target = Some(bbox);
                 if zoom_only {
                     self.remote_select(select, add_tags, false);
                 } else {
                     self.remote_after = Some((select, add_tags, false));
-                    self.run(ActionCall::new("osm.download", json!({ "bbox": bbox.swne(), "new_layer": new_layer, "server": "live" })));
+                    self.run(ActionCall::new("osm.download", json!({ "bbox": bbox.swne(), "new_layer": new_layer, "server": server })));
                 }
             }
-            C::LoadObject { ids, new_layer, add_tags, changeset } => {
+            C::LoadObject { ids, new_layer, add_tags, changeset, server } => {
                 self.review.set_hints(changeset.comment);
                 let list: Vec<String> = ids.iter().map(ToString::to_string).collect();
                 self.remote_after = Some((ids, add_tags, true));
-                self.run(ActionCall::new("osm.download_object", json!({ "ids": list, "new_layer": new_layer, "server": "live" })));
+                self.run(ActionCall::new("osm.download_object", json!({ "ids": list, "new_layer": new_layer, "server": server })));
             }
             C::Import { url, read_only: true, name, origin, .. } => {
                 let task_url = mapache_editor::tasking::TaskArea::from_url(&url, None).map(|_| url.clone());
@@ -2621,27 +2695,91 @@ impl App {
         }
     }
 
+    /// The lanes module's drawing settings, to the map and the lanes
+    /// panel.
+    fn apply_lanes_look(&mut self) {
+        let s = &self.settings;
+        let colour = |c: Option<[u8; 3]>, usual: egui::Color32| c.map_or(usual, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+        let look = lanes_mesh::Look {
+            bus: colour(s.lanes_bus_colour, lanes_ui::BUS_RED),
+            bike: colour(s.lanes_bike_colour, lanes_ui::BIKE_GREEN),
+            repeat_arrows: !s.lanes_one_arrow,
+            arrow_every: s.lanes_arrow_every.map_or(lanes_mesh::ARROW_EVERY_M, |m| m.clamp(*settings_ui::LANES_ARROW_EVERY.start(), *settings_ui::LANES_ARROW_EVERY.end())),
+            sign_lines: !s.lanes_no_sign_lines,
+        };
+        self.map.lanes_look = look;
+        self.map.lanes_scale = map::lanes_scale(&s.lanes_zoom);
+        lanes_ui::set_colours(look.bus, look.bike);
+    }
+
+    /// The imagery to start with, as the settings say; one of real places
+    /// on a map that isn't (refused, and said) gives way to the server's
+    /// own background.
+    fn add_start_imagery(&mut self) {
+        self.imagery_world();
+        let find = |id: &str| imagery::builtin().into_iter().find(|s| s.id == id);
+        if let Some(src) = self.settings.start_imagery().and_then(|id| find(&id)) {
+            self.imagery.add(src);
+        }
+        if self.imagery.layers.is_empty()
+            && !self.imagery.refused.is_empty()
+            && let Some(src) = self.editor.server.info().background.and_then(|id| find(&id))
+        {
+            self.imagery.add(src);
+        }
+    }
+
+    /// Tell the imagery whether the server in use is of real places, and
+    /// its sites.
+    fn imagery_world(&mut self) {
+        let info = self.editor.server.info();
+        self.imagery.set_earth(info.on_earth, info.sites);
+    }
+
+    /// The server in use changed: unless the user chose a background to
+    /// start with, the new server's own (ADR 0027) takes the place of the
+    /// old one's, under the others.
+    fn server_background(&mut self) {
+        if self.settings.start_imagery.is_some() {
+            return;
+        }
+        let defaults: Vec<String> = std::iter::once(mapache_editor::config::DEFAULT_IMAGERY.to_string()).chain(mapache_io::osm_auth::servers().into_iter().filter_map(|s| s.background)).collect();
+        let want = self.settings.start_imagery();
+        self.imagery.layers.retain(|l| !defaults.contains(&l.source.id) || Some(&l.source.id) == want.as_ref());
+        if let Some(src) = want.filter(|id| !self.imagery.layers.iter().any(|l| l.source.id == *id)).and_then(|id| imagery::builtin().into_iter().find(|s| s.id == id)) {
+            self.imagery.add_at(0, src);
+        }
+    }
+
     /// Run a script (a list of actions, as "Export Session as Script"
-    /// writes). Edits only: as one undo step, all or nothing. With files
-    /// opened, data downloaded or layers closed: one by one, in order,
-    /// stopping at the first error. Uploads never run from a script.
-    fn run_script(&mut self, name: &str, calls: Vec<ActionCall>) {
+    /// writes). Edits only: as one undo step, all or nothing, marked as
+    /// made at once (the upload's review suggests mechanical=yes). With
+    /// files opened, data downloaded or layers closed: one by one, in
+    /// order, stopping at the first error. Uploads never run from a
+    /// script. How many objects the one step changed (0 run one by one).
+    fn run_script(&mut self, name: &str, calls: Vec<ActionCall>) -> usize {
         if calls.iter().any(|c| c.action == "osm.upload") {
             self.set_status(trf("⚠ {name}: macros don't upload — review and upload yourself", &[("name", &name)]));
-            return;
+            return 0;
         }
         let n = calls.len();
         let structural = |c: &ActionCall| matches!(c.action.as_str(), "file.open" | "file.new" | "file.save" | "reference.open" | "osm.download" | "osm.download_polygon" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "session.reset" | "layer.close") || c.action.starts_with("app.") || c.action.starts_with("ui.");
         if self.editor.layer().is_some() && !calls.iter().any(structural) {
-            let batch = ActionCall::new("edit.batch", json!({ "name": name, "calls": calls }));
+            let before = self.editor.layer().map_or(0, |l| l.history.len_done());
+            let batch = ActionCall::new("edit.batch", json!({ "name": name, "calls": calls, "mechanical": true }));
             let r = self.editor.run(&batch);
             // The edits' own messages first: the script's summary stays.
             self.handle_events();
-            match r {
-                Ok(_) => self.set_status(i18n::trnf("Macro {name}: {n} action, one undo step", "Macro {name}: {n} actions, one undo step", n, &[("name", &name)])),
-                Err(e) => self.set_status(trf("⚠ {name}: {e}", &[("name", &name), ("e", &i18n::tr_msg(&e))])),
-            }
-            return;
+            return match r {
+                Ok(_) => {
+                    self.set_status(i18n::trnf("Macro {name}: {n} action, one undo step", "Macro {name}: {n} actions, one undo step", n, &[("name", &name)]));
+                    self.editor.layer().map_or(0, |l| l.history.changed_since(before).0)
+                }
+                Err(e) => {
+                    self.set_status(trf("⚠ {name}: {e}", &[("name", &name), ("e", &i18n::tr_msg(&e))]));
+                    0
+                }
+            };
         }
         for (i, c) in calls.iter().enumerate() {
             if c.action.starts_with("app.") || c.action.starts_with("ui.") {
@@ -2649,7 +2787,7 @@ impl App {
             }
             if let Err(e) = self.editor.run(c) {
                 self.set_status(trf("⚠ {name}, action {i} ({action}): {e} — the ones before it stay done", &[("name", &name), ("i", &(i + 1)), ("action", &c.action), ("e", &i18n::tr_msg(&e))]));
-                return;
+                return 0;
             }
             if c.action == "file.open" {
                 self.zoom_pending = true;
@@ -2657,6 +2795,7 @@ impl App {
         }
         self.handle_events();
         self.set_status(i18n::trnf("Macro {name}: {n} action", "Macro {name}: {n} actions", n, &[("name", &name)]));
+        0
     }
 
     /// Frame the selected objects (relations through their members). A
@@ -3055,6 +3194,11 @@ impl App {
             Ok(f) => f,
             Err(e) => return self.set_status(trf("⚠ Not a Mapache session: {e}", &[("e", &e.to_string())])),
         };
+        // A session of the other mode doesn't open, nor replaces what is
+        // open (ADR 0027).
+        if let Some(e) = data.iter().find_map(|ds| self.editor.other_world(ds)) {
+            return self.warn(i18n::tr_msg(&e));
+        }
         self.run(ActionCall::new("session.reset", json!({ "force": true })));
         self.imagery.layers.clear();
         let mut problems: Vec<String> = Vec::new();
@@ -3065,7 +3209,8 @@ impl App {
                 problems.push(trf("{name} will ask where to save: its file isn't in the session's folder", &[("name", &entry.name)]));
             }
             let at = save_to.clone().unwrap_or_else(|| path.with_file_name(&entry.name));
-            self.editor.open_loaded(at, ds, Default::default(), 0);
+            // Checked above: of the world in use.
+            let _ = self.editor.open_loaded(at, ds, Default::default(), 0);
             if let Some(l) = self.editor.layer_mut() {
                 l.name = entry.name.clone();
                 l.path = save_to;
@@ -3134,7 +3279,7 @@ impl App {
     /// A file or session opened or saved, first in the recent ones.
     fn remember_file(&mut self, path: &std::path::Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        mapache_editor::config::remember_file(&mut self.settings.recent_files, &path, cache::now());
+        mapache_editor::config::remember_file(&mut self.settings.recent_files, &path, cache::now(), &self.editor.server.key());
         self.save_settings();
     }
 
@@ -3154,7 +3299,7 @@ impl App {
             }
             _ => return,
         };
-        let d = mapache_editor::config::RecentDownload { action: action.to_string(), params: params.clone(), label, at: cache::now() };
+        let d = mapache_editor::config::RecentDownload { action: action.to_string(), params: params.clone(), label, at: cache::now(), server: self.editor.server.key() };
         mapache_editor::config::remember_download(&mut self.session_downloads, d.clone());
         mapache_editor::config::remember_download(&mut self.settings.recent_downloads, d);
         self.save_settings();
@@ -3179,13 +3324,15 @@ impl App {
             .filter_map(|l| serde_json::to_value(session::ImageryEntry { source: l.source.entry(&self.imagery.keys), name: l.name.clone(), visible: l.visible, opacity: l.opacity, offset: l.offset }).ok())
             .collect();
         let downloads = if self.session_path.is_some() { Vec::new() } else { self.session_downloads.clone() };
-        mapache_editor::config::LastWork { files, downloads, imagery, view: Some((center.lat(), center.lon(), self.map.scale)) }
+        mapache_editor::config::LastWork { files, downloads, imagery, view: Some((center.lat(), center.lon(), self.map.scale)), server: self.editor.server.key() }
     }
 
     /// Open again what was open when the app last closed: the files, the
     /// same downloads (fresh data), the imagery and the view.
     fn resume(&mut self) {
-        let Some(w) = self.settings.last_work.clone() else { return };
+        // Only where it was left: another server's is its own (ADR 0028).
+        let key = self.editor.server.key();
+        let Some(w) = self.settings.last_work.clone().filter(|w| mapache_editor::config::of_server(&w.server, &key)) else { return };
         if !w.imagery.is_empty() && !w.files.iter().any(|f| is_session(f)) {
             let entries: Vec<session::ImageryEntry> = w.imagery.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
             self.imagery.layers.clear();
@@ -3260,18 +3407,27 @@ impl App {
             return;
         }
         self.poll_updates();
-        let server = self.settings.server();
-        let dev = (!server.is_live()).then(|| server.web.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string());
+        let server = self.editor.server.clone();
+        let host = server.web.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string();
+        // A sandbox, or another map's mode: said, with where uploads go.
+        let dev = (!server.is_real()).then(|| host.clone());
+        let mode = (!server.on_earth()).then(|| (servers::label(&server), host));
+        // Each server's own recent files, downloads and work to pick up.
+        let key = server.key();
+        let recent: Vec<_> = self.settings.recent_files.iter().filter(|r| mapache_editor::config::of_server(&r.server, &key)).cloned().collect();
+        let downloads: Vec<_> = self.settings.recent_downloads.iter().filter(|r| mapache_editor::config::of_server(&r.server, &key)).cloned().collect();
+        let last = self.settings.last_work.as_ref().filter(|w| mapache_editor::config::of_server(&w.server, &key));
         let st = start_ui::StartState {
             version: version_label(),
             new_version: self.new_version.clone(),
             available: self.latest_version.clone().filter(|v| updates::is_newer(v, env!("MAPACHE_VERSION"))),
             updates_off: !self.settings.check_updates,
             dev_server: dev,
+            mode,
             recover: &mut self.recover,
-            recent: &self.settings.recent_files,
-            downloads: &self.settings.recent_downloads,
-            last: self.settings.last_work.as_ref(),
+            recent: &recent,
+            downloads: &downloads,
+            last,
             show_at_start: !self.settings.start_window_off,
         };
         let outs = self.start.ui(ctx, st);
@@ -3282,11 +3438,12 @@ impl App {
                 StartOut::Discard => self.apply_recovery("discard"),
                 StartOut::Open(p) => self.open_file(p),
                 StartOut::Forget(p) => {
-                    self.settings.recent_files.retain(|r| r.path != p);
+                    self.settings.recent_files.retain(|r| !(r.path == p && mapache_editor::config::of_server(&r.server, &key)));
                     self.save_settings();
                 }
+                // This server's only.
                 StartOut::ClearRecent => {
-                    self.settings.recent_files.clear();
+                    self.settings.recent_files.retain(|r| !mapache_editor::config::of_server(&r.server, &key));
                     self.save_settings();
                 }
                 // Asked again, and the map fits its area (it may be anywhere).
@@ -3330,9 +3487,7 @@ impl App {
         self.imagery = imagery::Imagery::new(self.ctx.clone());
         self.imagery.keys = self.settings.imagery_keys.clone();
         self.imagery.custom = self.settings.custom_imagery.clone();
-        if let Some(src) = self.settings.start_imagery().and_then(|id| imagery::builtin().into_iter().find(|s| s.id == id)) {
-            self.imagery.add(src);
-        }
+        self.add_start_imagery();
         self.preview = None;
         self.last_tool = None;
         self.remote_after = None;
@@ -3372,6 +3527,165 @@ impl App {
         } else if layers.len() > 1 {
             self.start_layer = None;
             let _ = self.editor.run(&ActionCall::new("layer.close", json!({ "index": i })));
+        }
+    }
+
+    /// Turn a module on or off, as Settings > Modules asks.
+    fn set_module(&mut self, id: String, on: bool) {
+        match self.editor.set_module_enabled(&id, on) {
+            Ok(()) => {
+                self.settings.disabled_modules.retain(|d| *d != id);
+                self.settings.enabled_modules.retain(|d| *d != id);
+                if on {
+                    self.settings.enabled_modules.push(id);
+                } else {
+                    self.settings.disabled_modules.push(id);
+                }
+                self.save_settings();
+                // Its servers and maps come and go too: the one in use may
+                // be gone (the development server then, U1) or back.
+                imagery::set_from_modules(&self.editor.module_imagery());
+                let before = self.editor.server.clone();
+                self.editor.use_server(&self.settings);
+                if self.editor.server != before {
+                    self.sync_account();
+                    self.download_from = None;
+                    self.server_background();
+                }
+                // Its tools come and go: menus, keys, palette.
+                self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), &self.settings.keymap_preset);
+                self.apply_keys();
+            }
+            Err(e) => self.set_status(e),
+        }
+    }
+
+    /// Whether the server `key` names is of another world than the one in
+    /// use: going there is a change of mode (ADR 0027).
+    fn changes_mode(&self, key: &str) -> bool {
+        mapache_io::osm_auth::Server::from_key(key).is_some_and(|s| !mapache_io::osm_auth::same_world(&s.web, &self.editor.server.web))
+    }
+
+    /// A change of mode asked for: said first (what changes, and that a
+    /// new session starts), then unsaved edits saved or let go, then done.
+    fn mode_guard(&mut self, ctx: &egui::Context) {
+        let Some(m) = self.mode_change.clone() else { return };
+        let Some(to) = mapache_io::osm_auth::Server::from_key(&m.to) else {
+            self.mode_change = None;
+            return;
+        };
+        if !m.confirmed {
+            let entering = !to.on_earth();
+            let name = servers::label(&to);
+            let (title, yes) = if entering {
+                (trf("Activate {map} mode?", &[("map", &name)]), trf("Activate {map} mode", &[("map", &name)]))
+            } else {
+                (tr("Back to normal mode?").to_string(), tr("Back to normal mode").to_string())
+            };
+            let warning = to.info().warning;
+            // Short, as a list; the map's warning last, marked.
+            let choice = theme::confirm(ctx, "mode_change", &title, &yes, false, |ui| {
+                // Room between the lines; a wrapped line stays under its
+                // own text, not under the bullet.
+                ui.spacing_mut().item_spacing.y = theme::space::M;
+                let line = |ui: &mut egui::Ui, mark: RichText, text: RichText| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = theme::space::S;
+                        ui.label(mark);
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                };
+                let item = |ui: &mut egui::Ui, text: String| line(ui, RichText::new("•"), RichText::new(text));
+                if entering {
+                    item(ui, trf("Mapache will use {map} for downloads, uploads, notes and search.", &[("map", &name)]));
+                } else {
+                    item(ui, trf("Mapache will use {map} again.", &[("map", &name)]));
+                }
+                item(ui, tr("A new session will open.").to_string());
+                if entering && let Some(w) = &warning {
+                    let ink = theme::warning(ui);
+                    line(ui, RichText::new(icons::icon("triangle-alert")).color(ink), RichText::new(tr(w)).color(ink));
+                }
+                ui.add_space(theme::space::S);
+            });
+            match choice {
+                Some(true) => self.mode_change.as_mut().unwrap().confirmed = true,
+                Some(false) => self.mode_change = None,
+                None => {}
+            }
+            return;
+        }
+        // Unsaved edits: saved, reviewed or let go first, as on quitting.
+        let names = self.unsaved_layers();
+        if !names.is_empty() {
+            let Some(choice) = leave_ui::ask(ctx, leave_ui::Leaving::NewSession, &names, self.saving_asks_where()) else { return };
+            if !self.leave(choice) {
+                self.mode_change = None;
+                return;
+            }
+        }
+        self.mode_change = None;
+        self.change_mode(m, &to, ctx);
+    }
+
+    /// Which map a link that didn't say is for: OpenStreetMap, or one a
+    /// module adds (then its mode is asked for, as from its own site).
+    fn link_choice_guard(&mut self, ctx: &egui::Context) {
+        if self.link_choice.is_none() {
+            return;
+        }
+        let maps: Vec<mapache_io::osm_auth::Server> = std::iter::once(mapache_io::osm_auth::Server::live())
+            .chain(mapache_io::osm_auth::Server::known().into_iter().filter(|s| s.world() != mapache_io::osm_auth::OSM_WORLD))
+            .collect();
+        let mut picked: Option<Option<String>> = None;
+        let modal = theme::modal(ctx, "link_choice", |ui| {
+            ui.set_width(theme::ROW * 17.5);
+            theme::dialog_title(ui, tr("Which map is this link for?"));
+            ui.label(tr("The site that sent it didn't say."));
+            ui.add_space(theme::space::L);
+            ui.horizontal(|ui| {
+                if ui.button(tr("Cancel")).clicked() {
+                    picked = Some(None);
+                }
+                for s in &maps {
+                    if ui.button(icons::with(servers::icon(s), &servers::label(s))).clicked() {
+                        picked = Some(Some(s.key()));
+                    }
+                }
+            });
+        });
+        let picked = picked.or_else(|| modal.should_close().then_some(None));
+        if let Some(choice) = picked
+            && let Some(c) = self.link_choice.take()
+            && let Some(key) = choice
+        {
+            self.remote_command(c.with_server(&key), ctx);
+        }
+    }
+
+    /// Change to the server `m` names and its mode: its settings, a new
+    /// session in it, the module to turn off if that was asked.
+    fn change_mode(&mut self, m: ModeChange, to: &mapache_io::osm_auth::Server, ctx: &egui::Context) {
+        self.settings.server = m.to;
+        self.editor.use_server(&self.settings);
+        self.sync_account();
+        self.download_from = None;
+        // Everything of the other mode goes (layers, clipboard, history);
+        // the imagery starts again, the new map's.
+        self.run(ActionCall::new("session.reset", json!({ "force": true })));
+        if let Some(id) = m.then_off {
+            self.set_module(id, false);
+        }
+        self.save_settings();
+        let name = servers::label(to);
+        if to.on_earth() {
+            self.set_status(trf("Normal mode: {map}", &[("map", &name)]));
+        } else {
+            self.set_status(trf("{map} mode", &[("map", &name)]));
+        }
+        // The link that asked for it, now in its world.
+        if let Some(link) = m.then_link {
+            self.remote_command(link, ctx);
         }
     }
 
@@ -3922,6 +4236,8 @@ impl eframe::App for App {
                 if search.clicked() {
                     self.palette.toggle();
                 }
+                // The mode, while it isn't the normal one (ADR 0027).
+                let mode = (!self.editor.server.on_earth()).then(|| servers::label(&self.editor.server));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Layout toggles: a window drawn with its side panel, the
                     // panel's part lit while it shows.
@@ -3945,6 +4261,11 @@ impl eframe::App for App {
                     }
                     if toggle(ui, true, &key_tip(tr("Left Panel"), "ui.toggle_left"), self.show_left) {
                         app_cmds.push("ui.toggle_left");
+                    }
+                    if let Some(name) = &mode {
+                        ui.add_space(theme::space::M);
+                        theme::warning_pill(ui, icons::with("map", &trf("{map} mode", &[("map", name)])))
+                            .on_hover_text(tr("Data, imagery and links of this map only; what is made for real places is off. Settings > Services goes back to normal mode."));
                     }
                 });
             });
@@ -4080,6 +4401,8 @@ impl eframe::App for App {
                 self.map.rating = self.outliner.rating.clone();
                 self.outliner.show_lanes = self.map.show_lanes;
                 self.outliner.show_zebras = self.map.show_zebras;
+                // As the imagery: by the server in use.
+                self.outliner.earth = self.editor.server.on_earth();
                 self.outliner.lanes_opacity = self.settings.lanes_opacity.clamp(20, 100);
                 let me = self.account().map(|a| a.user.clone());
                 let overlays = outliner::Overlays { photos: &mut self.photos, notes: &mut self.notes, scale: self.map.scale, notes_server: tr(&self.settings.server().name).to_string(), me };
@@ -4182,6 +4505,7 @@ impl eframe::App for App {
                     server: &server.name,
                     web: &server.web,
                     live: server.is_live(),
+                    real: server.is_real(),
                     user: user.as_deref(),
                     accounts: names.iter().map(String::as_str).collect(),
                     default,
@@ -4342,11 +4666,11 @@ impl eframe::App for App {
                         // Source server: data from openstreetmap.org can be
                         // looked at and edited here, but only uploaded there.
                         let configured = self.settings.server();
-                        let label = |s: &mapache_io::osm_auth::Server| if s.is_live() { "OpenStreetMap" } else { tr("Development server") };
-                        egui::ComboBox::from_id_salt("download_from").selected_text(icons::with(if from.is_live() { "globe" } else { "flask-conical" }, label(&from))).show_ui(ui, |ui| {
-                            for (key, s) in [("dev", mapache_io::osm_auth::Server::dev()), ("live", mapache_io::osm_auth::Server::live())] {
-                                if ui.selectable_label(from.web == s.web, label(&s)).clicked() {
-                                    self.download_from = Some(key);
+                        egui::ComboBox::from_id_salt("download_from").selected_text(icons::with(servers::icon(&from), &servers::label(&from))).show_ui(ui, |ui| {
+                            // The mode's servers only (ADR 0027).
+                            for s in mapache_io::osm_auth::Server::known().into_iter().filter(|s| mapache_io::osm_auth::same_world(&s.web, &configured.web)) {
+                                if ui.selectable_label(from.web == s.web, servers::label(&s)).clicked() {
+                                    self.download_from = Some(s.key());
                                 }
                             }
                         }).response.on_hover_text(trf("Where the data comes from. Uploads go to the {server}; data from elsewhere can be edited but not uploaded there.", &[("server", &tr(&configured.name))]));
@@ -4719,9 +5043,9 @@ impl eframe::App for App {
                 }
             }
             if let Some((name, calls)) = self.script_run.ui(&ctx, &label) {
-                self.run_script(&name, calls);
+                let changed = self.run_script(&name, calls);
                 let said = self.status.0.clone();
-                self.script_run.ran(said);
+                self.script_run.ran(said, changed);
             }
         }
 
@@ -4742,14 +5066,21 @@ impl eframe::App for App {
         if let Some(c) = self.replace_win.ui(&ctx, &mut self.editor) {
             calls.push(c);
         }
-        if let Some(run) = self.query_win.ui(&ctx, area, from_rect) {
+        let query_server = self.editor.query_server();
+        if let Some(run) = self.query_win.ui(&ctx, area, from_rect, &query_server) {
             if from_rect {
                 self.map.pending_area = None;
             }
             self.run(ActionCall::new("osm.download_query", json!({ "bbox": area.swne(), "query": run.query, "new_layer": run.new_layer })));
         }
+        // Imagery of real places only on a map of them (ADR 0027).
+        self.imagery_world();
+        if !self.imagery.refused.is_empty() {
+            let names = std::mem::take(&mut self.imagery.refused).join(", ");
+            self.warn(trf("Imagery of real places isn't shown on this map: {names}", &[("names", &names)]));
+        }
         // Street photos.
-        self.photos.tick(&ctx, self.map.view_bbox(), self.map.scale);
+        self.photos.tick(&ctx, self.map.view_bbox(), self.map.scale, self.editor.on_earth());
         for done in std::mem::take(&mut self.photos.folders_done) {
             self.photo_folder_read(done);
         }
@@ -4919,10 +5250,23 @@ impl eframe::App for App {
                 light_ui: self.settings.ui_theme == "light",
                 accent: theme::parse_hex(&self.settings.accent_color),
                 link: theme::parse_hex(&self.settings.link_color),
-                accounts: [mapache_io::osm_auth::Server::dev(), mapache_io::osm_auth::Server::live()]
+                accounts: mapache_io::osm_auth::Server::known()
                     .into_iter()
                     .map(|s| settings_ui::ServerAccount {
+                        key: s.key(),
+                        name: if s.is_live() {
+                            tr("OpenStreetMap Server").to_string()
+                        } else if s == mapache_io::osm_auth::Server::dev() {
+                            tr("Development Server").to_string()
+                        } else {
+                            // TRANSLATORS: a server's box in Settings > Services, as "OpenStreetMap Server".
+                            trf("{server} Server", &[("server", &tr(&s.name))])
+                        },
+                        icon: servers::icon(&s),
                         live: s.is_live(),
+                        real: s.is_real(),
+                        world: s.world(),
+                        warning: s.info().warning,
                         users: self.accounts.iter().filter(|a| a.server == s.web).map(|a| a.user.clone()).collect(),
                         default: mapache_editor::default_index(&self.accounts, &s.web),
                         can_sign_in: mapache_io::osm_auth::client_id(&s).is_some(),
@@ -4939,7 +5283,9 @@ impl eframe::App for App {
                 start_layer: !self.settings.start_layer_off,
                 start_window: !self.settings.start_window_off,
                 imagery_keys: &self.settings.imagery_keys,
-                upload_live: server.is_live(),
+                server_key: server.key(),
+                server_world: server.world(),
+                server_earth: server.on_earth(),
                 remote_on: !self.settings.remote_control_off,
                 tag_hints: !self.settings.tag_hints_off,
                 mode_help: !self.settings.mode_help_off,
@@ -4947,6 +5293,14 @@ impl eframe::App for App {
                 remote_error: self.remote_error.as_deref(),
                 road_widths: &self.settings.sidewalk_road_widths,
                 driving_side: &self.settings.driving_side,
+                lanes: settings_ui::LanesOptions {
+                    zoom: self.settings.lanes_zoom.clone(),
+                    repeat_arrows: !self.settings.lanes_one_arrow,
+                    arrow_every: self.map.lanes_look.arrow_every,
+                    sign_lines: !self.settings.lanes_no_sign_lines,
+                    bus: self.settings.lanes_bus_colour,
+                    bike: self.settings.lanes_bike_colour,
+                },
                 agents: self.agents_state(),
             };
             let outs = self.settings_win.ui(&ctx, &mut self.keys, &st);
@@ -4992,12 +5346,16 @@ impl eframe::App for App {
                         theme::set_light(&ctx, light);
                         self.save_settings();
                     }
-                    settings_ui::Out::SetServer(live) => {
-                        self.settings.server = if live { "live" } else { "dev" }.into();
-                        self.editor.server = self.settings.server();
+                    settings_ui::Out::SetServer(key) if self.changes_mode(&key) => {
+                        self.mode_change = Some(ModeChange { to: key, confirmed: false, then_off: None, then_link: None });
+                    }
+                    settings_ui::Out::SetServer(key) => {
+                        self.settings.server = key;
+                        // Downloads, uploads and place searches.
+                        self.editor.use_server(&self.settings);
                         // That server's account, if signed in there before.
                         self.sync_account();
-                        self.editor.download_server = self.settings.download_server();
+                        self.server_background();
                         // The download bar follows the setting again.
                         self.download_from = None;
                         self.save_settings();
@@ -5118,6 +5476,16 @@ impl eframe::App for App {
                         self.apply_poi_settings();
                         self.save_settings();
                     }
+                    settings_ui::Out::SetLanes(o) => {
+                        self.settings.lanes_zoom = o.zoom;
+                        self.settings.lanes_one_arrow = !o.repeat_arrows;
+                        self.settings.lanes_arrow_every = (o.arrow_every != lanes_mesh::ARROW_EVERY_M).then_some(o.arrow_every);
+                        self.settings.lanes_no_sign_lines = !o.sign_lines;
+                        self.settings.lanes_bus_colour = o.bus;
+                        self.settings.lanes_bike_colour = o.bike;
+                        self.apply_lanes_look();
+                        self.settings_unsaved = true;
+                    }
                     settings_ui::Out::SetDrivingSide(side) => {
                         self.settings.driving_side = side;
                         self.editor.apply_settings(&self.settings);
@@ -5131,24 +5499,12 @@ impl eframe::App for App {
                         self.preview = None;
                         self.settings_unsaved = true;
                     }
-                    settings_ui::Out::SetModule(id, on) => {
-                        match self.editor.set_module_enabled(&id, on) {
-                            Ok(()) => {
-                                self.settings.disabled_modules.retain(|d| *d != id);
-                                self.settings.enabled_modules.retain(|d| *d != id);
-                                if on {
-                                    self.settings.enabled_modules.push(id);
-                                } else {
-                                    self.settings.disabled_modules.push(id);
-                                }
-                                self.save_settings();
-                                // Its tools come and go: menus, keys, palette.
-                                self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), &self.settings.keymap_preset);
-                                self.apply_keys();
-                            }
-                            Err(e) => self.set_status(e),
-                        }
+                    // Turning off the module whose server is in use leaves
+                    // its mode: asked first, a new session (ADR 0027).
+                    settings_ui::Out::SetModule(id, false) if self.editor.module_server_keys(&id).contains(&self.settings.server) => {
+                        self.mode_change = Some(ModeChange { to: "dev".into(), confirmed: false, then_off: Some(id), then_link: None });
                     }
+                    settings_ui::Out::SetModule(id, on) => self.set_module(id, on),
                     settings_ui::Out::SetLanguage(lang) => {
                         i18n::set(lang);
                         self.editor.set_language(lang);
@@ -5183,15 +5539,19 @@ impl eframe::App for App {
                         self.photos.set_mapillary_token(t);
                         self.save_settings();
                     }
-                    settings_ui::Out::SignIn(live) => self.sign_in(if live { mapache_io::osm_auth::Server::live() } else { mapache_io::osm_auth::Server::dev() }),
-                    settings_ui::Out::SignOut(live, user) => {
-                        let web = if live { mapache_io::osm_auth::Server::live() } else { mapache_io::osm_auth::Server::dev() }.web;
+                    settings_ui::Out::SignIn(key) => {
+                        if let Some(s) = mapache_io::osm_auth::Server::in_table(&key) {
+                            self.sign_in(s);
+                        }
+                    }
+                    settings_ui::Out::SignOut(key, user) => {
+                        let web = mapache_io::osm_auth::Server::from_key(&key).map(|s| s.web).unwrap_or_default();
                         if let Some(a) = self.account_named(&web, &user) {
                             self.sign_out(&a);
                         }
                     }
-                    settings_ui::Out::MakeDefault(live, user) => {
-                        let web = if live { mapache_io::osm_auth::Server::live() } else { mapache_io::osm_auth::Server::dev() }.web;
+                    settings_ui::Out::MakeDefault(key, user) => {
+                        let web = mapache_io::osm_auth::Server::from_key(&key).map(|s| s.web).unwrap_or_default();
                         if let Some(a) = self.account_named(&web, &user) {
                             match mapache_editor::config::make_default_account(&a) {
                                 Ok(()) => {
@@ -5275,6 +5635,8 @@ impl eframe::App for App {
         self.recovery_dialog(&ctx);
         self.quit_guard(&ctx);
         self.reset_guard(&ctx);
+        self.mode_guard(&ctx);
+        self.link_choice_guard(&ctx);
     }
 }
 

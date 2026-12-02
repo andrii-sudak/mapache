@@ -30,8 +30,19 @@ const FEW_NODES: usize = 20_000;
 const VERTEX_SCALE: f64 = 1.2;
 const PICK_PX: f32 = 7.0;
 /// Lanes module: roads are drawn with their lanes from this close (metres
-/// per point).
+/// per point), usually; the module's settings can change it
+/// (`lanes_scale`).
 const LANES_SCALE: f64 = 1.0;
+
+/// From how close roads are drawn with their lanes, as the lanes module's
+/// setting says ("closer", "farther", else as usual).
+pub fn lanes_scale(zoom: &str) -> f64 {
+    match zoom {
+        "closer" => LANES_SCALE / 2.0,
+        "farther" => LANES_SCALE * 2.0,
+        _ => LANES_SCALE,
+    }
+}
 /// Overlays skip outlining huge selections (they would cost more than
 /// they show).
 const MAX_OUTLINED: usize = 4000;
@@ -324,6 +335,10 @@ pub struct MapView {
     pub show_lanes: bool,
     /// Lanes module: marked crossings drawn on them (zebras).
     pub show_zebras: bool,
+    /// Lanes module: drawn from this close (metres per point).
+    pub lanes_scale: f64,
+    /// Lanes module: how they look (colours, arrows, stop lines).
+    pub lanes_look: crate::lanes_mesh::Look,
     /// How opaque roads drawn with their lanes are (0.2 to 1).
     pub lanes_opacity: f32,
     /// The drawn rectangle, editable until confirmed (projected min, max).
@@ -466,6 +481,8 @@ impl Default for MapView {
             gaps: None,
             show_lanes: true,
             show_zebras: true,
+            lanes_scale: LANES_SCALE,
+            lanes_look: Default::default(),
             lanes_opacity: 1.0,
             pending_area: None,
             button_pan: false,
@@ -2600,7 +2617,7 @@ impl MapView {
     /// then the few icons over them. Only roads whose lanes or bike lanes
     /// are tagged.
     fn draw_lanes_gpu(&mut self, painter: &egui::Painter, uid: u64, ds: &DataSet, selection: &[Prim], format: egui_wgpu::wgpu::TextureFormat) {
-        if self.scale > LANES_SCALE {
+        if self.scale > self.lanes_scale {
             return;
         }
         let picked = match selection {
@@ -2608,7 +2625,7 @@ impl MapView {
             _ => None,
         };
         // The selection changes nothing drawn but the lane picked.
-        let key = crate::cache::hash_of(&(ds.generation(), uid, &picked, self.show_zebras, format!("{:?}", self.look.filters)));
+        let key = crate::cache::hash_of(&(ds.generation(), uid, &picked, self.show_zebras, self.lanes_look, format!("{:?}", self.look.filters)));
         let (a, b) = (self.to_world(self.rect.left_top()), self.to_world(self.rect.right_bottom()));
         let view = [a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)];
         // One origin while the view stays within 50 km of it (f32 metres).
@@ -2683,7 +2700,7 @@ impl MapView {
             ways.retain(|&w| mapache_mod_lanes::is_road(ds, w));
             ways.truncate(8000);
             let roads = ways.into_iter().map(|w| crate::lanes_mesh::RoadIn { way: w, lanes: cache.lanes.entry(w).or_insert_with(|| self.lanes_of(ds, w).map(|(l, dm, _, fade)| (l, dm, fade))).clone() }).collect();
-            let built = crate::lanes_mesh::build(&crate::lanes_mesh::Input { ds, origin: cache.origin, roads, picked: picked.clone(), zebras: self.show_zebras, own: Some((own, area)), memo: &cache.memo });
+            let built = crate::lanes_mesh::build(&crate::lanes_mesh::Input { ds, origin: cache.origin, roads, picked: picked.clone(), zebras: self.show_zebras, look: self.lanes_look, own: Some((own, area)), memo: &cache.memo });
             self.lanes_queue.lock().unwrap().push(mapache_render::LanesChange::Put(tile_id(*t), std::sync::Arc::new(built.mesh)));
             cache.tiles.insert(*t, LaneTile { key, icons: built.icons });
             built_n += 1;
@@ -4360,4 +4377,18 @@ pub struct BeforeAfter {
     pub removed: Vec<LatLon>,
     /// Vertices (or the node itself) moved: from, to.
     pub moved: Vec<(LatLon, LatLon)>,
+}
+
+#[cfg(test)]
+mod lanes_zoom_tests {
+    use super::*;
+
+    #[test]
+    fn lanes_drawn_from_as_set() {
+        assert_eq!(lanes_scale(""), LANES_SCALE);
+        assert_eq!(lanes_scale("closer"), 0.5);
+        assert_eq!(lanes_scale("farther"), 2.0);
+        // Something this version doesn't know: as usual.
+        assert_eq!(lanes_scale("nearest"), LANES_SCALE);
+    }
 }

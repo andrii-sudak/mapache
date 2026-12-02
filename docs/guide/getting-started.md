@@ -31,8 +31,9 @@ that ended badly left unsaved (to recover or discard), **Pick up where you
 left off** (it opens the files again and downloads the same areas again,
 with fresh data, the imagery and the view), your recent files and
 sessions, your recent downloads (a click downloads one again and shows
-its area) and a tip. It also says what's new the first time a new version opens, and
-warns while uploads go to the development server. It closes as soon as you
+its area) and a tip; each server keeps its own of these. It also says
+what's new the first time a new version opens, and warns while uploads go
+to the development server (or, in another map's mode, where they go). It closes as soon as you
 start; Help > Start Window opens it again, and Settings > General > At start
 (or its own checkbox) turns it off. Unsaved edits to recover are offered
 even then.

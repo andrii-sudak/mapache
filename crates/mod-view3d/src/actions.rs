@@ -180,6 +180,10 @@ fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
         Some(Value::Bool(true)) => Some(crate::terrain::Source::Tiles),
         Some(v) => Some(v.as_str().and_then(crate::terrain::Source::parse).ok_or("\"terrain\" is true, tiles or ign")?),
     };
+    // Elevation is of real places (ADR 0027): another map's ground is flat.
+    if terrain.is_some() && !mapache_io::osm_auth::on_earth(cx.ds.and_then(|d| d.server.as_deref())) {
+        return Err("the terrain is of real places, and this map's aren't: export without it".into());
+    }
     let source = cx.meshes.ok_or("the 3D layers can't be reached here")?;
     // The area's tiles, as the view makes them (full detail).
     let origin = mapache_core::LatLon::from_degrees(at[0], at[1]);

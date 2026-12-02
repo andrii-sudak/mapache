@@ -9,7 +9,8 @@ use serde_json::json;
 pub const CATALOG: &[(&str, &str)] = &[("brand_tags", "Brand tags missing")];
 
 pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
-    if !mapache_validator::is_enabled("brand_tags") {
+    // Real brands, on a map of real places only (ADR 0027).
+    if !mapache_validator::is_enabled("brand_tags") || !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
         return;
     }
     let Some(index) = crate::index() else { return };

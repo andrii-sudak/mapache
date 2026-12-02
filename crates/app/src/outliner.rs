@@ -107,6 +107,9 @@ pub struct Outliner {
     pub color_sidewalks: bool,
     pub show_lanes: bool,
     pub show_zebras: bool,
+    /// The data is of real places (ADR 0027): imagery of the Earth is
+    /// offered.
+    pub earth: bool,
     /// Roads with their lanes: how opaque (%), and whether it changed.
     pub lanes_opacity: u8,
     pub lanes_opacity_changed: bool,
@@ -206,6 +209,7 @@ impl Default for Outliner {
             color_sidewalks: false,
             show_lanes: true,
             show_zebras: true,
+            earth: true,
             lanes_opacity: 100,
             lanes_opacity_changed: false,
             lanes_opacity_done: false,
@@ -616,12 +620,17 @@ impl Outliner {
             });
         }
         ui.add_space(crate::theme::space::S);
-        ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.new_filter).hint_text(tr("+ filter, e.g. landuse")).desired_width((ui.available_width() - 56.0).max(40.0)));
+        // The button at the right edge, as wide as its word in the
+        // language in use; the field in what's left (a fixed allowance for
+        // the button made the row wider than the panel in other languages,
+        // and the panel grew every frame: issue #30).
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(Vec2::new(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mode = if self.new_filter_dim { "dim" } else { "hide" };
             if ui.add(egui::Button::new(if self.new_filter_dim { tr("Dim") } else { tr("Hide") }).min_size(Vec2::new(48.0, 0.0))).on_hover_text(tr("What the new filter does")).clicked() {
                 self.new_filter_dim = !self.new_filter_dim;
             }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.new_filter).hint_text(tr("+ filter, e.g. landuse")).desired_width(ui.available_width().max(40.0)));
             let submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if submit && !self.new_filter.trim().is_empty() {
                 calls.push(ActionCall::new("filter.add", json!({ "query": self.new_filter.trim(), "mode": mode })));
@@ -788,7 +797,12 @@ impl Outliner {
             let mut ask_offsets = None;
             let imagery_n = imagery.layers.len();
             if section_header(ui, tr("Imagery"), tr("Add imagery"), Some(imagery_n), |ui| {
-                for s in imagery::builtin() {
+                // Imagery of real places only where the data is of them
+                // (ADR 0027).
+                if !self.earth {
+                    ui.label(crate::theme::hint(tr("Imagery of real places isn't offered: this map's places aren't on Earth.")));
+                }
+                for s in if self.earth { imagery::builtin() } else { imagery::from_modules() } {
                     if ui.button(icons::with("image", &s.name)).clicked() {
                         imagery.add(s);
                         ui.close();
@@ -820,7 +834,12 @@ impl Outliner {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button(icons::with("library", tr("Imagery for this area…"))).on_hover_text(tr("Aerial photos and maps from the editor-layer-index")).clicked() {
+                if ui
+                    .add_enabled(self.earth, egui::Button::new(icons::with("library", tr("Imagery for this area…"))))
+                    .on_hover_text(tr("Aerial photos and maps from the editor-layer-index"))
+                    .on_disabled_hover_text(tr("Aerial photos and maps of real places: this map's places aren't on Earth"))
+                    .clicked()
+                {
                     imagery.browser.open = true;
                     ui.close();
                 }

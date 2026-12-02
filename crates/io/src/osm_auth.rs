@@ -15,75 +15,311 @@ use sha2::{Digest, Sha256};
 
 use crate::url::{decode_form, encode};
 
-/// An OSM server: the website (for OAuth) and its API.
+/// An OSM server: the website (for OAuth) and its API. What it is (its
+/// world, its Overpass…) is in the table of servers ([`ServerInfo`],
+/// ADR 0027), looked up by its web address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
     pub name: String,
     pub web: String,
 }
 
-/// The OAuth client id to sign in to `server` with: the registration built
-/// in from `MAPACHE_OSM_CLIENT_ID_LIVE`/`_DEV` (`build.rs`). None for
-/// other servers, or a build made without one: it can't sign in there.
-pub fn client_id(server: &Server) -> Option<&'static str> {
-    let id = if server.is_live() {
-        env!("MAPACHE_BUILT_CLIENT_ID_LIVE")
-    } else if server.web == Server::dev().web {
-        env!("MAPACHE_BUILT_CLIENT_ID_DEV")
-    } else {
-        ""
-    };
-    (!id.is_empty()).then_some(id)
+/// Where a server's Overpass is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverpassAt {
+    None,
+    /// OpenStreetMap's: the instance chosen in Settings, with the public
+    /// ones to fall back on ([`crate::overpass::endpoint`]).
+    Chosen,
+    /// Its own, alone (no other instance has its data).
+    At(String),
+}
+
+/// A server as the table describes it (ADR 0027): the two built in, and
+/// those modules add while on ([`set_servers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// How settings, actions and journals name it ("dev", "live", …).
+    pub key: String,
+    pub name: String,
+    /// The website (OAuth, profiles), without a trailing slash.
+    pub web: String,
+    /// The API, ending in /api/0.6.
+    pub api: String,
+    /// Whose data it holds: servers of one world share it ("osm": the
+    /// development server and openstreetmap.org); data never moves
+    /// between worlds (invariant U10).
+    pub world: String,
+    /// Its coordinates are real places: services of the real world
+    /// (brands, Wikidata, photos, terrain…) make sense there.
+    pub on_earth: bool,
+    /// A map people use: switching to it asks first, uploads say where
+    /// they go.
+    pub real: bool,
+    pub overpass: OverpassAt,
+    /// Its Nominatim's search address, if it has one.
+    pub nominatim: Option<String>,
+    /// The background shown on it unless the user chose one (an imagery
+    /// id); None: the usual.
+    pub background: Option<String>,
+    /// The sites (host names, subdomains included) whose "Edit" links
+    /// mean its data (remote control).
+    pub sites: Vec<String>,
+    /// The OAuth client id of the app's registration there, if the build
+    /// has one.
+    pub client_id: Option<String>,
+    /// What to say before switching to it, beside the usual (its own
+    /// rules), if anything.
+    pub warning: Option<String>,
+}
+
+impl ServerInfo {
+    /// A real server of `world`, on Earth, its API at `web`/api/0.6, with
+    /// nothing else (no Overpass, Nominatim, sites nor client id): fill
+    /// in the rest.
+    pub fn new(key: &str, name: &str, web: &str, world: &str) -> ServerInfo {
+        let web = web.trim_end_matches('/');
+        ServerInfo {
+            key: key.into(),
+            name: name.into(),
+            web: web.into(),
+            api: format!("{web}/api/0.6"),
+            world: world.into(),
+            on_earth: true,
+            real: true,
+            overpass: OverpassAt::None,
+            nominatim: None,
+            background: None,
+            sites: Vec::new(),
+            client_id: None,
+            warning: None,
+        }
+    }
+}
+
+/// The built-in servers' websites.
+const DEV_WEB: &str = "https://master.apis.dev.openstreetmap.org";
+const LIVE_WEB: &str = "https://www.openstreetmap.org";
+
+/// The world of OpenStreetMap's data.
+pub const OSM_WORLD: &str = "osm";
+
+/// The servers built in: the development server and openstreetmap.org.
+fn built_in() -> [ServerInfo; 2] {
+    let id = |s: &'static str| (!s.is_empty()).then(|| s.to_string());
+    [
+        ServerInfo {
+            key: "dev".into(),
+            name: "OSM development server".into(),
+            web: DEV_WEB.into(),
+            api: format!("{DEV_WEB}/api/0.6"),
+            world: OSM_WORLD.into(),
+            on_earth: true,
+            real: false,
+            overpass: OverpassAt::None,
+            nominatim: Some(crate::geocode::NOMINATIM.into()),
+            background: None,
+            sites: Vec::new(),
+            client_id: id(env!("MAPACHE_BUILT_CLIENT_ID_DEV")),
+            warning: None,
+        },
+        ServerInfo {
+            key: "live".into(),
+            name: "OpenStreetMap".into(),
+            web: LIVE_WEB.into(),
+            api: crate::api::DEFAULT_API.into(),
+            world: OSM_WORLD.into(),
+            on_earth: true,
+            real: true,
+            overpass: OverpassAt::Chosen,
+            nominatim: Some(crate::geocode::NOMINATIM.into()),
+            background: None,
+            // Every site that isn't another server's sends links to it.
+            sites: Vec::new(),
+            client_id: id(env!("MAPACHE_BUILT_CLIENT_ID_LIVE")),
+            warning: None,
+        },
+    ]
+}
+
+/// Servers added, by who added them (a module's id): each sets its own.
+static ADDED: std::sync::RwLock<Vec<(String, Vec<ServerInfo>)>> = std::sync::RwLock::new(Vec::new());
+
+/// The servers `owner` (a module) adds to the table, replacing what it
+/// added before; empty: none (the module turned off). A key or web
+/// address already in the table is left out: the built-in ones can't be
+/// replaced.
+pub fn set_servers(owner: &str, servers: Vec<ServerInfo>) {
+    let mut added = ADDED.write().unwrap_or_else(|e| e.into_inner());
+    added.retain(|(o, _)| o != owner);
+    if !servers.is_empty() {
+        added.push((owner.to_string(), servers));
+    }
+}
+
+/// The table: the built-in servers, then those modules added, each key
+/// and web address once.
+pub fn servers() -> Vec<ServerInfo> {
+    let mut out: Vec<ServerInfo> = built_in().into();
+    let added = ADDED.read().unwrap_or_else(|e| e.into_inner());
+    for s in added.iter().flat_map(|(_, v)| v) {
+        if !out.iter().any(|o| o.key == s.key || o.web == s.web) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+
+/// The sites of the servers each module adds, kept whether the module is
+/// on or not (its id, its name, the sites): a link from one of them while
+/// it is off is another map's, not openstreetmap.org's (ADR 0027).
+static SITES: std::sync::RwLock<Vec<(String, String, Vec<String>)>> = std::sync::RwLock::new(Vec::new());
+
+/// The sites of the servers module `owner` (named `name`) adds.
+pub fn set_sites(owner: &str, name: &str, sites: Vec<String>) {
+    let mut all = SITES.write().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(o, _, _)| o != owner);
+    if !sites.is_empty() {
+        all.push((owner.to_string(), name.to_string(), sites));
+    }
+}
+
+/// The host of an address (`https://host:port/…`), in lower case.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    Some(rest.split(['/', ':', '?', '#']).next().unwrap_or("").to_ascii_lowercase())
+}
+
+/// Whether `host` is `site` or one of its subdomains.
+fn host_is(host: &str, site: &str) -> bool {
+    host == site || host.ends_with(&format!(".{site}"))
+}
+
+/// The module (its id and name) whose server's sites sent a request from
+/// `origin`, on or off.
+pub fn module_of_site(origin: &str) -> Option<(String, String)> {
+    let host = host_of(origin)?;
+    SITES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, _, sites)| sites.iter().any(|s| host_is(&host, s))).map(|(o, n, _)| (o.clone(), n.clone()))
+}
+
+/// The OAuth client id to sign in to `server` with: its registration's
+/// (the built-in servers' from `MAPACHE_OSM_CLIENT_ID_LIVE`/`_DEV`,
+/// `build.rs`; a module's from its own). None for a server outside the
+/// table, or a build made without one: it can't sign in there.
+pub fn client_id(server: &Server) -> Option<String> {
+    server.info().client_id
 }
 
 impl Server {
     /// The development server: a sandbox where test edits do no harm.
     pub fn dev() -> Self {
-        Server { name: "OSM development server".into(), web: "https://master.apis.dev.openstreetmap.org".into() }
+        let [dev, _] = built_in();
+        Server { name: dev.name, web: dev.web }
     }
     pub fn live() -> Self {
-        Server { name: "OpenStreetMap".into(), web: "https://www.openstreetmap.org".into() }
+        let [_, live] = built_in();
+        Server { name: live.name, web: live.web }
+    }
+    /// Every server in the table, in its order.
+    pub fn known() -> Vec<Server> {
+        servers().into_iter().map(|s| Server { name: s.name, web: s.web }).collect()
+    }
+    /// What the table says of it. A server outside it (a module turned
+    /// off, an address) is a world of its own, real, with no Overpass nor
+    /// Nominatim: nothing of another world reaches it.
+    pub fn info(&self) -> ServerInfo {
+        servers().into_iter().find(|s| s.web == self.web).unwrap_or_else(|| ServerInfo { key: self.web.clone(), ..ServerInfo::new(&self.web, &self.name, &self.web, &self.web) })
     }
     pub fn api(&self) -> String {
-        if self.web == "https://www.openstreetmap.org" {
-            crate::api::DEFAULT_API.to_string()
-        } else {
-            format!("{}/api/0.6", self.web)
-        }
+        self.info().api
     }
     pub fn is_live(&self) -> bool {
         self.web == Server::live().web
     }
-    /// By its web address: openstreetmap.org, the development server, or
-    /// another one named by its address.
+    /// A map people use ([`ServerInfo::real`]).
+    pub fn is_real(&self) -> bool {
+        self.info().real
+    }
+    /// Whose data it holds ([`ServerInfo::world`]).
+    pub fn world(&self) -> String {
+        self.info().world
+    }
+    /// Whether its coordinates are real places ([`ServerInfo::on_earth`]).
+    pub fn on_earth(&self) -> bool {
+        self.info().on_earth
+    }
+    /// By its web address: one in the table, or another one named by its
+    /// address.
     pub fn by_web(web: &str) -> Server {
-        [Server::live(), Server::dev()].into_iter().find(|s| s.web == web).unwrap_or_else(|| Server { name: web.to_string(), web: web.to_string() })
+        let web = web.trim_end_matches('/');
+        servers().into_iter().find(|s| s.web == web).map_or_else(|| Server { name: web.to_string(), web: web.to_string() }, |s| Server { name: s.name, web: s.web })
     }
-    /// How actions, journals and settings name it: "live", "dev", or its
-    /// web address for any other (never taken for one of those two).
+    /// How actions, journals and settings name it: its key in the table
+    /// ("live", "dev"…), or its web address for any other (never taken
+    /// for a key).
     pub fn key(&self) -> String {
-        match self.web.as_str() {
-            w if w == Server::live().web => "live".into(),
-            w if w == Server::dev().web => "dev".into(),
-            w => w.to_string(),
-        }
+        self.info().key
     }
-    /// The server a key names ([`key`](Self::key)): "live", "dev" or a
-    /// web address (http or https).
+    /// The server a key names ([`key`](Self::key)): a key in the table
+    /// or a web address (http or https).
     pub fn from_key(k: &str) -> Option<Server> {
-        match k {
-            "live" => Some(Server::live()),
-            "dev" => Some(Server::dev()),
-            w if w.starts_with("https://") || w.starts_with("http://") => Some(Server::by_web(w.trim_end_matches('/'))),
-            _ => None,
+        if k.starts_with("https://") || k.starts_with("http://") {
+            return Some(Server::by_web(k));
+        }
+        Server::in_table(k)
+    }
+    /// The server a key of the table names, and only that (no address).
+    pub fn in_table(k: &str) -> Option<Server> {
+        servers().into_iter().find(|s| s.key == k).map(|s| Server { name: s.name, web: s.web })
+    }
+    /// The server whose sites sent a remote control request (its origin
+    /// or referer, `https://host/…`), if a server in the table claims it.
+    pub fn of_site(origin: &str) -> Option<Server> {
+        let host = host_of(origin)?;
+        servers().into_iter().find(|s| s.sites.iter().any(|site| host_is(&host, site))).map(|s| Server { name: s.name, web: s.web })
+    }
+    /// The Overpass endpoint with this server's data, if there is one: on
+    /// openstreetmap.org the instance chosen in Settings
+    /// ([`crate::overpass::endpoint`]), elsewhere the server's own.
+    pub fn overpass(&self) -> Option<String> {
+        match self.info().overpass {
+            OverpassAt::None => None,
+            OverpassAt::Chosen => Some(crate::overpass::endpoint()),
+            OverpassAt::At(url) => Some(url),
         }
     }
-    /// The Overpass endpoint with this server's data, if there is one
-    /// (only openstreetmap.org has): the instance chosen in Settings
-    /// ([`crate::overpass::endpoint`]).
-    pub fn overpass(&self) -> Option<String> {
-        self.is_live().then(crate::overpass::endpoint)
+    /// Its Nominatim's search address, if it has one.
+    pub fn nominatim(&self) -> Option<String> {
+        self.info().nominatim
     }
+}
+
+/// The server in use (downloads, uploads), as the editor last set it.
+static IN_USE: std::sync::RwLock<Option<Server>> = std::sync::RwLock::new(None);
+
+/// The server in use changed (`Editor::use_server`).
+pub fn set_in_use(server: &Server) {
+    *IN_USE.write().unwrap_or_else(|e| e.into_inner()) = Some(server.clone());
+}
+
+/// Whether data of the server at `web` (a layer's, `DataSet::server`;
+/// None: the server in use) is of real places, where services of the
+/// real world (brands, Wikidata, photos, terrain…) make sense (ADR 0027).
+/// The one check they all go through.
+pub fn on_earth(web: Option<&str>) -> bool {
+    // Asked for every object by checks: OpenStreetMap's servers without
+    // looking at the table.
+    let earth = |w: &str| w == LIVE_WEB || w == DEV_WEB || Server::by_web(w).on_earth();
+    match web {
+        Some(w) => earth(w),
+        None => IN_USE.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|s| earth(&s.web)),
+    }
+}
+
+/// Whether data of the server at `a` may go to the one at `b` (web
+/// addresses): the same world (invariant U10).
+pub fn same_world(a: &str, b: &str) -> bool {
+    Server::by_web(a).world() == Server::by_web(b).world()
 }
 
 /// Not 8111/8112: JOSM's remote control listens there, and people often
@@ -341,6 +577,47 @@ pub(crate) fn authed_agent() -> ureq::Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servers_come_from_the_table() {
+        // The built-in ones, by key and by address.
+        assert_eq!(Server::from_key("live"), Some(Server::live()));
+        assert_eq!(Server::in_table("dev"), Some(Server::dev()));
+        assert_eq!(Server::by_web("https://www.openstreetmap.org/"), Server::live());
+        assert_eq!((Server::live().key(), Server::dev().key()), ("live".to_string(), "dev".to_string()));
+        assert!(Server::live().is_real() && !Server::dev().is_real());
+        assert!(same_world(&Server::live().web, &Server::dev().web), "both OpenStreetMap's data");
+        assert_eq!(Server::dev().overpass(), None);
+        assert_eq!(Server::live().overpass(), Some(crate::overpass::endpoint()));
+        // One a module adds: in the table while it is there.
+        let mut fic = ServerInfo::new("fic-t", "Fictionland", "https://fic-t.example.org/", "fic-t");
+        fic.on_earth = false;
+        fic.overpass = OverpassAt::At("https://overpass.fic-t.example.org/api/interpreter".into());
+        fic.sites = vec!["fic-t.example.org".into()];
+        set_servers("test-table", vec![fic]);
+        let s = Server::from_key("fic-t").expect("added");
+        assert_eq!((s.web.as_str(), s.key()), ("https://fic-t.example.org", "fic-t".to_string()));
+        assert!(!s.on_earth() && s.is_real() && !same_world(&s.web, &Server::live().web));
+        // The one check of services of the real world, by a layer's server.
+        assert!(!on_earth(Some(&s.web)) && on_earth(Some(&Server::live().web)) && on_earth(Some(&Server::dev().web)));
+        assert_eq!(s.api(), "https://fic-t.example.org/api/0.6");
+        assert_eq!(s.overpass().as_deref(), Some("https://overpass.fic-t.example.org/api/interpreter"));
+        // Its sites and their subdomains are its; look-alikes aren't.
+        assert_eq!(Server::of_site("https://wiki.fic-t.example.org/page"), Some(s.clone()));
+        assert_eq!(Server::of_site("https://fic-t.example.org"), Some(s.clone()));
+        assert_eq!(Server::of_site("https://notfic-t.example.org"), None);
+        assert_eq!(Server::of_site("https://www.openstreetmap.org/edit"), None);
+        // A module can't replace a built-in one.
+        set_servers("test-table-2", vec![ServerInfo::new("live", "Not OSM", "https://evil.example.org", "evil")]);
+        assert_eq!(Server::from_key("live"), Some(Server::live()));
+        set_servers("test-table-2", Vec::new());
+        // Gone with its module: a world of its own, nothing in the table.
+        set_servers("test-table", Vec::new());
+        assert_eq!(Server::in_table("fic-t"), None);
+        let gone = Server::by_web("https://fic-t.example.org");
+        assert_eq!(gone.key(), "https://fic-t.example.org");
+        assert!(gone.is_real() && gone.overpass().is_none() && !same_world(&gone.web, &Server::live().web));
+    }
 
     #[test]
     fn scopes_added_keep_the_others() {

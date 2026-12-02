@@ -58,8 +58,11 @@ Vista → Calles con sus carriles (activado por defecto) dibuja, cuando te
 acercas, las calles que tienen los carriles etiquetados. Las verás tan
 anchas como sus carriles, con sus marcas viales y sus flechas de giro, los
 carriles bus en rojo, los carriles bici en verde y bien encajadas en sus
-intersecciones. Vista → Pasos de cebra pinta encima los pasos de peatones
-marcados. Las líneas de detención van donde los carriles entran en una
+intersecciones. Un carril que sigue recto lleva su flecha antes del final
+de la calle, y uno que gira la repite cada 50 m más o menos a lo largo de
+ella (puedes cambiar la distancia en los ajustes), para que veas dónde
+empieza el carril de giro. Vista → Pasos de
+cebra pinta encima los pasos de peatones marcados. Las líneas de detención van donde los carriles entran en una
 intersección, y también en un semáforo, un stop o un ceda el paso
 mapeados en la calle antes de ella (discontinua si es ceda el paso). Cruzan
 los carriles del tráfico al que se aplican, según su `direction` o
@@ -75,3 +78,12 @@ ratón).
 Según el país, se circula por la derecha o por la izquierda. Si
 una calle tiene su propia etiqueta `driving_side`, manda esa. Además, en
 Ajustes → Módulos → Carriles puedes fijar un mismo lado para todas partes.
+
+En Ajustes > Módulos > Carriles también decides cómo se dibujan. Puedes
+elegir desde qué distancia salen (**Más cerca**, **Normal** o **Más
+lejos**, que muestra más calles con sus carriles pero tarda más en
+dibujarlas) y si un carril que gira repite su flecha a lo largo de la
+calle, y cada cuánto (de 20 a 200 m). También si se dibujan las líneas de detención en los semáforos,
+stops y ceda el paso a lo largo de una calle (las de los carriles que
+entran en una intersección salen siempre), y los colores de los carriles
+bus y bici, para que se parezcan a los de donde mapeas.

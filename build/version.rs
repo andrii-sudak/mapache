@@ -1,10 +1,32 @@
-// The app's version, YYYY.M.D (2026.1.5: no leading zeros, so it is
-// valid semver too): the date of the last commit (the same for
-// every build of that code), else the day it is built. Shared by the build
+// The app's version, YYYY.M.D (2026.1.5: no leading zeros), with a
+// letter for a day's later publications (2026.1.5a, 2026.1.5b…): a
+// publication's, written by scripts/publish.sh in `build/release-version`
+// of the public copy; else the date of the last commit (the same for every
+// build of that code), else the day it is built. Shared by the build
 // scripts of the crates that show it (`include!`), as MAPACHE_VERSION.
+
+/// A publication's version as `build/release-version` says it, if it is
+/// one (YYYY.M.D and at most one letter a–z).
+fn release_version(text: &str) -> Option<String> {
+    let v = text.trim();
+    let (date, letter) = match v.char_indices().last() {
+        Some((i, c)) if c.is_ascii_lowercase() => (&v[..i], Some(c)),
+        _ => (v, None),
+    };
+    let parts: Vec<&str> = date.split('.').collect();
+    let ok = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && !p.starts_with('0') && p.chars().all(|c| c.is_ascii_digit()));
+    (ok && letter.is_none_or(|c| c.is_ascii_lowercase())).then(|| v.to_string())
+}
 
 fn emit_version() {
     let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    // A publication says its version.
+    let release = root.join("build/release-version");
+    println!("cargo:rerun-if-changed={}", release.display());
+    if let Some(v) = std::fs::read_to_string(&release).ok().and_then(|t| release_version(&t)) {
+        println!("cargo:rustc-env=MAPACHE_VERSION={v}");
+        return;
+    }
     // A new commit, a checkout: the version may change.
     for f in [".git/HEAD", ".git/logs/HEAD"] {
         let p = root.join(f);

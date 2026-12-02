@@ -107,6 +107,8 @@ struct Script {
     access: Vec<String>,
     /// How running it went.
     result: Option<String>,
+    /// How many objects it changed at once.
+    changed: usize,
 }
 
 impl RunWindow {
@@ -115,19 +117,21 @@ impl RunWindow {
     }
 
     pub fn show(&mut self, name: String, calls: Vec<ActionCall>, access: Vec<String>) {
-        self.script = Some(Script { name, calls, access, result: None });
+        self.script = Some(Script { name, calls, access, result: None, changed: 0 });
     }
 
-    /// How running it went, shown in the window.
-    pub fn ran(&mut self, said: String) {
+    /// How running it went, shown in the window, and how many objects
+    /// it changed at once.
+    pub fn ran(&mut self, said: String, changed: usize) {
         if let Some(s) = self.script.as_mut() {
             s.result = Some(said);
+            s.changed = changed;
         }
     }
 
     /// The script to run, when the user chose Run.
     pub fn ui(&mut self, ctx: &egui::Context, label: &dyn Fn(&str) -> String) -> Option<(String, Vec<ActionCall>)> {
-        let Script { name, calls, access, result } = self.script.as_ref()?;
+        let Script { name, calls, access, result, changed } = self.script.as_ref()?;
         let mut run = false;
         let mut close = false;
         let mut open = true;
@@ -155,6 +159,9 @@ impl RunWindow {
                     let bad = said.starts_with('⚠');
                     let color = if bad { crate::theme::warning(ui) } else { crate::theme::good(ui) };
                     ui.label(RichText::new(said).color(color));
+                    if *changed >= crate::review::MANY_AT_ONCE {
+                        crate::review::automated_edit_hint(ui);
+                    }
                     if ui.button(tr("Close")).clicked() {
                         close = true;
                     }

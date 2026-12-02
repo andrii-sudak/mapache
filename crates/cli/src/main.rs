@@ -98,13 +98,12 @@ fn main() -> ExitCode {
 }
 
 fn login() -> Result<(), String> {
-    use mapache_editor::config::Settings;
-    let settings = Settings::load();
-    let server = settings.server();
+    // With the modules registered: the setting may name a server of one.
+    let server = editor().server.clone();
     let client_id = mapache_io::osm_auth::client_id(&server).ok_or_else(|| format!("this build can't sign in to the {}: it was built without an app registration there", server.name))?;
     let token = mapache_io::osm_auth::sign_in(
         &server,
-        client_id,
+        &client_id,
         if std::env::args().any(|a| a == "--notes") { mapache_io::osm_auth::SCOPES_WITH_NOTES } else { mapache_io::osm_auth::SCOPES },
         |url| {
             eprintln!("Sign in to {} in your browser:\n  {url}", server.name);
@@ -126,7 +125,7 @@ fn login() -> Result<(), String> {
 /// The accounts on the configured server, in the order added (the
 /// default marked), each as the server knows it now.
 fn whoami() -> Result<(), String> {
-    let server = mapache_editor::config::Settings::load().server();
+    let server = editor().server.clone();
     let mine: Vec<_> = mapache_editor::config::load_accounts().into_iter().filter(|a| a.server == server.web).collect();
     if mine.is_empty() {
         return Err(format!("not signed in on the {}", server.name));
@@ -141,9 +140,9 @@ fn whoami() -> Result<(), String> {
 
 /// Sign out of the configured server's default account, or of `user`.
 fn logout(user: Option<&str>) -> Result<(), String> {
-    let server = mapache_editor::config::Settings::load().server();
-    let mut ed = Editor::new();
-    ed.server = server.clone();
+    // With the modules registered: the setting may name a server of one.
+    let mut ed = editor();
+    let server = ed.server.clone();
     ed.accounts = mapache_editor::config::load_accounts();
     let a = ed.account(user)?;
     mapache_editor::config::remove_account(&a)?;
@@ -306,7 +305,7 @@ fn ready_editor() -> Editor {
     let mut ed = editor();
     mapache_editor::config::load_rule_files();
     if let Ok(token) = std::env::var("MAPACHE_OSM_TOKEN") {
-        // "live", "dev" or a server's web address.
+        // A server's key ("live", "dev", a module's) or web address.
         let server = std::env::var("MAPACHE_OSM_SERVER").ok().and_then(|k| mapache_io::osm_auth::Server::from_key(&k)).unwrap_or_else(mapache_io::osm_auth::Server::dev).web;
         // Who the token is, so owner checks (an open changeset to upload
         // into) know.
@@ -315,7 +314,9 @@ fn ready_editor() -> Editor {
             eprintln!("MAPACHE_OSM_TOKEN: {e}");
             mapache_editor::Account { server: server.web.clone(), uid: 0, user: String::new(), token, permissions: Vec::new(), default: false }
         });
-        // The token's server is where uploads go.
+        // The token's server is where uploads go, and its places are
+        // searched.
+        mapache_io::geocode::set_endpoint(server.nominatim());
         ed.server = server;
         ed.accounts = vec![account];
     } else {

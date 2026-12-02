@@ -68,8 +68,9 @@ impl QueryWindow {
     }
 
     /// `area`: where the query looks, and whether it is the drawn download
-    /// rectangle (else the visible map).
-    pub fn ui(&mut self, ctx: &egui::Context, area: BBox, from_rectangle: bool) -> Option<Run> {
+    /// rectangle (else the visible map). `server`: the one queries go to
+    /// (`Editor::query_server`), or why there is none.
+    pub fn ui(&mut self, ctx: &egui::Context, area: BBox, from_rectangle: bool, server: &Result<mapache_io::osm_auth::Server, String>) -> Option<Run> {
         if !self.open {
             return None;
         }
@@ -114,7 +115,11 @@ impl QueryWindow {
                         self.text = ex.to_string();
                     }
                 }
-                crate::theme::info(ui, tr("Search syntax (key, key=value, -key, key~text, type:way, a | b) or Overpass QL: {{bbox}} is the area, and overpass-turbo's {{center}} and {{geocodeArea:…}} work too. Only matching objects come (with what they need), from openstreetmap.org."));
+                let from = match server {
+                    Ok(s) => trf("Only matching objects come (with what they need), from {server}.", &[("server", &crate::servers::label(s))]),
+                    Err(e) => crate::i18n::tr_msg(e),
+                };
+                crate::theme::info(ui, format!("{} {from}", tr("Search syntax (key, key=value, -key, key~text, type:way, a | b) or Overpass QL: {{bbox}} is the area, and overpass-turbo's {{center}} and {{geocodeArea:…}} work too.")));
             });
             let text_ql = mapache_io::overpass::ql_text(&self.text);
             ui.add_space(space::S);
@@ -159,11 +164,12 @@ impl QueryWindow {
                         self.open = false;
                     }
                     let busy = self.counting.is_some();
+                    let endpoint = server.as_ref().ok().and_then(|s| s.overpass());
                     if let Ok(q) = &ql
+                        && let Some(endpoint) = endpoint
                         && ui.add_enabled(!busy, egui::Button::new(icons::with("sigma", tr("Count")))).on_hover_text(tr("How many objects it would bring, without downloading them")).clicked()
                     {
                         let (q2, ctx) = (q.clone(), ui.ctx().clone());
-                        let endpoint = mapache_io::osm_auth::Server::live().overpass().unwrap_or_default();
                         self.counting = Some((q.clone(), Pending::spawn(&ctx, move || mapache_io::overpass::count(&endpoint, &q2, &mapache_io::Progress::new(0)))));
                     }
                 });

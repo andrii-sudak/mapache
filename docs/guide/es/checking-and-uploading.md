@@ -39,6 +39,15 @@ era (en línea discontinua) y los vértices que añadiste (en verde), los que
 quitaste (con una ✕ roja) y los que moviste (en naranja, con una línea
 desde donde estaban).
 
+Si cambiaste 10 objetos o más a la vez (con Buscar y reemplazar en
+etiquetas o con una macro), la revisión te lo dice. Es una edición
+automatizada, y el [código de
+conducta](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct)
+pide marcar el conjunto de cambios como tal. **Marcar como mecánico**
+añade `mechanical=yes` y una etiqueta `description`, donde pones el enlace
+a la página de la wiki que la documenta. No se añade nada si no lo pulsas.
+Consulta también [Automatización](automation.md).
+
 A veces se corta la conexión y Mapache no puede saber si la subida llegó.
 En ese caso, no te deja subir nada más hasta que pulses **Volver a
 comprobar el conjunto de cambios**, porque subir a ciegas podría crear los

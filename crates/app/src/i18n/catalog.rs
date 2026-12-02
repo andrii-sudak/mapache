@@ -328,7 +328,7 @@ fn built_messages(c: &mut Collector) {
             files.push(e.unwrap().path());
         }
     }
-    for f in ["validator/src/lib.rs", "io/src/api.rs", "io/src/upload.rs", "io/src/notes.rs", "io/src/history.rs", "io/src/changesets.rs"] {
+    for f in ["validator/src/lib.rs", "io/src/api.rs", "io/src/upload.rs", "io/src/notes.rs", "io/src/history.rs", "io/src/changesets.rs", "io/src/geocode.rs"] {
         files.push(crates.join(f));
     }
     files.sort();
@@ -346,7 +346,7 @@ fn built_messages(c: &mut Collector) {
             c.add(None, &msg, None, Some(&file), None);
         }
         // (A server status and its words: `http::refused`'s pairs.)
-        for start in ["Command::new(format!(\"", "Command::new(\"", "Event::Message(format!(\"", "Err(format!(\"", "Err(\"", "detail: format!(\"", "detail: \"", ".ok_or(\"", "401, \"", "403, \"", "404, \"", "409, \"", "410, \""] {
+        for start in ["Command::new(format!(\"", "Command::new(\"", "Event::Message(format!(\"", "Some(format!(\"", "Err(format!(\"", "Err(\"", "detail: format!(\"", "detail: \"", ".ok_or(\"", "401, \"", "403, \"", "404, \"", "409, \"", "410, \""] {
             for chunk in src.split(start).skip(1) {
                 let lit = template_of(&literal(chunk).0);
                 let words: String = super::split(&lit).iter().filter_map(|p| if let super::Part::Text(t) = p { Some(t.as_str()) } else { None }).collect();
@@ -429,6 +429,7 @@ fn module_texts(c: &mut Collector) {
         .chain(["lib.rs"].map(|f| ("mod-analysis", f)))
         .chain(["lib.rs"].map(|f| ("mod-view3d", f)))
         .chain(["lib.rs"].map(|f| ("mod-shapes", f)))
+        .chain(["lib.rs"].map(|f| ("mod-geofiction", f)))
         .chain(["wikidata.rs"].map(|f| ("validator", f)));
     for (dir, f) in files {
         let path = crates.join(dir).join("src").join(f);

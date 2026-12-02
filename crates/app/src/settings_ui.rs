@@ -49,9 +49,10 @@ pub struct SettingsWindow {
     /// Instances being tried (endpoint, and its answer once in: how long
     /// it took and when its data is from, or why not).
     overpass_probes: Vec<(String, crate::loader::Pending<mapache_io::overpass::Probe>, Option<mapache_io::overpass::Probe>)>,
-    /// A choice that moves to openstreetmap.org, waiting for confirmation:
-    /// the account picked there (None: none, downloads only).
-    confirm_live: Option<Option<String>>,
+    /// A choice that moves to a real map (openstreetmap.org, another a
+    /// module adds), waiting for confirmation: the server's position in
+    /// the list and the account picked there (None: none, downloads only).
+    confirm_real: Option<(usize, Option<String>)>,
     /// A rule of the user's being made or edited (its position when edited).
     rule_form: Option<(Option<usize>, MyRule)>,
     /// What trying the rule on the data gave: count and ids, or why not.
@@ -94,9 +95,9 @@ pub enum Out {
     SetAccent(Option<Color32>),
     /// Links' color (None: the theme's).
     SetLink(Option<Color32>),
-    /// The server downloads come from and uploads go to (live:
-    /// openstreetmap.org).
-    SetServer(bool),
+    /// The server downloads come from and uploads go to, by its key
+    /// ("dev", "live"…).
+    SetServer(String),
     /// Answer "Edit in JOSM" links (remote control) or not.
     SetRemote(bool),
     /// Interface language ("en", "es").
@@ -117,6 +118,7 @@ pub enum Out {
     SetRoadWidths(std::collections::BTreeMap<String, f64>),
     /// Lanes module: "", "right" or "left".
     SetDrivingSide(String),
+    SetLanes(LanesOptions),
     /// Turn a check, rule file or rule on or off (validator id).
     SetCheck(String, bool),
     /// The user's rules changed.
@@ -134,12 +136,12 @@ pub enum Out {
     SetStyleOptions(String, std::collections::BTreeMap<String, bool>),
     /// The user's point icon rules changed.
     SetIconRules(Vec<mapache_editor::config::IconRule>),
-    /// Sign in to a server (live: openstreetmap.org): an account more.
-    SignIn(bool),
-    /// Sign out of an account (its display name) on a server.
-    SignOut(bool, String),
-    /// Make an account (its display name) its server's default.
-    MakeDefault(bool, String),
+    /// Sign in to a server (its key): an account more.
+    SignIn(String),
+    /// Sign out of an account (its display name) on a server (its key).
+    SignOut(String, String),
+    /// Make an account (its display name) its server's (its key) default.
+    MakeDefault(String, String),
     SetMapillaryToken(String),
     /// Imagery to show when the app opens (a built-in source id), or none.
     SetStartImagery(Option<String>),
@@ -157,7 +159,19 @@ pub enum Out {
 
 /// A server's account, as Settings → Services shows it.
 pub struct ServerAccount {
+    /// The server's key in the table ("dev", "live"…).
+    pub key: String,
+    /// Its name as shown, and its icon.
+    pub name: String,
+    pub icon: &'static str,
     pub live: bool,
+    /// A map people use: switching to it asks first.
+    pub real: bool,
+    /// Whose data it holds: switching to another world is a change of
+    /// mode, which the app asks about (and starts a new session).
+    pub world: String,
+    /// What to say before switching to it, beside the usual (its rules).
+    pub warning: Option<String>,
     /// The server's site, for the user's profile link.
     pub web: String,
     /// Who is signed in there, in the order added.
@@ -166,6 +180,20 @@ pub struct ServerAccount {
     pub default: usize,
     /// This build has an app registration there to sign in with.
     pub can_sign_in: bool,
+}
+
+/// The lanes module's drawing settings (see the `lanes_*` settings).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LanesOptions {
+    /// "closer", "farther", or empty: as usual.
+    pub zoom: String,
+    pub repeat_arrows: bool,
+    /// How often they repeat (m).
+    pub arrow_every: u16,
+    pub sign_lines: bool,
+    /// None: the usual colour.
+    pub bus: Option<[u8; 3]>,
+    pub bike: Option<[u8; 3]>,
 }
 
 /// What the window shows about the app.
@@ -198,16 +226,18 @@ pub struct State<'a> {
     /// others follow it when it is busy.
     pub overpass: &'a str,
     pub overpass_fallback: bool,
-    pub start_imagery: Option<&'a str>,
+    pub start_imagery: Option<String>,
     /// An empty data layer at start.
     pub start_layer: bool,
     /// The start window when the app opens.
     pub start_window: bool,
     /// The user's imagery keys by provider.
     pub imagery_keys: &'a std::collections::BTreeMap<String, String>,
-    /// Downloads and uploads use openstreetmap.org (else the development
-    /// server).
-    pub upload_live: bool,
+    /// The key of the server downloads and uploads use, its world (the
+    /// mode, ADR 0027) and whether it is of real places.
+    pub server_key: String,
+    pub server_world: String,
+    pub server_earth: bool,
     /// Remote control: wanted, and why it isn't listening (port taken).
     pub remote_on: bool,
     pub remote_error: Option<&'a str>,
@@ -220,6 +250,8 @@ pub struct State<'a> {
     /// Sidewalks module: the user's road widths by kind.
     pub road_widths: &'a std::collections::BTreeMap<String, f64>,
     pub driving_side: &'a str,
+    /// Lanes module: how roads with their lanes are drawn.
+    pub lanes: LanesOptions,
     /// AI agents (Automation): what they may do, who is connected, what
     /// they did lately.
     pub agents: crate::agents_ui::State,
@@ -364,10 +396,14 @@ impl SettingsWindow {
                         Section::Services => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                                 self.account(ui, st, &mut out);
-                                crate::theme::group_gap(ui);
-                                self.imagery_keys(ui, st, &mut out);
-                                crate::theme::group_gap(ui);
-                                self.street_photos(ui, st, &mut out);
+                                // Services of real places: not on a map
+                                // that isn't (ADR 0027).
+                                if st.server_earth {
+                                    crate::theme::group_gap(ui);
+                                    self.imagery_keys(ui, st, &mut out);
+                                    crate::theme::group_gap(ui);
+                                    self.street_photos(ui, st, &mut out);
+                                }
                             });
                         }
                         Section::Automation => {
@@ -603,12 +639,15 @@ impl SettingsWindow {
         // A step between a row of buttons and a field (a row's spacing
         // alone sets them touching).
         ui.add_space(crate::theme::space::M);
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.url).hint_text(tr("…or its web address (https://…/rules.validator.mapcss)")).desired_width(ui.available_width() - 90.0));
+        // The button as wide as its word in the language in use, the field
+        // in what's left (a fixed allowance overflows in longer languages).
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(egui::vec2(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add_enabled(self.url.trim().starts_with("http"), egui::Button::new(icons::with("cloud-download", tr("Add")))).clicked() {
                 out.push(Out::RulesFromUrl(self.url.trim().to_string()));
                 self.url.clear();
             }
+            ui.add(egui::TextEdit::singleline(&mut self.url).hint_text(tr("…or its web address (https://…/rules.validator.mapcss)")).desired_width(ui.available_width()));
         });
         // ---- the user's own rules
         crate::theme::group_gap(ui);
@@ -868,55 +907,75 @@ impl SettingsWindow {
 
     fn account(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         // The account in use picks the server too: one choice among every
-        // account of both servers. Moving to the real map asks first.
-        if let Some(pick) = self.confirm_live.clone() {
-            let answer = crate::theme::confirm(ui.ctx(), "live_uploads", tr("Upload to the real OpenStreetMap?"), tr("Upload to OpenStreetMap"), false, |ui| {
-                ui.label(tr("Your uploads will change openstreetmap.org, the map everyone uses, under your account."));
-            });
+        // account of every server. Moving to a real map asks first.
+        if let Some((i, pick)) = self.confirm_real.clone()
+            && let Some(a) = st.accounts.get(i)
+        {
+            let answer = if a.live {
+                crate::theme::confirm(ui.ctx(), "live_uploads", tr("Upload to the real OpenStreetMap?"), tr("Upload to OpenStreetMap"), false, |ui| {
+                    ui.label(tr("Your uploads will change openstreetmap.org, the map everyone uses, under your account."));
+                })
+            } else {
+                let title = trf("Upload to {server}?", &[("server", &a.name)]);
+                let yes = trf("Upload to {server}", &[("server", &a.name)]);
+                crate::theme::confirm(ui.ctx(), &format!("{}_uploads", a.key), &title, &yes, false, |ui| {
+                    ui.label(trf("Your uploads will change {server}, a map other people use too, under your account.", &[("server", &a.name)]));
+                    if let Some(w) = &a.warning {
+                        ui.label(RichText::new(icons::with("triangle-alert", tr(w))).color(crate::theme::warning(ui)));
+                    }
+                })
+            };
             match answer {
                 Some(true) => {
-                    out.push(Out::SetServer(true));
+                    out.push(Out::SetServer(a.key.clone()));
                     if let Some(u) = pick {
-                        out.push(Out::MakeDefault(true, u));
+                        out.push(Out::MakeDefault(a.key.clone(), u));
                     }
-                    self.confirm_live = None;
+                    self.confirm_real = None;
                 }
-                Some(false) => self.confirm_live = None,
+                Some(false) => self.confirm_real = None,
                 None => {}
             }
         }
-        let mut choose = |live: bool, user: Option<String>, out: &mut Vec<Out>| {
-            if live && !st.upload_live {
-                self.confirm_live = Some(user);
+        let mut choose = |i: usize, a: &ServerAccount, user: Option<String>, out: &mut Vec<Out>| {
+            // Another world: the app asks (a change of mode, a new session).
+            if a.world != st.server_world {
+                out.push(Out::SetServer(a.key.clone()));
+                if let Some(u) = user {
+                    out.push(Out::MakeDefault(a.key.clone(), u));
+                }
                 return;
             }
-            if live != st.upload_live {
-                out.push(Out::SetServer(live));
+            if a.real && a.key != st.server_key {
+                self.confirm_real = Some((i, user));
+                return;
+            }
+            if a.key != st.server_key {
+                out.push(Out::SetServer(a.key.clone()));
             }
             if let Some(u) = user {
-                out.push(Out::MakeDefault(live, u));
+                out.push(Out::MakeDefault(a.key.clone(), u));
             }
         };
 
         // ---- each server's accounts, kept apart
         crate::theme::group_title(ui, tr("Accounts"), Some(tr("To add another account, sign out of the site in your browser first, or it signs in the same account again.")));
-        for (i, a) in st.accounts.iter().enumerate() {
-            if i > 0 {
+        for (at, a) in st.accounts.iter().enumerate() {
+            if at > 0 {
                 ui.add_space(crate::theme::space::M);
             }
             // Each server in a box of its own.
             crate::theme::block_frame(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let (icon, name) = if a.live { ("globe", tr("OpenStreetMap Server")) } else { ("flask-conical", tr("Development Server")) };
-                    ui.label(crate::theme::strong(icons::with(icon, name), crate::theme::size::SECTION));
-                    if a.live == st.upload_live {
+                    ui.label(crate::theme::strong(icons::with(a.icon, &a.name), crate::theme::size::SECTION));
+                    if a.key == st.server_key {
                         // TRANSLATORS: the server Mapache downloads from and uploads to.
                         ui.label(RichText::new(tr("in use")).weak());
                     }
                 });
                 ui.add_space(crate::theme::space::M);
-                let in_use = a.live == st.upload_live;
+                let in_use = a.key == st.server_key;
                 let line = || egui::Separator::default().spacing(0.0).horizontal();
                 let row_h = crate::theme::ROW + crate::theme::space::M * 2.0;
                 if a.users.is_empty() {
@@ -927,7 +986,7 @@ impl SettingsWindow {
                     ui.allocate_ui_with_layout(egui::vec2(w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_size(egui::vec2(w, row_h));
                         if ui.radio(in_use, RichText::new(tr("Not signed in")).weak()).clicked() && !in_use {
-                            choose(a.live, None, out);
+                            choose(at, a, None, out);
                         }
                     });
                     ui.add(line());
@@ -945,7 +1004,7 @@ impl SettingsWindow {
                     ui.allocate_ui_with_layout(egui::vec2(w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_size(egui::vec2(w, row_h));
                         if ui.radio(active, "").on_hover_text(tr("Use this account (and its server)")).clicked() && !active {
-                            choose(a.live, Some(u.clone()), out);
+                            choose(at, a, Some(u.clone()), out);
                         }
                         crate::theme::user_link(ui, &a.web, u);
                         if active {
@@ -954,7 +1013,7 @@ impl SettingsWindow {
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button(tr("Sign out")).on_hover_text(trf("Sign out of {user}", &[("user", u)])).clicked() {
-                                out.push(Out::SignOut(a.live, u.clone()));
+                                out.push(Out::SignOut(a.key.clone(), u.clone()));
                             }
                         });
                     });
@@ -969,11 +1028,14 @@ impl SettingsWindow {
                     return;
                 }
                 if ui.button(icons::with("log-in", label)).on_hover_text(tr("Opens the server's sign-in page in your browser")).clicked() {
-                    out.push(Out::SignIn(a.live));
+                    out.push(Out::SignIn(a.key.clone()));
                 }
             });
         }
-        self.overpass(ui, st, out);
+        // OpenStreetMap's instances, for its servers only.
+        if st.server_world == mapache_io::osm_auth::OSM_WORLD {
+            self.overpass(ui, st, out);
+        }
     }
 
     /// Which Overpass instance openstreetmap.org's data comes from for
@@ -1341,10 +1403,14 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
                 }
                 // What it does, in the (i): the cards stay short.
                 crate::theme::info(ui, tr(info.description));
-                if enabled || info.early {
+                let unavailable = !st.server_earth && st.editor.module_earth_only(info.id);
+                if enabled || info.early || unavailable {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if enabled {
                             crate::theme::pill(ui, tr("On"));
+                        }
+                        if unavailable {
+                            crate::theme::warning_pill(ui, tr("Not on this map")).on_hover_text(tr("It works with real places, and this map's aren't on Earth: it does nothing here"));
                         }
                         if info.early {
                             crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change: check what it does before uploading."));
@@ -1354,7 +1420,7 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
             });
             let options = match info.id {
                 "sidewalks" => Some(tr("Street widths by kind")),
-                "lanes" => Some(tr("Driving side")),
+                "lanes" => Some(tr("Options")),
                 "ontology" => Some(tr("Packs and catalog")),
                 _ => None,
             };
@@ -1367,7 +1433,10 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
             {
                 match info.id {
                     "sidewalks" => road_widths(ui, st, out),
-                    "lanes" => driving_side(ui, st, out),
+                    "lanes" => {
+                        driving_side(ui, st, out);
+                        lanes_drawing(ui, st, out);
+                    }
                     "ontology" => ontologies(ui, out, confirm, url, accept_url),
                     _ => {}
                 }
@@ -1535,6 +1604,57 @@ fn driving_side(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     });
 }
 
+/// How often a turning lane's arrow may repeat (m).
+pub const LANES_ARROW_EVERY: std::ops::RangeInclusive<u16> = 20..=200;
+
+/// How roads with their lanes are drawn: from how close, the arrows and
+/// stop lines along them, bus and bike lanes' colours.
+fn lanes_drawing(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
+    let mut o = st.lanes.clone();
+    ui.add_space(crate::theme::space::S);
+    ui.horizontal(|ui| {
+        ui.label(tr("Draw lanes from"));
+        // TRANSLATORS: from how close roads are drawn with their lanes.
+        for (v, name) in [("closer", tr("Closer")), ("", tr("Usual")), ("farther", tr("Farther"))] {
+            if ui.add(egui::Button::selectable(o.zoom == v, name)).clicked() {
+                o.zoom = v.to_string();
+            }
+        }
+        crate::theme::info(ui, tr("How close you zoom in before roads are drawn with their lanes. Farther shows more of them, and takes longer to draw."));
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.repeat_arrows, tr("Repeat turn arrows along the road"));
+        ui.add_enabled_ui(o.repeat_arrows, |ui| {
+            // TRANSLATORS: "Repeat turn arrows along the road" every … m.
+            ui.label(tr("every"));
+            ui.add(egui::DragValue::new(&mut o.arrow_every).range(LANES_ARROW_EVERY).suffix(" m"));
+        });
+        crate::theme::info(ui, tr("A lane that turns has its arrow again along the road, evenly, about this often, so you see where it starts. Off: one arrow before the road's end."));
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut o.sign_lines, tr("Stop lines at signals, stops and give ways along the road"));
+        crate::theme::info(ui, tr("Worked out from the signal or sign and the road's direction, only when it's clear. Those where lanes come into a junction are always drawn."));
+    });
+    egui::Grid::new("lanes_colours").num_columns(2).spacing([crate::theme::space::M, crate::theme::space::XS]).show(ui, |ui| {
+        for (name, slot, usual) in [(tr("Bus lanes"), &mut o.bus, crate::lanes_ui::BUS_RED), (tr("Bike lanes"), &mut o.bike, crate::lanes_ui::BIKE_GREEN)] {
+            ui.label(name);
+            ui.horizontal(|ui| {
+                let mut c = slot.unwrap_or([usual.r(), usual.g(), usual.b()]);
+                if ui.color_edit_button_srgb(&mut c).changed() {
+                    *slot = Some(c);
+                }
+                if slot.is_some() && ui.small_button(tr("Usual colour")).clicked() {
+                    *slot = None;
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if o != st.lanes {
+        out.push(Out::SetLanes(o));
+    }
+}
+
 /// The sidewalks module's road widths by kind: where a street says
 /// neither width=* nor lanes=*, its sidewalks are drawn from these.
 fn road_widths(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
@@ -1677,7 +1797,7 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             out.push(Out::SetStartImagery(None));
         }
         for s in crate::imagery::builtin() {
-            if ui.add(egui::Button::selectable(st.start_imagery == Some(s.id.as_str()), icons::with("image", &s.name))).clicked() {
+            if ui.add(egui::Button::selectable(st.start_imagery.as_deref() == Some(s.id.as_str()), icons::with("image", &s.name))).clicked() {
                 out.push(Out::SetStartImagery(Some(s.id.clone())));
             }
         }

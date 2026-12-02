@@ -9,7 +9,11 @@ herramientas abren Mapache en lugar de JOSM.
 ## Qué puedes hacer
 
 - Haz clic en el botón de JOSM de un sitio web y Mapache irá a esa zona y
-  descargará los datos de openstreetmap.org en una capa aparte.
+  descargará los datos de openstreetmap.org en una capa aparte. Si tienes
+  activo el módulo de otro mapa (como [OpenGeofiction](modules/geofiction.md)),
+  los enlaces de sus sitios cargan sus datos, después de cambiar a su
+  modo. Si un enlace no dice qué sitio lo envió, en ese modo se toma como
+  del mapa en uso, y en el modo normal Mapache te pregunta de qué mapa es.
 - Algunos enlaces cambian datos o abren algo. Añaden etiquetas u objetos,
   importan, añaden imágenes desde una dirección o abren un archivo. Como
   cualquier página web puede enviarlos, esperan a que les des permiso. En

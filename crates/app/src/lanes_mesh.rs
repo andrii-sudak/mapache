@@ -37,6 +37,9 @@ const BIKE_KERB_M: f64 = 0.25;
 const DASH_M: [f32; 2] = [3.0, 5.0];
 /// How far before a zebra (or the junction) a stop line stands (m).
 const STOP_BACK_M: f64 = 1.0;
+/// A turning lane's arrows, again about this often along it (m), unless
+/// the module's settings say otherwise.
+pub const ARROW_EVERY_M: u16 = 50;
 /// A signal, stop or give way along a road this near a junction (m) has
 /// the stop line for it, not the junction's.
 const SIGN_NEAR_M: f64 = 25.0;
@@ -72,6 +75,8 @@ pub struct Input<'a> {
     /// The road selected and its lane picked in the panel.
     pub picked: Option<(WayIdx, String, usize)>,
     pub zebras: bool,
+    /// How they look: the module's settings.
+    pub look: Look,
     /// Building one tile: the roads it draws (the others are only there
     /// for its junctions' shapes) and its area (projected metres: min x,
     /// min y, max x, max y), which holds the junctions it draws. None:
@@ -79,6 +84,26 @@ pub struct Input<'a> {
     pub own: Option<(FxHashSet<WayIdx>, [f64; 4])>,
     /// What builds read from the data, kept from one to the next.
     pub memo: &'a std::cell::RefCell<Memo>,
+}
+
+/// How roads with their lanes look, as the lanes module's settings say.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+pub struct Look {
+    pub bus: Color32,
+    pub bike: Color32,
+    /// A turning lane's arrow again along the road (issue #23), about
+    /// this often (m).
+    pub repeat_arrows: bool,
+    pub arrow_every: u16,
+    /// Stop lines at signals, stops and give ways along a road (issue
+    /// #21), not only where lanes come into a junction.
+    pub sign_lines: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { bus: lanes_ui::BUS_RED, bike: lanes_ui::BIKE_GREEN, repeat_arrows: true, arrow_every: ARROW_EVERY_M, sign_lines: true }
+    }
 }
 
 /// What a build reads from the data, kept between builds of the same data
@@ -1238,7 +1263,7 @@ pub fn build(input: &Input) -> Built {
             let d_way = mul(d_out, a.dir as f64);
             add(p, mul(right_of(d_way), x + roads[a.r].shift))
         };
-        let colour = |kind: u8| if kind == 0 { rgba(on_asphalt(lanes_ui::BUS_RED, 0.75), fade) } else { rgba(on_asphalt(lanes_ui::BIKE_GREEN, 0.85), fade) };
+        let colour = |kind: u8| if kind == 0 { rgba(on_asphalt(input.look.bus, 0.75), fade) } else { rgba(on_asphalt(input.look.bike, 0.85), fade) };
         // A road's bus and bike lanes on across to the road `b` it goes on
         // as, where it has the same: each half along its own road, from
         // the node to its cut, as the road draws it (the next junction's
@@ -1700,7 +1725,7 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
     // (metres along the way), the way the traffic they are for goes (1
     // along the way, -1 against it) and whether it gives way.
     let mut signs: Vec<(f64, i8, bool)> = Vec::new();
-    if known {
+    if known && input.look.sign_lines {
         let junctions: Vec<f64> = road.nodes.iter().enumerate().filter(|(_, n)| through_at.contains_key(n)).map(|(i, _)| road.s[i]).collect();
         for (kk, &n) in road.nodes.iter().enumerate() {
             let node = Prim::Node(n);
@@ -1797,14 +1822,14 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
                 }
                 Strip::Bike(side, track) => {
                     let kerb = if track { BIKE_KERB_M } else { 0.0 };
-                    strip(meshes.at(level, COLOUR), p, x0 + kerb, x1 - kerb, sh, rgba(on_asphalt(lanes_ui::BIKE_GREEN, 0.85), fade), [0.0; 2], false);
+                    strip(meshes.at(level, COLOUR), p, x0 + kerb, x1 - kerb, sh, rgba(on_asphalt(input.look.bike, 0.85), fade), [0.0; 2], false);
                     // A track: its kerb on the lanes' side, white.
                     if track {
                         let x = if side == 0 { x1 - kerb / 2.0 } else { x0 + kerb / 2.0 };
                         edge(meshes.at(level, MARK), p, x - LINE_M / 2.0, x + LINE_M / 2.0, sh, white);
                     }
                 }
-                _ if lane(*s).is_some_and(|x| x.is_bus()) => strip(meshes.at(level, COLOUR), p, x0, x1, sh, rgba(on_asphalt(lanes_ui::BUS_RED, 0.75), fade), [0.0; 2], false),
+                _ if lane(*s).is_some_and(|x| x.is_bus()) => strip(meshes.at(level, COLOUR), p, x0, x1, sh, rgba(on_asphalt(input.look.bus, 0.75), fade), [0.0; 2], false),
                 _ => {}
             }
         }
@@ -2057,7 +2082,8 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
         }
     }
 
-    // Arrows a little before each lane's end, BUS behind them; a bike
+    // Arrows a little before each lane's end (a turning lane's again
+    // along it), BUS behind them; a bike
     // halfway along a bike lane, and the way it is ridden: painted.
     let longest = pieces.iter().max_by(|a, b| a.len().total_cmp(&b.len())).unwrap();
     let paint = rgba(Color32::from_gray(235), fade);
@@ -2089,38 +2115,75 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
             continue;
         }
         let backward = dir == "backward";
-        let p = if backward { &pieces[0] } else { pieces.last().unwrap() };
-        let cut_here = if backward { p.cut_start } else { p.cut_end };
-        // About 5 m long, less on a short road.
-        let len = (lane_m * 1.5).min(p.len() / 3.0);
-        if len < lane_m * 0.5 {
-            continue;
-        }
-        let stop_at = if cut_here { back(p, !backward) } else { 0.0 };
-        let off = (stop_at + 1.5 + len / 2.0).max((len).min(p.len() / 3.0));
-        let sa = if backward { p.s[0] + off } else { p.s.last().unwrap() - off };
-        let (at, d) = p.at_dir(sa);
-        let travel = if backward { mul(d, -1.0) } else { d };
-        if lane(*s).is_some_and(|x| x.is_bus()) {
-            let tall = w * 0.65;
-            let gap = len / 2.0 + 2.0 + tall / 2.0;
-            let sb = if backward { sa + gap } else { sa - gap };
-            if sb > p.s[0] && sb < *p.s.last().unwrap() {
-                let (bat, bd) = p.at_dir(sb);
-                let f = lanes_marks::Frame { at: add(bat, mul(right_of(bd), p.warp(sb, centre) + sh)), up: travel };
-                lanes_marks::word(marks, &f, "BUS", w * 0.6, tall, paint);
+        let turns: Vec<&str> = lane(*s).map(|x| x.turns.iter().map(|t| t.as_str()).collect()).unwrap_or_default();
+        // A lane that turns (the centre one too) shows how far it goes:
+        // its arrow again about every 50 m back along each stretch, as
+        // far as the stretch's start (issue #23). Others, one arrow.
+        let turning = input.look.repeat_arrows && (dir == "both_ways" || turns.iter().any(|t| !matches!(*t, "" | "none" | "through")));
+        let last = if backward { 0 } else { pieces.len() - 1 };
+        for (pi, p) in pieces.iter().enumerate() {
+            if pi != last && !turning {
+                continue;
             }
-        }
-        let f = lanes_marks::Frame { at: add(at, mul(right_of(d), p.warp(sa, centre) + sh)), up: travel };
-        match lane(*s) {
-            _ if dir == "both_ways" => lanes_marks::both_ways(marks, &f, len, w, paint),
-            Some(x) => {
-                let turns: Vec<&str> = x.turns.iter().map(|t| t.as_str()).collect();
-                lanes_marks::turn_arrow(marks, &f, &turns, len, w, paint);
+            let cut_here = if backward { p.cut_start } else { p.cut_end };
+            // About 5 m long, less on a short road.
+            let len = (lane_m * 1.5).min(p.len() / 3.0);
+            if len < lane_m * 0.5 {
+                continue;
             }
-            None => {}
+            let stop_at = if cut_here { back(p, !backward) } else { 0.0 };
+            let off = (stop_at + 1.5 + len / 2.0).max((len).min(p.len() / 3.0));
+            let sa = if backward { p.s[0] + off } else { p.s.last().unwrap() - off };
+            let travel_of = |d: P| if backward { mul(d, -1.0) } else { d };
+            if pi == last && lane(*s).is_some_and(|x| x.is_bus()) {
+                let tall = w * 0.65;
+                let gap = len / 2.0 + 2.0 + tall / 2.0;
+                let sb = if backward { sa + gap } else { sa - gap };
+                if sb > p.s[0] && sb < *p.s.last().unwrap() {
+                    let (bat, bd) = p.at_dir(sb);
+                    let f = lanes_marks::Frame { at: add(bat, mul(right_of(bd), p.warp(sb, centre) + sh)), up: travel_of(bd) };
+                    lanes_marks::word(marks, &f, "BUS", w * 0.6, tall, paint);
+                }
+            }
+            let places = if turning {
+                // Back to where the stretch starts, out of the junction
+                // there; not on a zebra nor a stop line along the way.
+                let cut_from = if backward { p.cut_end } else { p.cut_start };
+                let from_off = if cut_from { back(p, backward) } else { 0.0 } + 1.5 + len / 2.0;
+                let from = if backward { p.s.last().unwrap() - from_off } else { p.s[0] + from_off };
+                let mut gaps: Vec<(f64, f64)> = zebra_gaps(p).into_iter().map(|(a, b)| (a - len / 2.0 - 1.5, b + len / 2.0 + 1.5)).collect();
+                gaps.extend(signs.iter().map(|&(at, _, _)| (at - len / 2.0 - 2.0, at + len / 2.0 + 2.0)));
+                // Behind the end one only (a short stretch has no room).
+                if (from - sa) * (if backward { 1.0 } else { -1.0 }) > 0.0 { arrow_places(sa, from, f64::from(input.look.arrow_every.max(1)) * k, &gaps) } else { vec![sa] }
+            } else {
+                vec![sa]
+            };
+            for sa in places {
+                let (at, d) = p.at_dir(sa);
+                let f = lanes_marks::Frame { at: add(at, mul(right_of(d), p.warp(sa, centre) + sh)), up: travel_of(d) };
+                match lane(*s) {
+                    _ if dir == "both_ways" => lanes_marks::both_ways(marks, &f, len, w, paint),
+                    Some(_) => lanes_marks::turn_arrow(marks, &f, &turns, len, w, paint),
+                    None => {}
+                }
+            }
         }
     }
+}
+
+/// Where a turning lane's arrows go along a stretch (metres along the
+/// way): `end`, the one before the stretch's end, then again evenly back
+/// to `from` (its start), about `every` apart; one alone on a stretch
+/// shorter than half that. Those in a gap (a zebra, a stop line) are left
+/// out, never the one at the end.
+fn arrow_places(end: f64, from: f64, every: f64, gaps: &[(f64, f64)]) -> Vec<f64> {
+    let span = from - end;
+    let n = (span.abs() / every).round() as usize;
+    if n == 0 || span.abs() < every / 2.0 {
+        return vec![end];
+    }
+    let step = span / n as f64;
+    (0..=n).map(|i| end + step * i as f64).enumerate().filter(|&(i, s)| i == 0 || !gaps.iter().any(|&(a, b)| (a..=b).contains(&s))).map(|(_, s)| s).collect()
 }
 
 #[cfg(test)]
@@ -2148,7 +2211,7 @@ mod tests {
             RoadIn { way: w, lanes: Some((l, m, 1.0)) }
         };
         let memo = std::cell::RefCell::new(Memo::default());
-        let built = build(&Input { ds: &ds, origin: ds.coord(n).project(), roads: vec![road(main), road(side)], picked: None, zebras: false, own: None, memo: &memo });
+        let built = build(&Input { ds: &ds, origin: ds.coord(n).project(), roads: vec![road(main), road(side)], picked: None, zebras: false, look: Look::default(), own: None, memo: &memo });
         // Metres here (at the equator, a projected metre is one): the
         // street's bike lane is 0.85-2.27 m west of its way (one lane and
         // it, round the way's middle); 1 m south, in the road's lanes.
@@ -2224,11 +2287,92 @@ mod tests {
         assert_eq!(ins, vec![("backward", 0, 0.0, -3.0), ("backward", 1, -3.0, -6.0)]);
     }
 
+    #[test]
+    fn a_turning_lanes_arrows_along_it() {
+        // 190 m from the stretch's start to the arrow at its end: about
+        // every 50 m, evenly (4 gaps of 47.5 m).
+        assert_eq!(arrow_places(200.0, 10.0, 50.0, &[]), vec![200.0, 152.5, 105.0, 57.5, 10.0]);
+        // Driven against the way: the same, the other way round.
+        assert_eq!(arrow_places(10.0, 200.0, 50.0, &[]), vec![10.0, 57.5, 105.0, 152.5, 200.0]);
+        // Shorter than half the spacing: the end one alone.
+        assert_eq!(arrow_places(100.0, 80.0, 50.0, &[]), vec![100.0]);
+        // On a zebra or a stop line: left out; the end one never.
+        assert_eq!(arrow_places(200.0, 10.0, 50.0, &[(100.0, 110.0), (195.0, 205.0)]), vec![200.0, 152.5, 57.5, 10.0]);
+    }
+
+    /// A one-way road 200 m long drawn east, 2 lanes, with `more` tags,
+    /// drawn as `look` says: its mesh, and its half width.
+    fn one_way_road(more: &[(&str, &str)], look: Look) -> (LaneMesh, f32) {
+        use mapache_core::{LatLon, Meta};
+        let deg = |m: f64| m / 111_319.49;
+        let mut ds = DataSet::new();
+        let a = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, deg(-100.0)));
+        let b = ds.load_node(Meta { id: 2, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, deg(100.0)));
+        let mut tags = vec![("highway", "secondary"), ("oneway", "yes"), ("lanes", "2")];
+        tags.extend_from_slice(more);
+        let t = ds.make_tags(tags);
+        let w = ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, vec![a, b]);
+        ds.finish_load();
+        let l = mapache_mod_lanes::tags::read(&ds, w);
+        let m = mapache_mod_lanes::lane_width(&ds, w, l.total());
+        let memo = std::cell::RefCell::new(Memo::default());
+        let built = build(&Input { ds: &ds, origin: ds.coord(a).project(), roads: vec![RoadIn { way: w, lanes: Some((l, m, 1.0)) }], picked: None, zebras: false, look, own: None, memo: &memo });
+        (built.mesh, m)
+    }
+
+    #[test]
+    fn bus_and_bike_lanes_in_the_colours_set() {
+        let has = |mesh: &LaneMesh, c: Color32| mesh.verts.iter().any(|v| v.color == rgba(c, 1.0));
+        let blue = Color32::from_rgb(30, 90, 200);
+        let tags = [("bus:lanes", "|designated"), ("cycleway:right", "lane")];
+        let (usual, _) = one_way_road(&tags, Look::default());
+        assert!(has(&usual, on_asphalt(lanes_ui::BUS_RED, 0.75)) && has(&usual, on_asphalt(lanes_ui::BIKE_GREEN, 0.85)));
+        let (set, _) = one_way_road(&tags, Look { bus: blue, bike: Color32::from_rgb(200, 40, 30), ..Look::default() });
+        assert!(has(&set, on_asphalt(blue, 0.75)) && has(&set, on_asphalt(Color32::from_rgb(200, 40, 30), 0.85)));
+        assert!(!has(&set, on_asphalt(lanes_ui::BUS_RED, 0.75)), "not the usual red too");
+    }
+
+    /// The arrows painted in a lane (the MARK pass, its middle metre) of
+    /// `one_way_road`, its lanes tagged `turns`: how many, by where they
+    /// are along it (more than 3 m apart).
+    fn arrows_in_lanes(turns: Option<&str>, look: Look) -> [usize; 2] {
+        let (mesh, m) = one_way_road(&turns.map(|t| vec![("turn:lanes", t)]).unwrap_or_default(), look);
+        let half = m;
+        // Going east the first lane (the left) is the north one.
+        [half / 2.0, -half / 2.0].map(|y| {
+            let mut xs: Vec<f32> = mesh
+                .groups
+                .iter()
+                .filter(|g| g.1 == MARK)
+                .flat_map(|&(_, _, start, count)| mesh.idx[start as usize..(start + count) as usize].chunks(3).map(|t| t.iter().map(|&i| mesh.verts[i as usize].p).fold([0.0, 0.0], |c, p| [c[0] + p[0] / 3.0, c[1] + p[1] / 3.0])).collect::<Vec<_>>())
+                .filter(|c| (c[1] - y).abs() < 0.5)
+                .map(|c| c[0])
+                .collect();
+            xs.sort_by(f32::total_cmp);
+            xs.windows(2).filter(|p| p[1] - p[0] > 3.0).count() + usize::from(!xs.is_empty())
+        })
+    }
+
+    #[test]
+    fn only_a_lane_that_turns_repeats_its_arrow() {
+        // The left one turns: from the start to the end, about every 50 m;
+        // the one going straight on, once before the end.
+        let usual = Look::default();
+        assert_eq!(arrows_in_lanes(Some("left|through"), usual), [5, 1]);
+        assert_eq!(arrows_in_lanes(Some("through|through;right"), usual), [1, 5]);
+        // No turns tagged: no arrows.
+        assert_eq!(arrows_in_lanes(None, usual), [0, 0]);
+        // Not repeated, as the module's settings may say: one each.
+        assert_eq!(arrows_in_lanes(Some("left|through"), Look { repeat_arrows: false, ..usual }), [1, 1]);
+        // Every 100 m: 190 m from the first to the last, 2 gaps.
+        assert_eq!(arrows_in_lanes(Some("left|through"), Look { arrow_every: 100, ..usual }), [3, 1]);
+    }
+
     /// A two-way street drawn east, 2 lanes, ending at x = 0 on a two-way
     /// road running north-south through there (a T at 0°, 0°), with a node
     /// tagged `sign` 15 m before the end (none if empty). Whether the stop
     /// lines (the TOP pass) cover a point, metres east and north of the T.
-    fn stop_lines(sign: &[(&str, &str)]) -> impl Fn(f32, f32) -> bool {
+    fn stop_lines(sign: &[(&str, &str)], look: Look) -> impl Fn(f32, f32) -> bool {
         use mapache_core::{LatLon, Meta};
         let deg = |m: f64| m / 111_319.49;
         let mut ds = DataSet::new();
@@ -2253,7 +2397,7 @@ mod tests {
             RoadIn { way: w, lanes: Some((l, m, 1.0)) }
         };
         let memo = std::cell::RefCell::new(Memo::default());
-        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![road(street), road(cross)], picked: None, zebras: false, own: None, memo: &memo });
+        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![road(street), road(cross)], picked: None, zebras: false, look, own: None, memo: &memo });
         let m = built.mesh;
         move |x: f32, y: f32| {
             let inside = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
@@ -2271,24 +2415,27 @@ mod tests {
         // (Every 5 cm: a line is 15 cm wide.)
         let near_junction = |covers: &dyn Fn(f32, f32) -> bool| (-240..=-40).any(|i| covers(i as f32 * 0.05, -1.5));
         // No sign: the stop line where the street comes into the T.
-        let covers = stop_lines(&[]);
+        let covers = stop_lines(&[], Look::default());
         assert!(near_junction(&covers), "the junction's line");
         assert!(!covers(-15.0, -1.5));
         // A stop for the traffic going east (forward): its line, across
         // that lane only, and the junction's goes (one line, not two).
-        let covers = stop_lines(&[("highway", "stop"), ("direction", "forward")]);
+        let covers = stop_lines(&[("highway", "stop"), ("direction", "forward")], Look::default());
         assert!(covers(-15.0, -1.5) && !covers(-15.0, 1.5));
         assert!(!near_junction(&covers), "no second line at the junction");
         // No direction on a two-way street, the T 15 m ahead and nothing
         // behind: for the traffic going to it, the same.
-        let covers = stop_lines(&[("highway", "traffic_signals")]);
+        let covers = stop_lines(&[("highway", "traffic_signals")], Look::default());
         assert!(covers(-15.0, -1.5) && !covers(-15.0, 1.5));
         assert!(!near_junction(&covers));
         // For the traffic going west (backward): across the north lane,
         // and the junction keeps its line for the east-going one.
-        let covers = stop_lines(&[("highway", "give_way"), ("direction", "backward")]);
+        let covers = stop_lines(&[("highway", "give_way"), ("direction", "backward")], Look::default());
         assert!(covers(-15.0, 1.5) && !covers(-15.0, -1.5));
         assert!(near_junction(&covers));
+        // Off in the module's settings: only the junction's.
+        let covers = stop_lines(&[("highway", "stop"), ("direction", "forward")], Look { sign_lines: false, ..Look::default() });
+        assert!(!covers(-15.0, -1.5) && near_junction(&covers));
     }
 
     #[test]
@@ -2317,7 +2464,7 @@ mod tests {
         let l = mapache_mod_lanes::tags::read(&ds, avenue);
         let m = mapache_mod_lanes::lane_width(&ds, avenue, l.total());
         let memo = std::cell::RefCell::new(Memo::default());
-        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![RoadIn { way: avenue, lanes: Some((l, m, 1.0)) }], picked: None, zebras: false, own: None, memo: &memo });
+        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![RoadIn { way: avenue, lanes: Some((l, m, 1.0)) }], picked: None, zebras: false, look: Look::default(), own: None, memo: &memo });
         assert!(!built.mesh.groups.iter().any(|g| g.1 == TOP && g.3 > 0), "no stop line");
         // The avenue split at a signal along it (two ways, one road): a
         // signal along the road, not a junction.

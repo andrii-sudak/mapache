@@ -15,6 +15,9 @@ struct Entry {
     summary: Summary,
     /// Who made it: None for the user, else an agent's name (ADR 0014).
     by: Option<String>,
+    /// Made at once over many objects (Find and replace, a macro): an
+    /// automated edit, as OpenStreetMap's code of conduct sees it.
+    mechanical: bool,
 }
 
 /// What a step did, worked out when it was made.
@@ -169,7 +172,7 @@ impl History {
             return false; // nothing actually changed
         }
         let summary = Summary::of(ds, &inv);
-        self.undo.push(Entry { name: cmd.name, edits: inv, at: SystemTime::now(), summary, by });
+        self.undo.push(Entry { name: cmd.name, edits: inv, at: SystemTime::now(), summary, by, mechanical: false });
         self.redo.clear();
         true
     }
@@ -178,16 +181,18 @@ impl History {
         self.drop_stale_redo(ds);
         let e = self.undo.pop()?;
         let fwd = ds.apply_all(e.edits);
-        self.redo.push(Entry { name: e.name.clone(), edits: fwd, at: e.at, summary: e.summary, by: e.by });
-        Some(e.name)
+        let name = e.name.clone();
+        self.redo.push(Entry { edits: fwd, ..e });
+        Some(name)
     }
 
     pub fn redo(&mut self, ds: &mut DataSet) -> Option<String> {
         self.drop_stale_redo(ds);
         let e = self.redo.pop()?;
         let inv = ds.apply_all(e.edits);
-        self.undo.push(Entry { name: e.name.clone(), edits: inv, at: e.at, summary: e.summary, by: e.by });
-        Some(e.name)
+        let name = e.name.clone();
+        self.undo.push(Entry { edits: inv, ..e });
+        Some(name)
     }
 
     /// Undo or redo until exactly `n` commands are applied.
@@ -333,10 +338,7 @@ impl History {
 
     /// What agent `name`'s steps touched, sorted.
     pub fn touched_by_agent(&self, name: &str) -> Vec<crate::Prim> {
-        let mut v: Vec<crate::Prim> = self.undo.iter().filter(|e| e.by.as_deref() == Some(name)).flat_map(|e| e.edits.iter().map(Edit::prim)).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+        self.touched_where(|e| e.by.as_deref() == Some(name))
     }
 
     /// Agent `name`'s steps: (how many are done, how many of them are the
@@ -349,10 +351,28 @@ impl History {
     }
 
     fn touched_by(&self, agents: bool) -> Vec<crate::Prim> {
-        let mut v: Vec<crate::Prim> = self.undo.iter().filter(|e| e.by.is_some() == agents).flat_map(|e| e.edits.iter().map(Edit::prim)).collect();
+        self.touched_where(|e| e.by.is_some() == agents)
+    }
+
+    /// The objects the applied steps `pick` takes touched, sorted.
+    fn touched_where(&self, pick: impl Fn(&Entry) -> bool) -> Vec<crate::Prim> {
+        let mut v: Vec<crate::Prim> = self.undo.iter().filter(|e| pick(e)).flat_map(|e| e.edits.iter().map(Edit::prim)).collect();
         v.sort_unstable();
         v.dedup();
         v
+    }
+
+    /// Mark the last applied step as made at once over many objects (Find
+    /// and replace, a macro).
+    pub fn mark_mechanical(&mut self) {
+        if let Some(e) = self.undo.last_mut() {
+            e.mechanical = true;
+        }
+    }
+
+    /// The objects the applied mechanical steps touched, sorted.
+    pub fn touched_mechanically(&self) -> Vec<crate::Prim> {
+        self.touched_where(|e| e.mechanical)
     }
 
     /// Make the steps recorded since there were `since` into one, named
@@ -366,6 +386,8 @@ impl History {
         let at = tail.last().map_or_else(SystemTime::now, |e| e.at);
         // An agent's when all of it was that agent's; else the user's.
         let by = tail.first().and_then(|e| e.by.clone()).filter(|b| tail.iter().all(|e| e.by.as_ref() == Some(b)));
+        // Mechanical when any of it was: it's in the batch.
+        let mechanical = tail.iter().any(|e| e.mechanical);
         let mut summary = Summary::default();
         for e in &tail {
             summary.add(&e.summary);
@@ -374,7 +396,7 @@ impl History {
         for e in tail.into_iter().rev() {
             edits.extend(e.edits);
         }
-        self.undo.push(Entry { name: name.to_string(), edits, at, summary, by });
+        self.undo.push(Entry { name: name.to_string(), edits, at, summary, by, mechanical });
         true
     }
 
@@ -513,6 +535,35 @@ mod tests {
         assert_eq!(h.last_by().0, None, "mixed with the user's");
         assert_eq!(h.changed_since(0), (2, Some("all")));
         assert_eq!(h.changed_since(1).0, 0);
+    }
+
+    #[test]
+    fn steps_made_at_once_are_marked() {
+        let mut ds = DataSet::new();
+        let a = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node(Meta { id: 2, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.0));
+        ds.finish_load();
+        let mut h = History::default();
+        let tag = |ds: &mut DataSet, n, v| {
+            let mut c = Command::new("Tag");
+            c.push(Edit::Tags { prim: Prim::Node(n), tags: ds.tags_with(Prim::Node(n), [("name", Some(v))]) });
+            c
+        };
+        let c = tag(&mut ds, a, "x");
+        h.commit(&mut ds, c);
+        assert!(h.touched_mechanically().is_empty(), "a step is the user's own by default");
+        let c = tag(&mut ds, b, "y");
+        h.commit(&mut ds, c);
+        h.mark_mechanical();
+        assert_eq!(h.touched_mechanically(), [Prim::Node(b)], "only the marked step");
+        // Undone, it doesn't count; redone, it is marked still.
+        h.undo(&mut ds);
+        assert!(h.touched_mechanically().is_empty());
+        h.redo(&mut ds);
+        assert_eq!(h.touched_mechanically(), [Prim::Node(b)]);
+        // Squashed with the user's: the whole batch is.
+        h.squash(0, "batch");
+        assert_eq!(h.touched_mechanically(), [Prim::Node(a), Prim::Node(b)]);
     }
 
     #[test]

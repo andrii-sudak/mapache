@@ -1,10 +1,18 @@
 <p align="center">
+  <a href="https://supporting.openstreetmap.org/"><img src="docs/images/donate-es.png" alt="OSM mueve el mundo, sigamos moviendo OSM. Dona a OpenStreetMap" width="100%"></a>
+  <br>
+  <a href="https://supporting.openstreetmap.org/"><b>Dona a OpenStreetMap →</b></a>
+</p>
+
+---
+
+<p align="center">
   <img src="logo/mapache_logo_round.png" alt="Logo de Mapache, un mapache con anteojos" width="140">
 </p>
 
-# Mapache
+<h1 align="center">Mapache</h1>
 
-[English](README.md) · Español
+<p align="center"><a href="README.md">English</a> · Español</p>
 
 Un editor de OpenStreetMap para escritorio que facilita la edición de OSM,
 con especial cuidado en la calidad de los datos y en la experiencia de uso.

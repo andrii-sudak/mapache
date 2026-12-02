@@ -115,6 +115,9 @@ impl ReplaceWindow {
                             ui.label(crate::theme::hint(trf("… and {n} more", &[("n", &(tags - 200))])));
                         }
                     });
+                    if objects as usize >= crate::review::MANY_AT_ONCE {
+                        crate::review::automated_edit_hint(ui);
+                    }
                     let conflicts = v["conflicts"].as_array().map_or(0, Vec::len);
                     if conflicts > 0 {
                         ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::trn("{n} key not renamed: the object already has the new key with another value", "{n} keys not renamed: the objects already have the new key with another value", conflicts))).color(crate::theme::warning(ui)));

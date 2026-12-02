@@ -161,15 +161,20 @@ impl Editor {
                 let bbox = bbox_param(p)?;
                 let query = crate::actions::str_param(p, "query")?.to_string();
                 let ql = mapache_io::overpass::ql_for(&query, &bbox)?;
-                let server = Server::live();
-                let endpoint = server.overpass().ok_or("no Overpass")?;
+                // The server named, else the one queries go to; its world's
+                // Overpass only (invariant U10).
+                let server = if p.get("server").is_some() { self.server_param(p)? } else { self.query_server()? };
+                let endpoint = server.overpass().ok_or_else(|| format!("{} has no Overpass to query", crate::server_label(&server.web)))?;
                 let s = server.clone();
+                // Done again (a script, the journal), it asks the same map.
+                let mut recorded = p.clone();
+                recorded["server"] = json!(server.key());
                 // Its layer's name: the query's first line, short; in
                 // Overpass QL the first statement after the settings and
                 // brackets (`nwr["shop"](…);`).
                 let line = query.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('[') && !l.chars().all(|c| "();".contains(c))).unwrap_or(query.trim());
                 let name: String = line.chars().take(40).collect();
-                plan(p.clone(), name.clone(), 0, server, Box::new(move |progress| {
+                plan(recorded, name.clone(), 0, server, Box::new(move |progress| {
                     let t = Instant::now();
                     let (ds, _) = mapache_io::overpass::download_ql(&endpoint, &ql, progress)?;
                     // Nothing: said, and no empty layer made.
@@ -238,7 +243,7 @@ impl Editor {
                         let (part, _, _) = mapache_io::api::download_area(&s, b, progress)?;
                         ds.merge(&part);
                     }
-                    // The layer's queries again (only openstreetmap.org has Overpass).
+                    // The layer's queries again, from its server's Overpass.
                     for (q, b) in &queries {
                         progress.check()?;
                         let endpoint = s.overpass().ok_or("no Overpass")?;
@@ -365,6 +370,11 @@ mod tests {
         let bbox = json!([0.0, 0.0, 0.001, 0.001]);
         assert!(e.plan_download("osm.download", &json!({ "bbox": bbox, "server": own })).unwrap().is_err(), "an address the user didn't set up");
         e.accounts = vec![crate::Account { server: own.into(), uid: 1, user: "ana".into(), token: "t".into(), permissions: Vec::new(), default: false }];
+        // A server outside the table is a world of its own (ADR 0027): from
+        // the development server, another mode; in use (as the CLI sets it
+        // with MAPACHE_OSM_SERVER), it downloads.
+        assert!(e.plan_download("osm.download", &json!({ "bbox": bbox, "server": own })).unwrap().is_err());
+        e.server = Server::by_web(own);
         let d = e.plan_download("osm.download", &json!({ "bbox": bbox, "server": own })).unwrap().unwrap();
         assert_eq!((d.call.params["server"].as_str(), d.server.web.as_str()), (Some(own), own), "replayed from there, not from dev");
     }

@@ -22,4 +22,5 @@ todavía les falta mucho.
 | [Vista 3D](3d-view.md) | los datos alrededor de un lugar en 3D, con el terreno, y cómo exportarlos |
 | [Análisis](analysis.md) | **En fase inicial** · lo completos y buenos que son los datos, en una cuadrícula |
 | [Ontologías](ontologies.md) | **En fase inicial** · packs que indican qué debe llevar cada tipo de cosa |
+| [OpenGeofiction](geofiction.md) | **En fase inicial** · un mundo ficticio compartido, su servidor y sus mapas, separado de OpenStreetMap |
 | [Transporte público](public-transport.md) | **En fase inicial** · rutas de autobús (PTv2), líneas y áreas de parada |

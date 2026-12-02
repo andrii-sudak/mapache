@@ -20,6 +20,7 @@ pub fn all() -> Vec<Box<dyn Module>> {
         Box::new(mapache_mod_turns::Turns),
         Box::new(mapache_mod_analysis::Analysis),
         Box::new(mapache_mod_ontology::Ontology),
+        Box::new(mapache_mod_geofiction::Geofiction),
         Box::new(mapache_mod_transit::PublicTransport),
     ]
 }
@@ -32,6 +33,9 @@ pub fn register(editor: &mut Editor, settings: &Settings, on: impl Fn(&mapache_e
         editor.add_module(m, enabled);
     }
     editor.apply_settings(settings);
+    // The table has the servers of the modules on now: the one the
+    // settings name may be one of them (ADR 0027).
+    editor.use_server(settings);
 }
 
 /// Whether the user has a module on: an opt-in one once turned on, the

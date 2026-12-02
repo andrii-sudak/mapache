@@ -76,6 +76,8 @@ pub struct Photos {
     /// adding to them).
     fresh: bool,
     pub error: Option<String>,
+    /// The data was of another map than the Earth's last frame (ADR 0027).
+    off_earth: bool,
     /// The photo being looked at, and its picture once loaded.
     pub open: Option<usize>,
     /// Pictures by URL: loaded (or why not), and the ones on the way.
@@ -639,8 +641,22 @@ mod mvt {
 
 impl Photos {
     /// Keep the photos of the view loaded (debounced, zoomed in only).
-    pub fn tick(&mut self, ctx: &egui::Context, view: BBox, scale: f64) {
+    /// `earth`: the data is of real places (ADR 0027); on another map the
+    /// street-level services have nothing, and aren't asked.
+    pub fn tick(&mut self, ctx: &egui::Context, view: BBox, scale: f64, earth: bool) {
         self.receive_folders();
+        if !earth {
+            // Said once, when a street-level layer is shown.
+            if !self.off_earth && (self.visible(Source::Panoramax) || self.visible(Source::Mapillary)) {
+                self.error = Some(crate::i18n::tr("Street-level photos are of real places: this map has none").to_string());
+            }
+            self.off_earth = true;
+            self.photos.retain(|p| p.source == "Local");
+            self.open = self.open.filter(|&i| i < self.photos.len());
+            self.loaded_for = None;
+            return;
+        }
+        self.off_earth = false;
         // Parts of the load in progress, shown as they come.
         let msgs: Vec<Msg> = self.rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         for m in msgs {
@@ -792,6 +808,23 @@ impl Photos {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn no_street_photos_on_a_map_of_other_places() {
+        let mut p = Photos::default();
+        p.add(Source::Panoramax);
+        let at = LatLon::from_degrees(0.0, 0.0);
+        p.photos = vec![Photo { source: "Panoramax", id: "a".into(), at, ..Default::default() }, Photo { source: "Local", id: "b".into(), at, ..Default::default() }];
+        let ctx = egui::Context::default();
+        let view = BBox::around([at, LatLon::from_degrees(0.001, 0.001)]);
+        // Off the Earth: the street-level ones go, the user's own stay,
+        // and it says why once.
+        p.tick(&ctx, view, 1.0, false);
+        assert_eq!(p.photos.iter().map(|x| x.source).collect::<Vec<_>>(), ["Local"]);
+        assert!(p.error.take().is_some_and(|e| e.contains("real places")));
+        p.tick(&ctx, view, 1.0, false);
+        assert!(p.error.is_none() && p.rx.is_none(), "said once, nothing asked");
+    }
 
     /// Live: `MAPACHE_MAPILLARY_TOKEN=MLY|… cargo test -p mapache-app -- --ignored live_mapillary`.
     #[test]

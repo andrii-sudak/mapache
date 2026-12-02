@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+mapache-io.workspace = true
 mapache-core.workspace = true
 mapache-tools.workspace = true
 mapache-validator.workspace = true

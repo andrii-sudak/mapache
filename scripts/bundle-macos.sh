@@ -35,9 +35,15 @@ out=target/${target:+$target/}$profile
 
 cargo build --profile "$profile" -p mapache-app -p mapache-cli ${target:+--target "$target"}
 
-# The app's version, YYYY.M.D: the last commit's date (as build/version.rs),
-# without leading zeros.
-version=$( (git log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || date +%Y.%m.%d) | awk -F. '{printf "%d.%d.%d", $1, $2, $3}')
+# The app's version as macOS takes it, YYYY.M.D (at most three numbers: a
+# day's later publications, 2026.1.5a, show as their day here; the build
+# below tells them apart): a publication's (build/release-version), else
+# the last commit's date (as build/version.rs), without leading zeros.
+if [ -f build/release-version ]; then
+    version=$(tr -d '[:lower:][:space:]' < build/release-version)
+else
+    version=$( (git log -1 --format=%cd --date=format:%Y.%m.%d 2>/dev/null || date +%Y.%m.%d) | awk -F. '{printf "%d.%d.%d", $1, $2, $3}')
+fi
 # The build: when it was built (YYYYMMDD.HHMM).
 build=$(date -u +%Y%m%d.%H%M)
 app=$out/Mapache.app

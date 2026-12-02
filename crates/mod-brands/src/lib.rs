@@ -95,6 +95,19 @@ fn choice(it: &index::Item) -> BrandChoice {
 pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     let [p] = sel else { return None };
     let p = *p;
+    // Real brands belong on a map of real places (ADR 0027): elsewhere,
+    // for a place that might have one, why there are none.
+    if !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
+        if !LIKELY.iter().any(|k| ds.tag(p, k).is_some()) {
+            return None;
+        }
+        return Some(Inspector {
+            title: "Brand".into(),
+            summary: String::new(),
+            rows: vec![mapache_editor::module::Row::new("info", "No brands: this map isn't of real places", mapache_editor::module::Status::Info, Vec::new())],
+            ..Default::default()
+        });
+    }
     let form = match index() {
         None => {
             if !LIKELY.iter().any(|k| ds.tag(p, k).is_some()) {
@@ -125,6 +138,10 @@ impl Module for Brands {
         ModuleInfo { id: "brands", name: "Brands", description: "Brands, operators and networks of the Name Suggestion Index: offered for places, applied when you choose", opt_in: true, early: false }
     }
 
+    fn earth_only(&self) -> bool {
+        true
+    }
+
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {
         vec![Box::new(tools::SetBrand)]
     }
@@ -152,6 +169,30 @@ mod tests {
     /// The test index for every test here (they share the global).
     fn with_index() {
         set_index(Arc::new(test_index()));
+    }
+
+    #[test]
+    fn no_real_brands_on_a_map_of_other_places() {
+        with_index();
+        let fic = mapache_io::osm_auth::ServerInfo { on_earth: false, ..mapache_io::osm_auth::ServerInfo::new("fic-brands", "Fictionland", "https://fic-brands.example.org", "fic-brands") };
+        mapache_io::osm_auth::set_servers("test-brands", vec![fic]);
+        let mut ds = DataSet::new();
+        ds.server = Some("https://fic-brands.example.org".into());
+        let shop = node(&mut ds, 40.42, -3.70, &[("shop", "supermarket"), ("name", "MERCADONA")]);
+        let bench = node(&mut ds, 40.42, -3.70, &[("amenity", "bench")]);
+        // The panel says why, without suggestions; nothing for a bench.
+        let i = inspect(&ds, &[shop]).unwrap();
+        assert!(i.brand.is_none() && i.rows.len() == 1);
+        assert!(inspect(&ds, &[bench]).is_some(), "a place that might have one says so too");
+        let mut ds2 = DataSet::new();
+        ds2.server = ds.server.clone();
+        let tree = node(&mut ds2, 40.42, -3.70, &[("natural", "tree")]);
+        assert!(inspect(&ds2, &[tree]).is_none());
+        // And the validator doesn't ask for its tags.
+        let mut issues = Vec::new();
+        checks::check(&ds, shop, &mut issues);
+        assert!(issues.is_empty());
+        mapache_io::osm_auth::set_servers("test-brands", Vec::new());
     }
 
     #[test]

@@ -9,7 +9,11 @@ tools open in Mapache instead.
 ## What you can do
 
 - Click a site's JOSM button: Mapache zooms there and downloads the data
-  from openstreetmap.org into a layer of its own.
+  from openstreetmap.org into a layer of its own. With a module of another
+  map on (such as [OpenGeofiction](modules/geofiction.md)), its sites'
+  links load its data, after switching to its mode; a link that doesn't
+  say which site sent it is the map in use's in that mode, and in normal
+  mode Mapache asks which map it is for.
 - Links that change data or open something (adding tags or objects,
   importing, imagery by address, opening a file) wait until you allow
   them, since any web page can send them. Zooming and downloading run at

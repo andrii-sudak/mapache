@@ -975,7 +975,9 @@ impl Props {
             // A Wikidata item: shown by its label, found by a search (the
             // object's name by default) or typed as an id. Its Wikipedia
             // article is offered on its own, not written with it.
-            FieldKind::Wikidata if self.hints.on && !f.key.is_empty() => {
+            // (Not on a map of other places than the Earth's, ADR 0027:
+            // there it is a plain text field.)
+            FieldKind::Wikidata if self.hints.on && !f.key.is_empty() && editor.on_earth() => {
                 use mapache_io::wikidata::is_item_id;
                 let wp_key = f.keys.iter().find(|k| k.ends_with("wikipedia")).cloned();
                 // What it is the item of: `brand` for brand:wikidata, else the name.

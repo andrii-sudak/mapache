@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Serialize, Deserialize)]
 pub struct Settings {
     /// The server data comes from and goes to (downloads, uploads, notes):
-    /// "dev" (default) or "live".
+    /// "dev" (default), "live", or the key of a server a module adds
+    /// (ADR 0027).
     #[serde(default)]
     pub server: String,
     /// Map style: "dark", "light" or a MapCSS file path.
@@ -136,6 +137,28 @@ pub struct Settings {
     /// everywhere; empty: by place (left in the UK, Japan, India…).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub driving_side: String,
+    /// Lanes module: from how close roads are drawn with their lanes,
+    /// "closer" or "farther"; empty: as usual.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lanes_zoom: String,
+    /// Lanes module: a turning lane's arrow only once, before the road's
+    /// end (not again along it).
+    #[serde(default)]
+    pub lanes_one_arrow: bool,
+    /// Lanes module: how often (m) a turning lane's arrow repeats; None:
+    /// the usual 50 m.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes_arrow_every: Option<u16>,
+    /// Lanes module: no stop lines at signals, stops and give ways along a
+    /// road (those where lanes come into a junction stay).
+    #[serde(default)]
+    pub lanes_no_sign_lines: bool,
+    /// Lanes module: bus and bike lanes' colours (red, green, blue); None:
+    /// the usual ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes_bus_colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes_bike_colour: Option<[u8; 3]>,
     /// Sidewalks module: road widths (m) by kind for roads without
     /// width=* or lanes=* (see mapache_mod_sidewalks DEFAULT_WIDTHS).
     #[serde(default)]
@@ -452,6 +475,10 @@ fn lenient<T: Default + Serialize + for<'de> Deserialize<'de>>(value: serde_json
 pub struct Recent {
     pub path: PathBuf,
     pub at: u64,
+    /// The key of the server in use then: each server has its own list
+    /// (empty: kept before, OpenStreetMap's servers').
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
 }
 
 /// A download asked for: the action and its parameters (to ask it again),
@@ -462,6 +489,9 @@ pub struct RecentDownload {
     pub params: serde_json::Value,
     pub label: String,
     pub at: u64,
+    /// The key of the server in use then, as `Recent::server`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
 }
 
 /// What was open when the app closed: files (data, reference layers, a
@@ -478,6 +508,9 @@ pub struct LastWork {
     pub imagery: Vec<serde_json::Value>,
     #[serde(default)]
     pub view: Option<(f64, f64, f64)>,
+    /// The key of the server in use then: picked up again only there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
 }
 
 impl LastWork {
@@ -491,19 +524,45 @@ impl LastWork {
 pub const RECENT_FILES: usize = 12;
 pub const RECENT_DOWNLOADS: usize = 8;
 
-/// `path` first in the recent files (once), at most [`RECENT_FILES`].
-pub fn remember_file(list: &mut Vec<Recent>, path: &Path, at: u64) {
-    list.retain(|r| r.path != path);
-    list.insert(0, Recent { path: path.to_path_buf(), at });
-    list.truncate(RECENT_FILES);
+/// Whether something kept with the server key `kept` belongs to the list
+/// of the server `key` (each server has its own; what was kept before
+/// servers were noted is OpenStreetMap's servers').
+pub fn of_server(kept: &str, key: &str) -> bool {
+    kept == key || (kept.is_empty() && matches!(key, "dev" | "live"))
 }
 
-/// `d` first in the recent downloads (once: the same action and
-/// parameters), at most [`RECENT_DOWNLOADS`].
+/// At most `n` of each server's, the latest first.
+fn keep_per_server<T>(list: &mut Vec<T>, n: usize, server: impl Fn(&T) -> &str) {
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    list.retain(|x| {
+        let s = server(x).to_string();
+        match seen.iter_mut().find(|(k, _)| *k == s) {
+            Some((_, c)) => {
+                *c += 1;
+                *c <= n
+            }
+            None => {
+                seen.push((s, 1));
+                true
+            }
+        }
+    });
+}
+
+/// `path` first in server `server`'s recent files (once), at most
+/// [`RECENT_FILES`] of each server's.
+pub fn remember_file(list: &mut Vec<Recent>, path: &Path, at: u64, server: &str) {
+    list.retain(|r| !(r.path == path && of_server(&r.server, server)));
+    list.insert(0, Recent { path: path.to_path_buf(), at, server: server.to_string() });
+    keep_per_server(list, RECENT_FILES, |r| &r.server);
+}
+
+/// `d` first in its server's recent downloads (once: the same action and
+/// parameters), at most [`RECENT_DOWNLOADS`] of each server's.
 pub fn remember_download(list: &mut Vec<RecentDownload>, d: RecentDownload) {
-    list.retain(|r| !(r.action == d.action && r.params == d.params));
+    list.retain(|r| !(r.action == d.action && r.params == d.params && of_server(&r.server, &d.server)));
     list.insert(0, d);
-    list.truncate(RECENT_DOWNLOADS);
+    keep_per_server(list, RECENT_DOWNLOADS, |r| &r.server);
 }
 
 impl Settings {
@@ -515,11 +574,12 @@ impl Settings {
         write("settings.json", self, true)
     }
     /// The imagery source id to show at start, if any.
-    pub fn start_imagery(&self) -> Option<&str> {
+    pub fn start_imagery(&self) -> Option<String> {
         match self.start_imagery.as_deref() {
-            None => Some(DEFAULT_IMAGERY),
+            // Unless chosen, the server's own (ADR 0027), else the usual.
+            None => Some(self.server().info().background.unwrap_or_else(|| DEFAULT_IMAGERY.to_string())),
             Some("") => None,
-            Some(id) => Some(id),
+            Some(id) => Some(id.to_string()),
         }
     }
     /// Where downloads come from: the same server uploads go to.
@@ -529,11 +589,10 @@ impl Settings {
     /// The OAuth client id registered on `server`.
     /// Where uploads go.
     pub fn server(&self) -> mapache_io::osm_auth::Server {
-        // Only "live" leaves the development server (invariant U1).
-        match self.server.as_str() {
-            "live" => mapache_io::osm_auth::Server::live(),
-            _ => mapache_io::osm_auth::Server::dev(),
-        }
+        // Only the key of a server in the table leaves the development
+        // server (invariant U1): "live", or one a module on adds. Anything
+        // else (an address, a module turned off) stays there.
+        mapache_io::osm_auth::Server::in_table(&self.server).unwrap_or_else(mapache_io::osm_auth::Server::dev)
     }
 }
 
@@ -927,6 +986,20 @@ mod file_tests {
     }
 
     #[test]
+    fn lanes_drawing_as_usual_until_set() {
+        // Settings from before: drawn as always.
+        let s: Settings = serde_json::from_str(r#"{"driving_side": "left"}"#).unwrap();
+        assert!(s.lanes_zoom.is_empty() && !s.lanes_one_arrow && !s.lanes_no_sign_lines && s.lanes_arrow_every.is_none());
+        assert_eq!((s.lanes_bus_colour, s.lanes_bike_colour), (None, None));
+        // Set, and written back only then.
+        let s = Settings { lanes_zoom: "farther".into(), lanes_bus_colour: Some([200, 40, 30]), ..s };
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""lanes_bus_colour":[200,40,30]"#) && !text.contains("lanes_bike_colour"));
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!((back.lanes_zoom.as_str(), back.lanes_bus_colour), ("farther", Some([200, 40, 30])));
+    }
+
+    #[test]
     fn a_wrongly_typed_setting_keeps_the_rest_and_the_file() {
         let d = temp("lenient");
         let path = d.join("settings.json");
@@ -956,19 +1029,39 @@ mod file_tests {
     fn recent_files_once_latest_first_and_so_many() {
         let mut list = Vec::new();
         for i in 0..20 {
-            remember_file(&mut list, Path::new(&format!("/d/{i}.osm")), i);
+            remember_file(&mut list, Path::new(&format!("/d/{i}.osm")), i, "dev");
         }
         assert_eq!(list.len(), RECENT_FILES);
         assert_eq!(list[0].path, Path::new("/d/19.osm"));
-        remember_file(&mut list, Path::new("/d/15.osm"), 99);
+        remember_file(&mut list, Path::new("/d/15.osm"), 99, "dev");
         assert_eq!((list[0].path.as_path(), list[0].at), (Path::new("/d/15.osm"), 99));
         assert_eq!(list.iter().filter(|r| r.path == Path::new("/d/15.osm")).count(), 1);
         assert_eq!(list.len(), RECENT_FILES);
     }
 
     #[test]
+    fn each_server_has_its_own_recent_lists() {
+        let mut list = Vec::new();
+        remember_file(&mut list, Path::new("/d/a.osm"), 1, "dev");
+        remember_file(&mut list, Path::new("/d/b.osm"), 2, "ogf");
+        remember_file(&mut list, Path::new("/d/a.osm"), 3, "ogf");
+        // The same file in two servers' lists, each once.
+        assert_eq!(list.iter().filter(|r| of_server(&r.server, "ogf")).map(|r| r.path.to_str().unwrap()).collect::<Vec<_>>(), ["/d/a.osm", "/d/b.osm"]);
+        assert_eq!(list.iter().filter(|r| of_server(&r.server, "dev")).count(), 1);
+        // Many of one server's don't push out another's.
+        for i in 0..30 {
+            remember_file(&mut list, Path::new(&format!("/d/{i}.osm")), 10 + i, "dev");
+        }
+        assert_eq!(list.iter().filter(|r| r.server == "dev").count(), RECENT_FILES);
+        assert_eq!(list.iter().filter(|r| r.server == "ogf").count(), 2);
+        // Kept before servers were noted: OpenStreetMap's servers', not
+        // another map's.
+        assert!(of_server("", "dev") && of_server("", "live") && !of_server("", "ogf"));
+    }
+
+    #[test]
     fn recent_downloads_once_by_what_they_ask() {
-        let d = |bbox: &str, at| RecentDownload { action: "osm.download".into(), params: serde_json::json!({ "bbox": bbox }), label: bbox.into(), at };
+        let d = |bbox: &str, at| RecentDownload { action: "osm.download".into(), params: serde_json::json!({ "bbox": bbox }), label: bbox.into(), at, server: "dev".into() };
         let mut list = Vec::new();
         remember_download(&mut list, d("a", 1));
         remember_download(&mut list, d("b", 2));

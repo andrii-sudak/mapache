@@ -61,8 +61,21 @@ pub fn turn_icon(t: &str) -> &'static str {
 /// A road's surface, opaque: pieces meeting or overlapping can't show
 /// seams.
 pub const ASPHALT: Color32 = Color32::from_rgb(51, 53, 57);
-pub(crate) const BUS_RED: Color32 = Color32::from_rgb(0xa8, 0x32, 0x2c);
+/// Bus and bike lanes' colours by default (the lanes module's settings
+/// can change them).
+pub const BUS_RED: Color32 = Color32::from_rgb(0xa8, 0x32, 0x2c);
 pub const BIKE_GREEN: Color32 = Color32::from_rgb(0x2f, 0x8a, 0x4a);
+
+/// Bus and bike lanes' colours as set, for the panel as on the map.
+static COLOURS: std::sync::RwLock<(Color32, Color32)> = std::sync::RwLock::new((BUS_RED, BIKE_GREEN));
+
+pub fn set_colours(bus: Color32, bike: Color32) {
+    *COLOURS.write().unwrap_or_else(|e| e.into_inner()) = (bus, bike);
+}
+
+fn colours() -> (Color32, Color32) {
+    *COLOURS.read().unwrap_or_else(|e| e.into_inner())
+}
 
 /// One strip across the road as drawn, left to right as seen along the
 /// way.
@@ -461,7 +474,7 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             // A bike lane: green, a track kept apart by its kerb.
             let Strip::Bike(side, track) = *strip else { unreachable!() };
             let g = if track { r.shrink2(Vec2::new(3.0, 0.0)) } else { r };
-            painter.rect_filled(g, 2.0, BIKE_GREEN.gamma_multiply(0.75));
+            painter.rect_filled(g, 2.0, colours().1.gamma_multiply(0.75));
             let font = egui::FontId::proportional((r.width() * 0.7).min(18.0));
             painter.text(r.center(), egui::Align2::CENTER_CENTER, icons::icon("bike"), font, white);
             let tip = match (side, track) {
@@ -475,7 +488,7 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         };
         let lane = lane_of(p, dir, index);
         if lane.is_some_and(|l| l.bus) {
-            painter.rect_filled(r.shrink2(Vec2::new(1.0, 0.0)), 0.0, BUS_RED.gamma_multiply(0.8));
+            painter.rect_filled(r.shrink2(Vec2::new(1.0, 0.0)), 0.0, colours().0.gamma_multiply(0.8));
             painter.text(egui::pos2(r.center().x, r.top() + 10.0), egui::Align2::CENTER_CENTER, "BUS", egui::FontId::proportional(10.0), white);
         }
         let resp = ui.interact(r, ui.scope_id().with(("lane", k)), Sense::click());

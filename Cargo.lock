@@ -2685,6 +2685,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mapache-mod-geofiction"
+version = "2026.12.2"
+dependencies = [
+ "mapache-editor",
+ "mapache-io",
+]
+
+[[package]]
 name = "mapache-mod-hours"
 version = "2026.12.2"
 dependencies = [
@@ -2701,6 +2709,7 @@ version = "2026.12.2"
 dependencies = [
  "mapache-core",
  "mapache-editor",
+ "mapache-io",
  "mapache-tools",
  "mapache-validator",
  "rustc-hash 2.1.3",
@@ -2798,6 +2807,7 @@ dependencies = [
  "mapache-mod-analysis",
  "mapache-mod-brands",
  "mapache-mod-buildings",
+ "mapache-mod-geofiction",
  "mapache-mod-hours",
  "mapache-mod-lanes",
  "mapache-mod-ontology",

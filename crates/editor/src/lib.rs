@@ -110,6 +110,13 @@ impl Layer {
         if self.ds.upload_never {
             return Some("this layer is marked never to be uploaded (reference data, such as a task's boundary)".into());
         }
+        // Data of another world never goes there, new objects included
+        // (pasted from it, invariant U10).
+        if let Some(from) = &self.ds.server
+            && !mapache_io::osm_auth::same_world(from, &target.web)
+        {
+            return Some(format!("this layer's data comes from {}, another map than {}: it can't be uploaded there", server_label(from), server_label(&target.web)));
+        }
         if !self.ds.has_server_objects() || self.ds.server.as_deref() == Some(target.web.as_str()) {
             return None;
         }
@@ -403,7 +410,9 @@ pub fn server_label(web: &str) -> String {
     } else if web == mapache_io::osm_auth::Server::dev().web {
         "the OSM development server".into()
     } else {
-        web.trim_start_matches("https://").to_string()
+        // A server a module adds: its name; any other, its address.
+        let s = mapache_io::osm_auth::Server::by_web(web);
+        if s.name != s.web { s.name } else { web.trim_start_matches("https://").to_string() }
     }
 }
 
@@ -423,6 +432,10 @@ impl Editor {
         let settings = crate::config::Settings::load();
         mapache_io::overpass::set_endpoint(&settings.overpass);
         mapache_io::overpass::set_fallback(!settings.overpass_no_fallback);
+        // Places from the server in use (until modules add theirs:
+        // `use_server` again then).
+        mapache_io::geocode::set_endpoint(settings.server().nominatim());
+        mapache_io::osm_auth::set_in_use(&settings.server());
         Editor {
             preview_allocs: None,
             acting: None,
@@ -568,6 +581,15 @@ impl Editor {
 
     /// Tools and checks follow the enabled modules.
     fn rebuild_modules(&mut self) {
+        // The servers of the modules on, in the table; those of the ones
+        // off, out of it (ADR 0027).
+        for (m, on) in &self.modules {
+            let servers = m.servers();
+            // Their sites known on or off: a link from one while it is off
+            // says so (it isn't openstreetmap.org's).
+            mapache_io::osm_auth::set_sites(m.info().id, m.info().name, servers.iter().flat_map(|s| s.sites.clone()).collect());
+            mapache_io::osm_auth::set_servers(m.info().id, if *on { servers } else { Vec::new() });
+        }
         self.tools = mapache_tools::builtin();
         let mut checks = Vec::new();
         let mut catalog = Vec::new();
@@ -585,6 +607,38 @@ impl Editor {
         mapache_validator::set_checks(checks, catalog);
         mapache_validator::set_off_by_default(quiet);
         self.issues_for = None;
+    }
+
+    /// The keys of the servers module `id` adds (on or off).
+    pub fn module_server_keys(&self, id: &str) -> Vec<String> {
+        self.modules.iter().filter(|(m, _)| m.info().id == id).flat_map(|(m, _)| m.servers()).map(|s| s.key).collect()
+    }
+
+    /// Whether module `id` works with real places only.
+    pub fn module_earth_only(&self, id: &str) -> bool {
+        self.modules.iter().any(|(m, _)| m.info().id == id && m.earth_only())
+    }
+
+    /// The background maps the modules on add.
+    pub fn module_imagery(&self) -> Vec<module::Imagery> {
+        self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.imagery()).collect()
+    }
+
+    /// Use the server the settings say for downloads, uploads and place
+    /// searches. Again whenever the table may have changed (modules
+    /// registered, turned on or off) or the setting did.
+    pub fn use_server(&mut self, settings: &config::Settings) {
+        self.server = settings.server();
+        self.download_server = settings.download_server();
+        mapache_io::geocode::set_endpoint(self.server.nominatim());
+        mapache_io::osm_auth::set_in_use(&self.server);
+    }
+
+    /// Whether the active layer's data (else the server in use's) is of
+    /// real places: services of the real world are off where it isn't
+    /// (ADR 0027).
+    pub fn on_earth(&self) -> bool {
+        mapache_io::osm_auth::on_earth(self.layer().and_then(|l| l.server()))
     }
 
     /// Panels the enabled modules have for the selection.

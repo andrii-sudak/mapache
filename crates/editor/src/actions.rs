@@ -93,7 +93,7 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         (_, "heuristic") => one_of(&["empty_residential", "buildings_without_address", "streets_without_addresses", "reference"]),
         ("ontology.install", "format") => one_of(&["native", "turtle", "owl-xml", "jsonschema-osw"]),
         ("analysis.export", "format") => one_of(&["json", "csv", "geojson"]),
-        (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
+        (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
         (_, "class" | "comment" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
         _ => return None,
     })
@@ -291,7 +291,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("file.new", "New layer", "File", "Create an empty layer to draw on", Some("Cmd+N"), &[("name", "layer name", false)], true),
         spec("file.save", "Save", "File", "Save the active layer as .osm (JOSM compatible)", Some("Cmd+S"), &[("path", "path; defaults to the layer's own", false)], true),
         spec("osm.download", "Download area from OSM", "File", "Downloads an area from the configured server and merges it into the active layer (its API for small areas; on openstreetmap.org, Overpass for large ones)", None, &[("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false), ("server", "\"live\" (openstreetmap.org) or \"dev\"; default: the configured one", false), ("whole_relations", "true: also fetch the missing members of its relations (not boundaries)", false), ("relations_via", "\"api\" (default; batches of 200) or \"overpass\" (one query, openstreetmap.org only; the API if it fails)", false)], true),
-        spec("osm.download_query", "Download with a query", "File", "Download the objects matching a query (search syntax like building -addr:housenumber, or Overpass QL with {{bbox}}) in an area, from openstreetmap.org through Overpass, and select them", None, &[("query", "search syntax or Overpass QL", true), ("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false)], true),
+        spec("osm.download_query", "Download with a query", "File", "Download the objects matching a query (search syntax like building -addr:housenumber, or Overpass QL with {{bbox}}) in an area, through the Overpass of the active layer's server (else the configured one; openstreetmap.org's for the development server), and select them", None, &[("query", "search syntax or Overpass QL", true), ("bbox", "[min_lat, min_lon, max_lat, max_lon]", true), ("new_layer", "download into a new layer instead", false), ("server", "a server's key (\"live\"…); default: as said", false)], true),
         spec("osm.download_polygon", "Download OSM data inside a polygon", "File", "Downloads everything inside a polygon (via Overpass on openstreetmap.org; the polygon's bounding box from the API on the development server) and merges it into the active layer", None, &[("polygon", "[[lat, lon], ...] ring; default: the selected reference feature", false), ("new_layer", "download into a new layer instead", false), ("name", "the new layer's name", false), ("server", "\"live\" or \"dev\"; default: the configured one", false)], true),
         spec("osm.download_along", "Download OSM data along a line", "File", "Downloads everything within a distance of a line (default: the selected reference feature, e.g. a GPS trace): via Overpass on openstreetmap.org, in small boxes from the API on the development server", None, &[("line", "[[lat, lon], ...]; default: the selected reference feature", false), ("width", "metres on each side; default 100", false), ("new_layer", "download into a new layer instead", false), ("server", "\"live\" or \"dev\"; default: the configured one", false)], true),
         spec("reference.open", "Open reference layer", "Layers", "Opens a GeoJSON, KML, KMZ, Shapefile, GPX or OSM file as a read-only reference layer", None, &[("path", "file path", true), ("name", "the layer's name (default: the file's)", false), ("task_url", "a Tasking Manager task boundary's URL, when it is one", false), ("site", "that Tasking Manager's site", false)], true),
@@ -308,7 +308,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("edit.undo", "Undo", "Edit", "Undo the last command", Some("Cmd+Z"), &[], true),
         spec("edit.redo", "Redo", "Edit", "Redo the last undone command", Some("Cmd+Shift+Z"), &[], true),
         spec("edit.history_go", "Go to history step", "Edit", "Undo or redo until N commands are applied", None, &[("done", "number of applied commands", true)], true),
-        spec("edit.batch", "Run as one step", "Edit", "Run several actions in order as one undo step; if one fails, all are undone (params: name, calls: list of {action, params})", None, &[("calls", "list of {action, params}", true), ("name", "the undo step's name", false)], true),
+        spec("edit.batch", "Run as one step", "Edit", "Run several actions in order as one undo step; if one fails, all are undone (params: name, calls: list of {action, params})", None, &[("calls", "list of {action, params}", true), ("name", "the undo step's name", false), ("mechanical", "true: mark the step as made at once over many objects (a macro), so the upload's review suggests mechanical=yes", false)], true),
         spec("tag.replace", "Find and replace in tags", "Edit", "Regular expressions over tag values (of keys matching \"key\" whole) or, with keys: true, over keys (renaming them); one undo step. Where: ids, else the selection, else all: true for all data; query narrows it down", None, &[("find", "regular expression", true), ("replace", "replacement, $1 for groups (\"\" removes)", true), ("key", "regular expression for the keys (values mode)", false), ("keys", "true: rename keys", false), ("query", "only objects matching it", false), ("ids", IDS, false), ("all", "true: all data instead of the selection", false)], true),
         spec("tag.replace_preview", "Preview a find and replace", "Edit", "What tag.replace would change (same params), without changing anything", None, &[("find", "regular expression", true), ("replace", "replacement", true)], false),
         spec("edit.set_tags_each", "Change each one's tags", "Edit", "Change tags object by object, as one undo step: {changes: {\"n1\": {key: value|null}, \"w2\": {...}}}", None, &[("changes", "object {id: {key: value|null}}", true), ("name", "the undo step's name", false)], true),
@@ -441,20 +441,35 @@ impl Editor {
     /// Add a data set read elsewhere (e.g. on a background thread) as if
     /// `file.open` had run: same layer, same result, journaled as
     /// `file.open {path}` so sessions replay.
-    pub fn open_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Value {
+    pub fn open_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Result<Value, String> {
+        let v = self.add_loaded(path.clone(), ds, stats, millis)?;
         self.journal.push(ActionCall::new("file.open", json!({ "path": path })));
-        self.add_loaded(path, ds, stats, millis)
+        Ok(v)
     }
 
-    fn add_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Value {
+    /// Why data that says it comes from a server of another world than
+    /// the one in use can't be opened, if it can't (a file or a session
+    /// of the other mode; ADR 0027). Data that doesn't say opens.
+    pub fn other_world(&self, ds: &DataSet) -> Option<String> {
+        let from = ds.server.as_deref()?;
+        if mapache_io::osm_auth::same_world(from, &self.server.web) {
+            return None;
+        }
+        Some(format!("this data comes from {}, another map than the one in use ({}): switch to it to open this", crate::server_label(from), crate::server_label(&self.server.web)))
+    }
+
+    fn add_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Result<Value, String> {
+        if let Some(why) = self.other_world(&ds) {
+            return Err(why);
+        }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let idx = self.add_layer(Layer::new(name, ds, Some(path)));
-        json!({
+        Ok(json!({
             "layer": idx,
             "nodes": stats.nodes, "ways": stats.ways, "relations": stats.relations,
             "incomplete": stats.incomplete,
             "millis": millis,
-        })
+        }))
     }
 
     /// Add a downloaded data set: merged into the active layer, or as a new
@@ -753,7 +768,7 @@ impl Editor {
                 let path = PathBuf::from(str_param(p, "path")?);
                 let t = Instant::now();
                 let (ds, stats) = mapache_io::read_file(&path)?;
-                Ok(self.add_loaded(path, ds, stats, t.elapsed().as_millis() as u64))
+                self.add_loaded(path, ds, stats, t.elapsed().as_millis() as u64)
             }
             "session.reset" => {
                 let unsaved: Vec<&str> = self.layers.iter().filter(|l| l.is_dirty() && !l.ds.changes().is_empty()).map(|l| l.name.as_str()).collect();
@@ -1111,7 +1126,11 @@ impl Editor {
                     let new = l.ds.tags_with(*prim, edits.iter());
                     cmd.push(Edit::Tags { prim: *prim, tags: new });
                 }
-                self.commit(cmd, None);
+                // Many objects at once: an automated edit (the upload's
+                // review says so).
+                if self.commit(cmd, None) && let Some(l) = self.layer_mut() {
+                    l.history.mark_mechanical();
+                }
                 Ok(summary)
             }
             "preset.add_pack" => {
@@ -1261,9 +1280,14 @@ impl Editor {
                 if let Some(kept) = &mut self.batch_closed {
                     kept.extend(closed);
                 }
+                // A macro's: one automated edit (the upload's review says so).
+                let mechanical = p.get("mechanical").and_then(Value::as_bool).unwrap_or(false);
                 for (uid, mark) in marks {
-                    if let Some(l) = self.layers.iter_mut().find(|l| l.uid == uid) {
-                        l.squash_history(mark, &name);
+                    if let Some(l) = self.layers.iter_mut().find(|l| l.uid == uid)
+                        && l.squash_history(mark, &name)
+                        && mechanical
+                    {
+                        l.history.mark_mechanical();
                     }
                 }
                 Ok(json!({ "results": results }))
@@ -1616,6 +1640,21 @@ impl Editor {
                     _ => None,
                 };
                 let l = self.layer_mut().ok_or("Open or create a layer first")?;
+                // Never into another world's layer (invariant U10). A layer
+                // with nothing from a server yet takes the copy's: its new
+                // objects then go only to that world. (One with objects of
+                // a file that didn't say its server keeps saying none:
+                // they can't be uploaded anywhere.)
+                if let Some(from) = &clip.from {
+                    match l.ds.server.clone() {
+                        Some(to) if !mapache_io::osm_auth::same_world(from, &to) => {
+                            return Err(format!("these objects come from {}, another map than this layer's ({}): they can't be pasted here", crate::server_label(from), crate::server_label(&to)));
+                        }
+                        Some(_) => {}
+                        None if !l.ds.has_server_objects() => l.ds.server = Some(from.clone()),
+                        None => {}
+                    }
+                }
                 let (cmd, select) = clip.paste(&mut l.ds, at);
                 let ids: Vec<String> = l.ds.id_strings(select.iter().copied());
                 self.commit(cmd, Some(select));
@@ -2922,6 +2961,133 @@ mod tests {
         assert_eq!(e.layer().unwrap().server(), Some(dev.web.as_str()));
     }
 
+    /// A made-up server of another world (not OpenStreetMap's), as a
+    /// module adds one: its key and web address are `key`'s, so tests
+    /// running at once don't meet.
+    fn other_world(key: &str, overpass: bool) -> mapache_io::osm_auth::Server {
+        use mapache_io::osm_auth::{set_servers, OverpassAt, Server, ServerInfo};
+        let mut info = ServerInfo::new(key, "Fictionland", &format!("https://{key}.example.org"), key);
+        info.on_earth = false;
+        if overpass {
+            info.overpass = OverpassAt::At(format!("https://overpass.{key}.example.org/api/interpreter"));
+        }
+        set_servers(&format!("test-{key}"), vec![info]);
+        Server::in_table(key).unwrap()
+    }
+
+    #[test]
+    fn a_file_of_another_world_doesnt_open() {
+        use mapache_io::osm_auth::Server;
+        let fic = other_world("fic-open", false);
+        let mut e = Editor::new();
+        e.server = Server::dev();
+        let theirs = || {
+            let mut ds = server_data();
+            ds.server = Some(fic.web.clone());
+            ds
+        };
+        let err = e.open_loaded("their.osm".into(), theirs(), Default::default(), 0).unwrap_err();
+        assert!(err.contains("another map"), "{err}");
+        assert!(e.layers().is_empty() && e.journal().is_empty(), "nothing opened nor journaled");
+        // Its own world's, and one that doesn't say, open.
+        let mut ours = server_data();
+        ours.server = Some(Server::live().web);
+        assert!(e.open_loaded("ours.osm".into(), ours, Default::default(), 0).is_ok());
+        assert!(e.open_loaded("plain.osm".into(), server_data(), Default::default(), 0).is_ok());
+        // In the other mode, the reverse.
+        e.server = fic.clone();
+        assert!(e.open_loaded("their.osm".into(), theirs(), Default::default(), 0).is_ok());
+    }
+
+    #[test]
+    fn data_never_crosses_between_worlds() {
+        use mapache_io::osm_auth::Server;
+        let (dev, live) = (Server::dev(), Server::live());
+        let fic = other_world("fic-paste", false);
+        // Copied from openstreetmap.org's data.
+        let mut e = Editor::new();
+        e.add_downloaded(server_data(), "live", true, &live);
+        let bench = e.layer().unwrap().ds.id_strings([Prim::Node(mapache_core::NodeIdx(0))]);
+        e.run_id("selection.set", json!({ "ids": bench })).unwrap();
+        e.run_id("data.copy", json!({})).unwrap();
+        // Not into a layer of the other world's data.
+        e.add_downloaded(server_data(), "fic", true, &fic);
+        let err = e.run_id("edit.paste", json!({})).unwrap_err();
+        assert!(err.contains("another map"), "{err}");
+        assert_eq!(e.layer().unwrap().ds.node_count(), 1, "nothing pasted");
+        // Into a new layer: it takes the copy's server, so its new
+        // objects never go to the other world.
+        e.run_id("file.new", json!({})).unwrap();
+        e.run_id("edit.paste", json!({})).unwrap();
+        let l = e.layer().unwrap();
+        assert_eq!(l.server(), Some(live.web.as_str()));
+        assert!(l.upload_blocker(&fic).unwrap().contains("another map"));
+        // Within OpenStreetMap's world, as before: new objects go to
+        // either server.
+        assert!(l.upload_blocker(&dev).is_none() && l.upload_blocker(&live).is_none());
+        // The other world's data doesn't go to OpenStreetMap's, new
+        // objects included.
+        let mut e = ed();
+        e.add_downloaded(server_data(), "fic", true, &fic);
+        e.run_id("draw.node", json!({"lat": 0.0, "lon": 0.0})).unwrap();
+        assert!(e.layer().unwrap().upload_blocker(&dev).unwrap().contains("another map"));
+        assert!(e.layer().unwrap().upload_blocker(&fic).is_none());
+    }
+
+    #[test]
+    fn queries_go_to_the_overpass_of_the_layers_world() {
+        use mapache_io::osm_auth::Server;
+        let mut e = Editor::new();
+        e.download_server = Server::dev();
+        // The development server has none: openstreetmap.org's (one world).
+        assert_eq!(e.query_server(), Ok(Server::live()));
+        // A layer of another world: its own Overpass, else none at all.
+        let fic = other_world("fic-query", true);
+        e.add_downloaded(server_data(), "fic", true, &fic);
+        assert_eq!(e.query_server(), Ok(fic.clone()));
+        let bare = other_world("fic-bare", false);
+        e.add_downloaded(server_data(), "bare", true, &bare);
+        assert!(e.query_server().unwrap_err().contains("no Overpass"));
+        // Its key names it in a download's params, in its mode only.
+        assert!(e.server_param(&json!({ "server": "fic-query" })).unwrap_err().contains("another map"));
+        e.server = fic.clone();
+        assert_eq!(e.server_param(&json!({ "server": "fic-query" })), Ok(fic));
+        assert!(e.server_param(&json!({ "server": "live" })).is_err(), "nor OpenStreetMap's from there");
+        assert!(e.server_param(&json!({ "server": "nowhere" })).is_err());
+    }
+
+    /// A module that adds a server of another world.
+    struct Fictional;
+    impl crate::module::Module for Fictional {
+        fn info(&self) -> crate::module::ModuleInfo {
+            crate::module::ModuleInfo { id: "test-fictional", name: "Fictional", description: "", opt_in: true, early: false }
+        }
+        fn servers(&self) -> Vec<mapache_io::osm_auth::ServerInfo> {
+            vec![mapache_io::osm_auth::ServerInfo::new("fic-module", "Fictionland", "https://fic-module.example.org", "fic-module")]
+        }
+    }
+
+    #[test]
+    fn a_modules_server_is_there_while_it_is_on() {
+        use mapache_io::osm_auth::Server;
+        let settings = crate::config::Settings { server: "fic-module".into(), ..Default::default() };
+        let mut e = Editor::new();
+        e.add_module(Box::new(Fictional), true);
+        e.use_server(&settings);
+        assert_eq!(e.server.key(), "fic-module");
+        assert_eq!(e.download_server.key(), "fic-module");
+        // Turned off: out of the table, and the setting naming it means
+        // the development server (U1), never openstreetmap.org.
+        e.set_module_enabled("test-fictional", false).unwrap();
+        e.use_server(&settings);
+        assert_eq!(Server::in_table("fic-module"), None);
+        assert_eq!(e.server, Server::dev());
+        // On again: back.
+        e.set_module_enabled("test-fictional", true).unwrap();
+        e.use_server(&settings);
+        assert_eq!(e.server.key(), "fic-module");
+    }
+
     #[test]
     fn connect_node_merges_or_joins_a_way() {
         let mut e = ed();
@@ -3017,6 +3183,29 @@ mod tests {
                 assert!(a.access.iter().any(|x| x == "network"), "{}", a.id);
             }
         }
+    }
+
+    #[test]
+    fn find_and_replace_and_macros_are_marked_mechanical() {
+        let mut e = ed();
+        for lon in [0.0, 0.001] {
+            e.run_id("draw.node", json!({"lat": 0.0, "lon": lon, "tags": {"name": "C/ Mayor"}})).unwrap();
+        }
+        let marked = |e: &Editor| e.layer().unwrap().history.touched_mechanically().len();
+        // Drawn by hand: not.
+        assert_eq!(marked(&e), 0);
+        e.run_id("tag.replace", json!({"all": true, "key": "name", "find": "^C/\\s*", "replace": "Calle "})).unwrap();
+        assert_eq!(marked(&e), 2, "Find and replace");
+        e.run_id("edit.undo", Value::Null).unwrap();
+        // A batch only when asked (a macro), not an agent's or a script's.
+        let tag = json!([{"action": "edit.set_tags", "params": {"ids": e.run_id("data.query", json!({"query": "name"})).unwrap()["ids"], "tags": {"x": "1"}}}]);
+        e.run_id("edit.batch", json!({"calls": tag})).unwrap();
+        assert_eq!(marked(&e), 0);
+        e.run_id("edit.batch", json!({"calls": tag, "mechanical": true})).unwrap();
+        assert_eq!(marked(&e), 0, "nothing changed: no step to mark");
+        e.run_id("edit.undo", Value::Null).unwrap();
+        e.run_id("edit.batch", json!({"calls": tag, "mechanical": true})).unwrap();
+        assert_eq!(marked(&e), 2, "a macro");
     }
 
     #[test]
@@ -3212,7 +3401,7 @@ mod tests {
         ds.load_relation(Meta { id: 5, version: 1, ..Default::default() }, Tags::default(), vec![Member { prim: Prim::Way(w), role }]);
         ds.finish_load();
         let mut e = Editor::new();
-        e.open_loaded(PathBuf::from("x.osm"), ds, Default::default(), 0);
+        e.open_loaded(PathBuf::from("x.osm"), ds, Default::default(), 0).unwrap();
         assert_eq!(e.check("relation.download_members").unwrap_err(), "Select a relation first");
         e.run_id("selection.set", json!({"ids": ["r5"]})).unwrap();
         let (rels, missing, _) = e.missing_members(&Value::Null).unwrap();
@@ -3240,7 +3429,7 @@ mod tests {
         ds.load_node(m(3, 1), Tags::default(), LatLon::from_degrees(0.0, 0.002));
         ds.finish_load();
         let mut e = Editor::new();
-        e.open_loaded(PathBuf::from("x.osm"), ds, Default::default(), 0);
+        e.open_loaded(PathBuf::from("x.osm"), ds, Default::default(), 0).unwrap();
         assert_eq!(e.check("osm.update").unwrap_err(), "Select something first");
         e.run_id("selection.set", json!({"ids": ["n1", "n2", "n3"]})).unwrap();
         assert!(e.check("osm.update").unwrap_err().contains("from a file"));
@@ -3272,7 +3461,7 @@ mod tests {
         ds.load_node(m(3), Tags::default(), LatLon::from_degrees(0.01, 0.01));
         ds.finish_load();
         let mut e = Editor::new();
-        e.open_loaded(PathBuf::from("a.osm"), ds, Default::default(), 0);
+        e.open_loaded(PathBuf::from("a.osm"), ds, Default::default(), 0).unwrap();
         // A triangle around the way, not around node 3.
         let v = e.run_id("selection.polygon", json!({"polygon": [[-0.001, -0.001], [-0.001, 0.003], [0.002, 0.001]]})).unwrap();
         assert_eq!(v["count"], 1);
@@ -3325,8 +3514,8 @@ mod tests {
         // A file that doesn't say its server, and a download: not merged,
         // the file's objects would go to that server.
         let mut e = Editor::new();
-        e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0);
-        e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0);
+        e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0).unwrap();
+        e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0).unwrap();
         let err = e.run_id("layer.merge", json!({"from": 1, "into": 0})).unwrap_err();
         assert!(err.contains("doesn't say its server"), "{err}");
         assert!(e.run_id("layer.merge", json!({"from": 0, "into": 1})).is_err(), "nor the other way");
@@ -3334,15 +3523,16 @@ mod tests {
         // downloaded objects merged in keep theirs, not the target's.
         let mut e = Editor::new();
         let mut drawn = DataSet::new();
-        drawn.server = Some("https://example.org".into());
-        e.open_loaded(PathBuf::from("drawn.osm"), drawn, Default::default(), 0);
-        e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0);
+        // (Another server of the same world: one of another wouldn't open.)
+        drawn.server = Some(mapache_io::osm_auth::Server::live().web);
+        e.open_loaded(PathBuf::from("drawn.osm"), drawn, Default::default(), 0).unwrap();
+        e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0).unwrap();
         e.run_id("layer.merge", json!({"from": 1, "into": 0})).unwrap();
         assert_eq!(e.layer().unwrap().server(), Some(dev.as_str()));
         // Two files that don't say: still no server, uploads refused.
         let mut e = Editor::new();
-        e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0);
-        e.open_loaded(PathBuf::from("c.osm"), layer(3, None), Default::default(), 0);
+        e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0).unwrap();
+        e.open_loaded(PathBuf::from("c.osm"), layer(3, None), Default::default(), 0).unwrap();
         e.run_id("layer.merge", json!({"from": 1, "into": 0})).unwrap();
         assert_eq!(e.layer().unwrap().server(), None);
     }
@@ -3613,8 +3803,26 @@ impl Editor {
         use mapache_io::osm_auth::Server;
         let Some(k) = p.get("server").and_then(Value::as_str) else { return Ok(self.download_server.clone()) };
         match Server::from_key(k) {
-            Some(s) if matches!(k, "live" | "dev") || self.accounts.iter().any(|a| a.server == s.web) || self.download_server.web == s.web => Ok(s),
-            _ => Err(format!("unknown server {k:?}: use \"live\", \"dev\" or your account's server")),
+            // Only the world in use (the mode, ADR 0027).
+            Some(s) if !mapache_io::osm_auth::same_world(&s.web, &self.server.web) => Err(format!("that's another map ({}) than the one in use ({}): switch to it first", crate::server_label(&s.web), crate::server_label(&self.server.web))),
+            Some(s) if Server::in_table(k).is_some() || self.accounts.iter().any(|a| a.server == s.web) || self.download_server.web == s.web => Ok(s),
+            _ => Err(format!("unknown server {k:?}: use \"live\", \"dev\", another server's key or your account's server")),
+        }
+    }
+
+    /// Where queries go (Overpass): the active layer's server, else the
+    /// one downloads come from, when it has an Overpass; on a server of
+    /// OpenStreetMap's world without one (the development server),
+    /// openstreetmap.org's. Never another world's (invariant U10).
+    pub fn query_server(&self) -> Result<mapache_io::osm_auth::Server, String> {
+        use mapache_io::osm_auth::{Server, OSM_WORLD};
+        let s = self.data_server();
+        if s.overpass().is_some() {
+            Ok(s)
+        } else if s.world() == OSM_WORLD {
+            Ok(Server::live())
+        } else {
+            Err(format!("{} has no Overpass to query", crate::server_label(&s.web)))
         }
     }
 

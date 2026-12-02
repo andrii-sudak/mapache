@@ -87,7 +87,9 @@ opening and saving files and downloads are left out unless you tick them,
 so the macro works on whatever is open where it runs. Automation → Run
 Macro… shows what a macro does and whether it opens files or uses the network
 before you run it, then how it went; its edits are one step you can
-undo.
+undo. When a macro changes 10 objects or more, it reminds you that's an
+automated edit, and the review before uploading offers to mark the
+changeset as one ([Checking and uploading](checking-and-uploading.md)).
 
 ## For programmers (serve)
 

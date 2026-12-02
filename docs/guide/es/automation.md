@@ -94,7 +94,10 @@ que marques. Abrir y guardar archivos y las descargas quedan fuera salvo
 que los marques, para que la macro trabaje con lo que esté abierto donde
 se ejecute. Automatización → Ejecutar macro… te muestra qué hace una macro y
 si abre archivos o usa la red antes de ejecutarlo, y después cómo fue.
-Sus ediciones son un solo paso que puedes deshacer.
+Sus ediciones son un solo paso que puedes deshacer. Si una macro cambia
+10 objetos o más, te recuerda que es una edición automatizada, y la
+revisión antes de subir te ofrece marcar así el conjunto de cambios
+([Comprobar y subir](checking-and-uploading.md)).
 
 ## Para programadores (serve)
 

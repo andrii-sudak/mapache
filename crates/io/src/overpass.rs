@@ -56,12 +56,32 @@ pub fn set_fallback(on: bool) {
     NO_FALLBACK.store(!on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The instance to ask first (the setting `overpass`); empty or
-/// anything not http(s): the default.
+/// The instance to ask first for openstreetmap.org (the setting
+/// `overpass`); empty, anything not http(s), or another world's instance
+/// (a server's own in the table, invariant U10): the default.
 pub fn set_endpoint(url: &str) {
     let url = url.trim();
-    let url = if url.starts_with("https://") || url.starts_with("http://") { url } else { "" };
+    let url = if (url.starts_with("https://") || url.starts_with("http://")) && !other_worlds(url) { url } else { "" };
     *CHOSEN.write().unwrap_or_else(|e| e.into_inner()) = url.to_string();
+}
+
+/// Whether `url` is the Overpass of a server of another world than
+/// OpenStreetMap's.
+fn other_worlds(url: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    crate::osm_auth::servers().iter().any(|s| s.world != crate::osm_auth::OSM_WORLD && matches!(&s.overpass, crate::osm_auth::OverpassAt::At(u) if u.trim_end_matches('/') == url))
+}
+
+/// The instances to ask after `endpoint` when it is busy: those with the
+/// same data. OpenStreetMap's (the chosen one or a public one) fall back
+/// on the public ones; any other instance is alone (a server's own, with
+/// its world's data: invariant U10).
+fn fallbacks(endpoint: &str) -> Vec<String> {
+    let osm = PUBLIC.iter().any(|(_, e)| *e == endpoint) || endpoint == self::endpoint();
+    if !osm {
+        return Vec::new();
+    }
+    PUBLIC.iter().map(|(_, e)| e.to_string()).filter(|e| e != endpoint).collect()
 }
 
 /// The instance asked first: the chosen one, else the default.
@@ -82,7 +102,7 @@ type Answer = ureq::http::Response<ureq::Body>;
 /// answer (200) and its host.
 fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer, String), String> {
     let mut endpoints = vec![endpoint.to_string()];
-    endpoints.extend(PUBLIC.iter().map(|(_, e)| e.to_string()).filter(|e| e != endpoint));
+    endpoints.extend(fallbacks(endpoint));
     let mut last = String::new();
     let alone = NO_FALLBACK.load(std::sync::atomic::Ordering::Relaxed);
     for ep in endpoints {
@@ -425,6 +445,29 @@ fn out_statements(ql: &str) -> impl Iterator<Item = Vec<&str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A busy instance falls back only on others with the same data:
+    /// OpenStreetMap's on the public ones, another world's on none
+    /// (invariant U10).
+    #[test]
+    fn a_busy_instance_falls_back_within_its_world() {
+        use crate::osm_auth::{set_servers, OverpassAt, ServerInfo};
+        let theirs = "https://overpass.fic-o.example.org/api/interpreter";
+        let mut fic = ServerInfo::new("fic-o", "Fictionland", "https://fic-o.example.org", "fic-o");
+        fic.overpass = OverpassAt::At(theirs.into());
+        set_servers("test-overpass", vec![fic]);
+        assert!(fallbacks(theirs).is_empty());
+        for (_, e) in PUBLIC {
+            let f = fallbacks(e);
+            assert_eq!(f.len(), PUBLIC.len() - 1);
+            assert!(!f.iter().any(|x| x == theirs || x == e));
+        }
+        // An address nobody claims isn't OpenStreetMap's either.
+        assert!(fallbacks("https://example.org/api/interpreter").is_empty());
+        // Theirs can't be chosen for openstreetmap.org.
+        assert!(other_worlds(theirs) && !other_worlds(PUBLIC[1].1));
+        set_servers("test-overpass", Vec::new());
+    }
 
     /// Overpass's answer when a query runs out of time: 200 OK, a
     /// remark, and the data it had.

@@ -19,3 +19,4 @@ mapache-mod-ontology.workspace = true
 mapache-mod-analysis.workspace = true
 mapache-mod-view3d.workspace = true
 mapache-mod-shapes.workspace = true
+mapache-mod-geofiction.workspace = true

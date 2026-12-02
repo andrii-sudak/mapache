@@ -49,7 +49,11 @@ going through.
 View → Roads with their lanes (on by default) draws roads with tagged
 lanes, zoomed in, as wide as their lanes with their markings, turn
 arrows, bus lanes in red and bike lanes in green, shaped into their
-junctions. View → Zebra crossings paints marked crossings on them.
+junctions. A lane that goes straight on has its arrow before the
+road's end; one that turns has it again about every 50 m along the
+road (another distance in the settings), so you see where the turn lane
+starts. View → Zebra crossings
+paints marked crossings on them.
 Stop lines go where lanes come into a junction, and at a traffic signal,
 stop or give way mapped on the road before it (dashed for a give way),
 across the lanes of the traffic it is for: as its `direction` or
@@ -65,3 +69,10 @@ mouse).
 Tip: traffic drives on the right or left depending on the country; a
 road's own `driving_side` tag wins, and Settings → Modules → Lanes can
 set one side for everywhere.
+
+Settings > Modules > Lanes also sets how they're drawn: from how close
+(**Closer**, **Usual**, **Farther**: farther shows more roads with their
+lanes and takes longer to draw), whether a turning lane's arrow repeats
+along the road and how often (20 to 200 m), whether stop lines are drawn at signals, stops and give
+ways along a road (those where lanes come into a junction always are),
+and the colours of bus and bike lanes, as they're painted where you map.

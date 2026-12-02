@@ -25,6 +25,11 @@ pub fn install() {
 
 /// Items on edited objects not asked about yet.
 pub fn wanted(ds: &DataSet) -> Vec<String> {
+    // Wikidata's items are of real places: none to check on another map
+    // (ADR 0027), and unknown items aren't checked.
+    if !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
+        return Vec::new();
+    }
     if PAUSE_UNTIL.lock().ok().and_then(|p| *p).is_some_and(|t| Instant::now() < t) {
         return Vec::new();
     }
@@ -75,4 +80,26 @@ pub fn fetch(ids: &[String]) -> Result<usize, String> {
         }
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mapache_core::{LatLon, Meta};
+
+    #[test]
+    fn no_items_asked_on_a_map_of_other_places() {
+        let fic = mapache_io::osm_auth::ServerInfo { on_earth: false, ..mapache_io::osm_auth::ServerInfo::new("fic-wd", "Fictionland", "https://fic-wd.example.org", "fic-wd") };
+        mapache_io::osm_auth::set_servers("test-wikidata", vec![fic]);
+        let with_item = |server: &str| {
+            let mut ds = DataSet::new();
+            ds.server = Some(server.into());
+            let t = ds.make_tags([("amenity", "library"), ("wikidata", "Q987654321")]);
+            ds.load_node(Meta { id: -1, version: 0, ..Default::default() }, t, LatLon::from_degrees(0.0, 0.0));
+            wanted(&ds)
+        };
+        assert_eq!(with_item("https://www.openstreetmap.org"), ["Q987654321"]);
+        assert!(with_item("https://fic-wd.example.org").is_empty());
+        mapache_io::osm_auth::set_servers("test-wikidata", Vec::new());
+    }
 }

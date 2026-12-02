@@ -18,6 +18,10 @@ pub enum ClipRef {
 /// Copied objects, independent of any layer.
 #[derive(Clone, Debug, Default)]
 pub struct Clip {
+    /// The server of the layer they were copied from (its web address),
+    /// if it had one: they go only into layers of its world (invariant
+    /// U10).
+    pub from: Option<String>,
     pub nodes: Vec<(LatLon, TagList)>,
     /// Indices into `nodes` (a closed way repeats its first).
     pub ways: Vec<(Vec<usize>, TagList)>,
@@ -57,6 +61,7 @@ impl Clip {
         let way_at: FxHashMap<WayIdx, usize> = ways.iter().enumerate().map(|(i, &w)| (w, i)).collect();
         let rel_at: FxHashMap<RelIdx, usize> = rels.iter().enumerate().map(|(i, &r)| (r, i)).collect();
         Clip {
+            from: ds.server.clone(),
             nodes: nodes.iter().map(|&n| (ds.coord(n), tag_list(ds, Prim::Node(n)))).collect(),
             ways: ways.iter().map(|&w| (ds.way(w).nodes.iter().filter_map(|n| node_at.get(n).copied()).collect(), tag_list(ds, Prim::Way(w)))).collect(),
             relations: rels

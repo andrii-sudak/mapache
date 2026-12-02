@@ -45,6 +45,8 @@ pub struct StartState<'a> {
     pub updates_off: bool,
     /// Uploads go to the development server: its address.
     pub dev_server: Option<String>,
+    /// Another map's mode (ADR 0028): its name and site.
+    pub mode: Option<(String, String)>,
     pub recover: &'a mut Vec<(autosave::Found, bool)>,
     pub recent: &'a [Recent],
     pub downloads: &'a [RecentDownload],
@@ -172,6 +174,15 @@ fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &
             }
         });
     });
+    if let Some((map, host)) = &st.mode {
+        ui.add_space(theme::space::S);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(icons::with("map", &trf("{map} mode: what you upload goes to {host}, a fictional world shared with other mappers, not to OpenStreetMap.", &[("map", map), ("host", host)]))).color(theme::warning(ui)));
+            if ui.link(tr("Change")).clicked() {
+                out.push(StartOut::Settings("services"));
+            }
+        });
+    }
     if let Some(host) = &st.dev_server {
         ui.add_space(theme::space::S);
         ui.horizontal_wrapped(|ui| {

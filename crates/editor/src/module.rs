@@ -742,8 +742,36 @@ pub struct Mesh3d {
 /// the geometry (on any thread).
 pub type MeshJob = Box<dyn FnOnce() -> Vec<Mesh3d> + Send>;
 
+/// A background map a module adds (`Module::imagery`): tiles
+/// `{z}/{x}/{y}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Imagery {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// The tiles' address, with `{z}`, `{x}` and `{y}`.
+    pub url: &'static str,
+    pub max_zoom: u8,
+    /// What it credits, shown on the map.
+    pub attribution: &'static str,
+}
+
 pub trait Module: Send + Sync {
     fn info(&self) -> ModuleInfo;
+    /// Servers it adds to the table while it is on (ADR 0027): another
+    /// map run with OpenStreetMap's software. Only modules built into
+    /// Mapache can: a server added elsewhere could take a token.
+    fn servers(&self) -> Vec<mapache_io::osm_auth::ServerInfo> {
+        Vec::new()
+    }
+    /// Background maps it adds while it is on.
+    fn imagery(&self) -> Vec<Imagery> {
+        Vec::new()
+    }
+    /// It works with real places only (brands…): on a map that isn't of
+    /// the Earth it does nothing, and Settings says so (ADR 0027).
+    fn earth_only(&self) -> bool {
+        false
+    }
     fn tools(&self) -> Vec<Box<dyn Tool>> {
         Vec::new()
     }

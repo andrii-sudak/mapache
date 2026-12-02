@@ -13,6 +13,47 @@ use serde_json::json;
 use crate::icons;
 use crate::i18n::{tr, trf, trn};
 
+/// From how many objects changed at once (Find and replace, a macro) an
+/// edit counts as automated here. The code of conduct gives no number:
+/// fewer is an ordinary fix.
+pub const MANY_AT_ONCE: usize = 10;
+
+/// OpenStreetMap's rules for automated edits.
+pub const CODE_OF_CONDUCT: &str = "https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct";
+
+/// The warning where many objects change at once (Find and replace, a
+/// macro's result), with the code of conduct's link.
+pub fn automated_edit_hint(ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(icons::with("triangle-alert", tr("Changing many objects at once is an automated edit: OpenStreetMap expects it documented and agreed first."))).color(crate::theme::warning(ui)));
+        ui.hyperlink_to(tr("Automated Edits code of conduct"), CODE_OF_CONDUCT).on_hover_text(CODE_OF_CONDUCT);
+    });
+}
+
+/// Whether the changeset tags typed in mark it as automated already
+/// (mechanical=* or bot=*, with a value).
+fn says_mechanical(extra: &[(String, String)]) -> bool {
+    extra.iter().any(|(k, v)| matches!(k.trim(), "mechanical" | "bot") && !v.trim().is_empty())
+}
+
+/// Mark the changeset as automated, as the code of conduct asks:
+/// mechanical=yes, and a description row (kept if there is one) for the
+/// link to where it's documented. The row to fill in, if empty.
+fn mark_mechanical(extra: &mut Vec<(String, String)>) -> Option<usize> {
+    match extra.iter_mut().find(|(k, _)| k.trim() == "mechanical") {
+        Some((_, v)) => *v = "yes".into(),
+        None => extra.push(("mechanical".into(), "yes".into())),
+    }
+    let i = match extra.iter().position(|(k, _)| k.trim() == "description") {
+        Some(i) => i,
+        None => {
+            extra.push(("description".into(), String::new()));
+            extra.len() - 1
+        }
+    };
+    extra[i].1.trim().is_empty().then_some(i)
+}
+
 /// What a change does, by color: the theme's status colors.
 pub const CREATED: Color32 = crate::theme::GOOD;
 pub const MODIFIED: Color32 = crate::theme::WARNING;
@@ -48,6 +89,8 @@ pub struct ReviewPanel {
     /// More changeset tags typed in (kept for the next uploads of the
     /// session: a campaign's hashtags…).
     extra_tags: Vec<(String, String)>,
+    /// The changeset tag row whose value gets the focus next frame.
+    focus_tag: Option<usize>,
     filter: Option<ChangeKind>,
     /// Upload only the selected objects' changes (and the new objects
     /// they need), as JOSM's Upload Selection.
@@ -110,6 +153,9 @@ pub struct AccountView<'a> {
     /// The server's site, for the user's profile link.
     pub web: &'a str,
     pub live: bool,
+    /// A map people use (openstreetmap.org, or another a module adds):
+    /// shown so, in red.
+    pub real: bool,
     /// The account uploads go as (the one picked, else the default).
     pub user: Option<&'a str>,
     /// Every account signed in on that server, in the order added: more
@@ -238,7 +284,12 @@ impl ReviewPanel {
         for (i, (k, v)) in self.extra_tags.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.add_sized([key_w, crate::theme::ROW], egui::TextEdit::singleline(k).font(mono.clone()).hint_text(tr("key")));
-                ui.add_sized([val_w, crate::theme::ROW], egui::TextEdit::singleline(v).font(mono.clone()).hint_text(tr("value")));
+                let hint = if k.trim() == "description" { tr("link to where it's documented") } else { tr("value") };
+                let r = ui.add_sized([val_w, crate::theme::ROW], egui::TextEdit::singleline(v).font(mono.clone()).hint_text(hint));
+                if self.focus_tag == Some(i) {
+                    r.request_focus();
+                    self.focus_tag = None;
+                }
                 if ui.add_sized([bin, crate::theme::ROW], egui::Button::new(icons::icon("trash-2")).frame(false)).on_hover_text(tr("Remove this tag")).clicked() {
                     remove = Some(i);
                 }
@@ -246,6 +297,7 @@ impl ReviewPanel {
         }
         if let Some(i) = remove {
             self.extra_tags.remove(i);
+            self.focus_tag = None;
         }
         ui.add_space(crate::theme::space::S);
         if ui.small_button(icons::with("plus", tr("Add a tag"))).on_hover_text(tr("hashtags, locale, imagery_used… (same key as one above: replaces it)")).clicked() {
@@ -272,9 +324,9 @@ impl ReviewPanel {
     fn account_ui(&mut self, ui: &mut egui::Ui, acc: &AccountView, out: &mut Vec<Out>) {
         egui::Frame::group(ui.style()).inner_margin(crate::theme::space::M).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let server = if acc.live { RichText::new(tr(acc.server)).color(ink(ui, DELETED)).strong() } else { RichText::new(tr(acc.server)) };
+            let server = if acc.real { RichText::new(tr(acc.server)).color(ink(ui, DELETED)).strong() } else { RichText::new(tr(acc.server)) };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icons::icon(if acc.live { "globe" } else { "flask-conical" })));
+                ui.label(RichText::new(icons::icon(crate::servers::icon(&mapache_io::osm_auth::Server::by_web(acc.web)))));
                 ui.label(server);
             });
             match acc.user {
@@ -426,6 +478,19 @@ impl ReviewPanel {
                             }
                         });
                     }
+                    // Many objects changed at once: offered, never written
+                    // by itself, as the agents' line above.
+                    let at_once = l.history.touched_mechanically().len();
+                    if at_once >= MANY_AT_ONCE && !says_mechanical(&self.extra_tags) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(icons::with("triangle-alert", &trf("{n} objects were changed at once (Find and replace, a macro). The code of conduct asks to mark the changeset as mechanical and link where it's documented.", &[("n", &at_once)]))).color(crate::theme::warning(ui)));
+                            ui.hyperlink_to(tr("Code of conduct"), CODE_OF_CONDUCT).on_hover_text(CODE_OF_CONDUCT);
+                            if ui.small_button(tr("Mark as mechanical")).on_hover_text(tr("Adds mechanical=yes and a description tag for the link")).clicked() {
+                                self.focus_tag = mark_mechanical(&mut self.extra_tags);
+                                crate::theme::set_open("review.changeset_tags", true);
+                            }
+                        });
+                    }
                     crate::theme::section_title(ui, tr("Source"), None, |_| {});
                     ui.add(egui::TextEdit::singleline(&mut self.source).desired_width(f32::INFINITY).hint_text(tr("survey; Esri World Imagery; …")));
                     ui.add_space(crate::theme::space::S);
@@ -504,8 +569,14 @@ impl ReviewPanel {
                         } else {
                             None
                         };
-                        let label = if acc.live { "Upload to OpenStreetMap" } else { "Upload" };
-                        let up = egui::Button::new(icons::with("cloud-upload", label)).min_size(Vec2::new(96.0, 0.0));
+                        let label = if acc.live {
+                            "Upload to OpenStreetMap".to_string()
+                        } else if acc.real {
+                            trf("Upload to {server}", &[("server", &tr(acc.server))])
+                        } else {
+                            "Upload".to_string()
+                        };
+                        let up = egui::Button::new(icons::with("cloud-upload", &label)).min_size(Vec2::new(96.0, 0.0));
                         let r = ui.add_enabled(why.is_none(), up);
                         if let Some(w) = why {
                             let _ = r.on_disabled_hover_text(w);
@@ -767,5 +838,33 @@ fn task_row(ui: &mut egui::Ui, ds: &mapache_core::DataSet, task: &mapache_editor
                 out.push(Out::Call(crate::map::select(ds, outside)));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(t: &[(&str, &str)]) -> Vec<(String, String)> {
+        t.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn marking_a_changeset_as_mechanical() {
+        // Nothing typed in: both rows, the link's to fill in.
+        let mut t = Vec::new();
+        assert!(!says_mechanical(&t));
+        assert_eq!(mark_mechanical(&mut t), Some(1));
+        assert_eq!(t, tags(&[("mechanical", "yes"), ("description", "")]));
+        assert!(says_mechanical(&t));
+        // The user's own rows stay: a description written, a hashtag.
+        let mut t = tags(&[("hashtags", "#fix"), ("description", "https://wiki.openstreetmap.org/wiki/Automated_edits/ana"), ("mechanical", "")]);
+        assert!(!says_mechanical(&t), "an empty value isn't sent");
+        assert_eq!(mark_mechanical(&mut t), None, "nothing left to fill in");
+        assert_eq!(t[1].1, "https://wiki.openstreetmap.org/wiki/Automated_edits/ana");
+        assert_eq!(t[2], ("mechanical".to_string(), "yes".to_string()));
+        assert_eq!(t.len(), 3);
+        // bot=yes says it too.
+        assert!(says_mechanical(&tags(&[("bot", "yes")])));
     }
 }

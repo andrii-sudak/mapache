@@ -59,7 +59,7 @@ besides the open data.
 | New layer | `file.new` | [`name`] |  |
 | Save | `file.save` | [`path`] | files |
 | Download area from OSM | `osm.download` | `bbox` [`new_layer`] [`server`] [`whole_relations`] [`relations_via`] | network |
-| Download with a query | `osm.download_query` | `query` `bbox` [`new_layer`] | network |
+| Download with a query | `osm.download_query` | `query` `bbox` [`new_layer`] [`server`] | network |
 | Download OSM data inside a polygon | `osm.download_polygon` | [`polygon`] [`new_layer`] [`name`] [`server`] | network |
 | Download OSM data along a line | `osm.download_along` | [`line`] [`width`] [`new_layer`] [`server`] | network |
 | Export changes (osmChange) | `file.export_changes` | `path` | files |
@@ -95,7 +95,7 @@ besides the open data.
 | Undo | `edit.undo` |  |  |
 | Redo | `edit.redo` |  |  |
 | Go to history step | `edit.history_go` | `done` |  |
-| Run as one step | `edit.batch` | `calls` [`name`] |  |
+| Run as one step | `edit.batch` | `calls` [`name`] [`mechanical`] |  |
 | Find and replace in tags | `tag.replace` | `find` `replace` [`key`] [`keys`] [`query`] [`ids`] [`all`] |  |
 | Preview a find and replace | `tag.replace_preview` | `find` `replace` |  |
 | Change each one's tags | `edit.set_tags_each` | `changes` [`name`] |  |

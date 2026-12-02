@@ -30,6 +30,7 @@ mapache-mod-brands = { path = "crates/mod-brands" }
 mapache-mod-ontology = { path = "crates/mod-ontology" }
 mapache-mod-analysis = { path = "crates/mod-analysis" }
 mapache-mod-view3d = { path = "crates/mod-view3d" }
+mapache-mod-geofiction = { path = "crates/mod-geofiction" }
 mapache-mcp = { path = "crates/mcp" }
 mapache-modules = { path = "crates/modules" }
 rustc-hash = "2"

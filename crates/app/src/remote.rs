@@ -34,9 +34,11 @@ const MAX_CONNECTIONS: usize = 8;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Download the area (unless `zoom_only`), frame it, select objects.
-    LoadAndZoom { bbox: BBox, select: Vec<OsmId>, zoom_only: bool, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints },
-    /// Download these objects and select them.
-    LoadObject { ids: Vec<OsmId>, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints },
+    /// `server`: the key of the server whose data the link means
+    /// ([`server_of`]).
+    LoadAndZoom { bbox: BBox, select: Vec<OsmId>, zoom_only: bool, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
+    /// Download these objects (from `server`, as above) and select them.
+    LoadObject { ids: Vec<OsmId>, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
     /// Open OSM data from a URL. `read_only` (`upload_policy=never` or
     /// `layer_locked`, as the Tasking Manager sends a task's boundary):
     /// a reference layer, named `name`. `origin`: the site that asked.
@@ -224,6 +226,39 @@ fn handle(target: &str) -> Result<Reply, String> {
     handle_from(target, None)
 }
 
+/// The server whose data a link from `origin` means: the one in the
+/// table whose sites sent it; from the sites of a module that is off,
+/// `module-off:<its id>` (another map's, not to load); from any other site
+/// openstreetmap.org (itself, Osmose, MapRoulette, the Tasking Manager…).
+/// Empty when the request didn't say where it came from: websites built on
+/// openstreetmap-website send links without Origin, and some browsers
+/// without Referer to 127.0.0.1, so the app decides (the mode in use, or
+/// asking).
+fn server_of(origin: Option<&str>) -> String {
+    let Some(origin) = origin else { return String::new() };
+    if let Some(s) = mapache_io::osm_auth::Server::of_site(origin) {
+        return s.key();
+    }
+    match mapache_io::osm_auth::module_of_site(origin) {
+        Some((module, _)) => format!("{MODULE_OFF}{module}"),
+        None => "live".to_string(),
+    }
+}
+
+impl Command {
+    /// The same link, for the server `key` names.
+    pub fn with_server(self, key: &str) -> Command {
+        match self {
+            Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, .. } => Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, server: key.to_string() },
+            Command::LoadObject { ids, new_layer, add_tags, changeset, .. } => Command::LoadObject { ids, new_layer, add_tags, changeset, server: key.to_string() },
+            other => other,
+        }
+    }
+}
+
+/// How `server_of` says a link is from the sites of a module that is off.
+pub const MODULE_OFF: &str = "module-off:";
+
 fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let q: HashMap<String, String> = query
@@ -266,6 +301,7 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
                 new_layer: flag("new_layer"),
                 add_tags: tags(),
                 changeset: changeset(),
+                server: server_of(origin),
             }
         }
         "/load_object" => {
@@ -273,7 +309,7 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
             if ids.is_empty() {
                 return Err("missing \"objects\" (e.g. n123,w45)".into());
             }
-            Command::LoadObject { ids, new_layer: flag("new_layer"), add_tags: tags(), changeset: changeset() }
+            Command::LoadObject { ids, new_layer: flag("new_layer"), add_tags: tags(), changeset: changeset(), server: server_of(origin) }
         }
         "/import" => Command::Import {
             url: get("url").ok_or("missing \"url\"")?.to_string(),
@@ -406,6 +442,34 @@ mod tests {
     #[test]
     fn other_commands_and_errors() {
         assert!(matches!(cmd("/load_object?objects=n1,way2,r3"), Command::LoadObject { ids, .. } if ids.len() == 3));
+    }
+
+    /// A link from a server's own sites means its data; from any other
+    /// site, openstreetmap.org's.
+    #[test]
+    fn links_mean_the_data_of_the_site_that_sent_them() {
+        let mut fic = mapache_io::osm_auth::ServerInfo::new("fic-remote", "Fictionland", "https://fic-remote.example.org", "fic-remote");
+        fic.sites = vec!["fic-remote.example.org".into()];
+        mapache_io::osm_auth::set_servers("test-remote", vec![fic]);
+        let t = "/load_and_zoom?left=1&right=2&top=2&bottom=1";
+        let server = |origin: Option<&str>| match handle_from(t, origin) {
+            Ok(Reply::Command(Command::LoadAndZoom { server, .. })) => server,
+            _ => panic!(),
+        };
+        assert_eq!(server(Some("https://wiki.fic-remote.example.org/Main")), "fic-remote");
+        for other in [Some("https://www.openstreetmap.org"), Some("https://osmose.openstreetmap.fr"), Some("https://notfic-remote.example.org")] {
+            assert_eq!(server(other), "live", "{other:?}");
+        }
+        // Not said where from: for the app to decide.
+        assert_eq!(server(None), "");
+        let Ok(Reply::Command(Command::LoadObject { server: object_server, .. })) = handle_from("/load_object?objects=n1", Some("https://fic-remote.example.org")) else { panic!() };
+        assert_eq!(object_server, "fic-remote");
+        // Its module off: still not openstreetmap.org's, said so.
+        mapache_io::osm_auth::set_servers("test-remote", Vec::new());
+        mapache_io::osm_auth::set_sites("test-remote", "Fiction", vec!["fic-remote.example.org".into()]);
+        assert_eq!(server(Some("https://fic-remote.example.org")), format!("{MODULE_OFF}test-remote"));
+        assert_eq!(server(Some("https://www.openstreetmap.org")), "live");
+        mapache_io::osm_auth::set_sites("test-remote", "Fiction", Vec::new());
         assert!(matches!(cmd("/add_way?way=19.4,-99.1;19.41,-99.11&addtags=highway=path"), Command::AddWay { points, .. } if points.len() == 2));
         assert!(matches!(handle("/version"), Ok(Reply::Text(t)) if t.contains("protocolversion")));
         assert!(handle("/load_object").is_err());

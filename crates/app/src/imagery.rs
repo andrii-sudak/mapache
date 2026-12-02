@@ -459,8 +459,31 @@ fn bing_source(base: &Source, key: &str) -> Result<Source, String> {
     Ok(Source { url, kind: SourceKind::Tms, max_zoom, needs_key: None, attribution: "© Microsoft".into(), ..base.clone() })
 }
 
-/// Built-in sources (always available, also offline from the catalog).
+/// The background maps the modules on add (`Module::imagery`), as the
+/// app last set them.
+static FROM_MODULES: std::sync::RwLock<Vec<Arc<Source>>> = std::sync::RwLock::new(Vec::new());
+
+/// The modules on changed: their background maps are those now.
+pub fn set_from_modules(list: &[mapache_editor::module::Imagery]) {
+    let sources = list.iter().map(|m| Arc::new(Source::simple(m.id, m.name, m.url, m.max_zoom, m.attribution, "osmbasedmap"))).collect();
+    *FROM_MODULES.write().unwrap_or_else(|e| e.into_inner()) = sources;
+}
+
+/// Built-in sources (always available, also offline from the catalog),
+/// then those of the modules on.
 pub fn builtin() -> Vec<Arc<Source>> {
+    let mut all = own();
+    all.extend(FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    all
+}
+
+/// The background maps of the modules on only (on a map that isn't of
+/// the Earth, the built-in ones, of real places, aren't offered).
+pub fn from_modules() -> Vec<Arc<Source>> {
+    FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn own() -> Vec<Arc<Source>> {
     vec![
         Arc::new(Source::simple("osm-carto", "OpenStreetMap Carto", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, "© OpenStreetMap contributors", "osmbasedmap")),
         Arc::new(Source::simple(
@@ -766,6 +789,12 @@ pub struct Imagery {
     pub custom_changed: bool,
     /// Sources being looked up (Bing's metadata).
     pending: Vec<crate::loader::Pending<Result<Source, String>>>,
+    /// The server in use is of real places (ADR 0027); when it isn't,
+    /// only its own maps and the user's are shown, and `sites` are its.
+    earth: bool,
+    sites: Vec<String>,
+    /// Imagery of real places refused or taken away (its names), to say.
+    pub refused: Vec<String>,
 }
 
 impl Imagery {
@@ -802,6 +831,39 @@ impl Imagery {
             custom: Vec::new(),
             custom_changed: false,
             pending: Vec::new(),
+            earth: true,
+            sites: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// Whether the server in use is of real places (ADR 0027), and its
+    /// sites. Turning to one that isn't takes away the imagery of real
+    /// places shown (its names in `refused`).
+    pub fn set_earth(&mut self, earth: bool, sites: Vec<String>) {
+        self.sites = sites;
+        if earth == self.earth {
+            return;
+        }
+        self.earth = earth;
+        if !earth {
+            let (keep, gone): (Vec<ImageryLayer>, Vec<ImageryLayer>) = std::mem::take(&mut self.layers).into_iter().partition(|l| self.of_this_map(&l.source));
+            self.layers = keep;
+            self.refused.extend(gone.into_iter().map(|l| l.name));
+        }
+    }
+
+    /// Whether a source may be shown on the map in use: anything on one of
+    /// real places; elsewhere the modules' maps, the user's own (added by
+    /// their address), and what the server's own sites sent.
+    fn of_this_map(&self, s: &Source) -> bool {
+        if self.earth || s.id.starts_with("custom:") || from_modules().iter().any(|m| m.id == s.id) {
+            return true;
+        }
+        let host = |u: &str| u.split("://").nth(1).unwrap_or("").split(['/', ':', '?']).next().unwrap_or("").to_ascii_lowercase();
+        s.id.starts_with("remote:") && {
+            let h = host(&s.url);
+            self.sites.iter().any(|site| h == *site || h.ends_with(&format!(".{site}")))
         }
     }
 
@@ -925,7 +987,17 @@ impl Imagery {
     }
 
     pub fn add(&mut self, source: Arc<Source>) {
-        self.layers.push(ImageryLayer { name: source.name.clone(), source, visible: true, opacity: 1.0, offset: [0.0, 0.0] });
+        self.add_at(self.layers.len(), source);
+    }
+
+    /// Add a source at position `i` (0: under the others). Imagery of real
+    /// places isn't, on a map that isn't of them (`refused` says so).
+    pub fn add_at(&mut self, i: usize, source: Arc<Source>) {
+        if !self.of_this_map(&source) {
+            self.refused.push(source.name.clone());
+            return;
+        }
+        self.layers.insert(i.min(self.layers.len()), ImageryLayer { name: source.name.clone(), source, visible: true, opacity: 1.0, offset: [0.0, 0.0] });
     }
 
     /// Add a catalog source: with the user's key when it needs one (Bing
@@ -1457,6 +1529,35 @@ impl Imagery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_maps_own_imagery_where_it_isnt_of_real_places() {
+        set_from_modules(&[mapache_editor::module::Imagery { id: "fic-carto", name: "Fiction Carto", url: "https://tile.fic.example.org/{z}/{x}/{y}.png", max_zoom: 19, attribution: "© Fiction" }]);
+        let mut im = Imagery::new(egui::Context::default());
+        let esri = own().into_iter().find(|s| s.id == "EsriWorldImagery").unwrap();
+        let mine = Arc::new(Source::custom(&mapache_editor::config::CustomImagery { name: "Mine".into(), url: "https://mine.example/{z}/{x}/{y}.png".into(), wms: false, max_zoom: 19, headers: Default::default() }));
+        im.add(esri.clone());
+        im.add(mine.clone());
+        // On a map of real places, everything.
+        assert_eq!(im.layers.len(), 2);
+        // Turned to one that isn't: the Earth's goes, the user's own stays.
+        im.set_earth(false, vec!["fic.example.org".into()]);
+        assert_eq!(im.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
+        assert_eq!(std::mem::take(&mut im.refused), ["Esri World Imagery"]);
+        // And can't come back by any way; its own maps and its sites' can.
+        im.add(esri.clone());
+        im.add(Arc::new(Source::remote("Other", "https://tiles.example.com/{z}/{x}/{y}.png", false)));
+        assert_eq!(std::mem::take(&mut im.refused).len(), 2);
+        im.add(from_modules().into_iter().next().unwrap());
+        im.add(Arc::new(Source::remote("Theirs", "https://tiles.fic.example.org/{z}/{x}/{y}.png", false)));
+        assert_eq!(im.layers.len(), 3);
+        assert!(im.refused.is_empty());
+        // Back on a map of real places: as before.
+        im.set_earth(true, Vec::new());
+        im.add(esri);
+        assert_eq!(im.layers.len(), 4);
+        set_from_modules(&[]);
+    }
 
     #[test]
     fn sources_with_http_headers() {

@@ -1,4 +1,5 @@
-//! Place search with Nominatim (OpenStreetMap's geocoder).
+//! Place search with Nominatim: the one of the server in use
+//! ([`set_endpoint`]; OpenStreetMap's for its servers).
 //!
 //! Its usage policy: an identifying User-Agent, at most one request per
 //! second, and no search-as-you-type. Callers search on explicit request
@@ -12,6 +13,26 @@ use serde_json::Value;
 
 
 pub const NOMINATIM: &str = "https://nominatim.openstreetmap.org/search";
+
+/// Where searches go: the Nominatim with the places of the server in use
+/// (`Server::nominatim`); None: that server has none, and searching says
+/// so (another world's places would be of no use, invariant U10).
+static ENDPOINT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+static ENDPOINT_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The Nominatim to search, as the server in use says.
+pub fn set_endpoint(url: Option<String>) {
+    *ENDPOINT.write().unwrap_or_else(|e| e.into_inner()) = url;
+    ENDPOINT_SET.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Nominatim searched: as set, else OpenStreetMap's.
+pub fn endpoint() -> Option<String> {
+    if !ENDPOINT_SET.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(NOMINATIM.to_string());
+    }
+    ENDPOINT.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 #[derive(Clone, Debug)]
 pub struct Place {
@@ -49,6 +70,7 @@ pub fn search(query: &str) -> Result<Vec<Place>, String> {
 /// `search`, with each place's outline when `outline` (simplified to
 /// about 5 m).
 pub fn search_with(query: &str, outline: bool) -> Result<Vec<Place>, String> {
+    let base = endpoint().ok_or("place search isn't available on the server in use: it has no Nominatim")?;
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap();
@@ -59,7 +81,7 @@ pub fn search_with(query: &str, outline: bool) -> Result<Vec<Place>, String> {
         *last = Some(Instant::now());
     }
     let extra = if outline { "&polygon_geojson=1&polygon_threshold=0.00005" } else { "" };
-    let url = format!("{NOMINATIM}?q={}&format=jsonv2&limit=8{extra}", crate::url::encode_form(query.trim()));
+    let url = format!("{base}?q={}&format=jsonv2&limit=8{extra}", crate::url::encode_form(query.trim()));
     let body = crate::http::get_text(&url, "place search failed")?;
     parse(&body)
 }

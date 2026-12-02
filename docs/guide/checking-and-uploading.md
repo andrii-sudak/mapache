@@ -32,6 +32,15 @@ object to see on the map what you changed in it: how it was (dashed),
 vertices you added (green), removed (red ✕) and moved (orange, with a line
 from where they were).
 
+When 10 objects or more were changed at once (with Find and Replace in
+Tags or a macro), the review says so: that's an automated edit, and the
+[code of
+conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct)
+asks for the changeset to be marked as such. **Mark as mechanical** adds
+`mechanical=yes` and a `description` tag, where you put the link to the
+wiki page that documents it. Nothing is added unless you click it. See
+also [Automation](automation.md).
+
 If the connection drops and Mapache can't tell whether an upload arrived,
 it stops further uploads until you **Check the changeset again**:
 uploading blindly could create objects twice.

@@ -40,9 +40,10 @@ recuperarlas o descartarlas. Con **Seguir donde lo dejaste** vuelves a abrir
 tus archivos y a descargar las mismas zonas, con datos frescos, las
 imágenes de fondo y la vista. También tienes tus archivos y sesiones
 recientes, tus descargas recientes (un clic las vuelve a descargar y te
-lleva a su zona) y un consejo. La primera vez que abres una versión nueva te
-cuenta las novedades, y te avisa mientras lo que subes va al servidor de
-desarrollo. Se cierra en cuanto empiezas a trabajar. La vuelves a abrir
+lleva a su zona) y un consejo. Cada servidor tiene los suyos. La primera
+vez que abres una versión nueva te cuenta las novedades, y te avisa
+mientras lo que subes va al servidor de desarrollo (o, en el modo de otro
+mapa, adónde va). Se cierra en cuanto empiezas a trabajar. La vuelves a abrir
 desde Ayuda > Ventana de inicio, y la desactivas en Ajustes > General > Al
 abrir o con su propia casilla. Aun así, si hay ediciones sin guardar para
 recuperar, Mapache te las ofrece.

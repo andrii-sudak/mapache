@@ -309,6 +309,9 @@ pub struct View3d {
     terrain: Option<crate::terrain::Terrain>,
     datum: Option<f32>,
     terrain_seen: u64,
+    /// The data is of real places (ADR 0027): elsewhere no elevation is
+    /// asked for, the ground is flat.
+    earth: bool,
 }
 
 impl Default for View3d {
@@ -364,6 +367,7 @@ impl Default for View3d {
             terrain: None,
             datum: None,
             terrain_seen: 0,
+            earth: true,
         }
     }
 }
@@ -632,19 +636,24 @@ impl View3d {
 
     /// Tiles still being made (screenshots wait for them).
     pub fn busy(&self) -> bool {
-        self.open && (!self.jobs.is_empty() || self.since.is_some() || (self.relief && self.terrain.as_ref().is_some_and(|t| t.busy())))
+        self.open && (!self.jobs.is_empty() || self.since.is_some() || (self.relief_on() && self.terrain.as_ref().is_some_and(|t| t.busy())))
+    }
+
+    /// Elevation is on, and the data is of real places.
+    fn relief_on(&self) -> bool {
+        self.relief && self.earth
     }
 
     /// The ground's heights, when elevation is on and known here.
     fn ground(&self) -> Option<crate::terrain::Ground> {
-        let (t, o, datum) = (self.terrain.as_ref().filter(|_| self.relief)?, self.origin?, self.datum?);
+        let (t, o, datum) = (self.terrain.as_ref().filter(|_| self.relief_on())?, self.origin?, self.datum?);
         Some(crate::terrain::Ground { sampler: t.sampler(), origin: o, datum })
     }
 
     /// Elevation asked for around where the view looks; what came lays
     /// the tiles under it on the ground again; the camera kept over it.
     fn follow_terrain(&mut self, ctx: &egui::Context) {
-        if !self.relief {
+        if !self.relief_on() {
             return;
         }
         let Some(o) = self.origin else { return };
@@ -701,7 +710,7 @@ impl View3d {
     fn export_params(&self, layers: &[Layer3d], path: &str) -> Value {
         let at = self.origin.map(|o| place(o, self.focus()));
         let mut ids: Vec<&str> = layers.iter().filter(|l| self.layer_on(l.id)).map(|l| l.id).collect();
-        let terrain = self.relief.then(|| self.terrain_source.name());
+        let terrain = self.relief_on().then(|| self.terrain_source.name());
         if terrain.is_some() {
             ids.push("terrain");
         }
@@ -922,6 +931,7 @@ impl View3d {
             ctx.request_repaint();
         }
         let mut out = Vec::new();
+        self.earth = editor.on_earth();
         if self.open {
             self.reframe();
         }
@@ -965,7 +975,7 @@ impl View3d {
                 (x.id, x.fallback, self.layer_on(x.id)).hash(&mut h);
             }
             self.below.hash(&mut h);
-            self.relief.hash(&mut h);
+            self.relief_on().hash(&mut h);
             self.terrain_source.hash(&mut h);
             h.finish()
         };
@@ -1049,8 +1059,10 @@ impl View3d {
                 ui.add_enabled_ui(imagery.has_visible(), |ui| {
                     ui.checkbox(&mut self.imagery, tr("Imagery on the ground")).on_hover_text(tr("The map's top imagery under the 3D view, in place of the Ground and Water layers")).on_disabled_hover_text(tr("Show an imagery layer on the map first"));
                 });
-                ui.checkbox(&mut self.relief, tr("Terrain")).on_hover_text(tr("The ground's elevation, downloaded while on"));
-                ui.add_enabled_ui(self.relief, |ui| {
+                ui.add_enabled_ui(self.earth, |ui| {
+                    ui.checkbox(&mut self.relief, tr("Terrain")).on_hover_text(tr("The ground's elevation, downloaded while on")).on_disabled_hover_text(tr("Elevation is of real places: this map has none, its ground is flat"));
+                });
+                ui.add_enabled_ui(self.relief_on(), |ui| {
                     ui.indent("terrain_source", |ui| {
                         use crate::terrain::Source;
                         ui.radio_value(&mut self.terrain_source, Source::Tiles, tr("Worldwide: Terrain Tiles")).on_hover_text(tr("AWS Terrain Tiles: about 30 m apart, and in towns partly the tops of buildings and trees"));
@@ -1098,7 +1110,7 @@ impl View3d {
         let hint = crate::i18n::trnf("{n} object within {r} m", "{n} objects within {r} m", n, &[("n", &n), ("r", &self.reach)]);
         ui.horizontal(|ui| {
             ui.label(crate::theme::hint(hint));
-            if self.relief {
+            if self.relief_on() {
                 let note = match self.terrain.as_ref().and_then(|t| t.last_error.clone()).filter(|_| self.datum.is_none()) {
                     Some(e) => e,
                     None if self.terrain_source == crate::terrain::Source::Ign => tr(crate::terrain::IGN_CREDIT).to_string(),
