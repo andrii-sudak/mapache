@@ -137,7 +137,7 @@ si encaja con el proyecto ([CONTRIBUTING.md](CONTRIBUTING.md)).
 ## Colaboradores
 
 Gracias a quienes ayudan a Mapache con fallos 🪲, ideas 💡, traducciones 🌐
-y documentación 📖 ([All Contributors](https://allcontributors.org)):
+y documentación 📖.
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->

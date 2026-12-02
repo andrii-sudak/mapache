@@ -126,7 +126,7 @@ whether it fits the project ([CONTRIBUTING.md](CONTRIBUTING.md)).
 ## Contributors
 
 Thanks to everyone who helps Mapache with bug reports 🪲, ideas 💡,
-translations 🌐 and documentation 📖 ([All Contributors](https://allcontributors.org)):
+translations 🌐 and documentation 📖.
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
