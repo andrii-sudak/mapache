@@ -74,6 +74,14 @@ impl Tool for SetLanes {
                     if n > 1 || l.oneway != 0 {
                         return Err("A two-way road can have one centre lane".into());
                     }
+                    // A centre turn lane: drivers turn across the other
+                    // way from it (left where they drive on the right). A
+                    // value already tagged stays; none without the lane.
+                    if n == 0 {
+                        l.centre_turns = None;
+                    } else if l.both_ways == 0 && l.centre_turns.is_none() {
+                        l.centre_turns = Some(if l.left_hand { "right" } else { "left" }.to_string());
+                    }
                     l.both_ways = n as u32;
                 } else {
                     // 0: none (a road without lane markings, `lanes=0`).
@@ -353,10 +361,11 @@ mod tests {
         assert_eq!(lane_tags(&ds, w), ["lanes:backward=1", "lanes:forward=2", "lanes=3"]);
         set(&mut ds, json!({ "way": "w100", "direction": "forward", "key": "turns", "lane": 0, "value": "through;left" })).unwrap();
         set(&mut ds, json!({ "way": "w100", "direction": "both_ways", "key": "count", "value": "1" })).unwrap();
-        assert_eq!(lane_tags(&ds, w), ["lanes:backward=1", "lanes:both_ways=1", "lanes:forward=2", "lanes=4", "turn:lanes:forward=left;through|none"]);
-        // Arrows cleared: the turn tag goes.
+        assert_eq!(lane_tags(&ds, w), ["lanes:backward=1", "lanes:both_ways=1", "lanes:forward=2", "lanes=4", "turn:lanes:both_ways=left", "turn:lanes:forward=left;through|none"]);
+        // Arrows cleared: their turn tag goes (the centre lane's stays).
         set(&mut ds, json!({ "way": "w100", "direction": "forward", "key": "turns", "lane": 0, "value": null })).unwrap();
-        assert!(!lane_tags(&ds, w).iter().any(|t| t.starts_with("turn:")));
+        assert!(!lane_tags(&ds, w).iter().any(|t| t.starts_with("turn:lanes:forward")));
+        assert!(lane_tags(&ds, w).contains(&"turn:lanes:both_ways=left".to_string()));
     }
 
     #[test]
@@ -467,6 +476,26 @@ mod tests {
         set(&mut ds, json!({ "way": "w100", "key": "placement", "value": null })).unwrap();
         assert_eq!(ds.tag(Prim::Way(w), "placement"), None);
         assert!(set(&mut ds, json!({ "way": "w100", "key": "placement", "lane": 5, "value": "left_of" })).is_err());
+    }
+
+    #[test]
+    fn a_centre_turn_lane_says_it_is_for_turning() {
+        // Added: the turn said, left where traffic drives on the right.
+        let (mut ds, w) = road(&[("highway", "secondary"), ("lanes", "2")]);
+        set(&mut ds, json!({ "way": "w100", "direction": "both_ways", "key": "count", "value": "1" })).unwrap();
+        assert_eq!(lane_tags(&ds, w), ["lanes:both_ways=1", "lanes=3", "turn:lanes:both_ways=left"]);
+        // Taken away: both go.
+        set(&mut ds, json!({ "way": "w100", "direction": "both_ways", "key": "count", "value": "0" })).unwrap();
+        assert_eq!(lane_tags(&ds, w), ["lanes=2"]);
+        // Where traffic drives on the left, right.
+        let (mut ds, w) = road(&[("highway", "secondary"), ("lanes", "2"), ("driving_side", "left")]);
+        set(&mut ds, json!({ "way": "w100", "direction": "both_ways", "key": "count", "value": "1" })).unwrap();
+        assert_eq!(ds.tag(Prim::Way(w), "turn:lanes:both_ways"), Some("right"));
+        // A value the road has stays, also when other lanes change.
+        let (mut ds, w) = road(&[("highway", "secondary"), ("lanes", "3"), ("lanes:both_ways", "1"), ("turn:lanes:both_ways", "left;through")]);
+        set(&mut ds, json!({ "way": "w100", "direction": "both_ways", "key": "count", "value": "1" })).unwrap();
+        set(&mut ds, json!({ "way": "w100", "direction": "forward", "key": "count", "value": "2" })).unwrap();
+        assert_eq!(ds.tag(Prim::Way(w), "turn:lanes:both_ways"), Some("left;through"));
     }
 
     #[test]

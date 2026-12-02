@@ -41,6 +41,7 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
     let tags = || json!({ "type": "object", "additionalProperties": { "type": ["string", "null"] } });
     Some(match (action, name) {
         ("edit.connect_node", "to") => id(),
+        ("draw.rectangle", "extend") => id(),
         ("edit.connect_node", "between") => json!({ "type": "array", "items": id(), "minItems": 2, "maxItems": 2 }),
         ("shapes.editor", "design") => t("object"),
         ("shapes.edit", "rotation") => t("number"),
@@ -125,6 +126,7 @@ impl ActionSpec {
             mutates: false,
             access: Vec::new(),
             access_if: Vec::new(),
+            scripts_only: false,
         }
     }
 
@@ -170,6 +172,12 @@ pub struct ActionSpec {
     /// lay its meshes on downloaded elevation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access_if: Vec<(String, String)>,
+    /// For scripts and agents, which give it params: run with none (the
+    /// command palette, a key) it does nothing to see (a query whose
+    /// answer the app has no use for, or a setting without its value), so
+    /// the palette and the keymap leave it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scripts_only: bool,
 }
 
 /// What an action reaches beyond the data in memory (see ActionSpec).
@@ -201,8 +209,19 @@ fn spec(id: &str, name: &str, cat: &str, desc: &str, shortcut: Option<&str>, par
             .map(|(n, d, r)| Param::new(id, n, d, *r))
             .collect(),
         mutates,
+        scripts_only: SCRIPTS_ONLY.contains(&id),
     }
 }
+
+/// The editor's actions for scripts and agents only (see
+/// `ActionSpec::scripts_only`): queries whose answer the app has no use
+/// for, and those that need what only a script gives (a position, a rule,
+/// a pack's path).
+const SCRIPTS_ONLY: &[&str] = &[
+    "data.get", "data.changes", "data.info", "data.inspect", "data.review",
+    "preset.packs", "preset.add_pack", "module.list", "app.actions", "filter.list", "conflict.list",
+    "validator.catalog", "validator.rules", "validator.test_rule", "gpx.mine", "changeset.list",
+];
 
 const IDS: &str = "list of ids (\"n1\", \"w-2\", \"r3\"); defaults to the selection";
 
@@ -299,7 +318,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("edit.insert_node", "Insert node into way", "Edit", "Insert a new or existing node into a way", None, &[("way", "way id", true), ("index", "position", true), ("node", "existing node id", false), ("lat", "latitude", false), ("lon", "longitude", false)], true),
         spec("edit.extend_way", "Extend way", "Edit", "Add nodes to the start or end of a way", None, &[("way", "way id", true), ("nodes", "list of ids or [lat, lon]", true), ("at_start", "add at the start", false)], true),
         spec("draw.node", "Add point", "Draw", "Create a standalone node", None, &[("lat", "latitude", true), ("lon", "longitude", true), ("tags", "object {key: value}", false)], true),
-        spec("draw.rectangle", "Add rectangle", "Draw", "A rectangular area: one side from a to b, the opposite side through c (default tags building=yes); a_node / b_node: existing nodes to use as those corners (a wall shared with a neighbour)", None, &[("a", "[lat, lon]", true), ("b", "[lat, lon]", true), ("c", "[lat, lon] on the opposite side", true), ("a_node", "node id for corner a", false), ("b_node", "node id for corner b", false), ("a_on", "{way, index}: put corner a into that way at that position (a neighbour's wall)", false), ("b_on", "{way, index} for corner b", false), ("tags", "object {key: value}", false)], true),
+        spec("draw.rectangle", "Add rectangle", "Draw", "A rectangular area: one side from a to b, the opposite side through c (default tags building=yes); a_node / b_node: existing nodes to use as those corners (a wall shared with a neighbour); extend: grow that building by the rectangle instead, one area (a and b side by side on its wall)", None, &[("a", "[lat, lon]", true), ("b", "[lat, lon]", true), ("c", "[lat, lon] on the opposite side", true), ("a_node", "node id for corner a", false), ("b_node", "node id for corner b", false), ("a_on", "{way, index}: put corner a into that way at that position (a neighbour's wall)", false), ("b_on", "{way, index} for corner b", false), ("extend", "way id: the building to grow (a and b on its wall)", false), ("tags", "object {key: value}", false)], true),
         spec("edit.paste_tags", "Paste tags", "Edit", "Set tags from text (key=value per line) on the selection", None, &[("text", "key=value lines", true), ("ids", IDS, false)], true),
         spec("data.copy", "Copy", "Edit", "Copy the selected objects (ways with their nodes, relations with their members) to paste them in any layer", None, &[], true),
         spec("edit.paste", "Paste", "Edit", "Paste the copied objects as new ones into the active layer, centered on a point or where they were", None, &[("at", "[lat, lon] to center them on; default: where they were", false)], true),
@@ -413,6 +432,7 @@ impl Editor {
                 // Tools work on the data in memory only.
                 access: Vec::new(),
                 access_if: Vec::new(),
+                scripts_only: false,
             });
         }
         v
@@ -1419,13 +1439,66 @@ impl Editor {
                     };
                     across(at("a", "a_node")?, at("b", "b_node")?, pt("c")?)?;
                 }
+                // Growing a building: a and b side by side on its outline
+                // once put in, checked before anything changes (refused, its
+                // walls stay as they were).
+                if let Some(ext) = p.get("extend").and_then(Value::as_str) {
+                    const NOT_ON: &str = "To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)";
+                    let Prim::Way(way) = self.resolve(ext)? else { return Err("\"extend\" is not a way".into()) };
+                    let l = self.layer().ok_or("no layer")?;
+                    if !l.ds.way(way).is_closed() {
+                        return Err("\"extend\" must be a closed way (a building's outline)".into());
+                    }
+                    let nodes = &l.ds.way(way).nodes;
+                    // A corner: an existing node, or a place on the outline
+                    // (before node `index`).
+                    enum At {
+                        Node(NodeIdx),
+                        On(usize),
+                    }
+                    let at = |k: &str| -> Result<At, String> {
+                        if let Some(id) = p.get(format!("{k}_node")).and_then(Value::as_str) {
+                            let Prim::Node(n) = self.resolve(id)? else { return Err(format!("{id} is not a node")) };
+                            return Ok(At::Node(n));
+                        }
+                        let on = p.get(format!("{k}_on")).ok_or(NOT_ON)?;
+                        let same = on.get("way").and_then(Value::as_str).is_some_and(|w| self.resolve(w).is_ok_and(|x| x == Prim::Way(way)));
+                        match on.get("index").and_then(Value::as_u64) {
+                            Some(i) if same && i >= 1 && (i as usize) < nodes.len() => Ok(At::On(i as usize)),
+                            _ => Err(NOT_ON.into()),
+                        }
+                    };
+                    let pair = |x: NodeIdx, y: NodeIdx| nodes.windows(2).any(|w| (w[0] == x && w[1] == y) || (w[0] == y && w[1] == x));
+                    let side_by_side = match (at("a")?, at("b")?) {
+                        (At::On(i), At::On(j)) => i == j,
+                        (At::Node(x), At::Node(y)) => pair(x, y),
+                        (At::On(i), At::Node(x)) | (At::Node(x), At::On(i)) => nodes[i - 1] == x || nodes[i] == x,
+                    };
+                    if !side_by_side {
+                        return Err("a and b aren't side by side on the building's wall: put both on one wall".into());
+                    }
+                }
                 // Corners on a neighbour's wall: a node put into it there
                 // first (one undo step with the rectangle).
                 let mark = self.layer().map(|l| l.history.len_done()).ok_or("no layer")?;
                 let mut p = p.clone();
                 let mut walls: Vec<(&str, &str, Value)> = ["a", "b"].iter().filter_map(|&k| p.get(format!("{k}_on")).cloned().map(|on| (k, if k == "a" { "a_node" } else { "b_node" }, on))).collect();
-                // Later positions first, so earlier ones stay where they are.
-                walls.sort_by_key(|(_, _, on)| std::cmp::Reverse(on.get("index").and_then(Value::as_u64).unwrap_or(0)));
+                // How far along its wall a corner goes (from the node before
+                // it there), to put two on the same wall in their order.
+                let along = |k: &str, on: &Value| -> f64 {
+                    let l = self.layer();
+                    let w = on.get("way").and_then(Value::as_str).and_then(|id| id.parse().ok()).and_then(|id| l?.ds.find_live(id));
+                    let (Some(l), Some(Prim::Way(w)), Some(i)) = (l, w, on.get("index").and_then(Value::as_u64)) else { return 0.0 };
+                    let (Some(&before), Ok(at)) = (l.ds.way(w).nodes.get((i as usize).saturating_sub(1)), pt(k)) else { return 0.0 };
+                    let from = l.ds.coord(before).project();
+                    (at.x - from.x).hypot(at.y - from.y)
+                };
+                // Later positions first, so earlier ones stay where they are:
+                // on the same wall, the one further along first.
+                walls.sort_by(|(ka, _, a), (kb, _, b)| {
+                    let index = |on: &Value| on.get("index").and_then(Value::as_u64).unwrap_or(0);
+                    index(b).cmp(&index(a)).then(along(kb, b).total_cmp(&along(ka, a)))
+                });
                 let mut put = 0;
                 for (k, key, on) in walls {
                     let at = p.get(k).cloned().ok_or(format!("missing \"{k}\""))?;
@@ -1448,7 +1521,61 @@ impl Editor {
                 let c = pt("c")?;
                 let ([nx, ny], w) = across(a, b, c)?;
                 let corners = [a, b, mapache_core::EastNorth::new(b.x + nx * w, b.y + ny * w), mapache_core::EastNorth::new(a.x + nx * w, a.y + ny * w)];
-                let nodes: Vec<Value> = corners
+                // Growing a building: its wall from a to b goes out (or in)
+                // to c, one area still.
+                if let Some(ext) = p.get("extend").and_then(Value::as_str) {
+                    let Prim::Way(way) = self.resolve(ext)? else { return Err("\"extend\" is not a way".into()) };
+                    let (Some((ida, _)), Some((idb, _))) = (&na, &nb) else { return Err("To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)".into()) };
+                    let (Prim::Node(an), Prim::Node(bn)) = (self.resolve(ida)?, self.resolve(idb)?) else { return Err("a and b must be nodes".into()) };
+                    let nodes = self.layer().ok_or("no layer")?.ds.way(way).nodes.clone();
+                    let i = (0..nodes.len().saturating_sub(1)).find(|&i| (nodes[i] == an && nodes[i + 1] == bn) || (nodes[i] == bn && nodes[i + 1] == an)).ok_or("a and b aren't side by side on the building's wall: put both on one wall")?;
+                    // The far corners in the way's order: a's beside a.
+                    let far = |e: mapache_core::EastNorth| {
+                        let ll = mapache_core::LatLon::from_en(e);
+                        json!([ll.lat(), ll.lon()])
+                    };
+                    let (first, second) = if nodes[i] == an { (corners[3], corners[2]) } else { (corners[2], corners[3]) };
+                    let mut cmd = Command::new("Extend building");
+                    let new = self.node_specs(&[far(first), far(second)], &mut cmd)?;
+                    let mut out = nodes;
+                    out.splice(i + 1..i + 1, new);
+                    // A corner the new wall turns straight back from (grown
+                    // inward from a corner of the building: a wall moved in,
+                    // a corner cut off) goes, or it would spike out; left
+                    // with nothing else, it goes altogether. A corner the
+                    // wall goes straight on through stays (a neighbour may
+                    // share it).
+                    let mut gone = Vec::new();
+                    {
+                        let l = self.layer().ok_or("no layer")?;
+                        let at = |n: NodeIdx| l.ds.coord(n).project().xy();
+                        for x in [an, bn] {
+                            let ring = &out[..out.len() - 1];
+                            let Some(k) = ring.iter().position(|&n| n == x) else { continue };
+                            let (prev, next) = (ring[(k + ring.len() - 1) % ring.len()], ring[(k + 1) % ring.len()]);
+                            let (u, v) = (mapache_core::plane::sub(at(x), at(prev)), mapache_core::plane::sub(at(next), at(x)));
+                            let (lu, lv) = (mapache_core::plane::len(u), mapache_core::plane::len(v));
+                            if lu > 0.0 && lv > 0.0 && mapache_core::plane::dot(u, v) / (lu * lv) < -0.999 {
+                                out = mapache_core::edit::remove_nodes_from_way(&out, &|n| n == x).ok_or("the building would have nothing left")?;
+                                let p = Prim::Node(x);
+                                if l.ds.tag_vec(p).is_empty() && l.ds.relations_of(p).is_empty() && l.ds.parent_ways(x).iter().all(|&w| w == way) {
+                                    gone.push(l.ds.delete_edit(p));
+                                }
+                            }
+                        }
+                    }
+                    cmd.push(Edit::WayNodes { way, nodes: out });
+                    cmd.edits.extend(gone);
+                    self.commit(cmd, Some(vec![Prim::Way(way)]));
+                    if put > 0
+                        && let Some(l) = self.layer_mut()
+                    {
+                        l.squash_history(mark, "Extend building");
+                    }
+                    return Ok(json!({ "id": ext }));
+                }
+                let between = self.layer().map(|l| corners_along(&l.ds, a, b)).unwrap_or_default();
+                let mut nodes: Vec<Value> = corners
                     .iter()
                     .enumerate()
                     .map(|(i, &e)| match (i, &na, &nb) {
@@ -1459,6 +1586,9 @@ impl Editor {
                         }
                     })
                     .collect();
+                // The wall shared from a to b takes the neighbours' corners
+                // on it too (where two of them meet along it).
+                nodes.splice(1..1, between.into_iter().map(Value::String));
                 let tags = p.get("tags").cloned().unwrap_or_else(|| json!({ "building": "yes" }));
                 let r = self.dispatch("draw.way", &json!({ "nodes": nodes, "closed": true, "tags": tags }))?;
                 if put > 0 {
@@ -2432,6 +2562,40 @@ fn across(a: mapache_core::EastNorth, b: mapache_core::EastNorth, c: mapache_cor
     Ok((n, w))
 }
 
+/// Corners of buildings lying on the side a–b between its ends (within
+/// 5 cm of it, as Join areas counts them), in order from a: a new house's
+/// wall shared with them takes them, so the two meet at them rather than
+/// one passing by the other's corner.
+fn corners_along(ds: &DataSet, a: mapache_core::EastNorth, b: mapache_core::EastNorth) -> Vec<String> {
+    use mapache_core::{plane, EastNorth};
+    let near = 0.05 / mapache_core::geo::ground_scale(LatLon::from_en(a).lat());
+    let ll = |x: f64, y: f64| LatLon::from_en(EastNorth::new(x, y));
+    let area = mapache_core::BBox::around([ll(a.x.min(b.x) - 2.0 * near, a.y.min(b.y) - 2.0 * near), ll(a.x.max(b.x) + 2.0 * near, a.y.max(b.y) + 2.0 * near)]);
+    let side = plane::sub(b.xy(), a.xy());
+    let l2 = plane::dot(side, side);
+    if l2 <= 0.0 {
+        return Vec::new();
+    }
+    let mut found: Vec<(f64, NodeIdx)> = Vec::new();
+    for w in ds.ways_in(&area) {
+        let p = Prim::Way(w);
+        if !ds.is_live(p) || !(mapache_core::building::is_building(ds, p) || ds.tag(p, "building:part").is_some()) {
+            continue;
+        }
+        for &n in &ds.way(w).nodes {
+            let q = ds.coord(n).project();
+            let t = plane::dot(plane::sub(q.xy(), a.xy()), side) / l2;
+            let on = plane::add(a.xy(), plane::mul(side, t));
+            let len = l2.sqrt();
+            if t * len > near && (1.0 - t) * len > near && plane::len(plane::sub(q.xy(), on)) < near && !found.iter().any(|f| f.1 == n) {
+                found.push((t, n));
+            }
+        }
+    }
+    found.sort_by(|x, y| x.0.total_cmp(&y.0));
+    found.into_iter().map(|(_, n)| ds.osm_id(Prim::Node(n)).to_string()).collect()
+}
+
 fn tags_param(ds: &mut DataSet, p: &Value) -> Option<mapache_core::Tags> {
     let pairs = mapache_core::json::string_pairs(p.get("tags").filter(|t| t.is_object())?);
     Some(ds.make_tags(pairs.iter()))
@@ -2491,6 +2655,134 @@ mod tests {
         let next_nodes: Vec<&str> = next[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
         assert!(next_nodes.contains(&nodes[1].as_str()) && next_nodes.contains(&nodes[2].as_str()), "{next_nodes:?}");
         assert_eq!(next_nodes.len(), 5);
+    }
+
+    #[test]
+    fn two_corners_on_one_wall_go_in_their_order_along_it() {
+        // Clicked along the wall either way round: the wall stays straight
+        // (no going back on itself).
+        for (a, b) in [(0.00005, 0.00015), (0.00015, 0.00005)] {
+            let mut e = ed();
+            let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0002], [0.0001, 0.0002], [0.0001, 0.0]], "closed": true, "tags": {"building": "yes"}})).unwrap();
+            let wid = r["id"].as_str().unwrap().to_string();
+            // Both on its south wall (between nodes 0 and 1), the house
+            // south of it.
+            e.run_id("draw.rectangle", json!({"a": [0.0, a], "b": [0.0, b], "c": [-0.0001, b], "a_on": {"way": wid, "index": 1}, "b_on": {"way": wid, "index": 1}})).unwrap();
+            let wall = e.run_id("data.get", json!({"ids": [wid]})).unwrap();
+            let ids: Vec<Value> = wall[0]["nodes"].as_array().unwrap().clone();
+            let nodes = e.run_id("data.get", json!({"ids": ids})).unwrap();
+            let lons: Vec<f64> = ids.iter().map(|id| nodes.as_array().unwrap().iter().find(|n| n["id"] == *id).unwrap()["lon"].as_f64().unwrap()).collect();
+            assert_eq!(lons.len(), 7, "{lons:?}");
+            assert!(lons[..4].windows(2).all(|w| w[0] < w[1]), "west to east along the wall: {lons:?}");
+        }
+    }
+
+    #[test]
+    fn a_rectangle_along_two_neighbours_takes_the_corner_they_share() {
+        let mut e = ed();
+        // Two houses side by side (lat, lon), sharing the east wall of
+        // the first: its north-east corner is on both north walls.
+        let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0001, 0.0], [0.0001, 0.0001], [0.0, 0.0001]], "closed": true, "tags": {"building": "yes"}})).unwrap();
+        let first = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
+        let corner = first[0]["nodes"][2].as_str().unwrap().to_string();
+        e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0002], "a_node": corner, "b_node": first[0]["nodes"][3]})).unwrap();
+        // A house north of both, from the middle of one to the middle of
+        // the other: its south wall goes through their corner.
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0001, 0.00005], "b": [0.0001, 0.00015], "c": [0.0002, 0.00015]})).unwrap();
+        let next = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
+        let nodes: Vec<&str> = next[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+        assert_eq!(nodes.len(), 6, "{nodes:?}");
+        assert_eq!(nodes[1], corner, "between a and b: {nodes:?}");
+        // Away from the wall line (a free rectangle elsewhere): just its corners.
+        let r = e.run_id("draw.rectangle", json!({"a": [0.001, 0.0], "b": [0.001, 0.0001], "c": [0.0011, 0.0001]})).unwrap();
+        assert_eq!(e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap()[0]["nodes"].as_array().unwrap().len(), 5);
+    }
+
+    /// A way's nodes and its area (degrees², positive either way round).
+    fn ring_of(e: &mut Editor, id: &str) -> (Vec<String>, f64) {
+        let way = e.run_id("data.get", json!({"ids": [id]})).unwrap();
+        let ids: Vec<Value> = way[0]["nodes"].as_array().unwrap().clone();
+        let got = e.run_id("data.get", json!({"ids": ids})).unwrap();
+        let at = |id: &Value| {
+            let n = got.as_array().unwrap().iter().find(|n| n["id"] == *id).unwrap();
+            (n["lon"].as_f64().unwrap(), n["lat"].as_f64().unwrap())
+        };
+        let pts: Vec<(f64, f64)> = ids.iter().map(at).collect();
+        let area = pts.windows(2).map(|w| w[0].0 * w[1].1 - w[1].0 * w[0].1).sum::<f64>().abs() / 2.0;
+        (ids.iter().map(|v| v.as_str().unwrap().to_string()).collect(), area)
+    }
+
+    #[test]
+    fn a_rectangle_extends_a_building_from_its_wall() {
+        // A house 0.0001 × 0.0002 (lat × lon); its south wall from node 0
+        // to node 1.
+        let house = |e: &mut Editor| e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0002], [0.0001, 0.0002], [0.0001, 0.0]], "closed": true, "tags": {"building": "house"}})).unwrap()["id"].as_str().unwrap().to_string();
+        // Out from the middle of the south wall: one area, an annex.
+        let mut e = ed();
+        let id = house(&mut e);
+        let (_, before) = ring_of(&mut e, &id);
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.00005], "b": [0.0, 0.00015], "c": [-0.00005, 0.00015], "a_on": {"way": id, "index": 1}, "b_on": {"way": id, "index": 1}, "extend": id})).unwrap();
+        assert_eq!(r["id"], json!(id), "the same building");
+        let (nodes, after) = ring_of(&mut e, &id);
+        assert_eq!(nodes.len(), 9, "4 corners, 2 on the wall, 2 out, closed: {nodes:?}");
+        assert!((after / before - 1.25).abs() < 0.01, "a quarter more: {}", after / before);
+        assert_eq!(e.run_id("data.info", json!({})).unwrap()["ways"], json!(1), "no other way");
+        // One undo: as it was.
+        e.run_id("edit.undo", Value::Null).unwrap();
+        assert_eq!(ring_of(&mut e, &id).0.len(), 5);
+        // Inward: a notch.
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.00005], "b": [0.0, 0.00015], "c": [0.00005, 0.00015], "a_on": {"way": id, "index": 1}, "b_on": {"way": id, "index": 1}, "extend": id}));
+        assert!(r.is_ok(), "{r:?}");
+        assert!((ring_of(&mut e, &id).1 / before - 0.75).abs() < 0.01);
+
+        // A whole wall, its own corners: pushed out.
+        let mut e = ed();
+        let id = house(&mut e);
+        let (corners, before) = ring_of(&mut e, &id);
+        e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [-0.0001, 0.0], "a_node": corners[0], "b_node": corners[1], "extend": id})).unwrap();
+        let (nodes, after) = ring_of(&mut e, &id);
+        assert_eq!(nodes.len(), 7);
+        assert!((after / before - 2.0).abs() < 0.01, "{}", after / before);
+        // Corners not side by side (across the house): refused, untouched.
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0003], "a_node": corners[0], "b_node": corners[2], "extend": id}));
+        assert!(r.unwrap_err().contains("side by side"));
+        assert_eq!(ring_of(&mut e, &id).0.len(), 7);
+
+        // Inward from its corners: the whole south wall moved in (its old
+        // corners gone, not left as spikes), then a corner cut off (an L).
+        let mut e = ed();
+        let id = house(&mut e);
+        let (corners, before) = ring_of(&mut e, &id);
+        e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.00005, 0.0], "a_node": corners[0], "b_node": corners[1], "extend": id})).unwrap();
+        let (nodes, after) = ring_of(&mut e, &id);
+        assert_eq!(nodes.len(), 5, "still four corners: {nodes:?}");
+        assert!((after / before - 0.5).abs() < 0.01, "{}", after / before);
+        assert!(e.run_id("data.get", json!({"ids": [corners[0]]})).is_err(), "the old corners went");
+        e.run_id("edit.undo", Value::Null).unwrap();
+        assert_eq!(ring_of(&mut e, &id).0, corners, "one undo brings them back");
+        // Its north-east corner (node 2) cut: a from it, b down the east
+        // wall (nodes 1 to 2), in to the west.
+        e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.00005, 0.0002], "c": [0.00005, 0.0001], "a_node": corners[2], "b_on": {"way": id, "index": 2}, "extend": id})).unwrap();
+        let (nodes, after) = ring_of(&mut e, &id);
+        assert_eq!(nodes.len(), 7, "an L: {nodes:?}");
+        assert!((after / before - 0.75).abs() < 0.01, "{}", after / before);
+        assert!(!nodes.contains(&corners[2]));
+
+        // Refused before anything changes: on two of its walls (no node
+        // left in either), on another way, on a way that isn't closed.
+        let mut e = ed();
+        let id = house(&mut e);
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0001], "b": [0.00005, 0.0002], "c": [0.0, 0.0003], "a_on": {"way": id, "index": 1}, "b_on": {"way": id, "index": 2}, "extend": id}));
+        assert!(r.unwrap_err().contains("side by side"));
+        let other = house(&mut e);
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.00005], "b": [0.0, 0.00015], "c": [-0.00005, 0.00015], "a_on": {"way": other, "index": 1}, "b_on": {"way": id, "index": 1}, "extend": id}));
+        assert!(r.unwrap_err().contains("go on its wall"));
+        assert_eq!(ring_of(&mut e, &id).0.len(), 5, "untouched");
+        assert_eq!(ring_of(&mut e, &other).0.len(), 5, "untouched");
+        let line = e.run_id("draw.way", json!({"nodes": [[0.001, 0.0], [0.001, 0.0002]], "tags": {"building": "yes"}})).unwrap()["id"].as_str().unwrap().to_string();
+        let ends = e.run_id("data.get", json!({"ids": [line]})).unwrap()[0]["nodes"].clone();
+        let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0011, 0.0], "a_node": ends[0], "b_node": ends[1], "extend": line}));
+        assert!(r.unwrap_err().contains("closed way"));
     }
 
     #[test]

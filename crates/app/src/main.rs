@@ -11,6 +11,7 @@ mod cache;
 mod leave_ui;
 mod start_ui;
 mod tips;
+mod updates;
 mod changesets_ui;
 mod continuity;
 mod debug;
@@ -64,6 +65,7 @@ mod sidewalk_diagram;
 mod crossings_ui;
 mod palette;
 mod props;
+mod radial;
 mod theme;
 mod terrain;
 mod throttle;
@@ -213,6 +215,9 @@ struct App {
     settings_win: settings_ui::SettingsWindow,
     /// Tool under the cursor last frame (contextual bar, radial, palette).
     hovered_tool: Option<String>,
+    /// What the radial menu was shown for (selection, view): it closes
+    /// when they change (radial::closes).
+    radial_shown: Option<radial::Shown>,
     preview: Option<((String, Vec<Prim>, u64), Result<Command, String>)>,
     /// The panel's or map mode's call the preview was made for (to draw
     /// again when it changes after the panels).
@@ -232,6 +237,9 @@ struct App {
     /// once the button is let go.
     settings_unsaved: bool,
     status: (String, Instant),
+    /// Placing a note moves an existing one's pin (Esc keeps it where it
+    /// is), not a new note.
+    note_pin: bool,
     /// Objects in the active layer (by layer uid and data generation).
     counts: throttle::Throttled<Option<(u64, u64)>, (usize, usize, usize)>,
     /// Side panels, each shown or hidden on its own (⌘B, ⌥⌘B).
@@ -260,8 +268,6 @@ struct App {
     native_menu: menus::native::NativeMenu,
     show_about: bool,
     licenses: licenses_ui::Licenses,
-    /// The AI agents window (Automation menu).
-    agents_window: agents_ui::AgentsWindow,
     /// Save Steps as Macro… and Run Macro… (Automation menu).
     script_save: scripts_ui::SaveWindow,
     script_run: scripts_ui::RunWindow,
@@ -357,6 +363,10 @@ struct App {
     /// This version, opened for the first time (the start window says
     /// what's new).
     new_version: Option<String>,
+    /// The newest version out, as GitHub says (Settings > General >
+    /// Updates), and its answer on the way.
+    latest_version: Option<String>,
+    updates_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     /// The downloads asked for since the session started, for picking the
     /// work up again next time.
     session_downloads: Vec<mapache_editor::config::RecentDownload>,
@@ -461,6 +471,7 @@ impl App {
             keys,
             settings_win: settings_ui::SettingsWindow::default(),
             hovered_tool: None,
+            radial_shown: None,
             preview: None,
             preview_asked: None,
             had_focus: false,
@@ -469,6 +480,7 @@ impl App {
             map_mode_base: None,
             settings_unsaved: false,
             status: (tr("Ready").into(), Instant::now()),
+            note_pin: false,
             counts: Default::default(),
             show_left: true,
             show_right: true,
@@ -487,7 +499,6 @@ impl App {
             native_menu,
             show_about: false,
             licenses: Default::default(),
-            agents_window: Default::default(),
             script_save: Default::default(),
             script_run: Default::default(),
             traces: Default::default(),
@@ -531,6 +542,8 @@ impl App {
             reset_asking: false,
             start: start_ui::StartWindow::new(false, 0),
             new_version: None,
+            latest_version: None,
+            updates_rx: None,
             session_downloads: Vec::new(),
             recover: Vec::new(),
             recovering: Vec::new(),
@@ -564,8 +577,11 @@ impl App {
         app.outliner.rating = app.settings.accessibility_layer.as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string()));
         app.map.show_lanes = !app.settings.hide_lanes;
         app.map.show_zebras = !app.settings.hide_zebras;
+        app.map.lanes_opacity = f32::from(app.settings.lanes_opacity.clamp(20, 100)) / 100.0;
         app.map.drag_pans = app.settings.empty_drag == "pan";
         app.map.pad_pans = app.settings.trackpad_scroll == "pan";
+        // UI checks (MAPACHE_PAD_ZOOMED=1): as if two fingers had zoomed.
+        app.map.pad_zoomed = std::env::var_os("MAPACHE_PAD_ZOOMED").is_some();
         // The start window: unless turned off, or the app opened with
         // files, or for a scripted run (MAPACHE_TAB=start shows it there).
         let scripted = std::env::var_os("MAPACHE_SCREENSHOT").is_some() || std::env::var_os("MAPACHE_ACTIONS").is_some();
@@ -582,6 +598,13 @@ impl App {
             if !scripted {
                 app.save_settings();
             }
+        }
+        // A newer version out: only when the user asked for it, and for
+        // the start window. MAPACHE_LATEST: as if GitHub said that one.
+        if let Ok(v) = std::env::var("MAPACHE_LATEST") {
+            app.latest_version = Some(v);
+        } else if start && !scripted && app.settings.check_updates {
+            app.ask_updates(&ctx);
         }
         app.apply_poi_settings();
         app.props.favorites = app.settings.favorite_presets.clone();
@@ -969,6 +992,23 @@ impl App {
                 return;
             }
             // Settings, at a section ("modules", "map"…).
+            // From the palette or a key (JOSM's Validate): the Issues tab,
+            // which validates as the data changes. Scripts get the list.
+            "data.validate" if call.params.is_null() => {
+                self.outliner.tab = outliner::Tab::Issues;
+                self.show_left = true;
+                return;
+            }
+            // A place given: the map goes there. None (the palette, a key
+            // as JOSM's Jump to position): the palette, to type it in.
+            "view.go_to" => {
+                if call.params.get("bbox").is_none() && call.params.get("lat").is_none() {
+                    self.palette.open_with("");
+                } else if let Err(e) = self.go_to(&call.params) {
+                    self.warn(e);
+                }
+                return;
+            }
             "app.settings" => {
                 match call.params["section"].as_str() {
                     Some(s) => self.settings_win.show_section(s),
@@ -981,7 +1021,7 @@ impl App {
                 let remove = call.params["remove"].as_bool().unwrap_or(false);
                 tag_hints::offline_action(&self.ctx, remove);
                 if !remove {
-                    self.settings_win.show_section("interface");
+                    self.settings_win.show_section("tagging");
                 }
                 return;
             }
@@ -1648,12 +1688,12 @@ impl App {
         self.editor.actions().into_iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string())
     }
 
-    /// What AI agents may do besides the open data (the AI agents window).
+    /// What AI agents may do besides the open data (Settings > Automation).
     fn agent_grants(&self) -> Grants {
         Grants { files: self.settings.agents_files, network: self.settings.agents_network }
     }
 
-    /// Let AI agents work on the open data, or not (the AI agents window).
+    /// Let AI agents work on the open data, or not (Settings > Automation).
     fn set_agents(&mut self, ctx: &egui::Context, on: bool) {
         self.settings.agents_off = !on;
         match self.agents.as_mut() {
@@ -1737,7 +1777,7 @@ impl App {
                 });
             }
             // Remembered: let in without asking from now on, with the
-            // access chosen (what the AI agents window shows).
+            // access chosen (what Settings > Automation shows).
             let mut save = false;
             if let (Some(agent::Consent::Allowed(g)), true) = (decided, a.remember) {
                 if !self.settings.agents_trusted.contains(&client) {
@@ -1783,7 +1823,7 @@ impl App {
                 theme::dialog_title(ui, icons::with("bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))])));
                 ui.label(RichText::new(trf("It needs it for “{action}”. You gave it access to the open data only.", &[("action", &label)])).weak());
                 ui.add_space(theme::space::M);
-                ui.checkbox(&mut always, tr("From now on, for every agent (Automation → AI agents)"));
+                ui.checkbox(&mut always, tr("From now on, for every agent (Settings → Automation)"));
                 ui.add_space(theme::space::L);
                 ui.horizontal(|ui| {
                     if ui.button(tr("Refuse")).clicked() {
@@ -2198,6 +2238,36 @@ impl App {
         self.set_status(format!("⚠ {e}"));
     }
 
+    /// What to do in the map's mode going on: the app's (drawing,
+    /// building mode, a note or its pin, an area to download or zoom to,
+    /// a shape to place) or a module's (its tool in the selection's
+    /// panel). None with nothing going on (the properties panel says how
+    /// to start). Shown over the map, unless turned off.
+    fn mode_hint(&self) -> Option<String> {
+        let m = &self.map;
+        Some(if m.placing_note && self.note_pin {
+            tr("Click where the note should go · Esc keeps it where it is").to_string()
+        } else if m.placing_note {
+            tr("New note · click where it should go · Esc cancels").to_string()
+        } else if m.placing_shape {
+            tr("Click where the design's middle goes · Esc gives up").to_string()
+        } else if m.rect_mode.is_some() {
+            trf("Buildings · click a corner, the next corner, then the width ({alt}: grow the building) · {back} undoes a corner · Esc leaves", &[("alt", &icons::shortcut("Alt")), ("back", &icons::shortcut("Backspace"))])
+        } else if m.pending_area.is_some() {
+            tr("Adjust the area by its handles · Enter downloads · Esc cancels").to_string()
+        } else if m.picking_area {
+            tr("Drag a rectangle to download it · Esc cancels").to_string()
+        } else if m.zooming_area {
+            tr("Drag a rectangle to zoom to it · Esc cancels").to_string()
+        } else if m.is_drawing() {
+            trf("Drawing · click adds a node · {shift} angle in 15° steps · type a length in m · F follows the way · Enter/Esc finishes · {back} takes back", &[("shift", &icons::shortcut("Shift")), ("back", &icons::shortcut("Backspace"))])
+        } else if let Some((_, hint, ..)) = &m.click_action {
+            i18n::tr_msg(hint)
+        } else {
+            return None;
+        })
+    }
+
     fn set_status(&mut self, s: String) {
         let s = match s.strip_prefix("⚠ ") {
             Some(rest) => format!("⚠ {}", i18n::tr_msg(rest)),
@@ -2240,8 +2310,9 @@ impl App {
             "app.review" | "app.export_changes" => self.has_upload(),
             "app.review_selection" => self.has_upload() && self.editor.layer().is_some_and(|l| !l.selection.is_empty()),
             "app.download_view" => self.map.scale < 60.0,
-            // With a module that draws in 3D, and data to show.
-            "app.buildings_3d" => self.editor.has_3d() && self.editor.layer().is_some(),
+            // With a module that draws in 3D (with no data open, the
+            // ground alone).
+            "app.buildings_3d" => self.editor.has_3d(),
             "app.download_selected_polygon" => self.editor.selected_feature().is_some_and(|f| f.is_area()),
             "view.zoom_reference" => self.editor.selected_feature().is_some(),
             "app.download_along_selected" => self.editor.selected_feature().is_some_and(|f| !f.lines().is_empty()),
@@ -2263,7 +2334,6 @@ impl App {
             "app.download_area" => {
                 self.map.pending_area = None;
                 self.map.picking_area = true;
-                self.set_status(tr("Drag a rectangle on the map to download it · Esc cancels").into());
             }
             "app.open_reference" => {
                 if let Some(p) = rfd::FileDialog::new()
@@ -2288,7 +2358,7 @@ impl App {
             "app.report_problem" => self.ctx.open_url(egui::OpenUrl::new_tab("https://github.com/oxcar/mapache/issues")),
             // As closing the window: asks about unsaved edits first.
             "app.quit" => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            "app.agents" => self.agents_window.open = true,
+            "app.agents" => self.settings_win.show_section("automation"),
             "app.gpx_mine" => self.traces.show(),
             // Every public trace in the view, together.
             "app.gpx_area" => {
@@ -2362,7 +2432,6 @@ impl App {
             "view.zoom_area" => {
                 self.map.picking_area = false;
                 self.map.zooming_area = true;
-                self.set_status(tr("Drag a rectangle to zoom to it · Esc cancels").into());
             }
             "ui.toggle_panels" => {
                 // Both: hide whatever shows, else show both.
@@ -2381,7 +2450,9 @@ impl App {
                 self.settings.hide_zebras = !self.map.show_zebras;
                 self.save_settings();
             }
-            "ui.toggle_lanes" => {
+            // Only with the module on (its key, pressed with it off, would
+            // hide them unseen).
+            "ui.toggle_lanes" if self.editor.modules().any(|(m, on)| on && m.id == "lanes") => {
                 self.map.show_lanes = !self.map.show_lanes;
                 self.settings.hide_lanes = !self.map.show_lanes;
                 self.save_settings();
@@ -2479,8 +2550,8 @@ impl App {
                 self.photos.add(source);
                 if source == photos::Source::Mapillary && self.photos.mapillary_token.trim().is_empty() {
                     // Mapillary needs the user's client token: where to paste it.
-                    self.settings_win.show_section("map");
-                    self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Map").into());
+                    self.settings_win.show_section("services");
+                    self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Services").into());
                 } else {
                     self.set_status(trf("{source} photos added: zoom in (under {scale} m/pt) to see them", &[("source", &source.name()), ("scale", &source.max_scale())]));
                 }
@@ -2491,7 +2562,7 @@ impl App {
                 self.notes.enabled = true;
                 self.map.cancel_drawing();
                 self.map.placing_note = true;
-                self.set_status(tr("Click on the map where the note should go · Esc cancels").into());
+                self.note_pin = false;
             }
             "app.history" => {
                 let sel = self.editor.selection().to_vec();
@@ -2518,7 +2589,6 @@ impl App {
                 }
                 self.map.cancel_drawing();
                 self.map.rect_mode = Some(Vec::new());
-                self.set_status(tr("Building mode: click two corners, then the width · Esc leaves").into());
             }
             "ui.show_view" => {
                 self.outliner.tab = outliner::Tab::View;
@@ -2591,6 +2661,55 @@ impl App {
 
     /// Frame the selected objects (relations through their members). A
     /// reference feature is framed when no data is selected.
+    /// What Settings > Automation shows of AI agents: whether they may
+    /// work and with what access, who is connected, what they did lately.
+    fn agents_state(&self) -> agents_ui::State {
+        let specs = self.editor.actions();
+        let label = |id: &str| match id {
+            // The app's own, not editor actions.
+            "app.view" => tr("Look at the view").to_string(),
+            "view.zoom_selection" => tr("Zoom to selection (frame selected)").to_string(),
+            _ => specs.iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string()),
+        };
+        agents_ui::State {
+            on: !self.settings.agents_off,
+            files: self.settings.agents_files,
+            network: self.settings.agents_network,
+            ask: !self.settings.agents_no_ask,
+            elsewhere: self.agents.is_none() && self.agents_elsewhere.is_some(),
+            connected: self.agents.as_ref().map(agent::Agents::connected).unwrap_or_default(),
+            trusted: self.settings.agents_trusted.clone(),
+            activity: self.agents.as_ref().map(agent::Agents::activity).unwrap_or_default().into_iter().map(|a| agents_ui::ActivityRow { label: label(&a.action), at: a.at, client: a.client, error: a.error }).collect(),
+        }
+    }
+
+    /// A change to AI agents from Settings > Automation.
+    fn agents_out(&mut self, ctx: &egui::Context, o: agents_ui::Out) {
+        match o {
+            agents_ui::Out::SetOn(on) => self.set_agents(ctx, on),
+            agents_ui::Out::SetAccess { files, network, ask } => {
+                self.settings.agents_files = files;
+                self.settings.agents_network = network;
+                self.settings.agents_no_ask = !ask;
+                let g = self.agent_grants();
+                if let Some(a) = self.agents.as_mut() {
+                    a.preset = g;
+                    a.choice = g;
+                }
+                self.save_settings();
+            }
+            agents_ui::Out::Untrust(c) => {
+                self.settings.agents_trusted.retain(|t| *t != c);
+                self.save_settings();
+            }
+            agents_ui::Out::Disconnect(conn) => {
+                if let Some(a) = self.agents.as_mut() {
+                    a.disconnect(conn);
+                }
+            }
+        }
+    }
+
     fn zoom_to_selection(&mut self) {
         let mut b = self.editor.layer().map(|l| l.ds.bbox_of(&l.selection)).unwrap_or(BBox::EMPTY);
         if b.is_empty() {
@@ -3111,16 +3230,43 @@ impl App {
         problems
     }
 
+    /// Whether a newer version is out, for the start window: today's
+    /// answer if GitHub was asked today, else asked (in the background).
+    fn ask_updates(&mut self, ctx: &egui::Context) {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if updates::asked_today(&self.settings.updates_checked, &today) {
+            self.latest_version = Some(self.settings.updates_latest.clone()).filter(|v| !v.is_empty());
+        } else if self.updates_rx.is_none() {
+            self.updates_rx = Some(updates::ask(ctx.clone(), BETA));
+        }
+    }
+
+    /// GitHub's answer, once here: kept for the day. No answer (offline):
+    /// nothing said, asked again next time.
+    fn poll_updates(&mut self) {
+        let Some(got) = self.updates_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.updates_rx = None;
+        if let Some(v) = got {
+            self.settings.updates_checked = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.settings.updates_latest = v.clone();
+            self.latest_version = Some(v);
+            self.save_settings();
+        }
+    }
+
     /// The start window, while open, and what it asks for.
     fn start_window(&mut self, ctx: &egui::Context) {
         if !self.start.open {
             return;
         }
+        self.poll_updates();
         let server = self.settings.server();
         let dev = (!server.is_live()).then(|| server.web.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string());
         let st = start_ui::StartState {
             version: version_label(),
             new_version: self.new_version.clone(),
+            available: self.latest_version.clone().filter(|v| updates::is_newer(v, env!("MAPACHE_VERSION"))),
+            updates_off: !self.settings.check_updates,
             dev_server: dev,
             recover: &mut self.recover,
             recent: &self.settings.recent_files,
@@ -3199,7 +3345,7 @@ impl App {
     }
 
     /// An empty data layer to draw on right away, when nothing else is
-    /// open or on its way (Settings → Map can turn it off).
+    /// open or on its way (Settings → General can turn it off).
     fn add_start_layer(&mut self) {
         self.start_layer = None;
         if self.settings.start_layer_off || !self.editor.layers().is_empty() || !self.open_queue.is_empty() {
@@ -3549,7 +3695,7 @@ impl eframe::App for App {
                 Some("review") => self.run_app_command("app.review"),
                 Some("review-selection") => self.run_app_command("app.review_selection"),
                 Some("changesets") => self.changesets.open = true,
-                Some("agents") => self.agents_window.open = true,
+                Some("agents") => self.settings_win.show_section("automation"),
                 Some("imagery-offsets") => self.debug.offsets_pending = true,
                 Some("view") => self.outliner.tab = outliner::Tab::View,
                 Some("ontologies") => self.outliner.tab = outliner::Tab::Ontologies,
@@ -3720,7 +3866,7 @@ impl eframe::App for App {
                 if self.editor.has_3d() {
                     let tip = key_tip(tr("3D view around the selection (or the map's middle)"), "app.buildings_3d");
                     let b = egui::Button::new(RichText::new(icons::icon("box")).size(theme::size::ICON + 1.0)).selected(open3d).min_size(Vec2::new(28.0, 28.0));
-                    if ui.add_enabled(self.editor.layer().is_some() || open3d, b).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+                    if ui.add(b).on_hover_text(&tip).clicked() {
                         if open3d {
                             self.view3d.open = false;
                         } else {
@@ -3800,24 +3946,6 @@ impl eframe::App for App {
                     if toggle(ui, true, &key_tip(tr("Left Panel"), "ui.toggle_left"), self.show_left) {
                         app_cmds.push("ui.toggle_left");
                     }
-                    let hint = if self.map.placing_note {
-                        tr("New note · click where it should go · Esc cancels")
-                    } else if self.map.rect_mode.is_some() {
-                        &trf("Buildings · click a corner, the next corner, then the width · {back} undoes a corner · Esc leaves", &[("back", &icons::shortcut("Backspace"))])
-                    } else if self.map.pending_area.is_some() {
-                        tr("Adjust the area by its handles · Enter downloads · Esc cancels")
-                    } else if self.map.picking_area {
-                        tr("Drag a rectangle to download it · Esc cancels")
-                    } else if self.map.is_drawing() {
-                        &trf("Drawing · click adds a node · {shift} angle in 15° steps · type a length in m · F follows the way · Enter/Esc finishes · {back} takes back", &[("shift", &icons::shortcut("Shift")), ("back", &icons::shortcut("Backspace"))])
-                    } else {
-                        // Nothing going on: the properties panel says how to
-                        // start, not the bar.
-                        ""
-                    };
-                    if !hint.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(hint).weak()).truncate()).on_hover_text(hint);
-                    }
                 });
             });
         });
@@ -3829,23 +3957,21 @@ impl eframe::App for App {
         // Below the top bar: what a maximized window fills (above the status bar).
         self.room_top = top_panel.response.rect.bottom();
         let status_panel = egui::Panel::bottom("status").frame(theme::panel_frame(ui.style()).inner_margin(egui::Margin::symmetric(theme::MARGIN as i8, theme::space::XS as i8))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                // On the left, what the pointer is on: its name (a building
-                // part's building's), as in the 3D view.
-                if let (Some(_), Some(hit), Some(l)) = (self.map.hover_ll, self.map.hover, self.editor.layer()) {
-                    let p = hit.prim();
-                    if l.ds.is_live(p) {
-                        ui.label(RichText::new(view3d::pointed_name(&l.ds, p)).color(ui.visuals().strong_text_color()));
-                    }
-                }
-                // The rest on the right, laid right to left (the last first).
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let age = self.status.1.elapsed().as_secs_f32();
-                    let color = if age < 4.0 { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
-                    if !self.status.0.is_empty() {
-                        ui.label(RichText::new(&self.status.0).color(color));
-                        ui.separator();
-                    }
+            // Three parts, a line between each two: on the left, the last
+            // message; in the middle, what
+            // the pointer is on, else what is selected; on the right, the
+            // rest. The middle one stays in the middle of the bar unless
+            // the right one reaches it; the left one is cut short (…) where
+            // it would run into them.
+            let row = ui.available_rect_before_wrap();
+            let bar = egui::Rect::from_min_size(row.min, egui::vec2(row.width(), ui.spacing().interact_size.y));
+            ui.allocate_rect(bar, egui::Sense::hover());
+            let gap = 2.0 * theme::space::M;
+            let line = |ui: &egui::Ui, x: f32| ui.painter().vline(x, bar.y_range().shrink(theme::space::XS), ui.visuals().widgets.noninteractive.bg_stroke);
+            // The right part first, laid right to left (the last first):
+            // where it starts.
+            let right = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                     // AI agents connected, each with a way to cut it off.
                     let mut cut = None;
                     for (conn, client) in self.agents.as_ref().map(agent::Agents::connected).unwrap_or_default() {
@@ -3860,11 +3986,6 @@ impl eframe::App for App {
                     }
                     if self.map.preparing > 0 {
                         ui.label(i18n::trn("Preparing map… {n} chunk", "Preparing map… {n} chunks", self.map.preparing));
-                        ui.separator();
-                    }
-                    let sel = self.editor.selection().len();
-                    if sel > 0 {
-                        ui.label(i18n::trn("{n} selected", "{n} selected", sel));
                         ui.separator();
                     }
                     // Counted again as the data changes, at most every quarter
@@ -3887,8 +4008,50 @@ impl eframe::App for App {
                         ui.separator();
                         ui.monospace(format!("{:.6}, {:.6}", ll.lat(), ll.lon()));
                     }
-                });
+                })
+                .response
+                .rect;
+            // The left part reaches up to the next one.
+            let mut left_end = right.left() - gap;
+            // The middle: what the pointer is on (its name, a building
+            // part's building's, as in the 3D view), else what is selected.
+            let strong = ui.visuals().strong_text_color();
+            let middle: Option<RichText> = self.editor.layer().and_then(|l| {
+                let hovered = self.map.hover_ll.and(self.map.hover).map(|h| h.prim()).filter(|&p| l.ds.is_live(p));
+                match (hovered, &l.selection[..]) {
+                    (Some(p), _) | (None, &[p]) if l.ds.is_live(p) => Some(RichText::new(view3d::pointed_name(&l.ds, p)).color(strong)),
+                    (None, sel) if sel.len() > 1 => Some(RichText::new(i18n::trn("{n} selected", "{n} selected", sel.len()))),
+                    _ => None,
+                }
             });
+            // On the left, the last message: bright as it comes in, then
+            // greyed.
+            let fresh = self.status.1.elapsed().as_secs_f32() < 4.0;
+            let help: Option<RichText> = (!self.status.0.is_empty()).then(|| RichText::new(&self.status.0).color(if fresh { strong } else { ui.visuals().weak_text_color() }));
+            let status = help.is_some();
+            if let Some(text) = middle {
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let w = ui.painter().layout_no_wrap(text.text().to_string(), font, strong).size().x;
+                // Centred on the bar, moved left by the right part; cut
+                // short if even so it has no room.
+                let x1 = (bar.center().x + w / 2.0).min(right.left() - gap);
+                let x0 = (x1 - w).max(bar.left() + if status { bar.width() / 4.0 } else { 0.0 });
+                if x1 > x0 + gap {
+                    let rect = egui::Rect::from_x_y_ranges(x0..=x1, bar.y_range());
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| ui.add(egui::Label::new(text).truncate()));
+                    if right.width() > 0.0 {
+                        line(ui, x1 + gap / 2.0);
+                    }
+                    left_end = x0 - gap;
+                }
+            }
+            if let Some(text) = help {
+                if left_end < right.left() - gap || right.width() > 0.0 {
+                    line(ui, left_end + gap / 2.0);
+                }
+                let rect = egui::Rect::from_x_y_ranges(bar.left()..=left_end.max(bar.left()), bar.y_range());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| ui.add(egui::Label::new(text).truncate()));
+            }
         });
         self.room_bottom = status_panel.response.rect.top();
 
@@ -3917,6 +4080,7 @@ impl eframe::App for App {
                 self.map.rating = self.outliner.rating.clone();
                 self.outliner.show_lanes = self.map.show_lanes;
                 self.outliner.show_zebras = self.map.show_zebras;
+                self.outliner.lanes_opacity = self.settings.lanes_opacity.clamp(20, 100);
                 let me = self.account().map(|a| a.user.clone());
                 let overlays = outliner::Overlays { photos: &mut self.photos, notes: &mut self.notes, scale: self.map.scale, notes_server: tr(&self.settings.server().name).to_string(), me };
                 self.outliner.view = self.map.view_bbox();
@@ -3929,6 +4093,14 @@ impl eframe::App for App {
                 }
                 calls.extend(c);
                 app_cmds.extend(cmds);
+                // On the map as it moves; kept once let go.
+                if std::mem::take(&mut self.outliner.lanes_opacity_changed) {
+                    self.settings.lanes_opacity = self.outliner.lanes_opacity;
+                    self.map.lanes_opacity = f32::from(self.outliner.lanes_opacity) / 100.0;
+                }
+                if std::mem::take(&mut self.outliner.lanes_opacity_done) {
+                    self.save_settings();
+                }
                 if std::mem::take(&mut self.outliner.poi_changed) {
                     self.settings.poi_icons_off = !self.outliner.poi_on;
                     self.settings.poi_hidden_groups = self.outliner.poi_hidden.clone();
@@ -3951,6 +4123,7 @@ impl eframe::App for App {
                     self.props.photo_layers = !self.photos.layers.is_empty();
                     self.props.photos_near = self.photos_along_selection();
                     self.props.drag_pans = self.map.drag_pans;
+                    self.props.pad_pans = self.map.pad_pans;
                     calls.extend(self.props.ui(ui, &self.editor));
                     // Test hook: preview this tool call (JSON {action, params}).
                     if let Some(c) = std::env::var("MAPACHE_PREVIEW").ok().and_then(|s| serde_json::from_str::<ActionCall>(&s).ok()) {
@@ -4059,6 +4232,7 @@ impl eframe::App for App {
             }
             // The palette, drawn later, owns the arrow keys while open.
             self.map.keys_elsewhere = self.palette.open;
+            self.map.mode_help = if self.settings.mode_help_off { None } else { self.mode_hint() };
             calls.extend(self.map.ui(ui, &mut self.editor, format, preview.as_ref(), &mut self.imagery));
             // A module's mode for a single placement ends with its click.
             if std::mem::take(&mut self.map.click_used) && self.props.click_once {
@@ -4087,6 +4261,8 @@ impl eframe::App for App {
         // A tool of the column under the pointer: its own tooltip says why
         // it can't apply here, so the separate one stays away.
         let mut column_hover = false;
+        // The radial menu says why its tool pointed at can't apply.
+        let mut radial_why = false;
         if !groups.is_empty() && !self.map.is_drawing() {
             let pos = self.map_top_left();
             let shown = egui::Area::new(egui::Id::unique("context_bar")).fixed_pos(pos).pivot(egui::Align2::LEFT_TOP).order(egui::Order::Background).show(&ctx, |ui| {
@@ -4226,6 +4402,38 @@ impl eframe::App for App {
             });
         }
 
+        // ---------------- two fingers zoomed: offer to move the map with
+        // them instead (once; Settings > Keyboard and mouse has it too)
+        if self.map.pad_zoomed && !self.map.pad_pans && !self.settings.trackpad_offer_seen {
+            // At the bottom, above the reference feature's bar if there is one.
+            let above = if self.editor.selected_feature().is_some() { 48.0 } else { 0.0 };
+            let pos = egui::pos2(self.map.rect.center().x, self.map.bottom_bars - above);
+            let cmd = icons::shortcut("Cmd");
+            let mut answer = None;
+            egui::Area::new(egui::Id::unique("trackpad_offer")).fixed_pos(pos).pivot(egui::Align2::CENTER_BOTTOM).order(egui::Order::Background).show(&ctx, |ui| {
+                theme::bar_frame(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(icons::with("move", tr("Two fingers on the trackpad zoom the map")));
+                        let tip = trf("Then {cmd} + scrolling zooms. You can change it in Settings > Keyboard and mouse.", &[("cmd", &cmd)]);
+                        if ui.button(tr("Move it with two fingers")).on_hover_text(tip).clicked() {
+                            answer = Some(true);
+                        }
+                        if ui.button(icons::icon("x")).on_hover_text(tr("Keep zooming")).clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            });
+            if let Some(pan) = answer {
+                self.settings.trackpad_offer_seen = true;
+                if pan {
+                    self.map.pad_pans = true;
+                    self.settings.trackpad_scroll = "pan".into();
+                }
+                self.save_settings();
+            }
+        }
+
         // ---------------- reference feature bar
         if groups.is_empty() && !self.map.is_drawing() && self.map.pending_area.is_none() {
             if let Some(f) = self.editor.selected_feature() {
@@ -4306,6 +4514,13 @@ impl eframe::App for App {
                     self.map.radial_at = None;
                 }
             } else {
+                let now = radial::Shown { selection: self.editor.selection().to_vec(), center: self.map.center, scale: self.map.scale };
+                // What it shows for, once settled (a right click on
+                // something else selects it at the frame's end).
+                if self.radial_shown.is_none() && calls.is_empty() {
+                    self.radial_shown = Some(now.clone());
+                }
+                let mut on_button = false;
                 let n = slots.len() as f32;
                 // Round icon buttons on the ring, apart by a little more
                 // than their size: the ring grows with how many there are.
@@ -4320,7 +4535,8 @@ impl eframe::App for App {
                 // as it is): a clear ring.
                 bg.circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::from_white_alpha(140)));
                 let mut close = false;
-                let mut pointed: Option<&ToolEntry> = None;
+                // The tool pointed at, its button's place and direction.
+                let mut pointed: Option<(&ToolEntry, egui::Pos2, Vec2)> = None;
                 for (k, slot) in slots.iter().enumerate() {
                     let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * k as f32 / n;
                     let dir = Vec2::new(a.cos(), a.sin());
@@ -4332,7 +4548,7 @@ impl eframe::App for App {
                     let (id, _, _, icon) = tool;
                     egui::Area::new(egui::Id::unique(("radial", k))).fixed_pos(p).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).fade_in(false).show(&ctx, |ui| {
                         // A shadow under each, to stand apart from the map.
-                        let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(150) };
+                        let shadow = radial::SHADOW;
                         // Drawn by hand: a button's padding and the icon
                         // font's line height would set the icon off its
                         // circle's middle.
@@ -4342,9 +4558,10 @@ impl eframe::App for App {
                         painter.add(shadow.as_shape(rect, egui::CornerRadius::same((D / 2.0) as u8)));
                         painter.circle(rect.center(), D / 2.0, look.bg_fill, look.bg_stroke);
                         painter.text(rect.center(), egui::Align2::CENTER_CENTER, icons::icon(icon), egui::FontId::proportional(theme::size::ICON + 3.0), look.fg_stroke.color);
+                        on_button |= r.hovered();
                         if r.hovered() || self.debug.hover_tool.as_deref() == Some(id.as_str()) {
                             hovered_tool = Some(id.clone());
-                            pointed = Some(*tool);
+                            pointed = Some((*tool, p, dir));
                         }
                         if r.clicked() {
                             calls.push(ActionCall::new(format!("tool.{id}"), Value::Null));
@@ -4352,29 +4569,54 @@ impl eframe::App for App {
                         }
                     });
                 }
-                // The middle: the name (and key) of the tool pointed at,
-                // else a dot where the menu was opened.
-                match pointed {
-                    Some((_, name, key, _)) => {
-                        egui::Area::new(egui::Id::unique("radial_name")).fixed_pos(center).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).interactable(false).fade_in(false).show(&ctx, |ui| {
-                            theme::bar_frame(ui.style()).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(tr(name)).strong());
-                                    if let Some(k) = key {
-                                        ui.label(RichText::new(icons::shortcut(k)).weak());
-                                    }
-                                });
+                // A dot in the middle, where the menu was opened; the name
+                // (and key) of the tool pointed at beside its button, on
+                // the side away from the middle.
+                bg.circle_filled(center, 3.0, Color32::from_white_alpha(200));
+                if let Some(((id, name, key, _), p, dir)) = pointed {
+                    let (pivot, out) = radial::label_side(dir);
+                    let at = p + out * (D / 2.0 + theme::space::S);
+                    let shown = egui::Area::new(egui::Id::unique("radial_name")).fixed_pos(at).pivot(pivot).order(egui::Order::Foreground).interactable(false).fade_in(false).show(&ctx, |ui| {
+                        radial::label_frame(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(tr(name)).strong());
+                                if let Some(k) = key {
+                                    ui.label(RichText::new(icons::shortcut(k)).weak());
+                                }
+                            });
+                        });
+                    });
+                    // Why it can't apply (found by previewing it): under
+                    // the name, lined up with it (over it at the top, so
+                    // as not to cover the button), not by the pointer.
+                    if let Some(((k, _, _), Err(e))) = &self.preview
+                        && k.split('|').next() == Some(id.as_str())
+                    {
+                        radial_why = true;
+                        let r = shown.response.rect;
+                        let gap = Vec2::new(0.0, theme::space::XS);
+                        let (at, pivot) = match pivot {
+                            egui::Align2::LEFT_CENTER => (r.left_bottom() + gap, egui::Align2::LEFT_TOP),
+                            egui::Align2::RIGHT_CENTER => (r.right_bottom() + gap, egui::Align2::RIGHT_TOP),
+                            egui::Align2::CENTER_BOTTOM => (r.center_top() - gap, egui::Align2::CENTER_BOTTOM),
+                            _ => (r.center_bottom() + gap, egui::Align2::CENTER_TOP),
+                        };
+                        egui::Area::new(egui::Id::unique("radial_why")).fixed_pos(at).pivot(pivot).order(egui::Order::Foreground).interactable(false).fade_in(false).show(&ctx, |ui| {
+                            radial::label_frame(ui.style()).show(ui, |ui| {
+                                ui.set_max_width(280.0);
+                                theme::problem(ui, e);
                             });
                         });
                     }
-                    None => {
-                        bg.circle_filled(center, 3.0, Color32::from_white_alpha(200));
-                    }
                 }
-                if close {
+                let pressed = ctx.input(|i| i.pointer.any_pressed());
+                if close || self.radial_shown.as_ref().is_some_and(|s| radial::closes(pressed, on_button, s, &now)) {
                     self.map.radial_at = None;
                 }
             }
+        }
+        if self.map.radial_at.is_none() {
+            self.radial_shown = None;
         }
 
         // ---------------- loading card
@@ -4409,7 +4651,7 @@ impl eframe::App for App {
                         ui.add_space(theme::space::S);
                         ui.horizontal(|ui| {
                             ui.label(theme::hint(tr("It may be busy.")));
-                            if ui.small_button(icons::with("refresh-cw", tr("Try another instance"))).on_hover_text(tr("Ask the next Overpass instance (Settings → Account sets which first)")).clicked() {
+                            if ui.small_button(icons::with("refresh-cw", tr("Try another instance"))).on_hover_text(tr("Ask the next Overpass instance (Settings → Services sets which first)")).clicked() {
                                 l.progress.skip();
                             }
                         });
@@ -4482,52 +4724,6 @@ impl eframe::App for App {
                 self.script_run.ran(said);
             }
         }
-        let st = agents_ui::State {
-            on: !self.settings.agents_off,
-            files: self.settings.agents_files,
-            network: self.settings.agents_network,
-            ask: !self.settings.agents_no_ask,
-            elsewhere: self.agents.is_none() && self.agents_elsewhere.is_some(),
-            connected: self.agents.as_ref().map(agent::Agents::connected).unwrap_or_default(),
-            trusted: self.settings.agents_trusted.clone(),
-            activity: if self.agents_window.open {
-                let specs = self.editor.actions();
-                let label = |id: &str| match id {
-                    // The app's own, not editor actions.
-                    "app.view" => tr("Look at the view").to_string(),
-                    "view.zoom_selection" => tr("Zoom to selection (frame selected)").to_string(),
-                    _ => specs.iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string()),
-                };
-                self.agents.as_ref().map(agent::Agents::activity).unwrap_or_default().into_iter().map(|a| agents_ui::ActivityRow { label: label(&a.action), at: a.at, client: a.client, error: a.error }).collect()
-            } else {
-                Vec::new()
-            },
-        };
-        for o in self.agents_window.ui(&ctx, &st) {
-            match o {
-                agents_ui::Out::SetOn(on) => self.set_agents(&ctx, on),
-                agents_ui::Out::SetAccess { files, network, ask } => {
-                    self.settings.agents_files = files;
-                    self.settings.agents_network = network;
-                    self.settings.agents_no_ask = !ask;
-                    let g = self.agent_grants();
-                    if let Some(a) = self.agents.as_mut() {
-                        a.preset = g;
-                        a.choice = g;
-                    }
-                    self.save_settings();
-                }
-                agents_ui::Out::Untrust(c) => {
-                    self.settings.agents_trusted.retain(|t| *t != c);
-                    self.save_settings();
-                }
-                agents_ui::Out::Disconnect(conn) => {
-                    if let Some(a) = self.agents.as_mut() {
-                        a.disconnect(conn);
-                    }
-                }
-            }
-        }
 
         self.history_win.ui(&ctx, &self.editor.data_server());
         self.adjust_panel(&ctx);
@@ -4589,7 +4785,7 @@ impl eframe::App for App {
             if let Some(s) = shown.iter().find(|s| self.map.scale > s.max_scale() && !(no_token && **s == photos::Source::Mapillary)) {
                 self.set_status(trf("Zoom in (under {scale} m/pt) to see {source} photos", &[("scale", &s.max_scale()), ("source", &s.name())]));
             } else if no_token {
-                self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Map").into());
+                self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Services").into());
             }
         }
         self.map.notes = if self.notes.enabled { self.notes.notes.iter().map(|n| (n.at, n.open)).collect() } else { Vec::new() };
@@ -4619,7 +4815,6 @@ impl eframe::App for App {
         // Placed by a click on the map: the map waits for it, then places.
         if std::mem::take(&mut self.shapes_win.want_click) {
             self.map.placing_shape = true;
-            self.set_status(tr("Click where the design's middle goes (Esc gives up)").into());
         }
         if let Some(at) = self.map.shape_placed.take() {
             calls.push(self.shapes_win.place_call(at));
@@ -4670,7 +4865,7 @@ impl eframe::App for App {
             }
             Some(notes_ui::Ask::MovePin) => {
                 self.map.placing_note = true;
-                self.set_status(tr("Click on the map where the note should go · Esc keeps it where it is").into());
+                self.note_pin = true;
             }
             None => {}
         }
@@ -4747,14 +4942,18 @@ impl eframe::App for App {
                 upload_live: server.is_live(),
                 remote_on: !self.settings.remote_control_off,
                 tag_hints: !self.settings.tag_hints_off,
+                mode_help: !self.settings.mode_help_off,
+                check_updates: self.settings.check_updates,
                 remote_error: self.remote_error.as_deref(),
                 road_widths: &self.settings.sidewalk_road_widths,
                 driving_side: &self.settings.driving_side,
+                agents: self.agents_state(),
             };
             let outs = self.settings_win.ui(&ctx, &mut self.keys, &st);
             for o in outs {
                 match o {
                     settings_ui::Out::Call(c) => calls.push(c),
+                    settings_ui::Out::Agents(o) => self.agents_out(&ctx, o),
                     settings_ui::Out::InstallOntology(params) => self.install_ontology(params),
                     settings_ui::Out::ExportOntology(id) => {
                         if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{id}.ttl")).add_filter(tr("Turtle (.ttl)"), &["ttl"]).save_file() {
@@ -4812,6 +5011,18 @@ impl eframe::App for App {
                         mapache_io::overpass::set_fallback(on);
                         self.settings.overpass_no_fallback = !on;
                         self.save_settings();
+                    }
+                    settings_ui::Out::SetModeHelp(on) => {
+                        self.settings.mode_help_off = !on;
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetCheckUpdates(on) => {
+                        self.settings.check_updates = on;
+                        self.save_settings();
+                        // Turned on with the start window open: it asks now.
+                        if on && self.start.open {
+                            self.ask_updates(&ctx);
+                        }
                     }
                     settings_ui::Out::SetTagHints(on) => {
                         self.settings.tag_hints_off = !on;
@@ -5012,7 +5223,7 @@ impl eframe::App for App {
         }
 
         // Explain why a hovered tool cannot preview.
-        if let (Some(_), Some((_, Err(e))), false) = (&hovered_tool, &self.preview, column_hover) {
+        if let (Some(_), Some((_, Err(e))), false) = (&hovered_tool, &self.preview, column_hover || radial_why) {
             egui::Tooltip::always_open(ctx.clone(), egui::LayerId::background(), egui::Id::unique("preview_err"), egui::PopupAnchor::Pointer).show(|ui| {
                 crate::theme::problem(ui, e);
             });

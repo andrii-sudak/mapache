@@ -137,7 +137,7 @@ impl FilterSet {
         }
         let mut v = Visibility::Normal;
         for f in self.filters.iter().filter(|f| f.enabled) {
-            if f.query.matches(ds, p) != f.invert {
+            if Self::matches(f, ds, p) != f.invert {
                 let e = match f.mode {
                     FilterMode::Hide => Visibility::Hidden,
                     FilterMode::Dim => Visibility::Dimmed,
@@ -149,6 +149,18 @@ impl FilterSet {
             }
         }
         v
+    }
+
+    /// Whether filter `f`'s query takes in `p`. With "only …" (inverted),
+    /// a point on a way it takes in is part of it: "Only roads" keeps a
+    /// speed bump or a fixme on a road. Not for what was edited ("Only
+    /// changes"), where each object counts by itself.
+    fn matches(f: &Filter, ds: &DataSet, p: Prim) -> bool {
+        if f.query.matches(ds, p) {
+            return true;
+        }
+        let Prim::Node(n) = p else { return false };
+        f.invert && !f.query.asks_edits() && ds.parent_ways(n).into_iter().any(|w| f.query.matches(ds, Prim::Way(w)))
     }
 
     /// Whether a filter shows only what was edited ("Only changes"): what
@@ -209,6 +221,47 @@ mod tests {
         assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
         f.filters[0].enabled = false;
         assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Normal);
+    }
+
+    #[test]
+    fn only_roads_keeps_what_is_on_them() {
+        let mut b = crate::testkit::Builder::new();
+        // A road with a speed bump and a node with a fixme on it, a
+        // footway crossing it at a crossing, a bench beside it.
+        let a = b.point(0.0, 0.0);
+        let bump = b.node(0.0, 0.001, &[("traffic_calming", "bump")]);
+        let fixme = b.node(0.0, 0.002, &[("fixme", "check")]);
+        let crossing = b.node(0.0, 0.003, &[("highway", "crossing")]);
+        let e = b.point(0.0, 0.004);
+        let road = b.way(&[a, bump, fixme, crossing, e], &[("highway", "residential")]);
+        let (f1, f2) = (b.point(-0.001, 0.003), b.point(0.001, 0.003));
+        let path = b.way(&[f1, crossing, f2], &[("highway", "footway")]);
+        let bench = b.node(0.0005, 0.001, &[("amenity", "bench")]);
+        // A house with an entrance: a tagged point on a way that isn't a road.
+        let (h1, h2) = (b.point(0.002, 0.0), b.point(0.003, 0.001));
+        let corner = b.node(0.002, 0.001, &[("entrance", "yes")]);
+        let house = b.way(&[h1, corner, h2, h1], &[("building", "yes")]);
+        let mut ds = b.done();
+        let mut f = FilterSet::default();
+        f.filters.push(Filter::new("highway", FilterMode::Hide, true).unwrap()); // Only roads
+        for p in [Prim::Way(road), Prim::Node(bump), Prim::Node(fixme), Prim::Node(crossing)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Normal, "{p:?}");
+            assert!(f.pickable(&ds, p), "{p:?}");
+        }
+        for p in [Prim::Node(bench), Prim::Way(house), Prim::Node(corner)] {
+            assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
+        }
+        // Hiding paths (not "only"): the crossing stays, on the road.
+        f.filters[0] = Filter::new("highway=footway", FilterMode::Hide, false).unwrap();
+        assert_eq!(f.visibility(&ds, Prim::Way(path)), Visibility::Hidden);
+        assert_eq!(f.visibility(&ds, Prim::Node(crossing)), Visibility::Normal);
+        assert_eq!(f.visibility(&ds, Prim::Node(bump)), Visibility::Normal);
+        // Only changes: the road edited, the bump on it not: each by itself.
+        let tags = ds.tags_with(Prim::Way(road), [("name", Some("Main"))]);
+        ds.apply_all(vec![crate::Edit::Tags { prim: Prim::Way(road), tags }]);
+        f.filters[0] = Filter::new("modified", FilterMode::Hide, true).unwrap();
+        assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
+        assert_eq!(f.visibility(&ds, Prim::Node(bump)), Visibility::Hidden);
     }
 
     #[test]

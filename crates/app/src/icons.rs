@@ -83,8 +83,20 @@ fn key_symbol(name: &str) -> &str {
 /// (corner radius 22.4% of the side, close to what macOS does with
 /// Mapache.icon), edge antialiased.
 pub fn app_icon() -> (Vec<u8>, u32, u32) {
+    cut_logo(512)
+}
+
+/// The app icon `side` px across, as an image to show (the start
+/// window's, beside the version).
+pub fn logo(side: u32) -> eframe::egui::ColorImage {
+    let (px, w, h) = cut_logo(side);
+    eframe::egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px)
+}
+
+/// The raccoon art `side` px across, cut to the rounded square.
+fn cut_logo(side: u32) -> (Vec<u8>, u32, u32) {
     let img = image::load_from_memory(include_bytes!("../assets/icon/Mapache.icon/Assets/mapache.png")).expect("bundled icon").to_rgba8();
-    let img = image::imageops::resize(&img, 512, 512, image::imageops::FilterType::Lanczos3);
+    let img = image::imageops::resize(&img, side, side, image::imageops::FilterType::Lanczos3);
     let (w, h) = img.dimensions();
     let mut px = img.into_raw();
     let half = w as f32 / 2.0;
@@ -224,6 +236,17 @@ mod tests {
         assert_eq!(mac_shortcut("Cmd+K"), "⌘K");
         assert_eq!(mac_shortcut("Backspace"), "⌫");
         assert_eq!(mac_shortcut("Ctrl+Z"), "⌘Z");
+    }
+
+    #[test]
+    fn logo_at_any_size() {
+        let img = super::logo(64);
+        assert_eq!(img.size, [64, 64]);
+        let alpha = |x: usize, y: usize| img.pixels[y * 64 + x].a();
+        // The rounded corner out; the middle and the middle of an edge in.
+        assert_eq!(alpha(1, 1), 0);
+        assert_eq!(alpha(32, 32), 255);
+        assert_eq!(alpha(32, 1), 255);
     }
 
     #[test]

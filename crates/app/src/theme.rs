@@ -365,6 +365,16 @@ pub fn toggle_card(ui: &egui::Ui, on: bool) -> egui::Frame {
 pub fn pill(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     let v = ui.visuals();
     let (fill, ink) = (v.selection.bg_fill, v.selection.stroke.color);
+    pill_in(ui, text, fill, ink)
+}
+
+/// A pill in the warning colour: something to know before relying on it.
+pub fn warning_pill(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
+    let ink = warning(ui);
+    pill_in(ui, text, ink.gamma_multiply(0.18), ink)
+}
+
+fn pill_in(ui: &mut egui::Ui, text: impl Into<String>, fill: Color32, ink: Color32) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(size::SMALL), ink);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(space::M * 2.0, space::XS * 2.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, ROW_RADIUS * 2.0, fill);

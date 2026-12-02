@@ -3,7 +3,10 @@
 //! when the data changes and kept on the GPU; panning and zooming only
 //! update a uniform. Each mesh is in groups (a level and a pass); every
 //! frame draws the first group of every tile, then the next, so roads
-//! from neighbouring tiles stack as one.
+//! from neighbouring tiles stack as one. Less than opaque, they are drawn
+//! whole into a texture first and that is laid over the map at the
+//! opacity asked: where pieces overlap (a junction's asphalt over its
+//! roads) they don't show darker.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -202,6 +205,59 @@ struct LanesGpu {
     tiles: HashMap<u64, TileGpu>,
     /// Every group any tile has, in drawing order.
     order: Vec<(i32, u8)>,
+    /// Laying a texture over the map at an opacity: its pipeline, its
+    /// layout and its opacity's uniform.
+    over: wgpu::RenderPipeline,
+    over_bgl: wgpu::BindGroupLayout,
+    over_uniform: wgpu::Buffer,
+    /// This frame drawn into a texture (less than opaque): it (its size)
+    /// and what binds it.
+    target: Option<([u32; 2], wgpu::Texture, wgpu::BindGroup)>,
+    through_target: bool,
+}
+
+/// A texture laid over the callback's rectangle at an opacity (its colours
+/// premultiplied, as the lanes draw them).
+const OVER: &str = r#"
+struct Over { alpha: f32, _a: f32, _b: f32, _c: f32 };
+@group(0) @binding(0) var<uniform> over: Over;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> VOut {
+    // One triangle over the whole viewport.
+    let x = f32((i << 1u) & 2u);
+    let y = f32(i & 2u);
+    var out: VOut;
+    out.pos = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+    out.uv = vec2<f32>(x, y);
+    return out;
+}
+@fragment
+fn fs(in: VOut) -> @location(0) vec4<f32> {
+    let d = vec2<f32>(textureDimensions(tex));
+    let p = vec2<i32>(min(in.uv * d, d - vec2<f32>(1.0, 1.0)));
+    return textureLoad(tex, p, 0) * over.alpha;
+}
+"#;
+
+impl LanesGpu {
+    /// Every tile's groups in order (all of a group, then the next).
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        let mut ids: Vec<&u64> = self.tiles.keys().collect();
+        ids.sort();
+        for key in &self.order {
+            for id in &ids {
+                let t = &self.tiles[*id];
+                let Some(&(_, _, first, count)) = t.groups.iter().find(|g| (g.0, g.1) == *key) else { continue };
+                pass.set_vertex_buffer(0, t.vbuf.slice(..));
+                pass.set_index_buffer(t.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(first..first + count, 0, 0..1);
+            }
+        }
+    }
 }
 
 impl LanesGpu {
@@ -210,7 +266,34 @@ impl LanesGpu {
         let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4, 2 => Float32x2, 3 => Float32, 4 => Float32, 5 => Float32, 6 => Float32x2, 7 => Float32];
         let pipeline = kit.pipeline(device, format, "vs", "fs", std::mem::size_of::<LaneVert>(), &attrs, wgpu::VertexStepMode::Vertex);
         let (uniform, bind_group) = crate::gpu::uniform(device, &kit.bgl, "mapache lanes view", std::mem::size_of::<LanesView>());
-        LanesGpu { pipeline, uniform, bind_group, tiles: HashMap::new(), order: Vec::new() }
+        // Laid over at an opacity.
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mapache lanes over"), source: wgpu::ShaderSource::Wgsl(OVER.into()) });
+        let over_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mapache lanes over"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("mapache lanes over"), bind_group_layouts: &[Some(&over_bgl)], ..Default::default() });
+        let over = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mapache lanes over"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let over_uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("mapache lanes over"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        LanesGpu { pipeline, uniform, bind_group, tiles: HashMap::new(), order: Vec::new(), over, over_bgl, over_uniform, target: None, through_target: false }
     }
 }
 
@@ -222,7 +305,7 @@ pub struct LanesPaint {
 }
 
 impl egui_wgpu::CallbackTrait for LanesPaint {
-    fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, _screen: &egui_wgpu::ScreenDescriptor, _encoder: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources) -> Vec<wgpu::CommandBuffer> {
+    fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, _screen: &egui_wgpu::ScreenDescriptor, encoder: &mut wgpu::CommandEncoder, res: &mut egui_wgpu::CallbackResources) -> Vec<wgpu::CommandBuffer> {
         if res.get::<LanesGpu>().is_none() {
             res.insert(LanesGpu::new(device, self.format));
         }
@@ -249,7 +332,48 @@ impl egui_wgpu::CallbackTrait for LanesPaint {
             let order: BTreeSet<(i32, u8)> = gpu.tiles.values().flat_map(|t| t.groups.iter().map(|g| (g.0, g.1))).collect();
             gpu.order = order.into_iter().collect();
         }
-        queue.write_buffer(&gpu.uniform, 0, bytemuck::bytes_of(&self.view));
+        // Less than opaque: drawn whole into a texture as big as the map,
+        // laid over it in `paint`.
+        let size = [self.view.viewport[0].round().max(0.0) as u32, self.view.viewport[1].round().max(0.0) as u32];
+        gpu.through_target = self.view.alpha < 0.999 && size[0] > 0 && size[1] > 0 && !gpu.tiles.is_empty();
+        if !gpu.through_target {
+            queue.write_buffer(&gpu.uniform, 0, bytemuck::bytes_of(&self.view));
+            return Vec::new();
+        }
+        if gpu.target.as_ref().is_none_or(|t| t.0 != size) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("mapache lanes target"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mapache lanes over"),
+                layout: &gpu.over_bgl,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: gpu.over_uniform.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) }],
+            });
+            gpu.target = Some((size, tex, bind));
+        }
+        let whole = LanesView { alpha: 1.0, ..self.view };
+        queue.write_buffer(&gpu.uniform, 0, bytemuck::bytes_of(&whole));
+        queue.write_buffer(&gpu.over_uniform, 0, bytemuck::cast_slice(&[self.view.alpha, 0.0, 0.0, 0.0]));
+        let view = gpu.target.as_ref().unwrap().1.create_view(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mapache lanes target"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            gpu.draw(&mut pass);
+        }
         Vec::new()
     }
 
@@ -258,18 +382,13 @@ impl egui_wgpu::CallbackTrait for LanesPaint {
         if gpu.tiles.is_empty() {
             return;
         }
-        pass.set_pipeline(&gpu.pipeline);
-        pass.set_bind_group(0, &gpu.bind_group, &[]);
-        let mut ids: Vec<&u64> = gpu.tiles.keys().collect();
-        ids.sort();
-        for key in &gpu.order {
-            for id in &ids {
-                let t = &gpu.tiles[*id];
-                let Some(&(_, _, first, count)) = t.groups.iter().find(|g| (g.0, g.1) == *key) else { continue };
-                pass.set_vertex_buffer(0, t.vbuf.slice(..));
-                pass.set_index_buffer(t.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(first..first + count, 0, 0..1);
+        match (&gpu.target, gpu.through_target) {
+            (Some((_, _, bind)), true) => {
+                pass.set_pipeline(&gpu.over);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
             }
+            _ => gpu.draw(pass),
         }
     }
 }

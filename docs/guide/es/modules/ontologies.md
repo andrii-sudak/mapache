@@ -2,6 +2,10 @@
 
 [English](../../modules/ontologies.md) · Español
 
+> [!NOTE]
+> **En fase inicial.** Este módulo funciona, pero todavía le falta
+> mucho y puede cambiar. Revisa lo que hace antes de subir los cambios.
+
 Un **pack de ontología** describe tipos de cosas, llamados clases (por
 ejemplo, Acera ⊂ Sendero), y lo que debería llevar cada una. Mapache
 comprueba los objetos con los packs que actives. Activa el módulo en
@@ -12,7 +16,7 @@ empiezan todos desactivados.
   caminos peatonales de OpenSidewalkMap, el
   [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)…),
   desde una dirección web o desde un archivo. También puedes crear uno a
-  partir del wiki de OSM o de los preajustes. Si la licencia de un pack no
+  partir de la wiki de OSM o de los preajustes. Si la licencia de un pack no
   es abierta, solo se instala cuando la aceptas.
 - **Comprueba un objeto**. El panel **Ontologías** muestra sus clases en
   cada pack y lo que no encaja, con los motivos que da el pack (falta una

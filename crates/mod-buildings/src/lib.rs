@@ -311,8 +311,11 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     };
     let form = BuildingForm { parts, splittable, count: sel.len(), fields, estimated_height, drawn, roof_only, host, action: "tool.building_set".into() };
 
+    // What the panel is, as other modules' titles say, not the building's
+    // name (its own field has it): a module's section, not the object.
     let title = match (sel.len(), first) {
-        (1, _) => ds.tag(sel[0], "name").map(str::to_string).unwrap_or_else(|| if first == Kind::Part { "Building part".into() } else { "Building".into() }),
+        (1, Kind::Part) => "Building part".into(),
+        (1, _) => "Building".into(),
         (n, _) if parts => format!("{n} building parts"),
         (n, _) => format!("{n} buildings"),
     };
@@ -461,7 +464,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
 
 impl Module for Buildings {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "buildings", name: "Buildings", description: "A building's height, levels, roof and parts, with checks for their 3D tags", opt_in: true }
+        ModuleInfo { id: "buildings", name: "Buildings", description: "A building's height, levels, roof and parts, with checks for their 3D tags", opt_in: true, early: false }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

@@ -18,6 +18,7 @@ pub mod colour;
 pub mod dataset;
 pub mod edit;
 pub mod excerpt;
+pub mod facing;
 pub mod filter;
 pub mod geo;
 pub mod geodesy;

@@ -2,6 +2,10 @@
 
 English · [Español](../es/modules/public-transport.md)
 
+> [!NOTE]
+> **Early development.** This module works, but much is still missing and
+> it may change. Check what it does before you upload.
+
 For bus routes in the PTv2 scheme (`public_transport:version=2`). Turn it
 on in Settings → Modules → Public transport; its tools are under Tools →
 Public transport, and its panels show when you select a route, a line or a

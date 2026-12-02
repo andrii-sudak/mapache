@@ -143,7 +143,8 @@ fn parts_and_their_building() {
     // 8 levels ≈ 24 m, above the outline's 10 m.
     assert!(codes(&ds, Prim::Way(b)).contains(&"bld_lower_than_parts"));
     let ins = inspect(&ds, &[Prim::Way(b)]).unwrap();
-    assert_eq!(ins.title, "Torre");
+    // The panel says what it is, not the building's name ("Torre").
+    assert_eq!(ins.title, "Building");
     assert_eq!(ins.lists[0].items.len(), 2);
     // A part that starts above its top shows so in the list.
     let mut ds2 = DataSet::new();

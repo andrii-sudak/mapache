@@ -28,5 +28,5 @@ boundary.
 
 ## Tips
 
-- If JOSM is open, it holds the port. Settings → Interface → Remote
+- If JOSM is open, it holds the port. Settings > Automation > Remote
   control turns this off or retries.

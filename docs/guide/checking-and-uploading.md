@@ -5,7 +5,7 @@ English · [Español](es/checking-and-uploading.md)
 Mapache checks your edits as you make them and shows you everything an
 upload would send before it goes. Uploads go to the OSM *development
 server* (a sandbox for testing) by default, until you pick
-openstreetmap.org in Settings → Account. The development server holds only
+openstreetmap.org in Settings > Services. The development server holds only
 scattered test data: to work on your area's real data, switch to
 openstreetmap.org first.
 
@@ -41,7 +41,7 @@ uploading blindly could create objects twice.
 ## Accounts and changesets
 
 **Sign in** opens your browser; no password passes through Mapache.
-Settings → Account holds your accounts on each server; the one you pick
+Settings > Services holds your accounts on each server; the one you pick
 decides where downloads come from and uploads go, and switching to
 openstreetmap.org asks first. **Your changesets** (File menu) lists your
 recent changesets, to see their discussion, comment, upload into an open

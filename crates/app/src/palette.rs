@@ -39,6 +39,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "ui.toggle_way_direction", name: "Direction of selected ways: show/hide", shortcut: None, icon: "move-right" },
     AppCommand { id: "ui.toggle_oneway_arrows", name: "One-way arrows: show/hide", shortcut: None, icon: "triangle" },
     AppCommand { id: "ui.toggle_new_highlight", name: "Highlight new objects: on/off", shortcut: None, icon: "sparkles" },
+    AppCommand { id: "ui.toggle_lanes", name: "Roads with their lanes: show/hide", shortcut: Some("V"), icon: "road" },
     AppCommand { id: "ui.toggle_wireframe", name: "Wireframe: on/off", shortcut: None, icon: "scan" },
     AppCommand { id: "ui.toggle_panels", name: "Show/hide both panels", shortcut: Some("Cmd+\\"), icon: "columns-3" },
     AppCommand { id: "app.export_journal", name: "Save steps as macro (JSON)…", shortcut: None, icon: "file-code" },
@@ -54,7 +55,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.add_photo_folder", name: "Add layer: your photos (folder)", shortcut: None, icon: "folder-open" },
     AppCommand { id: "app.add_notes", name: "Add layer: OSM notes", shortcut: None, icon: "message-square" },
     AppCommand { id: "app.new_note", name: "New OSM note (then click where it goes)", shortcut: Some("N"), icon: "message-square-plus" },
-    AppCommand { id: "app.settings", name: "Settings (keymap, theme, account)…", shortcut: Some("Cmd+,"), icon: "settings" },
+    AppCommand { id: "app.settings", name: "Settings (theme, language, keys, mouse, services)…", shortcut: Some("Cmd+,"), icon: "settings" },
     AppCommand { id: "app.review", name: "Review & upload changes…", shortcut: Some("Cmd+Shift+U"), icon: "cloud-upload" },
     AppCommand { id: "app.review_selection", name: "Upload selection…", shortcut: None, icon: "cloud-upload" },
     AppCommand { id: "app.changesets", name: "Your changesets", shortcut: None, icon: "git-commit-horizontal" },
@@ -234,8 +235,9 @@ impl Palette {
         // Names match in the interface language and in English.
         let matches = |name: &str, id: &str| fq.is_empty() || fold(tr(name)).contains(&fq) || fold(name).contains(&fq) || id.contains(&fq);
         for c in APP_COMMANDS {
-            // The 3D view only with a module that draws in 3D.
-            if c.id == "app.buildings_3d" && !editor.has_3d() {
+            // The 3D view only with a module that draws in 3D; the lanes
+            // only with their module.
+            if (c.id == "app.buildings_3d" && !editor.has_3d()) || (c.id == "ui.toggle_lanes" && !editor.modules().any(|(m, on)| on && m.id == "lanes")) {
                 continue;
             }
             if matches(c.name, c.id) {
@@ -252,8 +254,9 @@ impl Palette {
         }
         for a in editor.actions() {
             // Actions that need typed parameters are reached through the UI.
+            // Nor those only scripts give anything to.
             let needs_params = a.params.iter().any(|p| p.required);
-            if needs_params || !matches(&a.name, &a.id) {
+            if needs_params || a.scripts_only || !matches(&a.name, &a.id) {
                 continue;
             }
             items.push(Item {

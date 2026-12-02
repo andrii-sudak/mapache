@@ -2,6 +2,10 @@
 
 [English](../../modules/analysis.md) · Español
 
+> [!NOTE]
+> **En fase inicial.** Este módulo funciona, pero todavía le falta
+> mucho y puede cambiar. Revisa lo que hace antes de subir los cambios.
+
 Este módulo mide lo completos que están los datos cargados y su calidad,
 para que sepas qué te conviene mapear después. Solo lee los datos, no cambia nada.
 Actívalo en Ajustes → Módulos → Análisis y tendrás la pestaña **Análisis**

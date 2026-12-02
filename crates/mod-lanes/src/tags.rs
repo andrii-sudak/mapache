@@ -277,6 +277,9 @@ pub struct Lanes {
     /// Against it.
     pub backward: Vec<Lane>,
     pub both_ways: u32,
+    /// The centre lane's turns (`turn:lanes:both_ways`, `left` for a
+    /// centre turn lane where traffic drives on the right), as tagged.
+    pub centre_turns: Option<String>,
     /// The count is tagged (`lanes` or per direction), not guessed.
     pub tagged: bool,
     /// A two-way road's split each way was guessed from `lanes` alone (half
@@ -610,6 +613,7 @@ pub fn read(ds: &DataSet, w: WayIdx) -> Lanes {
     read_access(ds, p, &mut l.forward, &["forward"]);
     read_access(ds, p, &mut l.backward, &["backward"]);
     l.both_ways = both as u32;
+    l.centre_turns = ds.tag(p, "turn:lanes:both_ways").map(str::to_string);
     l.placement = read_placement(ds, p, oneway, (l.forward.len(), l.backward.len()));
     l.divider = ds.tag(p, "divider").map(str::to_string);
     l
@@ -630,7 +634,7 @@ fn keys_read(ds: &DataSet, w: WayIdx, bk: &str) -> Vec<String> {
         }
         keys
     } else {
-        let mut keys: Vec<String> = ["lanes", "lanes:forward", "lanes:backward", "lanes:both_ways"].map(String::from).to_vec();
+        let mut keys: Vec<String> = ["lanes", "lanes:forward", "lanes:backward", "lanes:both_ways", "turn:lanes:both_ways"].map(String::from).to_vec();
         for prefix in prefixes {
             keys.extend([format!("{prefix}:lanes:forward"), format!("{prefix}:lanes:backward")]);
         }
@@ -709,6 +713,7 @@ pub fn write(ds: &DataSet, w: WayIdx, l: &Lanes) -> Vec<(String, Option<String>)
                 put(k, (!implied && (n > 0 || keep_zero)).then(|| n.to_string()));
             }
             put("lanes:both_ways", (l.both_ways > 0).then(|| l.both_ways.to_string()));
+            put("turn:lanes:both_ways", l.centre_turns.clone());
             put("turn:lanes:forward", join(&turns_of(&l.forward)));
             put("turn:lanes:backward", join(&turns_of(&l.backward)));
             put(&format!("{bk}:lanes:forward"), join_bus(&l.forward));

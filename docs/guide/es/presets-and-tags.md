@@ -15,6 +15,12 @@ lo añade o lo quita de favoritos. Los que no sirven para el tipo de objeto
 seleccionado aparecen en gris, para que sepas por qué no puedes elegirlos
 (por ejemplo, Edificio no sirve para un punto, solo para un área).
 
+En un nodo de una línea o de un área, también te propone lo habitual ahí,
+según los preajustes de iD. En una línea eléctrica, las torres y los postes;
+en la pared de una casa, una entrada. Al escribir también salen primero, así
+que si escribes `t` en una línea eléctrica, la torre aparece arriba del todo.
+Si el nodo une varias vías, van antes los que proponen más de ellas.
+
 ![Búsqueda con Ctrl+K / ⌘K, el preajuste de panadería entre los resultados, y a la derecha los campos de la tienda seleccionada](images/presets-search.jpg)
 
 Los campos te ayudan en los casos más comunes.
@@ -25,13 +31,13 @@ Los campos te ayudan en los casos más comunes.
   su nombre.
 - Los campos de fecha tienen un botón «Hoy».
 
-**Preajustes de JOSM.** En Ajustes → Preajustes puedes añadir un archivo de
+**Preajustes de JOSM.** En Ajustes > Etiquetado > Preajustes puedes añadir un archivo de
 preajustes de JOSM (`.xml`, desde tu equipo o desde una dirección web) o un
 pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
 
-## Etiquetas y el wiki de etiquetas
+## Etiquetas y la wiki de etiquetas
 
-![La ficha del wiki de highway=residential, su estado, dónde se usa, cuánto se usa y con qué suele ir](images/tag-wiki.jpg)
+![La ficha de la wiki de highway=residential, su estado, dónde se usa, cuánto se usa y con qué suele ir](images/tag-wiki.jpg)
 
 - Mientras escribes una clave o un valor, Mapache te sugiere opciones
   sacadas de los datos que tienes abiertos, de taginfo (con cuántas veces se
@@ -43,12 +49,12 @@ pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
 - Si un objeto tiene etiquetas obsoletas, verás un aviso encima de la tabla
   con el botón **Actualizar etiquetas**.
 - El icono del libro en una fila de etiqueta (o junto al nombre de un campo)
-  abre la ficha del wiki de OSM de esa etiqueta, con su descripción, su estado,
+  abre la ficha de la wiki de OSM de esa etiqueta, con su descripción, su estado,
   cuánto se usa, en qué tipo de objetos va, qué implica, con qué suele usarse
-  y el botón **Abrir en el wiki**. También puedes abrirla con Ctrl+K / ⌘K
+  y el botón **Abrir en la wiki**. También puedes abrirla con Ctrl+K / ⌘K
   escribiendo, por ejemplo, `highway=residential`.
-- En Ajustes → Interfaz → Ayuda al etiquetar puedes desactivar estas
+- En Ajustes > Etiquetado > Ayuda al etiquetar puedes desactivar estas
   consultas en línea (el texto libre, como los nombres, nunca se envía) y
-  usar **Descargar el wiki para usarlo sin conexión**. Con el wiki descargado,
+  usar **Descargar la wiki para usarla sin conexión**. Con la wiki descargada,
   la tabla también te avisa de las etiquetas implícitas y te propone en
   **Suele ir con** etiquetas que puedes añadir con un clic.

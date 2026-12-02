@@ -60,17 +60,10 @@ pub const KEY_MISTAKES: &[(&str, &str)] = &[
     ("roof:pitch", "roof:angle"),
 ];
 
-/// The 16 compass points roof:direction takes, from north clockwise.
-const COMPASS: [&str; 16] = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-
 /// A roof:direction value as degrees clockwise from north (where the
 /// roof's main slope faces): a number, or N, NNE, NE…
 pub fn direction(v: &str) -> Option<f64> {
-    let t = v.trim().trim_end_matches('°').trim();
-    if let Ok(d) = t.parse::<f64>() {
-        return d.is_finite().then(|| d.rem_euclid(360.0));
-    }
-    COMPASS.iter().position(|c| c.eq_ignore_ascii_case(t)).map(|i| i as f64 * 22.5)
+    mapache_core::facing::bearing(v)
 }
 
 /// A roof:angle value: degrees between 0 and 90 (not included).

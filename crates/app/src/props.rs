@@ -39,9 +39,12 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Props {
-    /// A left drag on empty map moves it (Settings > Map), for the hints
+    /// A left drag on empty map moves it (Settings > Keyboard and mouse), for the hints
     /// shown with nothing selected.
     pub drag_pans: bool,
+    /// Two fingers on a trackpad move the map (else they zoom), for the
+    /// same hints.
+    pub pad_pans: bool,
     /// The selection shown, and what is worked out for it.
     shown: Option<Shown>,
     /// What the panel button under the pointer would do, on the map.
@@ -101,9 +104,12 @@ pub struct Props {
     /// The selection a mode last turned itself on for (once only: after
     /// Esc it stays off).
     auto_mode_for: Option<Vec<Prim>>,
-    /// While on: the action a map click runs, the hint to show, and
-    /// whether a click anywhere counts (previewed under the pointer).
-    pub click: Option<(String, String, bool)>,
+    /// While on: the action a map click runs, the hint to show, whether
+    /// a click anywhere counts (previewed under the pointer), and params
+    /// of its own for the action.
+    pub click: Option<(String, String, bool, Value)>,
+    /// Pointing a direction field at the map: its key, for that selection.
+    aiming: Option<(String, Vec<Prim>)>,
     /// That mode ends after one click.
     pub click_once: bool,
     /// Street photos along the selected street (set by the app): their
@@ -739,6 +745,7 @@ impl Props {
                 });
             }
             FieldKind::Radio if !f.options.is_empty() && f.options.len() <= 4 => {
+                let facing = facing_field(f, editor);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = crate::theme::space::S;
                     for o in &f.options {
@@ -746,6 +753,57 @@ impl Props {
                         if ui.selectable_label(on, f.option_label(o)).clicked() {
                             set(out, &f.key, if on { None } else { Some(o) });
                         }
+                    }
+                    // Along the way or not, or degrees (a sign beside the
+                    // road): where it faces now, a compass and the map.
+                    if facing {
+                        let way = match editor.selection() {
+                            [Prim::Node(n)] => mapache_core::facing::way_bearing(ds, *n),
+                            _ => None,
+                        };
+                        let now = mapache_core::facing::parse(&shown, way).first().map(|f| f.from);
+                        if let Some(v) = self.direction_tools(ui, editor, &f.key, now) {
+                            set(out, &f.key, Some(&v));
+                        }
+                    }
+                });
+            }
+            // Who may go: everyone, then each mode, one value each. A mode
+            // without one shows in grey what everyone's says (only shown:
+            // nothing is tagged for it).
+            FieldKind::Access => {
+                let everyone = current("access").flatten();
+                egui::Grid::new(("access", &f.key)).num_columns(2).spacing([crate::theme::space::M, crate::theme::space::XS]).show(ui, |ui| {
+                    for k in &f.keys {
+                        ui.label(f.key_labels.get(k).map_or(k.as_str(), String::as_str)).on_hover_text(k);
+                        let now = current(k);
+                        let shown = now.clone().flatten().unwrap_or_default();
+                        let text = if matches!(now, Some(None)) {
+                            RichText::new(MIXED).weak()
+                        } else if !shown.is_empty() {
+                            RichText::new(f.option_label(&shown))
+                        } else {
+                            match everyone.as_deref().filter(|_| k != "access") {
+                                Some(v) => RichText::new(f.option_label(v)).weak(),
+                                None => RichText::new(&f.placeholder).weak(),
+                            }
+                        };
+                        egui::ComboBox::from_id_salt(("access", k)).selected_text(text).width(ui.available_width().max(160.0)).truncate().height(320.0).show_ui(ui, |ui| {
+                            if ui.selectable_label(shown.is_empty(), "—").clicked() {
+                                set(out, k, None);
+                            }
+                            for o in &f.options {
+                                let r = ui.selectable_label(shown == *o, f.option_label(o));
+                                let r = match f.option_descriptions.get(o) {
+                                    Some(d) => r.on_hover_text(d),
+                                    None => r,
+                                };
+                                if r.clicked() {
+                                    set(out, k, Some(o));
+                                }
+                            }
+                        });
+                        ui.end_row();
                     }
                 });
             }
@@ -1079,6 +1137,28 @@ impl Props {
                     set(out, &f.key, Some(&v));
                 }
             }
+            // A direction in degrees: typed, set on a compass, or pointed at
+            // a place on the map.
+            FieldKind::Number if facing_field(f, editor) => {
+                // The compass and the button first, from the right, the
+                // field in what is left: never wider than the panel (it
+                // would widen it, frame after frame).
+                // (A band one row high: centred in the panel's whole height
+                // otherwise.)
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let typed = self.fields.get(&f.key).cloned().unwrap_or_else(|| shown.clone());
+                    let now = mapache_core::facing::parse(&typed, None).first().map(|f| f.from);
+                    if let Some(v) = self.direction_tools(ui, editor, &f.key, now) {
+                        set(out, &f.key, Some(&v));
+                    }
+                    let buf = self.fields.entry(f.key.clone()).or_insert_with(|| shown.clone());
+                    let r = ui.add(egui::TextEdit::singleline(buf).hint_text(hint).desired_width(ui.available_width()));
+                    let typed = buf.clone();
+                    if r.lost_focus() && typed != shown {
+                        set(out, &f.key, Some(&typed));
+                    }
+                });
+            }
             // Text, Number, Url, Tel, Email, and combos without options
             // (those with what the data and OSM use, as the tag table).
             _ => {
@@ -1111,15 +1191,42 @@ impl Props {
         }
     }
 
+    /// A direction's compass (where it faces now: `now`) and the button to
+    /// point it at the map. The degrees the compass was set to, if it was.
+    fn direction_tools(&mut self, ui: &mut egui::Ui, editor: &Editor, key: &str, now: Option<f64>) -> Option<String> {
+        let side = crate::theme::ROW;
+        let aim = |ui: &mut egui::Ui, me: &mut Self| {
+            let on = me.aiming.as_ref().is_some_and(|a| a.0 == key);
+            let b = egui::Button::selectable(on, RichText::new(icons::icon("crosshair")).size(crate::theme::size::ICON)).min_size(egui::vec2(side, side));
+            if ui.add(b).on_hover_text(tr("Point it at the map: click where it faces")).clicked() {
+                me.aiming = if on { None } else { Some((key.to_string(), editor.selection().to_vec())) };
+            }
+        };
+        // Laid right to left (beside a field): the button outermost.
+        let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+        if rtl {
+            aim(ui, self);
+        }
+        let set = compass(ui, key, now).map(|d| d.to_string());
+        if let Some(v) = &set {
+            self.fields.insert(key.to_string(), v.clone());
+        }
+        if !rtl {
+            aim(ui, self);
+        }
+        set
+    }
+
     /// Leave a module's map editing mode; false if it wasn't on.
     pub fn stop_map_mode(&mut self) -> bool {
         self.click = None;
-        self.map_mode_for.take().is_some()
+        let aimed = self.aiming.take().is_some();
+        self.map_mode_for.take().is_some() || aimed
     }
 
     /// Is a module's map editing mode on?
     pub fn map_mode_on(&self) -> bool {
-        self.map_mode_for.is_some()
+        self.map_mode_for.is_some() || self.aiming.is_some()
     }
 
     /// What the shown inspectors draw on the map, and the button the
@@ -1144,8 +1251,8 @@ impl Props {
                 ui.set_width(ui.available_width());
                 let (cmd, alt) = if cfg!(target_os = "macos") { ("⌘", "⌥") } else { ("Ctrl", "Alt") };
                 gesture_rows(ui, "start_hints", &[
-                    (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("K")], "Search commands"),
-                    (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("K"), Gesture::Plus, Gesture::Typed("place")], "Find a place"),
+                    (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("K")], "Command Palette"),
+                    (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("K"), Gesture::Plus, Gesture::Typed("place")], "Search a location"),
                     (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("N")], "New layer to draw on"),
                     (&[Gesture::Key(cmd), Gesture::Plus, Gesture::Key("O")], "Open a file"),
                     (&[Gesture::Key("D")], "Download an area"),
@@ -1156,14 +1263,30 @@ impl Props {
         };
         let ds = &l.ds;
         let sel = &l.selection;
+        // Pointing a direction field at the map: a click there sets it
+        // (once), for the selection it was asked for.
+        if self.aiming.as_ref().is_some_and(|a| a.1 != *sel) {
+            self.aiming = None;
+        }
+        if let Some((key, _)) = &self.aiming {
+            let hint = trf("Click where it faces · {shift}: to the nearest 45° · Esc cancels", &[("shift", &icons::shortcut("Shift"))]);
+            self.click = Some(("tool.aim_direction".into(), hint, true, json!({ "key": key })));
+            self.click_once = true;
+        }
         if sel.is_empty() {
             self.shown = None;
             crate::theme::panel_title(ui, tr("Nothing selected"), |_| {});
-            // How to start, in a box: each gesture drawn (keys as keys, the
-            // mouse button pressed), what it does beside it.
+            // How to start, in boxes: each gesture drawn (keys as keys, the
+            // mouse button pressed), what it does beside it. The map and
+            // selecting first, then adding to the map.
             crate::theme::block_frame(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                gesture_hints(ui, self.drag_pans);
+                gesture_hints(ui, self.drag_pans, self.pad_pans);
+            });
+            ui.add_space(crate::theme::space::M);
+            crate::theme::block_frame(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                adding_hints(ui);
             });
             return out;
         }
@@ -1281,20 +1404,35 @@ impl Props {
             if search_opened {
                 r.request_focus();
             }
-            // Nothing typed: favorites, then recently used (those that fit
-            // this geometry). Typed: the matches, favorites first.
+            // Nothing typed: favorites, the presets usual on this vertex's
+            // ways (a power line's towers), then recently used (those that
+            // fit this geometry). Typed: the matches, the usual ones first,
+            // then favorites.
             let fits = |r: &mapache_presets::PresetRef| editor.presets.get(*r).geometry.iter().any(|g| geoms.contains(g));
             let by_id = |ids: &[String]| -> Vec<mapache_presets::PresetRef> { ids.iter().filter_map(|id| editor.presets.find(id)).filter(|r| fits(r)).collect() };
+            let (usual, usual_on) = match sel[..] {
+                [Prim::Node(n)] if geoms.contains(&mapache_presets::Geometry::Vertex) => editor.presets.expected_vertices(ds, n),
+                _ => Default::default(),
+            };
+            let usual_title = match usual_on[..] {
+                [on] => trf("Usual on {name}", &[("name", &editor.presets.get(on).name)]),
+                _ => tr("Usual on these ways").to_string(),
+            };
             let mut groups: Vec<(Option<&str>, Vec<mapache_presets::PresetRef>)> = Vec::new();
             if q.trim().is_empty() {
                 let favs = by_id(&self.favorites);
-                let recent: Vec<_> = by_id(&self.recent).into_iter().filter(|r| !favs.contains(r)).collect();
+                let recent = by_id(&self.recent);
+                // Those used lately first (as lately), the rest as listed.
+                let mut here: Vec<_> = usual.iter().copied().filter(|r| !favs.contains(r)).collect();
+                here.sort_by_key(|r| recent.iter().position(|x| x == r).unwrap_or(usize::MAX));
+                let recent: Vec<_> = recent.into_iter().filter(|r| !favs.contains(r) && !here.contains(r)).collect();
                 groups.push((Some(tr("Favorites")), favs));
+                groups.push((Some(&usual_title), here));
                 groups.push((Some(tr("Recent")), recent));
             } else {
                 let mut hits: Vec<_> = editor.presets.search(q, None).into_iter().filter(|r| fits(r)).collect();
                 let is_fav = |r: &mapache_presets::PresetRef| self.favorites.contains(&editor.presets.get(*r).id);
-                hits.sort_by_key(|r| !is_fav(r));
+                hits.sort_by_key(|r| (usual.iter().position(|x| x == r).unwrap_or(usize::MAX), !is_fav(r)));
                 hits.truncate(30);
                 groups.push((None, hits));
             }
@@ -1403,7 +1541,7 @@ impl Props {
                     });
                 }
                 if let Some(m) = mode_on.filter(|m| m.0 == k).and_then(|m| ins.map_modes.get(m.1)) {
-                    self.click = Some((m.action.clone(), m.hint.clone(), m.anywhere));
+                    self.click = Some((m.action.clone(), m.hint.clone(), m.anywhere, Value::Null));
                     self.click_once = m.once;
                 }
             }
@@ -2089,19 +2227,72 @@ fn measure_line(ds: &DataSet, sel: &[Prim]) -> Option<String> {
 }
 
 /// A piece of a gesture as drawn in the hints.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Gesture {
     Key(&'static str),
+    /// A command's key as the keymap has it now (as shown: ⌘⇧U).
+    Shortcut(String),
     Left,
     Right,
     Plus,
     Drag,
     Twice,
+    /// Two fingers moving on a trackpad.
+    Fingers,
     /// Something typed (in the search), shown as a word.
     Typed(&'static str),
 }
 
 /// A key as a keycap: its name in a rounded box with a shadow below.
+/// A field for where points face (a direction key, not a roundabout's
+/// clockwise), with points selected: it gets a compass and the map.
+fn facing_field(f: &mapache_presets::Field, editor: &Editor) -> bool {
+    mapache_core::facing::KEYS.contains(&f.key.as_str()) && !f.options.iter().any(|o| o.contains("clockwise")) && editor.selection().iter().any(|p| p.node().is_some())
+}
+
+/// A compass to set a direction: an arrow where it faces now (`now`,
+/// degrees from north), a click or a drag sets it (whole degrees; with
+/// Shift, to the nearest 45°). The degrees once set, on letting go.
+fn compass(ui: &mut egui::Ui, id: &str, now: Option<f64>) -> Option<i64> {
+    let side = crate::theme::ROW;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+    let r = r.on_hover_text(trf("Click or drag to set where it faces ({shift}: by 45°)", &[("shift", &icons::shortcut("Shift"))]));
+    let key = egui::Id::unique(("compass", id));
+    let c = rect.center();
+    let pointed = |ui: &egui::Ui| {
+        let p = ui.input(|i| i.pointer.interact_pos())? - c;
+        if p.length() < 1.0 {
+            return None;
+        }
+        let d = (p.x as f64).atan2(-p.y as f64).to_degrees().rem_euclid(360.0);
+        let snap = ui.input(|i| i.modifiers.shift);
+        Some(if snap { (d / 45.0).round() * 45.0 } else { d.round() } as i64 % 360)
+    };
+    // While dragged: the arrow follows the pointer.
+    let dragging = (r.dragged() || r.is_pointer_button_down_on()).then(|| pointed(ui)).flatten();
+    if let Some(d) = dragging {
+        ui.data_mut(|m| m.insert_temp(key, d));
+    }
+    let set = if r.clicked() || r.drag_stopped() { pointed(ui).or_else(|| ui.data(|m| m.get_temp::<i64>(key))) } else { None };
+    if set.is_some() || !(r.dragged() || r.is_pointer_button_down_on()) {
+        ui.data_mut(|m| m.remove::<i64>(key));
+    }
+    let v = ui.visuals();
+    let (rim, ink, weak) = (v.widgets.inactive.bg_stroke.color, v.strong_text_color(), v.weak_text_color());
+    let radius = side / 2.0 - 2.0;
+    let p = ui.painter();
+    p.circle_stroke(c, radius, egui::Stroke::new(1.0, if r.hovered() { ink } else { rim }));
+    // North, a tick at the top.
+    p.line_segment([c + egui::vec2(0.0, -radius), c + egui::vec2(0.0, -radius + 3.0)], egui::Stroke::new(1.5, weak));
+    if let Some(d) = dragging.map(|d| d as f64).or(now) {
+        let a = (d as f32).to_radians();
+        let tip = c + egui::vec2(a.sin(), -a.cos()) * (radius - 1.5);
+        p.line_segment([c, tip], egui::Stroke::new(2.0, ink));
+        p.circle_filled(tip, 2.0, ink);
+    }
+    set
+}
+
 fn keycap(ui: &mut egui::Ui, text: &str) {
     let font = egui::FontId::proportional(crate::theme::size::SMALL);
     let ink = ui.visuals().text_color();
@@ -2140,10 +2331,25 @@ fn mouse(ui: &mut egui::Ui, left: bool) -> egui::Response {
     resp
 }
 
+/// A trackpad with two fingers on it: a rounded pad, two dots side by
+/// side, in the mouse's ink.
+fn fingers(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 16.0), egui::Sense::hover());
+    let pad = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 14.0));
+    let p = ui.painter();
+    let ink = ui.visuals().text_color().gamma_multiply(0.8);
+    p.rect_stroke(pad, egui::CornerRadius::same(3), egui::Stroke::new(1.3, ink), egui::StrokeKind::Inside);
+    for dx in [-3.5, 3.5] {
+        p.circle_filled(pad.center() + egui::vec2(dx, 0.0), 2.2, ink);
+    }
+    resp
+}
+
 /// The ways to start with nothing selected, drawn; a drag on empty map
 /// as the setting has it (`drag_pans`: it moves the map, Shift + drag
-/// selects).
-fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool) {
+/// selects), and two fingers on a trackpad (`pad_pans`: they move it,
+/// Cmd/Ctrl + two fingers zoom; else they zoom).
+fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool, pad_pans: bool) {
     use Gesture::*;
     let mac = cfg!(target_os = "macos");
     let (shift, cmd) = if mac { ("⇧ Shift", "⌘") } else { ("Shift", "Ctrl") };
@@ -2154,7 +2360,7 @@ fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool) {
         [Key(shift), Plus, Left, Plus, Drag],
     );
     // Search first, then what the left button does, then the right.
-    let mut rows: Vec<(&[Gesture], &str)> = vec![(&search, "Search commands"), (&place, "Find a place"), (&[Left], "Select"), (&add, "Add to the selection")];
+    let mut rows: Vec<(&[Gesture], &str)> = vec![(&search, "Command Palette"), (&place, "Search a location"), (&[Left], "Select"), (&add, "Add to the selection")];
     if drag_pans {
         rows.push((&[Left, Plus, Drag], "Move the map"));
         rows.push((&shift_drag, "Select an area (on empty space)"));
@@ -2162,20 +2368,46 @@ fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool) {
         rows.push((&[Left, Plus, Drag], "Select an area (on empty space)"));
     }
     rows.extend([
-        (&[Left, Twice][..], "Draw (on empty space)"),
-        (&[Right], "Radial menu (tools)"),
+        (&[Right][..], "Radial menu (tools)"),
         (&[Right, Plus, Drag], "Move the map"),
     ]);
     if !drag_pans {
         rows.push((&[Key("Space"), Plus, Left, Plus, Drag], "Move the map"));
     }
+    let (pad, pad_zoom) = ([Fingers, Plus, Drag], [Key(cmd), Plus, Fingers, Plus, Drag]);
+    if pad_pans {
+        rows.push((&pad, "Move the map"));
+        rows.push((&pad_zoom, "Zoom"));
+    } else {
+        rows.push((&pad, "Zoom"));
+    }
     gesture_rows(ui, "gesture_hints", &rows);
 }
 
-/// Rows of a drawn gesture and what it does, in two columns.
+/// How to add to the map: draw, a building, a note, copy and paste. The keys as
+/// the keymap has them now (a command without one is left out).
+fn adding_hints(ui: &mut egui::Ui) {
+    use Gesture::*;
+    let cmd = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    let key = |id: &str| crate::keymap::display(id).map(|k| vec![Shortcut(crate::icons::shortcut(&k))]);
+    let mut rows: Vec<(Vec<Gesture>, &str)> = vec![(vec![Left, Twice], "Draw (on empty space)")];
+    rows.extend(key("app.building_mode").map(|k| (k, "Draw buildings")));
+    rows.extend(key("app.new_note").map(|k| (k, "New note")));
+    rows.push((vec![Key(cmd), Plus, Key("C")], "Copy"));
+    rows.push((vec![Key(cmd), Plus, Key("V")], "Paste at the pointer"));
+    let rows: Vec<(&[Gesture], &str)> = rows.iter().map(|(g, w)| (&g[..], *w)).collect();
+    gesture_rows(ui, "adding_hints", &rows);
+}
+
+/// Rows of a drawn gesture and what it does, in two columns; the
+/// gestures' column as wide in every box of them (the widest gesture
+/// yet), so the boxes' texts line up.
 fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
     use Gesture::*;
     let weak = ui.visuals().weak_text_color();
+    let col = egui::Id::unique("gesture_rows_column");
+    let wide: f32 = ui.data(|d| d.get_temp(col)).unwrap_or(0.0);
+    let mut widest = wide;
     egui::Grid::new(id).num_columns(2).spacing([crate::theme::space::M, crate::theme::space::S]).show(ui, |ui| {
         for (parts, what) in rows {
             ui.horizontal(|ui| {
@@ -2184,6 +2416,7 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
                     match g {
                         // Named keys ("Space") read in the interface's language.
                         Key(k) => keycap(ui, tr(k)),
+                        Shortcut(k) => keycap(ui, k),
                         Left => {
                             mouse(ui, true).on_hover_text(tr("Left click"));
                         }
@@ -2196,6 +2429,9 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
                         Drag => {
                             ui.label(RichText::new(icons::icon("move")).size(14.0).color(weak)).on_hover_text(tr("Drag"));
                         }
+                        Fingers => {
+                            fingers(ui).on_hover_text(tr("Two fingers on a trackpad"));
+                        }
                         Twice => {
                             ui.label(RichText::new("×2").color(weak).size(crate::theme::size::SMALL)).on_hover_text(tr("Double-click"));
                         }
@@ -2204,11 +2440,18 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
                         }
                     }
                 }
+                let w = ui.min_rect().width();
+                widest = widest.max(w);
+                ui.add_space((wide - w).max(0.0));
             });
             ui.label(RichText::new(tr(what)).weak());
             ui.end_row();
         }
     });
+    if widest > wide {
+        ui.data_mut(|d| d.insert_temp(col, widest));
+        ui.ctx().request_repaint();
+    }
 }
 
 #[cfg(test)]

@@ -40,8 +40,9 @@ completa o añade su carpeta a tu `PATH`.
 ## Agentes de IA (MCP)
 
 `mapache-cli mcp` es un servidor de [Model Context Protocol](https://modelcontextprotocol.io),
-así que cualquier cliente MCP puede trabajar con Mapache. En
-Automatización → Agentes de IA tienes lo que va en la configuración del
+así que cualquier cliente MCP puede trabajar con Mapache. En Ajustes >
+Automatización (también en Automatización > Agentes de IA…), dentro de
+**Conectar un cliente MCP**, tienes lo que va en la configuración del
 cliente, con la ruta completa de `mapache-cli` en tu equipo y el acceso
 que elijas. Está en JSON y también como comando y argumentos, para los
 clientes que los piden así. Cópialo en la configuración del cliente y
@@ -51,7 +52,7 @@ reinícialo. El JSON se ve así.
 {"mcpServers": {"mapache": {"command": "mapache-cli", "args": ["mcp", "--allow", "files"]}}}
 ```
 
-En esa misma ventana puedes hacer varias cosas.
+Ahí mismo puedes hacer varias cosas.
 
 - Activar o desactivar los agentes. Si están desactivados, al agente que
   se conecte se le dice, y también dónde activarlos.
@@ -61,7 +62,8 @@ En esa misma ventana puedes hacer varias cosas.
 - Elegir si Mapache te pregunta antes de dejar entrar a cada uno. Cuando
   pregunta, puedes pedirle que no vuelva a preguntar por ese cliente.
 - Ver los agentes conectados, cada uno con **Desconectar** (también
-  aparecen en la barra de estado), y lo que hicieron hace poco.
+  aparecen en la barra de estado), y, en **Actividad reciente**, lo que
+  hicieron hace poco.
 
 Si Mapache está abierto, el agente trabaja con los datos que tienes
 abiertos. Verás sus ediciones en el mapa a medida que las hace, y en
@@ -141,7 +143,7 @@ Si ejecutas `mapache-cli` sin ningún comando, te muestra esta lista.
 ## Si algo no funciona
 
 - **El agente dice que los agentes de IA están desactivados.** Actívalos
-  en Automatización → Agentes de IA.
+  en Ajustes > Automatización.
 - **El agente trabaja pero no ves nada en el mapa.** Mapache no estaba
   abierto cuando empezó, así que trabaja en una sesión propia. Abre
   Mapache y su siguiente llamada irá a la app.
@@ -149,8 +151,8 @@ Si ejecutas `mapache-cli` sin ningún comando, te muestra esta lista.
   Solo una ventana atiende a los agentes, la primera que abriste. Cierra
   la otra o usa esa.
 - **Una llamada necesita archivos o la red.** Mapache te lo pregunta en
-  ese momento. Para que no te pregunte más, márcalos en Automatización →
-  Agentes de IA.
+  ese momento. Para que no te pregunte más, márcalos en Ajustes >
+  Automatización.
 - **macOS no deja ejecutar `mapache-cli` desde la Terminal.** Igual que
   con la app la primera vez, permítelo en Ajustes del Sistema →
   Privacidad y seguridad.

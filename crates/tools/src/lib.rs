@@ -5,6 +5,7 @@
 //! tested and called from scripts or the CLI exactly like from a button.
 //! The editor registers every tool as the action `tool.<id>`.
 
+mod aim;
 mod areas;
 mod cad;
 mod delete;
@@ -176,6 +177,7 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
         Box::new(geometry::Reverse),
         Box::new(more::Parallel),
         Box::new(transform::Extrude),
+        Box::new(aim::AimDirection),
         Box::new(topology::Split),
         Box::new(topology::Combine),
         Box::new(topology::Merge),

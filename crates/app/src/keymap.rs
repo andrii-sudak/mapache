@@ -146,8 +146,9 @@ impl Keymap {
             add(Binding { id: (*id).into(), name: (*name).into(), category: (*category).into(), icon: (*icon).into(), default: default.map(Into::into) });
         }
         for a in editor.actions() {
-            // Actions that need typed parameters can't run from a key.
-            if a.params.iter().any(|p| p.required) || matches!(a.id.as_str(), "file.open" | "file.save" | "layer.close") {
+            // Actions that need typed parameters can't run from a key, nor
+            // those only scripts give anything to.
+            if a.params.iter().any(|p| p.required) || a.scripts_only || matches!(a.id.as_str(), "file.open" | "file.save" | "layer.close") {
                 continue;
             }
             add(Binding { id: a.id.clone(), name: a.name.clone(), category: a.category.clone(), icon: a.icon.clone().unwrap_or_default(), default: a.shortcut.clone() });

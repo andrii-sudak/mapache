@@ -14,7 +14,8 @@ Settings → Modules. With one road selected, the properties panel shows
 The road is drawn as seen along the way (its arrows on the map).
 
 - Plus and minus set how many lanes each way; a checkbox adds a
-  centre turn lane. A road with no lane tags shows 0 lanes until you add
+  centre turn lane (`lanes:both_ways=1` and `turn:lanes:both_ways=left`,
+  or `right` where traffic drives on the left). A road with no lane tags shows 0 lanes until you add
   them.
 - **Click a lane** to give it turn arrows, make it a bus lane, say who
   else may use it, set its width, and whether it may be left **To the
@@ -49,6 +50,17 @@ View → Roads with their lanes (on by default) draws roads with tagged
 lanes, zoomed in, as wide as their lanes with their markings, turn
 arrows, bus lanes in red and bike lanes in green, shaped into their
 junctions. View → Zebra crossings paints marked crossings on them.
+Stop lines go where lanes come into a junction, and at a traffic signal,
+stop or give way mapped on the road before it (dashed for a give way),
+across the lanes of the traffic it is for: as its `direction` or
+`traffic_signals:direction` says, else a one-way road's way, else the
+way to a junction near on one side only. When that can't be told, none
+is drawn.
+Below them, **Opacity** (20 to 100 %) lets the imagery's markings show
+through, to line lanes up with them or to click a road under them. V shows
+and hides them (also **Roads with their lanes: show/hide** in the
+command palette, Ctrl+K / ⌘K; another key in Settings > Keyboard and
+mouse).
 
 Tip: traffic drives on the right or left depending on the country; a
 road's own `driving_side` tag wins, and Settings → Modules → Lanes can

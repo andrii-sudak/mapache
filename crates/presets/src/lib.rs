@@ -76,6 +76,10 @@ pub enum FieldKind {
     /// An id in an outside service (`contact:instagram`, `ref:vatin`…),
     /// with its `pattern` and `url_format`.
     Identifier,
+    /// Who may go: `keys` are for everyone (`access`) and each mode
+    /// (`foot`, `motor_vehicle`, `bicycle`, `horse`), each one value from
+    /// `options`; their names in `key_labels` (iD's access field).
+    Access,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -92,6 +96,13 @@ pub struct Field {
     /// Human labels for option values.
     #[serde(default)]
     pub option_labels: BTreeMap<String, String>,
+    /// What an option value means, where the presets say (`dismount`:
+    /// "Access allowed but rider must dismount").
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub option_descriptions: BTreeMap<String, String>,
+    /// Names of `keys` (an access field's modes: All, Foot, Bicycles…).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub key_labels: BTreeMap<String, String>,
     #[serde(default)]
     pub placeholder: String,
     /// Offered on every preset (address, phone, website, wheelchair…).
@@ -280,6 +291,11 @@ pub struct Preset {
     pub roles: Vec<Role>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Presets usual on this one's vertices (a power line's towers, a
+    /// house's entrance), by id in the same pack, most usual first: iD's
+    /// `related.expectedVertices`. Suggestions, not rules.
+    #[serde(default)]
+    pub expected_vertices: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -468,6 +484,52 @@ impl PresetIndex {
         self.all().find(|&r| self.get(r).id == id)
     }
 
+    /// The presets usual on vertex `n`, from the presets of its ways (a
+    /// way without tags in a multipolygon: the multipolygon's), as their
+    /// `expected_vertices` list them: those more of them list first, then
+    /// by their place in the lists (as iD's schema asks). Only searchable
+    /// vertex presets. With the presets whose lists gave some.
+    pub fn expected_vertices(&self, ds: &DataSet, n: mapache_core::NodeIdx) -> (Vec<PresetRef>, Vec<PresetRef>) {
+        let mut parents: Vec<PresetRef> = Vec::new();
+        for w in ds.parent_ways(n) {
+            let way = Prim::Way(w);
+            let owner = if ds.tags(way).is_empty() {
+                ds.relations_of(way).iter().map(|&r| Prim::Relation(r)).find(|&r| ds.tag(r, "type") == Some("multipolygon"))
+            } else {
+                Some(way)
+            };
+            // The same preset twice (a line split there) counts once.
+            if let Some(r) = owner.and_then(|o| self.match_prim(ds, o)).filter(|r| !parents.contains(r)) {
+                parents.push(r);
+            }
+        }
+        // (preset, how many parents list it, its best place in a list)
+        let mut found: Vec<(PresetRef, usize, usize)> = Vec::new();
+        let mut on = Vec::new();
+        for &parent in &parents {
+            let pack = &self.packs[parent.pack].0;
+            for (place, id) in self.get(parent).expected_vertices.iter().enumerate() {
+                let Some(i) = pack.presets.iter().position(|p| &p.id == id) else { continue };
+                let (r, p) = (PresetRef { pack: parent.pack, preset: i }, &pack.presets[i]);
+                if !p.searchable || !p.geometry.contains(&Geometry::Vertex) {
+                    continue;
+                }
+                if !on.contains(&parent) {
+                    on.push(parent);
+                }
+                match found.iter_mut().find(|e| e.0 == r) {
+                    Some(e) => {
+                        e.1 += 1;
+                        e.2 = e.2.min(place);
+                    }
+                    None => found.push((r, 1, place)),
+                }
+            }
+        }
+        found.sort_by_key(|&(_, parents, place)| (std::cmp::Reverse(parents), place));
+        (found.into_iter().map(|e| e.0).collect(), on)
+    }
+
     /// Fields of a preset, resolved from its pack: each key once (see
     /// `Field::regional`).
     pub fn fields(&self, r: PresetRef) -> Vec<&Field> {
@@ -638,6 +700,59 @@ mod tests {
     use mapache_core::{LatLon, Meta, Tags};
 
     #[test]
+    fn usual_presets_on_a_vertex() {
+        use mapache_core::testkit::Builder;
+        let idx = PresetIndex::builtin();
+        let ids = |v: &[PresetRef]| v.iter().map(|&r| idx.get(r).id.clone()).collect::<Vec<_>>();
+        // A power line split at node y (one preset, counted once), with a
+        // minor line joining there or not; a house with a node on its
+        // wall; a multipolygon house whose outer way has no tags; a road.
+        let build = |minor_line: bool| {
+            let mut b = Builder::new();
+            let (x, y, z, m) = (b.point(0.0, 0.0), b.point(0.0, 0.001), b.point(0.0, 0.002), b.point(0.001, 0.001));
+            b.way(&[x, y], &[("power", "line")]);
+            b.way(&[y, z], &[("power", "line")]);
+            if minor_line {
+                b.way(&[y, m], &[("power", "minor_line")]);
+            }
+            let (h1, h2, h3, wall) = (b.point(0.01, 0.0), b.point(0.01, 0.001), b.point(0.011, 0.001), b.point(0.0105, 0.0));
+            b.way(&[h1, wall, h2, h3, h1], &[("building", "house")]);
+            let (o1, o2, o3, edge) = (b.point(0.02, 0.0), b.point(0.02, 0.001), b.point(0.021, 0.001), b.point(0.0205, 0.0));
+            let outer = b.way(&[o1, edge, o2, o3, o1], &[]);
+            b.rel(&[(Prim::Way(outer), "outer")], &[("type", "multipolygon"), ("building", "house")]);
+            let (lone, end) = (b.point(0.03, 0.0), b.point(0.03, 0.001));
+            b.way(&[lone, end], &[("highway", "residential")]);
+            (b.done(), y, wall, edge, lone)
+        };
+        let (ds, y, wall, edge, lone) = build(false);
+        // On the line: its list as it is, towers first.
+        let (on_line, by) = idx.expected_vertices(&ds, y);
+        assert_eq!(ids(&on_line)[..3], ["power/tower", "power/portal", "power/pole"]);
+        assert_eq!(ids(&by), ["power/line"]);
+        // A house's wall, and a multipolygon house's untagged outer way.
+        assert_eq!(ids(&idx.expected_vertices(&ds, wall).0), ["entrance"]);
+        assert_eq!(ids(&idx.expected_vertices(&ds, edge).0), ["entrance"]);
+        // A road lists none (yet): nothing.
+        let (none, by) = idx.expected_vertices(&ds, lone);
+        assert!(none.is_empty() && by.is_empty());
+        // A minor line joins: what both list comes before what one does
+        // (the switch only on the line, the street lamp only on the
+        // minor line), each once.
+        let (ds, y, ..) = build(true);
+        let (both, by) = idx.expected_vertices(&ds, y);
+        let both = ids(&both);
+        assert_eq!(by.len(), 2);
+        let at = |id: &str| both.iter().position(|x| x == id).unwrap();
+        for shared in ["power/tower", "power/pole", "power/transformer", "power/portal"] {
+            assert!(at(shared) < at("power/switch") && at(shared) < at("highway/street_lamp"), "{both:?}");
+        }
+        // The pole, first on the minor line, ahead of the portal, second
+        // on the line.
+        assert!(at("power/pole") < at("power/portal"), "{both:?}");
+        assert_eq!(both.iter().filter(|x| *x == "power/pole").count(), 1, "each once");
+    }
+
+    #[test]
     fn builtin_packs_parse_and_reference_valid_fields() {
         let idx = PresetIndex::builtin();
         for (pack, _) in idx.packs() {
@@ -778,7 +893,15 @@ mod tests {
         let structure = fields.iter().find(|f| f.kind == FieldKind::Structure).unwrap();
         assert!(structure.keys.contains(&"bridge".to_string()) && structure.keys.contains(&"tunnel".to_string()));
         assert_eq!(structure.option_label("bridge"), "Bridge");
-        assert!(fields.iter().any(|f| f.key == "access" && f.kind == FieldKind::Combo && f.options.contains(&"private".to_string())));
+        // Access: everyone and each mode, each its own value (iD's).
+        let access = fields.iter().find(|f| f.kind == FieldKind::Access).expect("an access field");
+        assert_eq!(access.keys, ["access", "foot", "motor_vehicle", "bicycle", "horse"]);
+        assert_eq!(access.key_labels.get("bicycle").map(String::as_str), Some("Bicycles"));
+        assert!(access.options.contains(&"dismount".to_string()));
+        assert_eq!(access.option_label("dismount"), "Dismount");
+        assert!(access.option_descriptions.get("dismount").is_some_and(|d| d.contains("dismount")));
+        // In use with a mode's value alone (bicycle=dismount).
+        assert!(access.in_use(["highway", "bicycle"].into_iter()));
     }
 
     #[test]

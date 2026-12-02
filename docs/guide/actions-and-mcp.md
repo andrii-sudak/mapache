@@ -8,6 +8,11 @@ tools an AI agent sees and every action. `mapache-cli describe <action>`
 explains one in full. How to connect an agent or run actions is in
 [Automation](automation.md).
 
+Ctrl+K / ⌘K and the shortcuts leave out the actions only a script has a
+use for: those that answer with data the app shows elsewhere (Get
+objects, Data summary, Your changesets…) and those whose params are
+what they set (the 3D view's camera, layers and options).
+
 ## MCP tools
 
 | To | Tools |
@@ -30,7 +35,7 @@ limits:
 - It never uploads: an action that uploads is refused. Only you upload,
   from the app.
 - An action that opens or saves files or uses the network needs that
-  access; Mapache asks you when it happens (Automation → AI Agents).
+  access; Mapache asks you when it happens (Settings > Automation).
 - It undoes and redoes only its own steps. It can't move through your
   history (`edit.history_go`), start a new session (`session.reset`),
   merge layers (`layer.merge`) or close a layer with unsaved edits.
@@ -119,7 +124,7 @@ besides the open data.
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
 | Add point | `draw.node` | `lat` `lon` [`tags`] |  |
-| Add rectangle | `draw.rectangle` | `a` `b` `c` [`a_node`] [`b_node`] [`a_on`] [`b_on`] [`tags`] |  |
+| Add rectangle | `draw.rectangle` | `a` `b` `c` [`a_node`] [`b_node`] [`a_on`] [`b_on`] [`extend`] [`tags`] |  |
 | Add way | `draw.way` | `nodes` [`closed`] [`tags`] |  |
 
 ### Selection
@@ -211,31 +216,6 @@ besides the open data.
 | Turn a module on or off | `module.set` | `id` `enabled` |  |
 | List actions | `app.actions` |  |  |
 
-### Ontologies
-
-| Action | id | Params | Reaches |
-| --- | --- | --- | --- |
-| Ontology pack | `ontology.get` | `id` |  |
-| Ontology packs | `ontology.list` |  |  |
-| Ontology catalog | `ontology.catalog` | [`refresh`] | network |
-| Install an ontology pack | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | files, network |
-| Export an ontology pack | `ontology.export` | `id` [`path`] | files |
-| Remove an ontology pack | `ontology.remove` | `id` | files |
-| Turn an ontology pack on or off | `ontology.enable` | `id` `on` | files |
-| Make an ontology pack | `ontology.generate` | `source` | files |
-| Classify with ontologies | `ontology.classify` | [`ids`] [`pack`] |  |
-| Check against ontologies | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
-
-### Analysis
-
-| Action | id | Params | Reaches |
-| --- | --- | --- | --- |
-| Analyse the data | `analysis.summary` | [`area`] [`issues`] |  |
-| Analysis grid | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
-| Export the analysis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | files |
-| Coverage gaps | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
-| Objects missing keys | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
-
 ### 3D view
 
 | Action | id | Params | Reaches |
@@ -253,6 +233,31 @@ besides the open data.
 | --- | --- | --- | --- |
 | Edit precisely | `shapes.edit` | [`ids`] [`at`] [`rotation`] |  |
 | Precision shapes | `shapes.editor` | [`design`] |  |
+
+### Analysis
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
+| Analyse the data | `analysis.summary` | [`area`] [`issues`] |  |
+| Analysis grid | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
+| Export the analysis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | files |
+| Coverage gaps | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
+| Objects missing keys | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
+
+### Ontologies
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
+| Ontology pack | `ontology.get` | `id` |  |
+| Ontology packs | `ontology.list` |  |  |
+| Ontology catalog | `ontology.catalog` | [`refresh`] | network |
+| Install an ontology pack | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | files, network |
+| Export an ontology pack | `ontology.export` | `id` [`path`] | files |
+| Remove an ontology pack | `ontology.remove` | `id` | files |
+| Turn an ontology pack on or off | `ontology.enable` | `id` `on` | files |
+| Make an ontology pack | `ontology.generate` | `source` | files |
+| Classify with ontologies | `ontology.classify` | [`ids`] [`pack`] |  |
+| Check against ontologies | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
 
 ### Transform
 
@@ -278,9 +283,42 @@ besides the open data.
 | Reverse way | `tool.reverse_way` |  |  |
 | Parallel way | `tool.parallel` | [`distance`] |  |
 | Extrude | `tool.extrude` | [`distance`] |  |
-| Split a sidewalk by facades | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
 | Merge parts | `tool.building_merge_parts` |  |  |
 | Split into parts along a line | `tool.building_split_line` |  |  |
+| Split a sidewalk by facades | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
+
+### Panels
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
+| Point it at | `tool.aim_direction` | `…` |  |
+| Set a brand's tags | `tool.brand_set` | `…` |  |
+| Set building height and roof | `tool.building_set` | `…` |  |
+| Split into houses | `tool.building_split_row` | [`parts`] `…` |  |
+| Square to the street | `tool.building_align_street` | `…` |  |
+| Make a part of its outline | `tool.building_make_part` | `…` |  |
+| Split into parts | `tool.building_split_parts` | `…` |  |
+| Add a round part | `tool.building_round_part` | [`radius`] [`sides`] `…` |  |
+| Height from its parts | `tool.building_height_from_parts` | `…` |  |
+| Same 3D tags as the first | `tool.building_copy_3d` | `…` |  |
+| Group in a building relation | `tool.building_relation` | `…` |  |
+| Make parts of what is left | `tool.building_fill_parts` | `…` |  |
+| Paste 3D tags | `tool.building_paste_3d` | `…` |  |
+| Set a road's lanes | `tool.lanes_set` | `…` |  |
+| Change lanes from here | `tool.lanes_split` | `…` |  |
+| Snap kerbs to the road's edges | `tool.lanes_snap_kerbs` | `…` |  |
+| Connect lanes | `tool.lanes_connect` | `…` |  |
+| Split the roads here | `tool.lanes_split_junction` | `…` |  |
+| Set opening hours | `tool.hours_set` | `…` |  |
+| Place a precise shape | `tool.shape_place` | `…` |  |
+| Put precise shapes back | `tool.shape_apply` | `…` |  |
+| Set a street's sidewalk | `tool.sidewalk_set` | `…` |  |
+| Set a crossing | `tool.crossing_set` | `…` |  |
+| Draw a street's sidewalk apart | `tool.sidewalk_draw` | `…` |  |
+| Generate sidewalks | `tool.sidewalks_generate` | `…` |  |
+| Move a sidewalk sideways | `tool.sidewalk_shift` | `…` |  |
+| Make a sidewalk parallel to its street | `tool.sidewalk_parallel` | `…` |  |
+| Set a turn | `tool.turn_set` | `…` |  |
 
 ### Topology
 
@@ -318,37 +356,5 @@ besides the open data.
 | Reverse route | `tool.pt_reverse_route` |  |  |
 | Create line | `tool.pt_create_master` |  |  |
 | Create return route | `tool.pt_create_return` |  |  |
-
-### Panels
-
-| Action | id | Params | Reaches |
-| --- | --- | --- | --- |
-| Set a turn | `tool.turn_set` | `…` |  |
-| Set a street's sidewalk | `tool.sidewalk_set` | `…` |  |
-| Set a crossing | `tool.crossing_set` | `…` |  |
-| Draw a street's sidewalk apart | `tool.sidewalk_draw` | `…` |  |
-| Generate sidewalks | `tool.sidewalks_generate` | `…` |  |
-| Move a sidewalk sideways | `tool.sidewalk_shift` | `…` |  |
-| Make a sidewalk parallel to its street | `tool.sidewalk_parallel` | `…` |  |
-| Set building height and roof | `tool.building_set` | `…` |  |
-| Split into houses | `tool.building_split_row` | [`parts`] `…` |  |
-| Square to the street | `tool.building_align_street` | `…` |  |
-| Make a part of its outline | `tool.building_make_part` | `…` |  |
-| Split into parts | `tool.building_split_parts` | `…` |  |
-| Add a round part | `tool.building_round_part` | [`radius`] [`sides`] `…` |  |
-| Height from its parts | `tool.building_height_from_parts` | `…` |  |
-| Same 3D tags as the first | `tool.building_copy_3d` | `…` |  |
-| Group in a building relation | `tool.building_relation` | `…` |  |
-| Make parts of what is left | `tool.building_fill_parts` | `…` |  |
-| Paste 3D tags | `tool.building_paste_3d` | `…` |  |
-| Set a road's lanes | `tool.lanes_set` | `…` |  |
-| Change lanes from here | `tool.lanes_split` | `…` |  |
-| Snap kerbs to the road's edges | `tool.lanes_snap_kerbs` | `…` |  |
-| Connect lanes | `tool.lanes_connect` | `…` |  |
-| Split the roads here | `tool.lanes_split_junction` | `…` |  |
-| Set opening hours | `tool.hours_set` | `…` |  |
-| Set a brand's tags | `tool.brand_set` | `…` |  |
-| Place a precise shape | `tool.shape_place` | `…` |  |
-| Put precise shapes back | `tool.shape_apply` | `…` |  |
 
 <!-- actions end -->

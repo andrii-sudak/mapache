@@ -122,7 +122,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
 
 impl Module for Brands {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "brands", name: "Brands", description: "Brands, operators and networks of the Name Suggestion Index: offered for places, applied when you choose", opt_in: true }
+        ModuleInfo { id: "brands", name: "Brands", description: "Brands, operators and networks of the Name Suggestion Index: offered for places, applied when you choose", opt_in: true, early: false }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

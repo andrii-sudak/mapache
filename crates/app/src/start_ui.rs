@@ -39,6 +39,10 @@ pub struct StartState<'a> {
     pub version: String,
     /// A version opened for the first time: its release page.
     pub new_version: Option<String>,
+    /// A newer version out (GitHub says so): its release page.
+    pub available: Option<String>,
+    /// Not asking about newer versions: a link to the setting.
+    pub updates_off: bool,
     /// Uploads go to the development server: its address.
     pub dev_server: Option<String>,
     pub recover: &'a mut Vec<(autosave::Found, bool)>,
@@ -52,11 +56,13 @@ pub struct StartWindow {
     pub open: bool,
     /// The tip shown (it goes round the list).
     pub tip: usize,
+    /// The app icon beside the version, once loaded.
+    logo: Option<egui::TextureHandle>,
 }
 
 impl StartWindow {
     pub fn new(open: bool, tip: usize) -> Self {
-        StartWindow { open, tip }
+        StartWindow { open, tip, logo: None }
     }
 
     pub fn ui(&mut self, ctx: &egui::Context, st: StartState) -> Vec<StartOut> {
@@ -82,7 +88,8 @@ impl StartWindow {
             .show(ctx, |ui| {
                 ui.set_width(theme::ROW * 26.0);
                 // Blocks a group apart, as settings' groups.
-                header(ui, &st, &mut out);
+                let logo = self.logo.get_or_insert_with(|| ui.ctx().load_texture("start_logo", crate::icons::logo(96), egui::TextureOptions::LINEAR)).clone();
+                header(ui, &st, &logo, &mut out);
                 if !st.recover.is_empty() {
                     theme::group_gap(ui);
                     recover(ui, st.recover, &mut out);
@@ -143,23 +150,34 @@ impl StartWindow {
     }
 }
 
-fn header(ui: &mut egui::Ui, st: &StartState, out: &mut Vec<StartOut>) {
+/// The app icon and the version; on the right, a newer version out,
+/// else what's new in this one (opened for the first time), else (not
+/// asking) the way to be told of newer ones.
+fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &mut Vec<StartOut>) {
+    let release = |v: &str| StartOut::Url(format!("https://github.com/oxcar/mapache/releases/tag/v{v}"));
     ui.horizontal(|ui| {
+        ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(theme::ROW, theme::ROW)));
         ui.label(egui::RichText::new(&st.version).weak());
-        if let Some(v) = &st.new_version {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.link(icons::with("sparkles", &trf("What's new in {version}", &[("version", v)]))).clicked() {
-                    out.push(StartOut::Url(format!("https://github.com/oxcar/mapache/releases/tag/v{v}")));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(v) = &st.available {
+                if ui.link(icons::with("download", &trf("Mapache {version} is out", &[("version", v)]))).clicked() {
+                    out.push(release(v));
                 }
-            });
-        }
+            } else if let Some(v) = &st.new_version {
+                if ui.link(icons::with("sparkles", &trf("What's new in {version}", &[("version", v)]))).clicked() {
+                    out.push(release(v));
+                }
+            } else if st.updates_off && ui.link(tr("Tell me about new versions")).on_hover_text(tr("Settings > General > Updates")).clicked() {
+                out.push(StartOut::Settings("general"));
+            }
+        });
     });
     if let Some(host) = &st.dev_server {
         ui.add_space(theme::space::S);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(icons::with("flask-conical", &trf("Development server: what you upload goes to {host}, for trying things out, not to OpenStreetMap.", &[("host", host)]))).color(theme::warning(ui)));
             if ui.link(tr("Change")).clicked() {
-                out.push(StartOut::Settings("account"));
+                out.push(StartOut::Settings("services"));
             }
         });
     }
@@ -282,7 +300,7 @@ fn recent_downloads(ui: &mut egui::Ui, list: &[RecentDownload], out: &mut Vec<St
 fn footer(ui: &mut egui::Ui, show: bool, out: &mut Vec<StartOut>) {
     ui.horizontal(|ui| {
         let mut on = show;
-        if ui.checkbox(&mut on, tr("Show when Mapache opens")).on_hover_text(tr("Also in Settings > Map > At start, and Help > Start Window")).changed() {
+        if ui.checkbox(&mut on, tr("Show when Mapache opens")).on_hover_text(tr("Also in Settings > General > At start, and Help > Start Window")).changed() {
             out.push(StartOut::ShowAtStart(on));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

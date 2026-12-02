@@ -32,5 +32,5 @@ objetos que cambiaste fuera del límite de la tarea.
 
 ## Consejos
 
-- Si JOSM está abierto, ocupa el puerto. En Ajustes → Interfaz → Control
+- Si JOSM está abierto, ocupa el puerto. En Ajustes > Automatización > Control
   remoto puedes desactivar esta función o volver a intentarlo.

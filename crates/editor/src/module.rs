@@ -22,6 +22,9 @@ pub struct ModuleInfo {
     pub description: &'static str,
     /// Off until the user turns it on (Settings → Modules).
     pub opt_in: bool,
+    /// In early development: it works, but much is still missing or will
+    /// change (Settings → Modules says so).
+    pub early: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -2,7 +2,7 @@
 //! the whole of OpenStreetMap uses most (taginfo), and which tags the OSM
 //! wiki marks as outdated. Looked up in the background; values and wiki
 //! answers are kept on disk for two weeks. Only keys and values are sent.
-//! Settings → Interface turns it off. With the wiki downloaded for
+//! Settings → Tagging turns it off. With the wiki downloaded for
 //! offline use (`tag.wiki_offline`), wiki answers come from that copy and
 //! nothing is sent for them.
 

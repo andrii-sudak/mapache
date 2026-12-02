@@ -16,8 +16,8 @@ capas de imágenes, cada una con su propia opacidad.
   para moverla. El botón de las personas te muestra los desfases que otros
   mapeadores midieron cerca.
 - **Claves.** Mapbox Satellite, Thunderforest, Bing Maps Aerial y Azure Maps
-  necesitan tu propia clave, que se pone en Ajustes → Mapa → Claves de
-  imágenes.
+  necesitan tu propia clave, que se pone en Ajustes > Servicios > Claves
+  de imágenes.
 - **Desde una dirección…** añade imágenes propias (el vuelo de un dron, la
   ortofoto de tu ciudad) a partir de una dirección de teselas o WMS.
 
@@ -34,6 +34,18 @@ ve.
 - Puedes ocultar niveles (por ejemplo, el metro bajo tierra).
 - También activas **Iconos en los puntos**, las flechas de sentido único y
   el sombreado de las zonas que no has descargado.
+- Una vía seleccionada muestra con flechas el sentido en que está dibujada,
+  que es al que se refieren `forward` y `backward`, también en las calles de
+  doble sentido. Las flechas de sentido único dicen por dónde va el tráfico.
+- Un punto con dirección (`direction`, `camera:direction`,
+  `light:direction`…) muestra hacia dónde mira con un cono bajo su icono, o
+  un abanico si es un rango como `0-90`. Una señal de stop con `forward`
+  en su vía es para el tráfico que va en el sentido en que está dibujada,
+  así que su cono mira hacia ese tráfico, hacia atrás por la vía (con
+  `backward`, al revés).
+- Para indicar la dirección, el campo del panel tiene una brújula (haz clic
+  o arrastra; con Shift va de 45 en 45°) y un botón de mira. Con él haces
+  clic en el mapa hacia donde mira el punto, y su cono sigue al puntero.
 
 Vista → Wireframe muestra solo la geometría, sin estilo, y vuelve al estilo
 normal. Cuando alejas el mapa, lo más pequeño deja de dibujarse; una nota
@@ -43,10 +55,14 @@ abajo a la izquierda te dice qué se ocultó.
 
 ## Estilos y ajustes
 
-- **Ajustes** (Ctrl+, / ⌘,). En Ajustes → Interfaz eliges el tema oscuro o claro y el
-  idioma (inglés o español). También están los **atajos** (haz clic en uno y
-  pulsa las teclas nuevas; con **Atajos como** Mapache o JOSM partes de las
-  teclas de JOSM si estás acostumbrado a ellas) y tu cuenta de OSM.
+- **Ajustes** (Ctrl+, / ⌘,). En Ajustes > General eliges el tema oscuro o
+  claro y el idioma (inglés o español), y si quieres ver la etiqueta azul
+  que aparece arriba en el mapa y explica qué hacer en cada modo (dibujar,
+  el modo edificios, la herramienta de un módulo). En Ajustes > Teclado y ratón eliges
+  qué hacen arrastrar y los dos dedos, y cambias los **atajos** (haz clic en
+  uno y pulsa las teclas nuevas; con **Atajos como** Mapache o JOSM partes
+  de las teclas de JOSM si estás acostumbrado a ellas). Tu cuenta de OSM
+  está en Ajustes > Servicios.
 - En Ajustes → Mapa eliges el estilo del mapa (Oscuro, Claro, Wireframe o un
   archivo MapCSS), el fondo con el que se abre la app e **Iconos de puntos**, para
   cambiar o quitar el icono de algunos puntos.

@@ -107,6 +107,11 @@ pub struct Outliner {
     pub color_sidewalks: bool,
     pub show_lanes: bool,
     pub show_zebras: bool,
+    /// Roads with their lanes: how opaque (%), and whether it changed.
+    pub lanes_opacity: u8,
+    pub lanes_opacity_changed: bool,
+    /// The slider let go (or a step without dragging): keep the value.
+    pub lanes_opacity_done: bool,
     new_filter: String,
     /// Imagery layer whose offset controls are open.
     offset_open: Option<usize>,
@@ -201,6 +206,9 @@ impl Default for Outliner {
             color_sidewalks: false,
             show_lanes: true,
             show_zebras: true,
+            lanes_opacity: 100,
+            lanes_opacity_changed: false,
+            lanes_opacity_done: false,
             new_filter: String::new(),
             new_filter_dim: false,
             offset_open: None,
@@ -481,6 +489,10 @@ impl Outliner {
                     if ui.checkbox(&mut z, tr("Zebra crossings")).on_hover_text(tr("Marked pedestrian crossings painted on roads drawn with lanes")).changed() {
                         cmds.push("ui.toggle_zebras");
                     }
+                    // Less opaque: the imagery's markings show through.
+                    let r = ui.add(egui::Slider::new(&mut self.lanes_opacity, 20..=100).suffix(" %").text(tr("Opacity"))).on_hover_text(tr("How opaque roads drawn with their lanes are: lower it to see the imagery's markings under them"));
+                    self.lanes_opacity_changed |= r.changed();
+                    self.lanes_opacity_done |= r.drag_stopped() || (r.changed() && !r.dragged());
                 });
             }
         }
@@ -886,7 +898,7 @@ impl Outliner {
                     cmds.push("app.add_panoramax");
                     ui.close();
                 }
-                if ui.button(icons::with("camera", tr("Mapillary photos"))).on_hover_text(tr("Street-level photos from Mapillary (needs a client token, Settings → Map)")).clicked() {
+                if ui.button(icons::with("camera", tr("Mapillary photos"))).on_hover_text(tr("Street-level photos from Mapillary (needs a client token, Settings → Services)")).clicked() {
                     cmds.push("app.add_mapillary");
                     ui.close();
                 }
@@ -904,7 +916,7 @@ impl Outliner {
                     let tip = if source == crate::photos::Source::Local {
                         crate::i18n::trnf("{n} photo from {dirs}", "{n} photos from {dirs}", photos.local.len(), &[("dirs", &photos.local_dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", "))])
                     } else if source == crate::photos::Source::Mapillary && photos.mapillary_token.trim().is_empty() {
-                        tr("Needs a client token (Settings → Map)").to_string()
+                        tr("Needs a client token (Settings → Services)").to_string()
                     } else if scale > source.max_scale() {
                         trf("Zoom in (under {scale} m/pt) to see them", &[("scale", &source.max_scale())])
                     } else {

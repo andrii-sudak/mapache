@@ -6,20 +6,21 @@ use mapache_editor::config::Settings;
 use mapache_editor::module::Module;
 use mapache_editor::Editor;
 
-/// The modules, in the order they show (Settings → Modules).
+/// The modules, by name, those in early development last (Settings →
+/// Modules sorts them again by their names in the interface's language).
 pub fn all() -> Vec<Box<dyn Module>> {
     vec![
-        Box::new(mapache_mod_transit::PublicTransport),
-        Box::new(mapache_mod_turns::Turns),
-        Box::new(mapache_mod_sidewalks::Sidewalks),
+        Box::new(mapache_mod_view3d::View3d),
+        Box::new(mapache_mod_brands::Brands),
         Box::new(mapache_mod_buildings::Buildings),
         Box::new(mapache_mod_lanes::Lanes),
         Box::new(mapache_mod_hours::Hours),
-        Box::new(mapache_mod_brands::Brands),
-        Box::new(mapache_mod_ontology::Ontology),
-        Box::new(mapache_mod_analysis::Analysis),
-        Box::new(mapache_mod_view3d::View3d),
         Box::new(mapache_mod_shapes::Shapes),
+        Box::new(mapache_mod_sidewalks::Sidewalks),
+        Box::new(mapache_mod_turns::Turns),
+        Box::new(mapache_mod_analysis::Analysis),
+        Box::new(mapache_mod_ontology::Ontology),
+        Box::new(mapache_mod_transit::PublicTransport),
     ]
 }
 
@@ -43,6 +44,14 @@ pub fn chosen(settings: &Settings) -> impl Fn(&mapache_editor::module::ModuleInf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn by_name_early_ones_last() {
+        let keys: Vec<(bool, String)> = all().iter().map(|m| (m.info().early, m.info().name.to_lowercase())).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+    }
 
     #[test]
     fn every_module_once_and_off_until_chosen() {

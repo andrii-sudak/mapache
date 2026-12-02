@@ -12,13 +12,22 @@ use crate::i18n::{tr, trf, trn};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Interface,
+    /// How the app looks and starts: theme, colors, language, at start.
+    General,
+    /// How the map is drawn: its style, style layers, point icons, the
+    /// background at start.
     Map,
-    Keymap,
+    /// The controls: mouse and trackpad, and the shortcuts.
+    Keyboard,
+    /// Presets, and the help taginfo and the OSM wiki give when tagging.
+    Tagging,
     Modules,
-    Presets,
     Validation,
-    Account,
+    /// The servers and keys Mapache uses: OSM accounts, Overpass, imagery
+    /// keys, street photos.
+    Services,
+    /// What else works with Mapache: remote control, AI agents.
+    Automation,
 }
 
 #[derive(Default)]
@@ -66,16 +75,19 @@ pub struct SettingsWindow {
 
 /// What the window asks the app to do.
 pub enum Out {
+    /// A change to what AI agents may do (Automation), as their window
+    /// makes it.
+    Agents(crate::agents_ui::Out),
     Call(ActionCall),
     App(&'static str),
     /// The keymap changed: rebind keys and menus, save.
     KeymapChanged,
     /// Whose default shortcuts: "mapache" or "josm".
     SetKeymapPreset(&'static str),
-    /// Settings > Map > Mouse and trackpad: a left drag on empty map
+    /// Settings > Keyboard and mouse > Mouse and trackpad: a left drag on empty map
     /// moves it.
     SetDragPans(bool),
-    /// Settings > Map > Mouse and trackpad: two fingers move the map.
+    /// Settings > Keyboard and mouse > Mouse and trackpad: two fingers move the map.
     SetPadPans(bool),
     LightUi(bool),
     /// The accent color (None: the default).
@@ -91,6 +103,9 @@ pub enum Out {
     SetLanguage(&'static str),
     /// Ask taginfo and the OSM wiki while tagging.
     SetTagHints(bool),
+    SetModeHelp(bool),
+    /// Ask GitHub whether a newer version is out (start window).
+    SetCheckUpdates(bool),
     /// The Overpass instance asked first (its endpoint; empty: the
     /// default).
     SetOverpass(String),
@@ -140,7 +155,7 @@ pub enum Out {
     InstallOntology(serde_json::Value),
 }
 
-/// A server's account, as Settings → Account shows it.
+/// A server's account, as Settings → Services shows it.
 pub struct ServerAccount {
     pub live: bool,
     /// The server's site, for the user's profile link.
@@ -198,9 +213,16 @@ pub struct State<'a> {
     pub remote_error: Option<&'a str>,
     /// Suggestions from taginfo and outdated tags from the wiki.
     pub tag_hints: bool,
+    /// What to do in a map mode, over the map.
+    pub mode_help: bool,
+    /// Ask GitHub whether a newer version is out.
+    pub check_updates: bool,
     /// Sidewalks module: the user's road widths by kind.
     pub road_widths: &'a std::collections::BTreeMap<String, f64>,
     pub driving_side: &'a str,
+    /// AI agents (Automation): what they may do, who is connected, what
+    /// they did lately.
+    pub agents: crate::agents_ui::State,
 }
 
 impl SettingsWindow {
@@ -209,17 +231,20 @@ impl SettingsWindow {
         self.capturing = None;
     }
 
-    /// Open at a section by name ("interface", "map", "keymap", "account").
+    /// Open at a section by name ("general", "map", "keyboard", "tagging",
+    /// "modules", "validation", "services", "automation"; the names before
+    /// 2026.12.2 too: "interface", "keymap", "presets", "account").
     pub fn show_section(&mut self, name: &str) {
         self.show();
         self.section = Some(match name {
             "map" => Section::Map,
-            "keymap" => Section::Keymap,
+            "keyboard" | "keymap" => Section::Keyboard,
+            "tagging" | "presets" => Section::Tagging,
             "modules" => Section::Modules,
-            "presets" => Section::Presets,
             "validation" => Section::Validation,
-            "account" => Section::Account,
-            _ => Section::Interface,
+            "services" | "account" => Section::Services,
+            "automation" => Section::Automation,
+            _ => Section::General,
         });
     }
 
@@ -283,18 +308,20 @@ impl SettingsWindow {
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        ui.set_width(150.0);
+                        // Wide enough for the longest name ("Keyboard and mouse").
+                        ui.set_width(185.0);
                         ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
                         for (s, icon, label) in [
-                            (Section::Interface, "panels-top-left", tr("Interface")),
+                            (Section::General, "panels-top-left", tr("General")),
                             (Section::Map, "map", tr("Map")),
-                            (Section::Keymap, "keyboard", tr("Keymap")),
+                            (Section::Keyboard, "keyboard", tr("Keyboard and mouse")),
+                            (Section::Tagging, "tag", tr("Tagging")),
                             (Section::Modules, "puzzle", tr("Modules")),
-                            (Section::Presets, "shapes", tr("Presets")),
                             (Section::Validation, "list-checks", tr("Validation")),
-                            (Section::Account, "user", tr("Account")),
+                            (Section::Services, "server", tr("Services")),
+                            (Section::Automation, "bot", tr("Automation")),
                         ] {
-                            let on = self.section.unwrap_or(Section::Interface) == s;
+                            let on = self.section.unwrap_or(Section::General) == s;
                             if crate::theme::list_row(ui, on, &icons::with(icon, label), false).clicked() {
                                 self.section = Some(s);
                                 self.capturing = None;
@@ -302,37 +329,57 @@ impl SettingsWindow {
                         }
                     });
                     ui.add(egui::Separator::default().vertical().spacing(crate::theme::space::L));
-                    ui.vertical(|ui| match self.section.unwrap_or(Section::Interface) {
-                        Section::Interface => interface(ui, st, &mut out),
+                    ui.vertical(|ui| match self.section.unwrap_or(Section::General) {
+                        Section::General => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| general(ui, st, &mut out));
+                        }
                         Section::Map => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                mouse(ui, st, &mut out);
-                                crate::theme::group_gap(ui);
                                 map(ui, st, &mut out);
-                                crate::theme::group_gap(ui);
-                                self.imagery_keys(ui, st, &mut out);
-                                crate::theme::group_gap(ui);
-                                crate::theme::group_title(ui, tr("Street photos"), Some(tr("Mapillary, paste a client token (mapillary.com → Developers → register an app).")));
-                                let token = self.mapillary.get_or_insert_with(|| st.mapillary_token.to_string());
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::TextEdit::singleline(token).password(true).hint_text(tr("Mapillary client token (MLY|…)")).desired_width(320.0).font(egui::TextStyle::Monospace));
-                                    if ui.add_enabled(token.trim() != st.mapillary_token, egui::Button::new(tr("Save"))).clicked() {
-                                        out.push(Out::SetMapillaryToken(token.trim().to_string()));
-                                    }
-                                });
                                 crate::theme::group_gap(ui);
                                 self.icon_rules(ui, st, &mut out);
                             });
                         }
-                        Section::Keymap => self.keymap(ui, keys, st, &mut out),
+                        // The shortcuts' list scrolls by itself, under the mouse.
+                        Section::Keyboard => {
+                            mouse(ui, st, &mut out);
+                            crate::theme::group_gap(ui);
+                            crate::theme::group_title(ui, tr("Shortcuts"), None);
+                            self.keymap(ui, keys, st, &mut out);
+                        }
                         Section::Modules => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| modules(ui, st, &mut out, &mut self.onto_confirm, &mut self.onto_url, &mut self.onto_accept_url));
                         }
-                        Section::Presets => self.presets(ui, st, &mut out),
+                        Section::Tagging => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                                self.presets(ui, st, &mut out);
+                                crate::theme::group_gap(ui);
+                                tagging_help(ui, st, &mut out);
+                            });
+                        }
                         Section::Validation => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.validation(ui, st, &mut out));
                         }
-                        Section::Account => self.account(ui, st, &mut out),
+                        // What Mapache connects to, and the keys it needs there.
+                        Section::Services => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                                self.account(ui, st, &mut out);
+                                crate::theme::group_gap(ui);
+                                self.imagery_keys(ui, st, &mut out);
+                                crate::theme::group_gap(ui);
+                                self.street_photos(ui, st, &mut out);
+                            });
+                        }
+                        Section::Automation => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                                remote_control(ui, st, &mut out);
+                                crate::theme::group_gap(ui);
+                                crate::theme::group_title(ui, tr("AI agents"), None);
+                                let mut agents = Vec::new();
+                                crate::agents_ui::section(ui, &st.agents, &mut agents);
+                                out.extend(agents.into_iter().map(Out::Agents));
+                            });
+                        }
                     });
                 });
             });
@@ -344,6 +391,18 @@ impl SettingsWindow {
     }
 
     /// Keys for imagery that needs one of the user's (Mapbox, Bing…).
+    /// Mapillary's client token, for the street photos layer.
+    fn street_photos(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
+        crate::theme::group_title(ui, tr("Street photos"), Some(tr("Mapillary, paste a client token (mapillary.com → Developers → register an app).")));
+        let token = self.mapillary.get_or_insert_with(|| st.mapillary_token.to_string());
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(token).password(true).hint_text(tr("Mapillary client token (MLY|…)")).desired_width(320.0).font(egui::TextStyle::Monospace));
+            if ui.add_enabled(token.trim() != st.mapillary_token, egui::Button::new(tr("Save"))).clicked() {
+                out.push(Out::SetMapillaryToken(token.trim().to_string()));
+            }
+        });
+    }
+
     fn imagery_keys(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         crate::theme::group_title(ui, tr("Imagery keys"), Some(tr("Some imagery needs a key of yours. With one, it shows in Layers → Add → Imagery for this area. Keys stay in your settings on this computer.")));
         let typed = self.imagery_keys.get_or_insert_with(|| st.imagery_keys.clone());
@@ -1054,7 +1113,6 @@ impl SettingsWindow {
 const SHOW_ACCENT: bool = false;
 
 fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-    crate::theme::group_title(ui, tr("Colors"), None);
     // Ready accents: the logo's yellow, mustard, teal, orange, blue,
     // grey.
     const READY: [[u8; 3]; 6] = [[0xff, 0xdc, 0x00], [0xc9, 0x9a, 0x2e], [0x2a, 0x9d, 0x8f], [0xe0, 0x7a, 0x2f], [0x47, 0x72, 0xb3], [0x8a, 0x8a, 0x90]];
@@ -1109,7 +1167,9 @@ fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-fn interface(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
+/// General: the theme with its colors, the language, and what Mapache
+/// opens with.
+fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Theme"), Some(tr("The map has its own style (Map section).")));
     ui.horizontal(|ui| {
         if ui.add(egui::Button::selectable(!st.light_ui, icons::with("moon", tr("Dark")))).clicked() {
@@ -1119,7 +1179,7 @@ fn interface(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             out.push(Out::LightUi(true));
         }
     });
-    crate::theme::group_gap(ui);
+    ui.add_space(crate::theme::space::M);
     colors(ui, st, out);
     crate::theme::group_gap(ui);
     crate::theme::group_title(ui, tr("Language"), Some(tr("Menus, panels, tools, presets and messages. Rules downloaded from JOSM keep their own wording.")));
@@ -1134,6 +1194,30 @@ fn interface(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         }
     });
     crate::theme::group_gap(ui);
+    crate::theme::group_title(ui, tr("Help"), None);
+    let mut on = st.mode_help;
+    ui.horizontal(|ui| {
+        if ui.checkbox(&mut on, tr("Show what to do in a map mode, over the map")).changed() {
+            out.push(Out::SetModeHelp(on));
+        }
+        crate::theme::info(ui, tr("Drawing, building mode, a new note, an area to download, and the modules' tools on the map (cutting a building, moving a sidewalk…): a blue tag at the top of the map says what each click does and how to leave."));
+    });
+    crate::theme::group_gap(ui);
+    crate::theme::group_title(ui, tr("Updates"), None);
+    let mut on = st.check_updates;
+    ui.horizontal(|ui| {
+        if ui.checkbox(&mut on, tr("Tell me in the start window when a new version is out")).changed() {
+            out.push(Out::SetCheckUpdates(on));
+        }
+        crate::theme::info(ui, tr("Mapache asks GitHub at most once a day, when the start window opens. It sends nothing but its version."));
+    });
+    crate::theme::group_gap(ui);
+    at_start(ui, st, out);
+}
+
+/// Suggestions from taginfo and outdated tags from the OSM wiki, and the
+/// wiki kept for offline use.
+fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Tagging help"), None);
     let mut on = st.tag_hints;
     ui.horizontal(|ui| {
@@ -1176,7 +1260,10 @@ fn interface(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     if let Some(e) = &off.error {
         ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::tr_msg(e))).color(crate::theme::warning(ui)));
     }
-    crate::theme::group_gap(ui);
+}
+
+/// "Edit in JOSM" links from the browser, on port 8111.
+fn remote_control(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Remote control"), None);
     let mut on = st.remote_on;
     ui.horizontal(|ui| {
@@ -1230,7 +1317,10 @@ impl SettingsWindow {
 }
 
 fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, accept_url: &mut bool) {
-    let all: Vec<_> = st.editor.modules().collect();
+    // In alphabetical order in the interface's language, those in early
+    // development last.
+    let mut all: Vec<_> = st.editor.modules().collect();
+    all.sort_by_cached_key(|(m, _)| (m.early, mapache_core::text::fold(tr(m.name))));
     let on = all.iter().filter(|(_, e)| *e).count();
     // How many are on in view, what they are in the (i).
     ui.horizontal(|ui| {
@@ -1249,13 +1339,19 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
                 if ui.checkbox(&mut on, if enabled { name } else { name.weak() }).changed() {
                     out.push(Out::SetModule(info.id.to_string(), on));
                 }
-                if enabled {
+                // What it does, in the (i): the cards stay short.
+                crate::theme::info(ui, tr(info.description));
+                if enabled || info.early {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        crate::theme::pill(ui, tr("On"));
+                        if enabled {
+                            crate::theme::pill(ui, tr("On"));
+                        }
+                        if info.early {
+                            crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change: check what it does before uploading."));
+                        }
                     });
                 }
             });
-            ui.label(crate::theme::hint(tr(info.description)));
             let options = match info.id {
                 "sidewalks" => Some(tr("Street widths by kind")),
                 "lanes" => Some(tr("Driving side")),
@@ -1575,6 +1671,21 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         out.push(Out::App("app.style_catalog"));
     }
     crate::theme::group_gap(ui);
+    crate::theme::group_title(ui, tr("Background at start"), Some(tr("Shown when Mapache opens; more imagery is in Layers → Add.")));
+    ui.horizontal_wrapped(|ui| {
+        if ui.add(egui::Button::selectable(st.start_imagery.is_none(), "None")).clicked() {
+            out.push(Out::SetStartImagery(None));
+        }
+        for s in crate::imagery::builtin() {
+            if ui.add(egui::Button::selectable(st.start_imagery == Some(s.id.as_str()), icons::with("image", &s.name))).clicked() {
+                out.push(Out::SetStartImagery(Some(s.id.clone())));
+            }
+        }
+    });
+}
+
+/// What Mapache opens with: an empty layer, the start window.
+fn at_start(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("At start"), None);
     let mut layer = st.start_layer;
     ui.horizontal(|ui| {
@@ -1589,27 +1700,6 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             out.push(Out::SetStartWindow(start));
         }
         crate::theme::info(ui, tr("Recent files and downloads, picking up where you left off, a tip; also in Help > Start Window. Unsaved edits to recover are offered either way."));
-    });
-    crate::theme::group_gap(ui);
-    crate::theme::group_title(ui, tr("Background at start"), Some(tr("Shown when Mapache opens; more imagery is in Layers → Add.")));
-    ui.horizontal_wrapped(|ui| {
-        if ui.add(egui::Button::selectable(st.start_imagery.is_none(), "None")).clicked() {
-            out.push(Out::SetStartImagery(None));
-        }
-        for s in crate::imagery::builtin() {
-            if ui.add(egui::Button::selectable(st.start_imagery == Some(s.id.as_str()), icons::with("image", &s.name))).clicked() {
-                out.push(Out::SetStartImagery(Some(s.id.clone())));
-            }
-        }
-    });
-    crate::theme::group_gap(ui);
-    crate::theme::group_title(ui, tr("Filters"), None);
-    let n = st.editor.view.filters.filters.iter().filter(|f| f.enabled).count();
-    ui.horizontal(|ui| {
-        ui.label(crate::i18n::trn("{n} active", "{n} active", n));
-        if ui.button(tr("Open the View tab")).clicked() {
-            out.push(Out::App("ui.show_view"));
-        }
     });
 }
 

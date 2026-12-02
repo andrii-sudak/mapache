@@ -36,8 +36,9 @@ or put its folder on your `PATH`.
 ## AI agents (MCP)
 
 `mapache-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
-server, so any MCP client can work with Mapache. Automation → AI Agents
-gives you what to put in the client's config, with the full path to
+server, so any MCP client can work with Mapache. Settings > Automation
+(also Automation > AI Agents…), under **Connect an MCP client**, gives you
+what to put in the client's config, with the full path to
 `mapache-cli` on your computer and the access you choose: as JSON, or as a
 command and its arguments for clients that ask for those. Copy it into
 the client's config and restart the client. The JSON looks like this:
@@ -46,7 +47,7 @@ the client's config and restart the client. The JSON looks like this:
 {"mcpServers": {"mapache": {"command": "mapache-cli", "args": ["mcp", "--allow", "files"]}}}
 ```
 
-In the same window you:
+In the same place you:
 
 - turn agents on or off (off, an agent that connects is told so, and
   where to turn them on);
@@ -56,7 +57,7 @@ In the same window you:
 - choose whether Mapache asks before letting each one in. When it asks,
   you can tell it not to ask again for that client;
 - see the agents connected, each with **Disconnect** (the status bar
-  shows them too), and what they did lately.
+  shows them too), and, under **Recent activity**, what they did lately.
 
 With Mapache open, the agent works on the data you have open. Its edits
 show on the map as it makes them and are marked as its own in History.
@@ -134,7 +135,7 @@ needs: `--allow files,network`, or `--allow none`.
 ## If something doesn't work
 
 - **The agent says AI agents are turned off.** Turn them on in
-  Automation → AI Agents.
+  Settings > Automation.
 - **The agent works but you see nothing on the map.** Mapache wasn't open
   when it started, so it works on a session of its own. Open Mapache; its
   next call goes to the app.
@@ -142,7 +143,7 @@ needs: `--allow files,network`, or `--allow none`.
   window serves agents: the first one opened. Close the other one, or use
   it.
 - **A call needs files or the network.** Mapache asks you when it
-  happens. To stop being asked, tick them in Automation → AI Agents.
+  happens. To stop being asked, tick them in Settings > Automation.
 - **macOS won't run `mapache-cli` from the Terminal.** As with the app the
   first time, allow it in System Settings → Privacy & Security.
 - **The Automation Guide link doesn't open.** It is on the project's

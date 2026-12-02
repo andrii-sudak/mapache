@@ -22,7 +22,7 @@ Layers → Photos and notes → +.
   (OSM sends their points out of order, so no one's route can be read), and
   still show which streets people walk.
 - **Panoramax photos** and **Mapillary photos** (needs a client token in
-  Settings → Map): click a dot to see the photo.
+  Settings > Services): click a dot to see the photo.
 - **Your photos…**: the JPEGs of a folder, placed by their GPS position and
   facing their direction.
 

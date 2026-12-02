@@ -12,3 +12,6 @@ serde.workspace = true
 serde_json.workspace = true
 quick-xml.workspace = true
 regex = "1"
+
+[dev-dependencies]
+mapache-core = { workspace = true, features = ["testkit"] }

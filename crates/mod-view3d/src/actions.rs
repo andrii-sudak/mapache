@@ -14,6 +14,9 @@ fn spec(id: &str, name: &str, desc: &str, params: &[(&str, &str, bool)]) -> Acti
         access: if export { vec!["files".into()] } else { Vec::new() },
         // With elevation it downloads.
         access_if: if export { vec![("terrain".into(), "network".into())] } else { Vec::new() },
+        // Their params are what they set: none, nothing to set. Opening it
+        // is the app's "3D view around the selection" already.
+        scripts_only: matches!(id, "view3d.open" | "view3d.camera" | "view3d.layers" | "view3d.options"),
         ..ActionSpec::new(id, name, "3D view", "box", desc, params)
     }
 }

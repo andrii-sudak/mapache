@@ -2,6 +2,10 @@
 
 English · [Español](../es/modules/ontologies.md)
 
+> [!NOTE]
+> **Early development.** This module works, but much is still missing and
+> it may change. Check what it does before you upload.
+
 An **ontology pack** describes kinds of things (classes, such as Sidewalk ⊂
 Footway) and what each should carry; Mapache checks objects against the
 packs you turn on. Turn it on in Settings → Modules → Ontologies, where its

@@ -31,14 +31,15 @@ and ids (`w123`, downloaded if not loaded).
 | Right or middle drag, Space + drag, arrow keys | Pan |
 | Wheel, two-finger scroll, pinch | Zoom at the cursor (two fingers can pan instead, see below) |
 | F / Home / Z | Frame the selection / all data / a rectangle you drag |
-| Right click | Radial menu with the tools for what is under the pointer |
+| Right click | Radial menu with the tools for what is under the pointer (a tool's name shows beside it; a click elsewhere, moving the map or Esc closes it) |
 
-In Settings > Map > Mouse and trackpad you choose what a drag on empty map
+In Settings > Keyboard and mouse > Mouse and trackpad you choose what a drag on empty map
 does: select with a box (the default) or move the map, as in iD. With Move
 the map, a drag also moves the map while you draw a way, and ⇧ + drag
 still selects. Two fingers on a trackpad can move the map too, instead of
-zooming; then you zoom by pinching, or with Ctrl / ⌘ + scroll. Without data, or
-with the layer hidden, a drag always moves the map.
+zooming; then you zoom by pinching, or with Ctrl / ⌘ + scroll. The first time
+two fingers zoom the map, Mapache offers this at the bottom of the map. Without
+data, or with the layer hidden, a drag always moves the map.
 
 ## Drawing
 
@@ -66,7 +67,7 @@ with the layer hidden, a drag always moves the map.
   `out meta;` so the objects can be edited. **Count** says how much a query
   would bring; **Recent** and **Saved** keep your queries; **Update Data**
   runs the layer's queries again. If Overpass is slow, pick another instance
-  in Settings → Account (**Test the instances** shows which answers fastest).
+  in Settings > Services (**Test the instances** shows which answers fastest).
   When the instance you chose is busy, Mapache sends the query to the other
   public instances; to keep your queries on the one you chose, turn off **If
   it's busy, try the other public instances** there.

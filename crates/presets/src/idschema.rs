@@ -35,8 +35,8 @@ fn kind(t: &str) -> FieldKind {
         "combo" | "typeCombo" | "directionalCombo" | "networkCombo" => FieldKind::Combo,
         "radio" => FieldKind::Radio,
         "structureRadio" => FieldKind::Structure,
-        // Access for all and per mode: edited on `access` itself.
-        "access" => FieldKind::Combo,
+        // Access for all and per mode, each key its own value.
+        "access" => FieldKind::Access,
         "check" | "defaultCheck" | "onewayCheck" => FieldKind::Check,
         "semiCombo" => FieldKind::MultiCombo,
         "number" | "integer" | "roadspeed" | "roadheight" => FieldKind::Number,
@@ -124,12 +124,18 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
             _ => String::new(),
         };
         let mut option_labels = BTreeMap::new();
+        let mut option_descriptions = BTreeMap::new();
         if let Some(o) = t["options"].as_object() {
             for (val, label) in o {
                 let l = label.as_str().or(label["title"].as_str()).unwrap_or(val);
                 option_labels.insert(val.clone(), l.to_string());
+                if let Some(d) = label["description"].as_str() {
+                    option_descriptions.insert(val.clone(), d.to_string());
+                }
             }
         }
+        // An access field's modes by name (All, Foot…).
+        let key_labels: BTreeMap<String, String> = t["types"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
         let mut options = strs(&f["options"]);
         if options.is_empty() {
             options = option_labels.keys().cloned().collect();
@@ -139,7 +145,7 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
                 let all = strs(&f["keys"]);
                 ADDRESS_KEYS.iter().filter(|k| all.iter().any(|a| a == *k)).map(|k| k.to_string()).collect()
             }
-            FieldKind::Structure | FieldKind::Checks | FieldKind::Wikidata => strs(&f["keys"]),
+            FieldKind::Structure | FieldKind::Checks | FieldKind::Wikidata | FieldKind::Access => strs(&f["keys"]),
             _ => Vec::new(),
         };
         let requires = f["prerequisiteTag"].as_object().map(|r| crate::Requires {
@@ -160,6 +166,8 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
                 kind: k,
                 options,
                 option_labels,
+                option_descriptions,
+                key_labels,
                 placeholder: t["placeholder"].as_str().unwrap_or("").to_string(),
                 universal: f["universal"].as_bool().unwrap_or(false),
                 requires,
@@ -232,6 +240,8 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
             searchable: p["searchable"].as_bool().unwrap_or(true),
             roles: Vec::new(),
             icon: p["icon"].as_str().map(str::to_string),
+            // Already resolved in the built schema ({other/preset} expanded).
+            expected_vertices: strs(&p["related"]["expectedVertices"]),
         });
     }
     Ok(Pack {

@@ -48,6 +48,10 @@ pub struct Settings {
     /// zoom (pinching zooms either way, and so does Cmd/Ctrl + scroll).
     #[serde(default)]
     pub trackpad_scroll: String,
+    /// The offer to move the map with two fingers was answered (shown the
+    /// first time two fingers on a trackpad zoomed it): not again.
+    #[serde(default)]
+    pub trackpad_offer_seen: bool,
     /// Don't answer JOSM remote control requests on port 8111.
     #[serde(default)]
     pub remote_control_off: bool,
@@ -81,6 +85,10 @@ pub struct Settings {
     /// all of OSM, outdated tags).
     #[serde(default)]
     pub tag_hints_off: bool,
+    /// Don't show what to do in a map mode (drawing, building mode, a
+    /// module's tool) over the map.
+    #[serde(default)]
+    pub mode_help_off: bool,
     /// The Overpass instance asked first (its endpoint); empty: the
     /// default, `mapache_io::overpass::PUBLIC`'s first.
     #[serde(default)]
@@ -117,6 +125,10 @@ pub struct Settings {
     /// Lanes module: don't draw roads with their lanes on the map.
     #[serde(default)]
     pub hide_lanes: bool,
+    /// Lanes module: how opaque roads drawn with their lanes are (%, 20 to
+    /// 100), to see the imagery's markings under them.
+    #[serde(default = "full")]
+    pub lanes_opacity: u8,
     /// Lanes module: don't draw marked crossings on roads drawn with lanes.
     #[serde(default)]
     pub hide_zebras: bool,
@@ -184,6 +196,16 @@ pub struct Settings {
     /// unsaved edits, on its own).
     #[serde(default)]
     pub start_window_off: bool,
+    /// Ask GitHub, when the start window opens, whether a newer Mapache is
+    /// out (at most once a day). Off unless the user turns it on.
+    #[serde(default)]
+    pub check_updates: bool,
+    /// The day it last asked (YYYY-MM-DD), and the newest version found
+    /// then: the same day, that answer is used.
+    #[serde(default)]
+    pub updates_checked: String,
+    #[serde(default)]
+    pub updates_latest: String,
     /// Files and sessions opened or saved, the latest first.
     #[serde(default)]
     pub recent_files: Vec<Recent>,
@@ -244,6 +266,10 @@ pub struct SavedFilter {
 
 fn yes() -> bool {
     true
+}
+
+fn full() -> u8 {
+    100
 }
 
 impl Settings {

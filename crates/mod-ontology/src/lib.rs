@@ -304,7 +304,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
 
 impl Module for Ontology {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "ontology", name: "Ontologies", description: "Packs that describe kinds of things and what each should carry: objects classified and checked against the packs you turn on", opt_in: true }
+        ModuleInfo { id: "ontology", name: "Ontologies", description: "Packs that describe kinds of things and what each should carry: objects classified and checked against the packs you turn on", opt_in: true, early: true }
     }
     fn set_language(&self, lang: &str) {
         set_language(lang);

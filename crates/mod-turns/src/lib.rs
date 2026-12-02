@@ -23,7 +23,7 @@ pub struct Turns;
 
 impl Module for Turns {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "turns", name: "Turn restrictions", description: "A junction's turns as a diagram to allow or forbid them, and checks for broken restrictions", opt_in: true }
+        ModuleInfo { id: "turns", name: "Turn restrictions", description: "A junction's turns as a diagram to allow or forbid them, and checks for broken restrictions", opt_in: true, early: false }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

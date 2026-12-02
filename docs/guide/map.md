@@ -14,7 +14,7 @@ first). Imagery layers stack, each with its own opacity.
 - **Offset:** click an imagery layer to shift it when it doesn't line up; the
   people button lists offsets other mappers measured nearby.
 - **Keys:** Mapbox Satellite, Thunderforest, Bing Maps Aerial and Azure Maps
-  need your key, in Settings → Map → Imagery keys.
+  need your key, in Settings > Services > Imagery keys.
 - **From an address…** adds imagery of your own (a drone flight, a city's
   orthophoto) from a tile or WMS address.
 
@@ -26,6 +26,16 @@ The **View** tab (eye icon, left) has filters that hide or dim what matches a
 query (`building`, `-name`, `modified`), quick filters (buildings, roads,
 **Only changes**, **Only fixme**…), levels to hide (the metro underground),
 **Icons on points**, one-way arrows and the shading of areas not downloaded.
+A selected way shows the way it is drawn with arrows along it (what `forward`
+and `backward` refer to), on two-way streets too; one-way arrows say where
+traffic goes.
+A point with a direction (`direction`, `camera:direction`, `light:direction`…)
+shows where it faces with a cone under its icon, or a fan for a span such as
+`0-90`. A stop sign with `forward` on its way is for the traffic going the way
+the way is drawn, so its cone faces that traffic, back along the way
+(`backward`, the other way). To set one, the direction field in the panel has a compass (click or
+drag it; Shift goes by 45°) and a crosshair button: then click on the map where
+the point faces, its cone following the pointer.
 View → Wireframe switches to bare geometry and back. Zoomed out, small things
 aren't drawn; a note at the bottom left says which.
 
@@ -34,9 +44,13 @@ aren't drawn; a note at the bottom left says which.
 ## Styles and settings
 
 - **Settings** (Ctrl+, / ⌘,): the interface in a dark or a light theme and in
-  English or Spanish (Settings → Interface), the **keymap** (click a
-  shortcut and press the new one; **Shortcuts like** Mapache or JOSM
-  starts from JOSM's keys if you're used to them), your OSM account.
+  English or Spanish, and the blue tag at the top of the map that says what
+  to do in a map mode (drawing, building mode, a module's tool), on or off
+  (Settings > General), what a drag and two fingers do
+  and the **shortcuts** (Settings > Keyboard and mouse: click a shortcut
+  and press the new one; **Shortcuts like** Mapache or JOSM starts from
+  JOSM's keys if you're used to them), your OSM account (Settings >
+  Services).
 - Settings → Map: the map style (Dark, Light, Wireframe or a MapCSS file),
   the background at start, and **Point icons** to give some points another
   icon or none.

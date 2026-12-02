@@ -9,6 +9,12 @@ acciones. `mapache-cli describe <acción>` explica una a fondo. Cómo
 conectar un agente o ejecutar acciones está en
 [Automatización](automation.md).
 
+Ctrl+K / ⌘K y los atajos dejan fuera las acciones que solo le sirven a
+un script: las que responden con datos que la app ya muestra en otro
+sitio (Obtener objetos, Resumen de los datos, Tus conjuntos de
+cambios…) y aquellas cuyos parámetros son justo lo que cambian (la
+cámara, las capas y las opciones de la vista 3D).
+
 ## Herramientas MCP
 
 | Para | Herramientas |
@@ -32,8 +38,8 @@ página, con estos límites.
 - Nunca sube nada. Una acción que sube se rechaza, porque solo subes tú,
   desde la app.
 - Una acción que abre o guarda archivos o usa la red necesita ese
-  acceso, y Mapache te lo pregunta en ese momento (Automatización →
-  Agentes de IA).
+  acceso, y Mapache te lo pregunta en ese momento (Ajustes >
+  Automatización).
 - Solo deshace y rehace sus propios pasos. No puede moverse por tu
   historial (`edit.history_go`), empezar una sesión nueva
   (`session.reset`), fusionar capas (`layer.merge`) ni cerrar una capa con
@@ -123,7 +129,7 @@ necesita una acción además de los datos abiertos.
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
 | Añadir punto | `draw.node` | `lat` `lon` [`tags`] |  |
-| Añadir rectángulo | `draw.rectangle` | `a` `b` `c` [`a_node`] [`b_node`] [`a_on`] [`b_on`] [`tags`] |  |
+| Añadir rectángulo | `draw.rectangle` | `a` `b` `c` [`a_node`] [`b_node`] [`a_on`] [`b_on`] [`extend`] [`tags`] |  |
 | Añadir vía | `draw.way` | `nodes` [`closed`] [`tags`] |  |
 
 ### Selección
@@ -188,8 +194,8 @@ necesita una acción además de los datos abiertos.
 | Inspeccionar la selección | `data.inspect` |  |  |
 | Copiar una propiedad de puntos de referencia a vías | `reference.transfer_tag` | `property` [`key`] [`layer`] [`match`] [`meters`] [`overwrite`] |  |
 | Documentación de la etiqueta (sin conexión) | `tag.wiki_card` | `key` [`value`] [`lang`] |  |
-| Descargar el wiki de OSM para usarlo sin conexión | `tag.wiki_offline` | [`remove`] | red, archivos |
-| Consultar una etiqueta en el wiki de OSM | `tag.wiki` | `key` [`value`] [`lang`] | red |
+| Descargar la wiki de OSM para usarla sin conexión | `tag.wiki_offline` | [`remove`] | red, archivos |
+| Consultar una etiqueta en la wiki de OSM | `tag.wiki` | `key` [`value`] [`lang`] | red |
 | Revisar cambios | `data.review` |  |  |
 | Validar | `data.validate` | [`scope`] |  |
 | Arreglar problema | `issue.fix` | `index` |  |
@@ -199,10 +205,10 @@ necesita una acción además de los datos abiertos.
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Añadir un paquete de presets | `preset.add_pack` | [`path`] [`url`] | archivos, red |
-| Paquetes de presets | `preset.packs` |  |  |
-| Activar o desactivar un paquete de presets | `preset.set_pack_enabled` | `id` `enabled` | archivos |
-| Quitar un paquete de presets | `preset.remove_pack` | `id` | archivos |
+| Añadir un paquete de preajustes | `preset.add_pack` | [`path`] [`url`] | archivos, red |
+| Paquetes de preajustes | `preset.packs` |  |  |
+| Activar o desactivar un paquete de preajustes | `preset.set_pack_enabled` | `id` `enabled` | archivos |
+| Quitar un paquete de preajustes | `preset.remove_pack` | `id` | archivos |
 | Buscar preajustes | `preset.search` | `query` [`geometry`] [`limit`] |  |
 | Preajuste | `preset.get` | `id` |  |
 | Aplicar preajuste | `preset.apply` | `preset` [`ids`] |  |
@@ -214,31 +220,6 @@ necesita una acción además de los datos abiertos.
 | Listar módulos | `module.list` |  |  |
 | Activar o desactivar un módulo | `module.set` | `id` `enabled` |  |
 | Listar acciones | `app.actions` |  |  |
-
-### Ontologías
-
-| Acción | id | Parámetros | Accede a |
-| --- | --- | --- | --- |
-| Pack de ontología | `ontology.get` | `id` |  |
-| Packs de ontología | `ontology.list` |  |  |
-| Catálogo de ontologías | `ontology.catalog` | [`refresh`] | red |
-| Instalar un pack de ontología | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | archivos, red |
-| Exportar un pack de ontología | `ontology.export` | `id` [`path`] | archivos |
-| Quitar un pack de ontología | `ontology.remove` | `id` | archivos |
-| Activar o desactivar un pack de ontología | `ontology.enable` | `id` `on` | archivos |
-| Crear un pack de ontología | `ontology.generate` | `source` | archivos |
-| Clasificar con ontologías | `ontology.classify` | [`ids`] [`pack`] |  |
-| Comprobar con ontologías | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
-
-### Análisis
-
-| Acción | id | Parámetros | Accede a |
-| --- | --- | --- | --- |
-| Analizar los datos | `analysis.summary` | [`area`] [`issues`] |  |
-| Cuadrícula de análisis | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
-| Exportar el análisis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | archivos |
-| Huecos de cobertura | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
-| Objetos a los que les faltan claves | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
 
 ### Vista 3D
 
@@ -256,7 +237,32 @@ necesita una acción además de los datos abiertos.
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
 | Editar con precisión | `shapes.edit` | [`ids`] [`at`] [`rotation`] |  |
-| Formas de precisión | `shapes.editor` | [`design`] |  |
+| Dibujo de precisión | `shapes.editor` | [`design`] |  |
+
+### Análisis
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
+| Analizar los datos | `analysis.summary` | [`area`] [`issues`] |  |
+| Cuadrícula de análisis | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
+| Exportar el análisis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | archivos |
+| Huecos de cobertura | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
+| Objetos a los que les faltan claves | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
+
+### Ontologías
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
+| Pack de ontología | `ontology.get` | `id` |  |
+| Packs de ontología | `ontology.list` |  |  |
+| Catálogo de ontologías | `ontology.catalog` | [`refresh`] | red |
+| Instalar un pack de ontología | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | archivos, red |
+| Exportar un pack de ontología | `ontology.export` | `id` [`path`] | archivos |
+| Quitar un pack de ontología | `ontology.remove` | `id` | archivos |
+| Activar o desactivar un pack de ontología | `ontology.enable` | `id` `on` | archivos |
+| Crear un pack de ontología | `ontology.generate` | `source` | archivos |
+| Clasificar con ontologías | `ontology.classify` | [`ids`] [`pack`] |  |
+| Comprobar con ontologías | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
 
 ### Transformación
 
@@ -282,9 +288,42 @@ necesita una acción además de los datos abiertos.
 | Invertir vía | `tool.reverse_way` |  |  |
 | Vía paralela | `tool.parallel` | [`distance`] |  |
 | Extruir | `tool.extrude` | [`distance`] |  |
-| Dividir una acera por fachadas | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
 | Unir partes | `tool.building_merge_parts` |  |  |
 | Dividir en partes por una línea | `tool.building_split_line` |  |  |
+| Dividir una acera por fachadas | `tool.sidewalk_split_facades` | [`reach`] [`min_length`] |  |
+
+### Paneles
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
+| Apuntar hacia | `tool.aim_direction` | `…` |  |
+| Poner las etiquetas de una marca | `tool.brand_set` | `…` |  |
+| Poner altura y tejado del edificio | `tool.building_set` | `…` |  |
+| Dividir en casas | `tool.building_split_row` | [`parts`] `…` |  |
+| A escuadra con la calle | `tool.building_align_street` | `…` |  |
+| Crear una parte con su contorno | `tool.building_make_part` | `…` |  |
+| Dividir en partes | `tool.building_split_parts` | `…` |  |
+| Añadir una parte redonda | `tool.building_round_part` | [`radius`] [`sides`] `…` |  |
+| Altura según sus partes | `tool.building_height_from_parts` | `…` |  |
+| Mismas etiquetas 3D que el primero | `tool.building_copy_3d` | `…` |  |
+| Agrupar en una relación de edificio | `tool.building_relation` | `…` |  |
+| Crear partes con lo que queda | `tool.building_fill_parts` | `…` |  |
+| Pegar etiquetas 3D | `tool.building_paste_3d` | `…` |  |
+| Poner los carriles de una calle | `tool.lanes_set` | `…` |  |
+| Cambiar carriles desde aquí | `tool.lanes_split` | `…` |  |
+| Ajustar los bordillos al borde de la calzada | `tool.lanes_snap_kerbs` | `…` |  |
+| Conectar carriles | `tool.lanes_connect` | `…` |  |
+| Dividir las calles aquí | `tool.lanes_split_junction` | `…` |  |
+| Cambiar el horario de apertura | `tool.hours_set` | `…` |  |
+| Colocar una forma precisa | `tool.shape_place` | `…` |  |
+| Devolver formas precisas | `tool.shape_apply` | `…` |  |
+| Cambiar la acera de una calle | `tool.sidewalk_set` | `…` |  |
+| Cambiar un cruce | `tool.crossing_set` | `…` |  |
+| Dibujar aparte la acera de una calle | `tool.sidewalk_draw` | `…` |  |
+| Generar aceras | `tool.sidewalks_generate` | `…` |  |
+| Desplazar una acera en paralelo | `tool.sidewalk_shift` | `…` |  |
+| Poner una acera paralela a su calle | `tool.sidewalk_parallel` | `…` |  |
+| Cambiar un giro | `tool.turn_set` | `…` |  |
 
 ### Topología
 
@@ -322,37 +361,5 @@ necesita una acción además de los datos abiertos.
 | Invertir ruta | `tool.pt_reverse_route` |  |  |
 | Crear línea | `tool.pt_create_master` |  |  |
 | Crear ruta de vuelta | `tool.pt_create_return` |  |  |
-
-### Paneles
-
-| Acción | id | Parámetros | Accede a |
-| --- | --- | --- | --- |
-| Cambiar un giro | `tool.turn_set` | `…` |  |
-| Cambiar la acera de una calle | `tool.sidewalk_set` | `…` |  |
-| Cambiar un cruce | `tool.crossing_set` | `…` |  |
-| Dibujar aparte la acera de una calle | `tool.sidewalk_draw` | `…` |  |
-| Generar aceras | `tool.sidewalks_generate` | `…` |  |
-| Desplazar una acera en paralelo | `tool.sidewalk_shift` | `…` |  |
-| Poner una acera paralela a su calle | `tool.sidewalk_parallel` | `…` |  |
-| Poner altura y techo del edificio | `tool.building_set` | `…` |  |
-| Dividir en casas | `tool.building_split_row` | [`parts`] `…` |  |
-| A escuadra con la calle | `tool.building_align_street` | `…` |  |
-| Crear una parte con su contorno | `tool.building_make_part` | `…` |  |
-| Dividir en partes | `tool.building_split_parts` | `…` |  |
-| Añadir una parte redonda | `tool.building_round_part` | [`radius`] [`sides`] `…` |  |
-| Altura según sus partes | `tool.building_height_from_parts` | `…` |  |
-| Mismas etiquetas 3D que el primero | `tool.building_copy_3d` | `…` |  |
-| Agrupar en una relación de edificio | `tool.building_relation` | `…` |  |
-| Crear partes con lo que queda | `tool.building_fill_parts` | `…` |  |
-| Pegar etiquetas 3D | `tool.building_paste_3d` | `…` |  |
-| Poner los carriles de una calle | `tool.lanes_set` | `…` |  |
-| Cambiar carriles desde aquí | `tool.lanes_split` | `…` |  |
-| Ajustar bordillos a los bordes | `tool.lanes_snap_kerbs` | `…` |  |
-| Conectar carriles | `tool.lanes_connect` | `…` |  |
-| Dividir las calles aquí | `tool.lanes_split_junction` | `…` |  |
-| Cambiar el horario de apertura | `tool.hours_set` | `…` |  |
-| Poner las etiquetas de una marca | `tool.brand_set` | `…` |  |
-| Colocar una forma precisa | `tool.shape_place` | `…` |  |
-| Devolver formas precisas | `tool.shape_apply` | `…` |  |
 
 <!-- actions end -->

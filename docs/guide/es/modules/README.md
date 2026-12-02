@@ -7,17 +7,19 @@ herramientas, sus comprobaciones para el validador y un panel para lo que
 tengas seleccionado. Todos vienen desactivados hasta que los activas en
 Ajustes → Módulos. Ahí cada módulo es una tarjeta, con sus opciones
 plegadas debajo, y los que están activados llevan la etiqueta «Activo».
+Los marcados **En fase inicial** van al final: funcionan, pero
+todavía les falta mucho.
 
 | Módulo | Para qué sirve |
 | --- | --- |
-| [Restricciones de giro](turn-restrictions.md) | qué se permite en un cruce |
 | [Aceras](sidewalks.md) | aceras, cruces y bordillos, dibujados o como etiquetas de la calle |
-| [Edificios](buildings.md) | etiquetas 3D de edificios, partes de edificio y el edificio visto de lado |
 | [Carriles](lanes.md) | carriles en cada sentido, flechas de giro y calles dibujadas carril a carril |
-| [Formas de precisión](precision-shapes.md) | formas que diseñas en metros y luego colocas en el mapa |
+| [Dibujo de precisión](precision-shapes.md) | formas que diseñas en metros y luego colocas en el mapa |
+| [Edificios](buildings.md) | etiquetas 3D de edificios, partes de edificio y el edificio visto de lado |
 | [Horario de apertura](opening-hours.md) | el horario de apertura en forma de semana |
 | [Marcas](brands.md) | marcas y operadores del Name Suggestion Index |
-| [Ontologías](ontologies.md) | packs que indican qué debe llevar cada tipo de cosa |
+| [Restricciones de giro](turn-restrictions.md) | qué se permite en un cruce |
 | [Vista 3D](3d-view.md) | los datos alrededor de un lugar en 3D, con el terreno, y cómo exportarlos |
-| [Análisis](analysis.md) | lo completos y buenos que son los datos, en una cuadrícula |
-| [Transporte público](public-transport.md) | **BETA** · rutas de autobús (PTv2), líneas y áreas de parada |
+| [Análisis](analysis.md) | **En fase inicial** · lo completos y buenos que son los datos, en una cuadrícula |
+| [Ontologías](ontologies.md) | **En fase inicial** · packs que indican qué debe llevar cada tipo de cosa |
+| [Transporte público](public-transport.md) | **En fase inicial** · rutas de autobús (PTv2), líneas y áreas de parada |

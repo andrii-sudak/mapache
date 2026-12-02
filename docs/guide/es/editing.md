@@ -36,16 +36,17 @@ verdad (comparten nodos) y no solo se tocan.
 | Arrastrar con el botón derecho o central, Espacio + arrastrar, flechas | Desplazar el mapa |
 | Rueda, dos dedos, pellizco | Acercar o alejar donde está el cursor (con dos dedos también puedes mover el mapa, mira abajo) |
 | F / Home / Z | Encuadrar la selección / todos los datos / un rectángulo que dibujas |
-| Clic derecho | Menú radial con las herramientas para lo que hay bajo el puntero |
+| Clic derecho | Menú radial con las herramientas para lo que hay bajo el puntero (el nombre de cada una sale a su lado; se cierra con un clic en otro sitio, al mover el mapa o con Esc) |
 
-En Ajustes > Mapa > Ratón y trackpad eliges qué hace arrastrar sobre una
+En Ajustes > Teclado y ratón > Ratón y trackpad eliges qué hace arrastrar sobre una
 zona vacía. Puede seleccionar con un rectángulo, que es lo que hace de
 entrada, o mover el mapa, como en iD. Si eliges mover el mapa, arrastrar
 también lo mueve mientras dibujas una vía, y ⇧ + arrastrar sigue
 seleccionando. Los dos dedos en el trackpad también pueden mover el mapa en
 lugar de hacer zoom, y entonces haces zoom pellizcando o con Ctrl / ⌘ +
-desplazar. Sin datos, o con la capa oculta,
-arrastrar siempre mueve el mapa.
+desplazar. La primera vez que haces zoom con dos dedos, Mapache te lo ofrece
+abajo en el mapa. Sin datos, o con la capa oculta, arrastrar siempre mueve el
+mapa.
 
 ## Dibujar
 
@@ -79,7 +80,7 @@ arrastrar siempre mueve el mapa.
   `out meta;` para que los objetos se puedan editar. **Contar** dice cuánto
   traería una consulta; **Recientes** y **Guardadas** guardan tus consultas;
   **Actualizar datos** vuelve a ejecutar las consultas de la capa. Si
-  Overpass va lento, elige otra instancia en Ajustes → Cuenta (**Probar las
+  Overpass va lento, elige otra instancia en Ajustes > Servicios (**Probar las
   instancias** muestra cuál responde más rápido). Si la instancia que elegiste
   está saturada, Mapache manda la consulta a las demás instancias públicas;
   para que tus consultas vayan solo a la tuya, desmarca ahí **Si está

@@ -76,7 +76,7 @@ pub fn cuts(ds: &DataSet, w: WayIdx) -> bool {
 
 impl Module for Sidewalks {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "sidewalks", name: "Sidewalks", description: "A street seen across: whether each side has a sidewalk, its pavement, width and state", opt_in: true }
+        ModuleInfo { id: "sidewalks", name: "Sidewalks", description: "A street seen across: whether each side has a sidewalk, its pavement, width and state", opt_in: true, early: false }
     }
     fn apply_settings(&self, s: &mapache_editor::config::Settings) {
         crossings::set_road_widths(s.sidewalk_road_widths.clone());

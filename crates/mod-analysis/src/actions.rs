@@ -10,7 +10,8 @@ use crate::{all_issues, ignored_by, in_bbox, measure, Summary};
 
 fn spec(id: &str, name: &str, desc: &str, params: &[(&str, &str, bool)]) -> ActionSpec {
     let access = if id == "analysis.export" { vec!["files".into()] } else { Vec::new() };
-    ActionSpec { access, ..ActionSpec::new(id, name, "Analysis", "gauge", desc, params) }
+    // The summary is an answer for scripts (the Analysis tab shows it).
+    ActionSpec { access, scripts_only: id == "analysis.summary", ..ActionSpec::new(id, name, "Analysis", "gauge", desc, params) }
 }
 
 /// The objects an `area` param names: "all" (default), "selection", or

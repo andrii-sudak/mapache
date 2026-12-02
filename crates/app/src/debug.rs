@@ -11,7 +11,7 @@
 //!   MAPACHE_HOURS_PICK=31                                    pick days (hours module; bits, Monday first)
 //!   MAPACHE_CHANGE_HOVER=w12                                 point at a change's row (its before/after)
 //!   MAPACHE_TAB=issues                                       open a left-panel tab
-//!                                                            (or review, settings:keymap…;
+//!                                                            (or review, settings:keyboard…;
 //!                                                            query, with MAPACHE_QUERY typed in it and
 //!                                                            MAPACHE_QUERY_ERROR as Overpass's refusal)
 //!   MAPACHE_SCREENSHOT=/path/shot.png                        save a screenshot and quit

@@ -5,7 +5,7 @@
 Mapache revisa tus ediciones mientras las haces y, antes de subir nada, te
 muestra todo lo que vas a enviar. Por defecto, las subidas van al *servidor
 de desarrollo* de OSM, un entorno para hacer pruebas, hasta que eliges
-openstreetmap.org en Ajustes → Cuenta. Ese servidor solo tiene algunos
+openstreetmap.org en Ajustes > Servicios. Ese servidor solo tiene algunos
 datos de prueba sueltos. Por eso, si quieres trabajar con los datos reales
 de tu zona, cambia antes a openstreetmap.org.
 
@@ -49,7 +49,7 @@ mismos objetos dos veces.
 ## Cuentas y conjuntos de cambios
 
 **Iniciar sesión** abre tu navegador, así que tu contraseña nunca pasa por
-Mapache. En Ajustes → Cuenta se guardan tus cuentas de cada servidor. La
+Mapache. En Ajustes > Servicios se guardan tus cuentas de cada servidor. La
 que elijas decide de dónde se descarga y adónde se sube, y antes de
 cambiar a openstreetmap.org Mapache te pide que lo confirmes.
 

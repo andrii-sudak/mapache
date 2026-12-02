@@ -6,7 +6,7 @@
 - [Edición](editing.md). La ventana, trabajar en una zona, copiar y pegar,
   topología, relaciones, herramientas e historial.
 - [Preajustes y etiquetas](presets-and-tags.md). Los preajustes, los
-  favoritos y el wiki de etiquetas.
+  favoritos y la wiki de etiquetas.
 - [El mapa](map.md). Imágenes de fondo, estilos del mapa, filtros y ajustes.
 - [Trazas GPS, fotos y notas](traces-photos-notes.md).
 - [Comprobar y subir](checking-and-uploading.md). Los problemas detectados,

@@ -74,7 +74,7 @@ pub struct Call {
     pub action: String,
     pub params: Value,
     reply: Sender<Result<Value, String>>,
-    /// Where its answer is noted (the AI agents window's activity).
+    /// Where its answer is noted (the agents' recent activity, Settings > Automation).
     log: Log,
     client: String,
 }
@@ -95,7 +95,7 @@ impl Call {
 /// How many answered calls the activity keeps.
 const MAX_ACTIVITY: usize = 50;
 
-/// A call an agent made, as the AI agents window lists it.
+/// A call an agent made, as Settings > Automation lists it.
 #[derive(Clone, Debug)]
 pub struct Activity {
     pub at: std::time::SystemTime,
@@ -108,7 +108,7 @@ pub struct Activity {
 type Log = Arc<Mutex<VecDeque<Activity>>>;
 
 /// What an agent is told when agents are off in the app.
-pub const OFF: &str = "AI agents are turned off in Mapache: the user can turn them on in Automation → AI agents";
+pub const OFF: &str = "AI agents are turned off in Mapache: the user can turn them on in Settings > Automation";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Consent {

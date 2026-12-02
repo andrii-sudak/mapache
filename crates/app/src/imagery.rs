@@ -53,7 +53,7 @@ pub struct Source {
 }
 
 /// Providers whose imagery needs a key of the user's, with where to get
-/// one (Settings → Map lists them).
+/// one (Settings → Services lists them).
 pub const KEY_PROVIDERS: &[(&str, &str, &str)] = &[
     ("mapbox", "Mapbox access token", "https://account.mapbox.com/access-tokens/"),
     ("bing", "Bing Maps key", "https://www.bingmapsportal.com/"),
@@ -411,7 +411,7 @@ impl Source {
             let provider = key_provider(&s.url);
             match keys.get(&provider).filter(|k| !k.trim().is_empty()) {
                 Some(k) => s = s.with_key(k),
-                None => return Err(format!("{}: needs your {provider} key (Settings → Map)", e.name)),
+                None => return Err(format!("{}: needs your {provider} key (Settings → Services)", e.name)),
             }
         }
         Ok(s)
@@ -937,7 +937,7 @@ impl Imagery {
         };
         let Some(key) = self.keys.get(provider).map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else {
             let name = KEY_PROVIDERS.iter().find(|p| p.0 == provider).map_or(provider.as_str(), |p| p.1);
-            return Err(trf("{source} needs a key: {key} in Settings → Map", &[("source", &s.name), ("key", &tr(name))]));
+            return Err(trf("{source} needs a key: {key} in Settings → Services", &[("source", &s.name), ("key", &tr(name))]));
         };
         if s.kind == SourceKind::Bing {
             let base = (**s).clone();
@@ -1291,7 +1291,7 @@ impl Imagery {
                     ui.horizontal(|ui| {
                         ui.set_min_height(26.0);
                         let keyed = s.needs_key.as_ref().is_none_or(|p| self.keys.get(p).is_some_and(|k| !k.trim().is_empty()));
-                        let tip = if keyed { tr("Add as a background layer") } else { tr("Needs a key of yours: Settings → Map") };
+                        let tip = if keyed { tr("Add as a background layer") } else { tr("Needs a key of yours: Settings → Services") };
                         if ui.button(crate::icons::icon(if keyed { "plus" } else { "key-round" })).on_hover_text(tip).clicked() {
                             add = Some((*s).clone());
                         }

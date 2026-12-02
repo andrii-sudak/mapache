@@ -28,7 +28,9 @@ terceros).
   `-arm64` si tu equipo es ARM) y abre `mapache.exe`. Si Windows SmartScreen
   lo bloquea, haz clic en **Más información → Ejecutar de todas formas**.
 - **Linux**. Descomprime `mapache-linux-x86_64.tar.gz` (o la versión `-arm64`
-  si tu equipo es ARM) y ejecuta `mapache`.
+  si tu equipo es ARM) y ejecuta `mapache`. Necesita glibc 2.35 o posterior,
+  es decir, Ubuntu 22.04, Debian 12 o una versión más nueva. En un sistema
+  más antiguo, compílalo desde el código fuente.
 
 ## Primeros pasos
 
@@ -41,19 +43,26 @@ recientes, tus descargas recientes (un clic las vuelve a descargar y te
 lleva a su zona) y un consejo. La primera vez que abres una versión nueva te
 cuenta las novedades, y te avisa mientras lo que subes va al servidor de
 desarrollo. Se cierra en cuanto empiezas a trabajar. La vuelves a abrir
-desde Ayuda > Ventana de inicio, y la desactivas en Ajustes > Mapa > Al
+desde Ayuda > Ventana de inicio, y la desactivas en Ajustes > General > Al
 abrir o con su propia casilla. Aun así, si hay ediciones sin guardar para
 recuperar, Mapache te las ofrece.
+
+También puede avisarte cuando haya una versión nueva. Viene desactivado, y
+lo activas en Ajustes > General > Actualizaciones o con **Avisarme de
+versiones nuevas**, arriba en la ventana de inicio. Entonces Mapache le
+pregunta a GitHub como mucho una vez al día, al abrirse la ventana de inicio,
+y solo envía su versión. Si hay una más nueva, verás un enlace junto a la
+tuya.
 
 1. **Abre datos**. Con Archivo → Abrir (Ctrl+O / ⌘O) puedes abrir archivos `.osm`,
    `.osm.bz2` y `.osm.pbf`. También puedes usar **Descargar área… (D)**,
    arrastrar un rectángulo sobre el mapa y pulsar Enter para descargarlo.
 2. **Edita**. Selecciona, dibuja y etiqueta (ver [Edición](editing.md) y
    [Preajustes y etiquetas](presets-and-tags.md)).
-3. **Revisa y sube tus cambios**. Inicia sesión en Ajustes → Cuenta, revisa
+3. **Revisa y sube tus cambios**. Inicia sesión en Ajustes > Servicios, revisa
    lo que cambiaste y súbelo (ver [Comprobar y subir](checking-and-uploading.md)).
 
 Mapache empieza conectado al *servidor de desarrollo* de OSM, un entorno de
 pruebas que solo tiene datos de ejemplo, así que nada de lo que hagas ahí
 llega a OpenStreetMap. Para trabajar con los datos reales de tu zona, elige
-openstreetmap.org en Ajustes → Cuenta.
+openstreetmap.org en Ajustes > Servicios.

@@ -25,7 +25,7 @@ y notas → +.
   para que nadie pueda leer el recorrido de otra persona. Aun así, se ve
   por qué calles camina la gente.
 - **Fotos de Panoramax** y **Fotos de Mapillary** (esta necesita un token
-  de cliente, que se pone en Ajustes → Mapa) muestran puntos en el mapa. Haz clic en uno para ver
+  de cliente, que se pone en Ajustes > Servicios) muestran puntos en el mapa. Haz clic en uno para ver
   su foto.
 - **Tus fotos…** muestra los JPEG de una carpeta, cada uno en su posición
   GPS y orientado en la dirección en que se tomó.

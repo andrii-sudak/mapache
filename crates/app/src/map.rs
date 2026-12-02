@@ -85,6 +85,23 @@ fn tile_id(t: (i64, i64)) -> u64 {
     ((t.0 as i32 as u32 as u64) << 32) | (t.1 as i32 as u32 as u64)
 }
 
+/// A wedge from `q`, `r` points long, over the bearings clockwise from
+/// `from` to `to` (degrees from north): where a photo or a sign faces. In
+/// convex pieces (a span past 90° is several).
+fn facing_wedge(shapes: &mut Vec<Shape>, q: Pos2, from: f32, to: f32, r: f32, color: Color32) {
+    let span = (to - from).rem_euclid(360.0);
+    let span = if span == 0.0 && from != to { 360.0 } else { span };
+    let at = |d: f32| q + Vec2::new(d.to_radians().sin(), -d.to_radians().cos()) * r;
+    let pieces = (span / 90.0).ceil().max(1.0) as usize;
+    for k in 0..pieces {
+        let (a, b) = (from + span * k as f32 / pieces as f32, from + span * (k + 1) as f32 / pieces as f32);
+        let steps = ((b - a) / 10.0).ceil().max(1.0) as usize;
+        let mut pts = vec![q];
+        pts.extend((0..=steps).map(|i| at(a + (b - a) * i as f32 / steps as f32)));
+        shapes.push(Shape::convex_polygon(pts, color, Stroke::NONE));
+    }
+}
+
 fn c32(c: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
@@ -307,21 +324,26 @@ pub struct MapView {
     pub show_lanes: bool,
     /// Lanes module: marked crossings drawn on them (zebras).
     pub show_zebras: bool,
+    /// How opaque roads drawn with their lanes are (0.2 to 1).
+    pub lanes_opacity: f32,
     /// The drawn rectangle, editable until confirmed (projected min, max).
     pub pending_area: Option<(EastNorth, EastNorth)>,
     /// Panning with the right or middle button (or the left with Space
     /// held, or on empty map with [`Map::drag_pans`]): never touches the
     /// data.
     button_pan: bool,
-    /// Settings > Map > Mouse and trackpad: a left drag on empty map
+    /// Settings > Keyboard and mouse > Mouse and trackpad: a left drag on empty map
     /// moves it (else it selects with a box), and so does one while
     /// drawing a way.
     pub drag_pans: bool,
-    /// Settings > Map > Mouse and trackpad: two fingers on a trackpad move
+    /// Settings > Keyboard and mouse > Mouse and trackpad: two fingers on a trackpad move
     /// the map (else they zoom, as a wheel does).
     pub pad_pans: bool,
     /// The scroll going on comes from a trackpad (as of its last event).
     scroll_from_pad: bool,
+    /// Two fingers on a trackpad have zoomed the map (not [`Map::pad_pans`]):
+    /// the app then offers to move it with them.
+    pub pad_zoomed: bool,
     gesture: Gesture,
     drawing: Option<Drawing>,
     /// Building mode: corners clicked so far (a, b; the third click sets
@@ -374,7 +396,11 @@ pub struct MapView {
     pub before_after: Option<BeforeAfter>,
     /// A module's editing mode: a click runs this action on what's under
     /// the pointer (instead of selecting); and the hint to show.
-    pub click_action: Option<(String, String, bool)>,
+    /// And params of its own for the action (an object, or null).
+    pub click_action: Option<(String, String, bool, Value)>,
+    /// What to do in the mode going on (the app's or a module's), shown
+    /// over the map's top; None: no mode, or the help turned off.
+    pub mode_help: Option<String>,
     /// A click ran `click_action` this frame (a mode that ends after one
     /// click is then turned off).
     pub click_used: bool,
@@ -440,11 +466,13 @@ impl Default for MapView {
             gaps: None,
             show_lanes: true,
             show_zebras: true,
+            lanes_opacity: 1.0,
             pending_area: None,
             button_pan: false,
             drag_pans: false,
             pad_pans: false,
             scroll_from_pad: false,
+            pad_zoomed: false,
             gesture: Gesture::Idle,
             drawing: None,
             rect_mode: None,
@@ -461,6 +489,7 @@ impl Default for MapView {
             highlight: Vec::new(),
             before_after: None,
             click_action: None,
+            mode_help: None,
             click_used: false,
             click_preview: None,
             poi: crate::poi::PoiView { on: true, ..Default::default() },
@@ -977,6 +1006,7 @@ impl MapView {
             self.draw_marks(&painter, &l.ds);
         }
         self.draw_markers(&painter);
+        self.draw_mode_help(&painter, scale_rect);
         if self.placing_note {
             if let Some(p) = response.hover_pos() {
                 self.draw_note_cursor(&painter, p);
@@ -1379,7 +1409,15 @@ impl MapView {
         // Clicks.
         let click_pos = response.interact_pointer_pos();
         self.click_preview = None;
-        if let Some((action, _, anywhere)) = &self.click_action {
+        if let Some((action, _, anywhere, own)) = &self.click_action {
+            // The click's params with the mode's own.
+            let call = |p: Value| {
+                let mut p = p;
+                if let (Some(o), Some(m)) = (p.as_object_mut(), own.as_object()) {
+                    o.extend(m.iter().map(|(k, v)| (k.clone(), v.clone())));
+                }
+                ActionCall::new(action, p)
+            };
             if response.hovered() {
                 ui.ctx().set_cursor_icon(if self.hover.is_some() { CursorIcon::Default } else { CursorIcon::Crosshair });
             }
@@ -1390,16 +1428,16 @@ impl MapView {
             let q = |d: f64| if *anywhere { (d * 2e5).round() / 2e5 } else { d };
             if let (true, Some(p)) = (*anywhere, response.hover_pos()) {
                 let at = LatLon::from_en(self.to_world(p));
-                self.click_preview = Some(ActionCall::new(action, json!({ "at": [q(at.lat()), q(at.lon())], "shift": shift })));
+                self.click_preview = Some(call(json!({ "at": [q(at.lat()), q(at.lon())], "shift": shift })));
             }
             if let (true, Some(p)) = (response.clicked(), click_pos) {
                 let at = LatLon::from_en(self.to_world(p));
                 let at = LatLon::from_degrees(q(at.lat()), q(at.lon()));
                 let n = out.len();
                 match self.pick(ds, p, &FxHashSet::default()) {
-                    Some(h) if *anywhere => out.push(ActionCall::new(action, json!({ "target": ds.osm_id(h.prim()).to_string(), "at": [at.lat(), at.lon()], "shift": shift }))),
-                    Some(h) => out.push(ActionCall::new(action, json!({ "target": ds.osm_id(h.prim()).to_string(), "at": [at.lat(), at.lon()] }))),
-                    None if *anywhere => out.push(ActionCall::new(action, json!({ "at": [at.lat(), at.lon()], "shift": shift }))),
+                    Some(h) if *anywhere => out.push(call(json!({ "target": ds.osm_id(h.prim()).to_string(), "at": [at.lat(), at.lon()], "shift": shift }))),
+                    Some(h) => out.push(call(json!({ "target": ds.osm_id(h.prim()).to_string(), "at": [at.lat(), at.lon()] }))),
+                    None if *anywhere => out.push(call(json!({ "at": [at.lat(), at.lon()], "shift": shift }))),
                     None => {}
                 }
                 self.click_used = out.len() > n;
@@ -1415,6 +1453,9 @@ impl MapView {
             // The first side's corners take a neighbour's corner under the
             // pointer: the two buildings share that wall.
             let snap = self.rect_mode.as_ref().filter(|p| p.len() < 2).and_then(|_| self.rect_snap(ds));
+            // (The third click, with Alt: the building the first two
+            // corners are on grows.)
+            let extend = self.rect_extends(ds, &l.selection, ui.input(|i| i.modifiers.alt));
             if let (Some(wp), Some(pts)) = (world, &mut self.rect_mode) {
                 pts.push(snap.map_or(wp, |s| s.at(ds)));
                 self.rect_nodes.push(snap);
@@ -1431,6 +1472,9 @@ impl MapView {
                             None => {}
                         }
                     }
+                    if let Some(w) = extend {
+                        p["extend"] = json!(ds.osm_id(Prim::Way(w)).to_string());
+                    }
                     out.push(ActionCall::new("draw.rectangle", p));
                     pts.clear();
                     self.rect_nodes.clear();
@@ -1438,7 +1482,6 @@ impl MapView {
             }
         } else if response.clicked() {
             if let Some(p) = click_pos {
-                self.radial_at = None;
                 if self.drawing.is_some() {
                     let forced = self.draw_target(ds, p, shift).filter(|(_, h)| h.is_none() && (shift || self.drawing.as_ref().is_some_and(|d| !d.length.is_empty()))).map(|(q, _)| q);
                     self.on_draw_click_at(ds, p, forced, out);
@@ -1537,6 +1580,9 @@ impl MapView {
                     self.zoom_at(p, pinch as f64);
                 }
             } else {
+                if self.scroll_from_pad && scroll != Vec2::ZERO {
+                    self.pad_zoomed = true;
+                }
                 let factor = pinch as f64 * (scroll.y as f64 / 180.0).exp();
                 if (factor - 1.0).abs() > 1e-6 {
                     self.zoom_at(p, factor);
@@ -1892,10 +1938,8 @@ impl MapView {
                 if !hot && !taken.insert(((q.x / 7.0) as i32, (q.y / 7.0) as i32)) {
                     continue;
                 }
-                if let Some(a) = az {
-                    let r = (*a as f32).to_radians();
-                    let tip = |d: f32| q + Vec2::new((r + d).sin(), -(r + d).cos()) * 13.0;
-                    shapes.push(Shape::convex_polygon(vec![q, tip(-0.45), tip(0.45)], color.gamma_multiply(0.55), Stroke::NONE));
+                if let &Some(a) = az {
+                    facing_wedge(&mut shapes, q, a - 26.0, a + 26.0, 13.0, color.gamma_multiply(0.55));
                 }
                 let r = if hot { 6.5 } else { 4.5 };
                 shapes.push(Shape::circle_filled(q, r, color));
@@ -2209,6 +2253,35 @@ impl MapView {
         match self.hover? {
             Hit::Node(n) => ds.parent_ways(n).into_iter().any(building).then_some(RectSnap::Node(n)),
             Hit::Way(w, i, p) => building(w).then_some(RectSnap::Wall(w, i, p)),
+        }
+    }
+
+    /// Building mode with Alt (⌥) held: the building the first two
+    /// corners both went on grows by the rectangle (one area), no new
+    /// building beside it. The one selected, if they're on it; else the
+    /// only one they're both on (on a wall two share, neither: unsure).
+    fn rect_extends(&self, ds: &DataSet, selection: &[Prim], alt: bool) -> Option<WayIdx> {
+        if !alt || self.rect_nodes.len() < 2 {
+            return None;
+        }
+        let building = |w: WayIdx| {
+            let p = Prim::Way(w);
+            ds.is_live(p) && ds.way(w).is_ring() && (ds.tag(p, "building").is_some_and(|v| v != "no") || ds.tag(p, "building:part").is_some())
+        };
+        // The buildings a corner is on.
+        let on = |s: &Option<RectSnap>| -> Vec<WayIdx> {
+            match s {
+                Some(RectSnap::Node(n)) => ds.parent_ways(*n).into_iter().filter(|&w| building(w)).collect(),
+                Some(RectSnap::Wall(w, ..)) if building(*w) => vec![*w],
+                _ => Vec::new(),
+            }
+        };
+        let (a, b) = (on(&self.rect_nodes[0]), on(&self.rect_nodes[1]));
+        let both: Vec<WayIdx> = a.into_iter().filter(|w| b.contains(w)).collect();
+        match (selection, &both[..]) {
+            ([Prim::Way(w)], _) if both.contains(w) => Some(*w),
+            (_, [w]) => Some(*w),
+            _ => None,
         }
     }
 
@@ -2640,7 +2713,7 @@ impl MapView {
             mpp: (self.scale / ppp as f64) as f32,
             ppp,
             viewport: [self.rect.width() * ppp, self.rect.height() * ppp],
-            alpha: 1.0,
+            alpha: self.lanes_opacity,
             _pad: 0.0,
         };
         painter.add(egui_wgpu::Callback::new_paint_callback(self.rect, mapache_render::LanesPaint { view, queue: self.lanes_queue.clone(), format }));
@@ -2655,7 +2728,7 @@ impl MapView {
                 continue;
             }
             let up = Vec2::new(i.up[0] as f32, -i.up[1] as f32);
-            painter.add(crate::lanes_ui::turned(painter, crate::icons::icon(i.what), at, up, size.min(i.max_pt), i.color));
+            painter.add(crate::lanes_ui::turned(painter, crate::icons::icon(i.what), at, up, size.min(i.max_pt), i.color.gamma_multiply(self.lanes_opacity)));
         }
     }
 
@@ -2799,6 +2872,15 @@ impl MapView {
         };
         let mut shapes = Vec::new();
         let mut drawn = 0;
+        // Where a point faces (direction tags), under its icon: a cone, or
+        // a fan over a span.
+        let facing = |shapes: &mut Vec<Shape>, n: NodeIdx, q: Pos2, alpha: f32| {
+            for f in mapache_core::facing::of_node(ds, n) {
+                let (a, b) = (f.from as f32, f.to as f32);
+                let (a, b) = if a == b { (a - 30.0, a + 30.0) } else { (a, b) };
+                facing_wedge(shapes, q, a, b, 26.0, disc.gamma_multiply(0.7 * alpha));
+            }
+        };
         for n in ds.nodes_in(&self.view_bbox()) {
             let p = Prim::Node(n);
             if drawn > 4000 || !ds.node(n).meta.is_live() || ds.tags(p).is_empty() {
@@ -2823,6 +2905,7 @@ impl MapView {
                 let fade = Color32::WHITE.gamma_multiply(look.opacity);
                 if let Some(i) = atlas.find(name) {
                     let q = self.shown_at(ds, n);
+                    facing(&mut shapes, n, q, look.opacity);
                     shapes.push(Shape::circle_filled(q, 9.0, disc.gamma_multiply(look.opacity)));
                     shapes.push(Shape::image(atlas.tex.id(), Rect::from_center_size(q, Vec2::splat(12.0)), atlas.uv(i), ink.gamma_multiply(look.opacity)));
                     rects.push(Rect::from_center_size(q, Vec2::splat(14.0)));
@@ -2831,6 +2914,7 @@ impl MapView {
                 }
                 if let Some(tex) = self.style_image(painter.ctx(), name) {
                     let q = self.shown_at(ds, n);
+                    facing(&mut shapes, n, q, look.opacity);
                     let own = tex.size_vec2();
                     // The style's size (one side given keeps the shape),
                     // else the image's own, at most 18 points.
@@ -2851,6 +2935,7 @@ impl MapView {
             let Some(fade) = self.filter_fade(ds, p) else { continue };
             drawn += 1;
             let q = self.shown_at(ds, n);
+            facing(&mut shapes, n, q, fade);
             // Points on ways (crossings, kerbs, gates) as big as the others.
             let (r, side) = (9.0, 12.0);
             shapes.push(Shape::circle_filled(q, r, disc.gamma_multiply(fade)));
@@ -2999,25 +3084,39 @@ impl MapView {
                 Some((flow, c32(look.color), look.width))
             });
             let Some((flow, color, width)) = found else { continue };
-            // Selected: its direction arrows say it (those win).
-            if self.show_direction && l.selection.len() <= MAX_OUTLINED && l.selection.contains(&p) {
+            // Selected: drawn over its selection line (draw_overlays).
+            if self.shows_way_direction(&l.selection, p) {
                 continue;
             }
-            // Hidden by a filter: not drawn; dimmed: faded as its line is.
-            let Some(fade) = self.filter_fade(ds, p) else { continue };
-            // Small, a little wider than the line so its wings show (2 px
-            // longer and wider than the line alone would ask).
-            let (len, half) = ((width * 1.0).clamp(6.0, 11.0) + 3.0, (width * 0.7).clamp(3.5, 6.5) + 1.5);
-            let edge = Color32::from_rgb((color.r() as f32 * 0.55) as u8, (color.g() as f32 * 0.55) as u8, (color.b() as f32 * 0.55) as u8);
-            for (c, dir) in self.marks_along(ds, w, 110.0) {
-                let dir = if flow < 0 { -dir } else { dir };
-                let n = Vec2::new(-dir.y, dir.x);
-                let tip = c + dir * (len / 2.0);
-                let tri = vec![tip, c - dir * (len / 2.0) + n * half, c - dir * (len / 2.0) - n * half];
-                shapes.push(Shape::convex_polygon(tri, color.gamma_multiply(fade), Stroke::new(1.0, edge.gamma_multiply(fade))));
-            }
+            self.oneway_arrows(&mut shapes, ds, w, flow, color, width, 0.5);
         }
         painter.extend(shapes);
+    }
+
+    /// A selected way's direction arrows are drawn (the setting is on and
+    /// the selection small enough).
+    fn shows_way_direction(&self, selection: &[Prim], p: Prim) -> bool {
+        self.show_direction && selection.len() <= MAX_OUTLINED && selection.contains(&p)
+    }
+
+    /// The one-way arrows of way `w`: where traffic goes (`flow` 1 along
+    /// it, -1 against), in its line's `color`, at `phase` of each step
+    /// (see marks_along).
+    #[allow(clippy::too_many_arguments)]
+    fn oneway_arrows(&self, shapes: &mut Vec<Shape>, ds: &DataSet, w: mapache_core::WayIdx, flow: i8, color: Color32, width: f32, phase: f64) {
+        // Hidden by a filter: not drawn; dimmed: faded as its line is.
+        let Some(fade) = self.filter_fade(ds, Prim::Way(w)) else { return };
+        // Small, a little wider than the line so its wings show (2 px
+        // longer and wider than the line alone would ask).
+        let (len, half) = ((width * 1.0).clamp(6.0, 11.0) + 3.0, (width * 0.7).clamp(3.5, 6.5) + 1.5);
+        let edge = Color32::from_rgb((color.r() as f32 * 0.55) as u8, (color.g() as f32 * 0.55) as u8, (color.b() as f32 * 0.55) as u8);
+        for (c, dir) in self.marks_along(ds, w, 110.0, phase) {
+            let dir = if flow < 0 { -dir } else { dir };
+            let n = Vec2::new(-dir.y, dir.x);
+            let tip = c + dir * (len / 2.0);
+            let tri = vec![tip, c - dir * (len / 2.0) + n * half, c - dir * (len / 2.0) - n * half];
+            shapes.push(Shape::convex_polygon(tri, color.gamma_multiply(fade), Stroke::new(1.0, edge.gamma_multiply(fade))));
+        }
     }
 
     fn draw_repeat_images(&self, painter: &egui::Painter, l: &mapache_editor::Layer) {
@@ -3312,17 +3411,26 @@ impl MapView {
         false
     }
 
+    /// The mode's help on a blue tag over the middle of the map's top;
+    /// moved right of the scale bar (`scale`) where it would run under
+    /// it, and wrapped where there is less room than it takes.
+    fn draw_mode_help(&self, painter: &egui::Painter, scale: Rect) {
+        let Some(help) = &self.mode_help else { return };
+        let pad = 10.0;
+        let left = self.rect.left().max(if scale.is_finite() && scale.is_positive() { scale.right() } else { self.rect.left() }) + 12.0 + pad;
+        let right = self.rect.right() - 12.0 - pad;
+        let font = egui::FontId::proportional(crate::theme::size::SMALL);
+        let galley = painter.layout(help.clone(), font, Color32::WHITE, (right - left).max(120.0));
+        let x = (self.rect.center().x - galley.size().x / 2.0).max(left).min((right - galley.size().x).max(left));
+        let at = egui::pos2(x, self.rect.top() + 14.0);
+        painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(Vec2::new(10.0, 5.0)), 6.0, Color32::from_rgba_unmultiplied(0x2f, 0x6f, 0xd0, 230));
+        painter.galley(at, galley, Color32::WHITE);
+    }
+
     /// Module marks (a route: its path with arrows, gaps, numbered stops)
     /// and the highlighted objects.
     fn draw_marks(&self, painter: &egui::Painter, ds: &DataSet) {
         use mapache_editor::module::{Mark, Status};
-        if let Some((_, hint, _)) = &self.click_action {
-            let font = egui::FontId::proportional(crate::theme::size::SMALL);
-            let galley = painter.layout_no_wrap(crate::i18n::tr_msg(hint), font, Color32::WHITE);
-            let at = egui::pos2(self.rect.center().x - galley.size().x / 2.0, self.rect.top() + 14.0);
-            painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(Vec2::new(10.0, 5.0)), 6.0, Color32::from_rgba_unmultiplied(0x2f, 0x6f, 0xd0, 230));
-            painter.galley(at, galley, Color32::WHITE);
-        }
         if self.marks.is_empty() && self.highlight.is_empty() {
             return;
         }
@@ -3428,7 +3536,9 @@ impl MapView {
     /// fixed on the ground: every power of two of metres nearest that, from
     /// the way's start (zooming in adds places between, out drops every
     /// other one; none moves). Each in view, with its direction on screen.
-    fn marks_along(&self, ds: &DataSet, w: mapache_core::WayIdx, every: f32) -> Vec<(Pos2, Vec2)> {
+    /// `phase`: where in each step (0.5 its middle; 1.0 its end, between
+    /// the middles' marks).
+    fn marks_along(&self, ds: &DataSet, w: mapache_core::WayIdx, every: f32, phase: f64) -> Vec<(Pos2, Vec2)> {
         let step = 2f64.powf((every as f64 * self.scale).max(1e-6).log2().round());
         let pts: Vec<EastNorth> = ds.way(w).nodes.iter().map(|&n| ds.coord(n).project()).collect();
         let mut out = Vec::new();
@@ -3439,10 +3549,10 @@ impl MapView {
             if len < 1e-9 {
                 continue;
             }
-            // The first place on this piece: (k + ½) steps along the way.
-            let mut k = ((s0 / step) - 0.5).ceil().max(0.0);
+            // The first place on this piece: (k + phase) steps along the way.
+            let mut k = ((s0 / step) - phase).ceil().max(0.0);
             loop {
-                let at = (k + 0.5) * step - s0;
+                let at = (k + phase) * step - s0;
                 if at > len {
                     break;
                 }
@@ -3462,21 +3572,13 @@ impl MapView {
         out
     }
 
-    /// Arrows along a selected way, every ~80 px: one-way roads show where
-    /// traffic goes (two-way ones none), other ways their direction.
+    /// Arrows along a selected way, every ~80 px: the way it is drawn (its
+    /// nodes' order, what forward and backward say), on every way, two-way
+    /// streets too. Where traffic goes is the one-way arrows' to say.
     fn direction_arrows(&self, shapes: &mut Vec<Shape>, ds: &DataSet, w: mapache_core::WayIdx) {
-        let p = Prim::Way(w);
-        let road = ds.tag(p, "highway").is_some();
-        // 1: along the way, -1: against it, 0: both ways.
-        let flow: i8 = if road { mapache_core::highway::oneway(ds, w) } else { 1 };
-        // Two-way streets: nothing to say.
-        if flow == 0 {
-            return;
-        }
         // In the selection's color (the line's), plain.
         let ink = c32(self.look.style.palette.selected);
-        for (c, dir) in self.marks_along(ds, w, 80.0) {
-            let dir = if flow < 0 { -dir } else { dir };
+        for (c, dir) in self.marks_along(ds, w, 80.0, 0.5) {
             shapes.push(chevron(c + dir * 5.0, dir, 8.0, 5.5, Stroke::new(2.0, ink)));
         }
     }
@@ -3518,6 +3620,23 @@ impl MapView {
         if selection.len() <= MAX_OUTLINED {
             for &p in selection.iter().filter(|&&p| visible(p)) {
                 self.outline(&mut shapes, ds, p, c32(self.look.style.palette.selected), 3.0);
+            }
+        }
+        // A selected one-way street drawn against the way traffic goes:
+        // its one-way arrows too, over the selection line and between its
+        // direction arrows (else at the same places). Going the way it is
+        // drawn, the direction arrows say it.
+        if self.show_oneway && self.scale <= 3.0 {
+            let zoom = self.look.zoom.or_else(|| Some(mapache_render::mapcss::zoom_of(self.scale)));
+            for &p in selection.iter().filter(|&&p| visible(p) && self.shows_way_direction(selection, p)) {
+                let Prim::Way(w) = p else { continue };
+                let flow = mapache_core::highway::oneway(ds, w);
+                if flow < 0
+                    && ds.tag(p, "highway").is_some()
+                    && let Some(look) = self.look.style.way_at(ds, p, zoom)
+                {
+                    self.oneway_arrows(&mut shapes, ds, w, flow, c32(look.color), look.width, 1.0);
+                }
             }
         }
         // Middle-of-segment handles: drag one to add a node there.
@@ -3605,6 +3724,25 @@ impl MapView {
                 shapes.push(Shape::line(ring, Stroke::new(1.5, Color32::from_rgb(120, 170, 255))));
             }
         }
+        // Pointing a direction at the map: each selected point's cone
+        // toward the pointer (Shift: by 45°), a dashed line to it.
+        if let (Some((action, ..)), Some(cur)) = (&self.click_action, painter.ctx().pointer_latest_pos().filter(|p| self.rect.contains(*p)))
+            && action == "tool.aim_direction"
+        {
+            let cyan = Color32::from_rgb(90, 220, 255);
+            let snap = painter.ctx().input(|i| i.modifiers.shift);
+            for n in selection.iter().filter_map(|p| p.node()) {
+                let q = self.screen(ds, n);
+                let v = cur - q;
+                if v.length() < 2.0 {
+                    continue;
+                }
+                let d = v.x.atan2(-v.y).to_degrees();
+                let d = if snap { (d / 45.0).round() * 45.0 } else { d };
+                facing_wedge(&mut shapes, q, d - 30.0, d + 30.0, 26.0, cyan.gamma_multiply(0.45));
+                shapes.extend(Shape::dashed_line(&[q, cur], Stroke::new(1.5, cyan), 6.0, 4.0));
+            }
+        }
         // Building mode preview.
         if let Some(pts) = &self.rect_mode {
             let cyan = Color32::from_rgb(90, 220, 255);
@@ -3621,7 +3759,14 @@ impl MapView {
                 3 => {
                     let c = Self::rect_corners(ps[0], ps[1], ps[2]);
                     let mut q: Vec<Pos2> = c.iter().map(|&e| self.to_screen(e)).collect();
-                    q.push(q[0]);
+                    // Growing the building (Alt): its wall from a to b
+                    // goes, so no line there.
+                    if self.rect_extends(ds, selection, painter.ctx().input(|i| i.modifiers.alt)).is_some() {
+                        // b, out and across, back to a.
+                        q.rotate_left(1);
+                    } else {
+                        q.push(q[0]);
+                    }
                     shapes.push(Shape::line(q, Stroke::new(1.5, cyan)));
                 }
                 _ => {}

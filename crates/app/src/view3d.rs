@@ -936,10 +936,13 @@ impl View3d {
             self.was_open = false;
             return out;
         }
-        let Some(l) = editor.layer() else {
-            self.open = false;
-            return out;
-        };
+        // No data open: shown all the same, over an empty layer of its own
+        // (the ground, and the terrain and imagery when on), as an area
+        // with nothing downloaded is.
+        thread_local! {
+            static BLANK: &'static mapache_editor::Layer = Box::leak(Box::new(mapache_editor::Layer::new("", mapache_core::DataSet::new(), None)));
+        }
+        let l = editor.layer().unwrap_or_else(|| BLANK.with(|b| *b));
         // Open again: what changed meanwhile can't be told step by step
         // (the history went back and forth unseen), so every tile kept is
         // made again if the data moved on (shown until then).

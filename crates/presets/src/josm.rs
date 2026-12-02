@@ -181,6 +181,7 @@ impl Builder {
             match_score: 1.0,
             roles: parts.roles,
             icon: None,
+            expected_vertices: Vec::new(),
         });
     }
 
@@ -269,7 +270,7 @@ impl Builder {
                 }
             }
         }
-        Some(Field { key, keys: vec![], label, kind, options, option_labels, placeholder: String::new(), universal: false, requires: None, regional: false, url_format: None, pattern: None })
+        Some(Field { key, keys: vec![], label, kind, options, option_labels, option_descriptions: BTreeMap::new(), key_labels: BTreeMap::new(), placeholder: String::new(), universal: false, requires: None, regional: false, url_format: None, pattern: None })
     }
 
     /// The field's id in the pack: its key, or key + a number when the

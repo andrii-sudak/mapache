@@ -37,6 +37,12 @@ const BIKE_KERB_M: f64 = 0.25;
 const DASH_M: [f32; 2] = [3.0, 5.0];
 /// How far before a zebra (or the junction) a stop line stands (m).
 const STOP_BACK_M: f64 = 1.0;
+/// A signal, stop or give way along a road this near a junction (m) has
+/// the stop line for it, not the junction's.
+const SIGN_NEAR_M: f64 = 25.0;
+/// Without a direction on a two-way road, a signal or sign is for the
+/// traffic going to a junction this near (m) on one side only.
+const SIGN_JUNCTION_M: f64 = 30.0;
 
 /// Passes within a level, drawn in this order.
 const SHADOW: u8 = 0;
@@ -1536,8 +1542,93 @@ pub fn build(input: &Input) -> Built {
     Built { mesh: meshes.join(), icons }
 }
 
+/// A stop line across a road at `s` along it, from `x0` to `x1` (metres
+/// right of its middle), as wide as a lane line; dashed where traffic
+/// gives way.
 #[allow(clippy::too_many_arguments)]
-fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &Road, l: &Lanes, lane_m: f64, fade: f32, pieces: &[Piece], strips: &[Strip], edges: &[f64], through_at: &FxHashMap<NodeIdx, Vec<WayIdx>>, _k: f64) {
+fn stop_line(mesh: &mut LaneMesh, p: &Piece, s: f64, x0: f64, x1: f64, sh: f64, lw: f64, white: [u8; 4], gives_way: bool) {
+    let seg = p.without(&[(f64::MIN, s - lw * 1.1), (s + lw * 1.1, f64::MAX)]);
+    for q in seg {
+        // Across the lanes: a short strip along the road, as wide as the
+        // line, from x0 to x1.
+        let a: Vec<[f32; 2]> = q.line(x0, sh).into_iter().map(f32p).collect();
+        let bb: Vec<[f32; 2]> = q.line(x1, sh).into_iter().map(f32p).collect();
+        if a.len() < 2 {
+            continue;
+        }
+        // Turned: the strip's "along" runs across the road, so dashes for
+        // giving way come out across it.
+        let (a0, a1) = (a[0], *a.last().unwrap());
+        let (b0, b1) = (bb[0], *bb.last().unwrap());
+        let mid0 = [(a0[0] + a1[0]) / 2.0, (a0[1] + a1[1]) / 2.0];
+        let mid1 = [(b0[0] + b1[0]) / 2.0, (b0[1] + b1[1]) / 2.0];
+        let w = ((a1[0] - a0[0]).powi(2) + (a1[1] - a0[1]).powi(2)).sqrt() / 2.0;
+        let t = [(a1[0] - a0[0]) / (2.0 * w).max(1e-6), (a1[1] - a0[1]) / (2.0 * w).max(1e-6)];
+        let lft = [mid0[0] - t[0] * w, mid0[1] - t[1] * w];
+        let rgt = [mid0[0] + t[0] * w, mid0[1] + t[1] * w];
+        let lft1 = [mid1[0] - t[0] * w, mid1[1] - t[1] * w];
+        let rgt1 = [mid1[0] + t[0] * w, mid1[1] + t[1] * w];
+        let across = ((mid1[0] - mid0[0]).powi(2) + (mid1[1] - mid0[1]).powi(2)).sqrt();
+        let dash = if gives_way { [0.6f32, 0.4] } else { [0.0, 0.0] };
+        mesh.strip(&[lft, lft1], &[rgt, rgt1], &[0.0, across], white, dash, true);
+    }
+}
+
+/// How many arms of roads for cars meet at node `n`, with lanes tagged or
+/// not (paths and footways aren't): one for a way ending there, two for
+/// one going through. Three or more: a junction, a signal there is the
+/// junction's, not along the road (a way split there makes two).
+fn road_arms(ds: &DataSet, n: NodeIdx) -> usize {
+    ds.parent_ways(n)
+        .into_iter()
+        .filter(|&w| mapache_core::highway::is_car_road(ds, w))
+        .map(|w| {
+            let nodes = &ds.way(w).nodes;
+            let closed = nodes.len() > 2 && nodes.first() == nodes.last();
+            let ends_here = !closed && (nodes.first() == Some(&n) || nodes.last() == Some(&n));
+            if ends_here { 1 } else { 2 }
+        })
+        .sum()
+}
+
+/// Which way the traffic a signal, stop or give way on a road is for goes
+/// (1 along the way, -1 against it): as its direction says (`forward`,
+/// `backward`, `both`; a bearing is where the sign faces, so the traffic
+/// coming at it, within 60° of the way at `bearing`); else a one-way
+/// road's way (`oneway`); else, on a two-way road, the way to a junction
+/// near on one side only (`toward`). Nothing when it can't be told.
+fn stop_ways(said: Option<&str>, bearing: Option<f64>, oneway: i8, toward: Option<i8>) -> Vec<i8> {
+    let Some(v) = said.map(str::trim).filter(|v| !v.is_empty()) else {
+        return if oneway != 0 { vec![oneway] } else { toward.into_iter().collect() };
+    };
+    let apart = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(360.0);
+        d.min(360.0 - d)
+    };
+    let mut out = Vec::new();
+    for part in v.split(';').map(|x| x.trim().to_ascii_lowercase()) {
+        let ways: &[i8] = match part.as_str() {
+            "forward" => &[1],
+            "backward" => &[-1],
+            "both" | "all" => &[1, -1],
+            _ => match (mapache_core::facing::bearing(&part), bearing) {
+                // It faces `f`: the traffic it is for comes the other way.
+                (Some(f), Some(w)) if apart(f + 180.0, w) <= 60.0 => &[1],
+                (Some(f), Some(w)) if apart(f, w) <= 60.0 => &[-1],
+                _ => &[],
+            },
+        };
+        for &w in ways {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &Road, l: &Lanes, lane_m: f64, fade: f32, pieces: &[Piece], strips: &[Strip], edges: &[f64], through_at: &FxHashMap<NodeIdx, Vec<WayIdx>>, k: f64) {
     let ds = input.ds;
     let level = road.level;
     let sh = road.shift;
@@ -1604,6 +1695,34 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
             })
             .collect()
     };
+
+    // Signals, stops and give ways along the road, not at a junction: where
+    // (metres along the way), the way the traffic they are for goes (1
+    // along the way, -1 against it) and whether it gives way.
+    let mut signs: Vec<(f64, i8, bool)> = Vec::new();
+    if known {
+        let junctions: Vec<f64> = road.nodes.iter().enumerate().filter(|(_, n)| through_at.contains_key(n)).map(|(i, _)| road.s[i]).collect();
+        for (kk, &n) in road.nodes.iter().enumerate() {
+            let node = Prim::Node(n);
+            let Some(hw @ ("traffic_signals" | "stop" | "give_way")) = ds.tag(node, "highway") else { continue };
+            if through_at.contains_key(&n) || road_arms(ds, n) >= 3 {
+                continue;
+            }
+            let at = road.s[kk];
+            let near = |ahead: bool| junctions.iter().any(|&j| (0.5 * k..=SIGN_JUNCTION_M * k).contains(&(if ahead { j - at } else { at - j })));
+            let toward = match (near(true), near(false)) {
+                (true, false) => Some(1),
+                (false, true) => Some(-1),
+                _ => None,
+            };
+            let (a, b) = (road.pts[kk.saturating_sub(1)], road.pts[(kk + 1).min(road.pts.len() - 1)]);
+            let bearing = (norm(sub(b, a)) > 1e-9).then(|| (b[0] - a[0]).atan2(b[1] - a[1]).to_degrees().rem_euclid(360.0));
+            let said = if hw == "traffic_signals" { ds.tag(node, "traffic_signals:direction").or(ds.tag(node, "direction")) } else { ds.tag(node, "direction") };
+            for way in stop_ways(said, bearing, l.oneway, toward) {
+                signs.push((at, way, hw == "give_way"));
+            }
+        }
+    }
 
     for p in pieces {
         // A bridge's shadow on what is under it, not at its ends.
@@ -1756,6 +1875,12 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
                     continue;
                 }
                 let e = if at_end { *p.s.last().unwrap() } else { p.s[0] };
+                // A signal or sign along the road for this way, near the
+                // junction: its line stands for this one.
+                let way = if at_end { 1 } else { -1 };
+                if signs.iter().any(|&(at, w, _)| w == way && (if at_end { e - at } else { at - e }) >= 0.0 && (if at_end { e - at } else { at - e }) <= SIGN_NEAR_M * k) {
+                    continue;
+                }
                 // The junction there: the node nearest the cut.
                 let node = road.nodes.iter().enumerate().filter(|(_, n)| through_at.contains_key(n)).min_by(|a, b| (road.s[a.0] - e).abs().total_cmp(&(road.s[b.0] - e).abs())).map(|(_, &n)| n);
                 if node.is_some_and(|n| through_at[&n].contains(&road.way)) {
@@ -1769,31 +1894,26 @@ fn draw_road(meshes: &mut Meshes, icons: &mut Vec<Icon>, input: &Input, road: &R
                     let sign = ds.tag(Prim::Node(n), "highway");
                     (round || sign == Some("give_way")) && sign != Some("stop")
                 });
-                let seg = p.without(&[(f64::MIN, s - lw * 1.1), (s + lw * 1.1, f64::MAX)]);
-                for q in seg {
-                    // Across the lanes: a short strip along the road, as wide
-                    // as the line, from x0 to x1.
-                    let a: Vec<[f32; 2]> = q.line(x0, sh).into_iter().map(f32p).collect();
-                    let bb: Vec<[f32; 2]> = q.line(x1, sh).into_iter().map(f32p).collect();
-                    if a.len() < 2 {
-                        continue;
-                    }
-                    // Turned: the strip's "along" runs across the road, so
-                    // dashes for giving way come out across it.
-                    let (a0, a1) = (a[0], *a.last().unwrap());
-                    let (b0, b1) = (bb[0], *bb.last().unwrap());
-                    let mid0 = [(a0[0] + a1[0]) / 2.0, (a0[1] + a1[1]) / 2.0];
-                    let mid1 = [(b0[0] + b1[0]) / 2.0, (b0[1] + b1[1]) / 2.0];
-                    let w = ((a1[0] - a0[0]).powi(2) + (a1[1] - a0[1]).powi(2)).sqrt() / 2.0;
-                    let t = [(a1[0] - a0[0]) / (2.0 * w).max(1e-6), (a1[1] - a0[1]) / (2.0 * w).max(1e-6)];
-                    let lft = [mid0[0] - t[0] * w, mid0[1] - t[1] * w];
-                    let rgt = [mid0[0] + t[0] * w, mid0[1] + t[1] * w];
-                    let lft1 = [mid1[0] - t[0] * w, mid1[1] - t[1] * w];
-                    let rgt1 = [mid1[0] + t[0] * w, mid1[1] + t[1] * w];
-                    let across = ((mid1[0] - mid0[0]).powi(2) + (mid1[1] - mid0[1]).powi(2)).sqrt();
-                    let dash = if gives_way { [0.6f32, 0.4] } else { [0.0, 0.0] };
-                    meshes.at(level, TOP).strip(&[lft, lft1], &[rgt, rgt1], &[0.0, across], white, dash, true);
+                stop_line(meshes.at(level, TOP), p, s, x0, x1, sh, lw, white, gives_way);
+            }
+            // At a signal, a stop or a give way along the road (issue #21),
+            // across the lanes of the way it is for: before a zebra just
+            // after it.
+            for &(at, way, gives_way) in &signs {
+                if at < p.s[0] || at > *p.s.last().unwrap() {
+                    continue;
                 }
+                let Some((x0, x1)) = span(if way > 0 { "forward" } else { "backward" }) else { continue };
+                let mut s = at;
+                for z in &zebras {
+                    let d = (z.0 - at) * way as f64;
+                    if (-2.0..lanes_ui::ZEBRA_NEAR_M as f64).contains(&d) {
+                        let (_, t) = p.at_dir(z.0);
+                        let before = z.0 - (reach(z, t) + STOP_BACK_M) * way as f64;
+                        s = if way > 0 { s.min(before) } else { s.max(before) };
+                    }
+                }
+                stop_line(meshes.at(level, TOP), p, s, x0, x1, sh, lw, white, gives_way);
             }
         }
         // The lane picked in the panel, outlined.
@@ -2102,6 +2222,141 @@ mod tests {
         // their left on the way's right.
         let ins = lanes_at(&layout, ArmRef { r: 0, k: 0, dir: 1 }, true);
         assert_eq!(ins, vec![("backward", 0, 0.0, -3.0), ("backward", 1, -3.0, -6.0)]);
+    }
+
+    /// A two-way street drawn east, 2 lanes, ending at x = 0 on a two-way
+    /// road running north-south through there (a T at 0°, 0°), with a node
+    /// tagged `sign` 15 m before the end (none if empty). Whether the stop
+    /// lines (the TOP pass) cover a point, metres east and north of the T.
+    fn stop_lines(sign: &[(&str, &str)]) -> impl Fn(f32, f32) -> bool {
+        use mapache_core::{LatLon, Meta};
+        let deg = |m: f64| m / 111_319.49;
+        let mut ds = DataSet::new();
+        let mut id = 0;
+        let mut node = |ds: &mut DataSet, x: f64, y: f64, tags: &[(&str, &str)]| {
+            id += 1;
+            let t = ds.make_tags(tags.iter().copied());
+            ds.load_node(Meta { id, version: 1, ..Default::default() }, t, LatLon::from_degrees(deg(y), deg(x)))
+        };
+        let a = node(&mut ds, -60.0, 0.0, &[]);
+        let at = node(&mut ds, -15.0, 0.0, sign);
+        let j = node(&mut ds, 0.0, 0.0, &[]);
+        let (n, s) = (node(&mut ds, 0.0, 50.0, &[]), node(&mut ds, 0.0, -50.0, &[]));
+        let t = ds.make_tags([("highway", "residential"), ("lanes", "2")]);
+        let street = ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, vec![a, at, j]);
+        let t = ds.make_tags([("highway", "secondary"), ("lanes", "2")]);
+        let cross = ds.load_way(Meta { id: 101, version: 1, ..Default::default() }, t, vec![n, j, s]);
+        ds.finish_load();
+        let road = |w: WayIdx| {
+            let l = mapache_mod_lanes::tags::read(&ds, w);
+            let m = mapache_mod_lanes::lane_width(&ds, w, l.total());
+            RoadIn { way: w, lanes: Some((l, m, 1.0)) }
+        };
+        let memo = std::cell::RefCell::new(Memo::default());
+        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![road(street), road(cross)], picked: None, zebras: false, own: None, memo: &memo });
+        let m = built.mesh;
+        move |x: f32, y: f32| {
+            let inside = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                let side = |p: [f32; 2], q: [f32; 2]| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+                let (u, v, w) = (side(a, b), side(b, c), side(c, a));
+                (u >= 0.0 && v >= 0.0 && w >= 0.0) || (u <= 0.0 && v <= 0.0 && w <= 0.0)
+            };
+            m.groups.iter().filter(|g| g.1 == TOP).any(|&(_, _, start, count)| m.idx[start as usize..(start + count) as usize].chunks(3).any(|t| inside(m.verts[t[0] as usize].p, m.verts[t[1] as usize].p, m.verts[t[2] as usize].p)))
+        }
+    }
+
+    #[test]
+    fn a_stop_line_at_a_sign_along_the_road() {
+        // Going east the street's lane is on its right, the south (y < 0).
+        // (Every 5 cm: a line is 15 cm wide.)
+        let near_junction = |covers: &dyn Fn(f32, f32) -> bool| (-240..=-40).any(|i| covers(i as f32 * 0.05, -1.5));
+        // No sign: the stop line where the street comes into the T.
+        let covers = stop_lines(&[]);
+        assert!(near_junction(&covers), "the junction's line");
+        assert!(!covers(-15.0, -1.5));
+        // A stop for the traffic going east (forward): its line, across
+        // that lane only, and the junction's goes (one line, not two).
+        let covers = stop_lines(&[("highway", "stop"), ("direction", "forward")]);
+        assert!(covers(-15.0, -1.5) && !covers(-15.0, 1.5));
+        assert!(!near_junction(&covers), "no second line at the junction");
+        // No direction on a two-way street, the T 15 m ahead and nothing
+        // behind: for the traffic going to it, the same.
+        let covers = stop_lines(&[("highway", "traffic_signals")]);
+        assert!(covers(-15.0, -1.5) && !covers(-15.0, 1.5));
+        assert!(!near_junction(&covers));
+        // For the traffic going west (backward): across the north lane,
+        // and the junction keeps its line for the east-going one.
+        let covers = stop_lines(&[("highway", "give_way"), ("direction", "backward")]);
+        assert!(covers(-15.0, 1.5) && !covers(-15.0, -1.5));
+        assert!(near_junction(&covers));
+    }
+
+    #[test]
+    fn a_signal_at_a_junction_with_a_street_without_lanes_draws_no_line() {
+        // A one-way avenue with lanes going east, a street without lanes
+        // crossing it at x = 0, the signal on the node they share: the
+        // junction's, not a line across the avenue there (on the street).
+        use mapache_core::{LatLon, Meta};
+        let deg = |m: f64| m / 111_319.49;
+        let mut ds = DataSet::new();
+        let mut id = 0;
+        let mut node = |ds: &mut DataSet, x: f64, y: f64, tags: &[(&str, &str)]| {
+            id += 1;
+            let t = ds.make_tags(tags.iter().copied());
+            ds.load_node(Meta { id, version: 1, ..Default::default() }, t, LatLon::from_degrees(deg(y), deg(x)))
+        };
+        let (w, e) = (node(&mut ds, -60.0, 0.0, &[]), node(&mut ds, 60.0, 0.0, &[]));
+        let j = node(&mut ds, 0.0, 0.0, &[("highway", "traffic_signals")]);
+        let (s, n) = (node(&mut ds, 0.0, -50.0, &[]), node(&mut ds, 0.0, 50.0, &[]));
+        let t = ds.make_tags([("highway", "primary"), ("oneway", "yes"), ("lanes", "3")]);
+        let avenue = ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, vec![w, j, e]);
+        let t = ds.make_tags([("highway", "residential"), ("oneway", "yes")]);
+        ds.load_way(Meta { id: 101, version: 1, ..Default::default() }, t, vec![s, j, n]);
+        ds.finish_load();
+        assert_eq!(road_arms(&ds, j), 4);
+        let l = mapache_mod_lanes::tags::read(&ds, avenue);
+        let m = mapache_mod_lanes::lane_width(&ds, avenue, l.total());
+        let memo = std::cell::RefCell::new(Memo::default());
+        let built = build(&Input { ds: &ds, origin: ds.coord(j).project(), roads: vec![RoadIn { way: avenue, lanes: Some((l, m, 1.0)) }], picked: None, zebras: false, own: None, memo: &memo });
+        assert!(!built.mesh.groups.iter().any(|g| g.1 == TOP && g.3 > 0), "no stop line");
+        // The avenue split at a signal along it (two ways, one road): a
+        // signal along the road, not a junction.
+        let mut ds = DataSet::new();
+        let mut id = 0;
+        let mut node = |ds: &mut DataSet, x: f64, tags: &[(&str, &str)]| {
+            id += 1;
+            let t = ds.make_tags(tags.iter().copied());
+            ds.load_node(Meta { id, version: 1, ..Default::default() }, t, LatLon::from_degrees(0.0, deg(x)))
+        };
+        let (w, at, e) = (node(&mut ds, -60.0, &[]), node(&mut ds, 0.0, &[("highway", "traffic_signals")]), node(&mut ds, 60.0, &[]));
+        let t = ds.make_tags([("highway", "primary"), ("oneway", "yes"), ("lanes", "3")]);
+        ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, vec![w, at]);
+        let t = ds.make_tags([("highway", "primary"), ("oneway", "yes"), ("lanes", "3")]);
+        ds.load_way(Meta { id: 101, version: 1, ..Default::default() }, t, vec![at, e]);
+        ds.finish_load();
+        assert_eq!(road_arms(&ds, at), 2);
+    }
+
+    #[test]
+    fn which_way_a_sign_is_for() {
+        // As tagged.
+        assert_eq!(stop_ways(Some("forward"), Some(90.0), 0, None), [1]);
+        assert_eq!(stop_ways(Some("backward"), Some(90.0), 0, None), [-1]);
+        assert_eq!(stop_ways(Some("both"), Some(90.0), 0, None), [1, -1]);
+        // A bearing is where it faces: facing west on a way drawn east,
+        // it is for the traffic going east; facing east, the other.
+        assert_eq!(stop_ways(Some("270"), Some(90.0), 0, None), [1]);
+        assert_eq!(stop_ways(Some("W"), Some(90.0), 0, None), [1]);
+        assert_eq!(stop_ways(Some("90"), Some(90.0), 0, None), [-1]);
+        // Across the road (north on a way drawn east): neither.
+        assert!(stop_ways(Some("0"), Some(90.0), 0, None).is_empty());
+        // Untold on a one-way road: its way; on a two-way one, toward the
+        // only junction near, else nothing.
+        assert_eq!(stop_ways(None, Some(90.0), -1, None), [-1]);
+        assert_eq!(stop_ways(None, Some(90.0), 0, Some(1)), [1]);
+        assert!(stop_ways(None, Some(90.0), 0, None).is_empty());
+        // Something it doesn't know: nothing, not a guess.
+        assert!(stop_ways(Some("clockwise"), Some(90.0), 1, Some(1)).is_empty());
     }
 
     #[test]

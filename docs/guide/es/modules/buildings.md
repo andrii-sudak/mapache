@@ -48,6 +48,10 @@ Estas herramientas están en el panel del edificio (y también en Ctrl+K / ⌘K)
 En el modo edificios (B), las dos primeras esquinas se enganchan
 a la esquina o a la pared de un edificio vecino y la comparten. Así, una
 casa nueva queda pegada a la de al lado.
+Para ampliar un edificio (un anexo, una forma en L), pon las dos
+esquinas en su pared y mantén pulsado Alt (⌥) en el último clic. Sigue
+siendo un solo edificio (si es hacia dentro, se recorta un entrante).
+En una pared que comparten dos edificios, se amplía el seleccionado.
 
 ## Vista 3D
 

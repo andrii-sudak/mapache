@@ -2,6 +2,10 @@
 
 English · [Español](../es/modules/analysis.md)
 
+> [!NOTE]
+> **Early development.** This module works, but much is still missing and
+> it may change. Check what it does before you upload.
+
 Measures how complete and good the loaded data is, to find what to map
 next. It only reads. Turn it on in Settings → Modules → Analysis; it adds
 the **Analysis** tab to the left panel.

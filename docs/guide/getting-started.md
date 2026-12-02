@@ -21,7 +21,8 @@ Windows or Linux (x86_64, or arm64 for ARM processors). The licenses of what it 
   run `mapache.exe`. If Windows SmartScreen stops it, click **More info →
   Run anyway**.
 - **Linux**: unpack `mapache-linux-x86_64.tar.gz` (or `-arm64` for ARM) and
-  run `mapache`.
+  run `mapache`. It needs glibc 2.35 or later: Ubuntu 22.04, Debian 12 or
+  newer. On an older system, build it from source.
 
 ## First steps
 
@@ -32,18 +33,24 @@ with fresh data, the imagery and the view), your recent files and
 sessions, your recent downloads (a click downloads one again and shows
 its area) and a tip. It also says what's new the first time a new version opens, and
 warns while uploads go to the development server. It closes as soon as you
-start; Help > Start Window opens it again, and Settings > Map > At start
+start; Help > Start Window opens it again, and Settings > General > At start
 (or its own checkbox) turns it off. Unsaved edits to recover are offered
 even then.
+
+It can also tell you when a new version is out. That is off until you turn
+it on in Settings > General > Updates, or with **Tell me about new versions**
+at the top of the start window. Then Mapache asks GitHub at most once a day,
+when the start window opens, sending nothing but its version, and a link to
+the new version shows beside yours.
 
 1. **Open data**: File → Open (Ctrl+O / ⌘O) opens `.osm`, `.osm.bz2` and `.osm.pbf`
    files, or **Download Area… (D)**: drag a rectangle on the map, Enter
    downloads it.
 2. **Edit**: select, draw and tag ([Editing](editing.md),
    [Presets and tags](presets-and-tags.md)).
-3. **Check and upload**: sign in from Settings → Account, then review your
+3. **Check and upload**: sign in from Settings > Services, then review your
    changes and upload them ([Checking and uploading](checking-and-uploading.md)).
 
 Mapache starts on the OSM *development server*, a sandbox with only test
 data, so nothing you try reaches OpenStreetMap. To work on your area's real
-data, pick openstreetmap.org in Settings → Account.
+data, pick openstreetmap.org in Settings > Services.

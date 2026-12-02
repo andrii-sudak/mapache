@@ -13,7 +13,13 @@ use crate::import::{self, Format};
 use crate::{catalog, checks, enabled, generate, language, reload, report, root, store, Compiled, Packs};
 
 fn spec(id: &str, name: &str, desc: &str, params: &[(&str, &str, bool)], access: &[&str]) -> ActionSpec {
-    ActionSpec { access: access.iter().map(|s| s.to_string()).collect(), ..ActionSpec::new(id, name, "Ontologies", "clipboard-check", desc, params) }
+    ActionSpec {
+        access: access.iter().map(|s| s.to_string()).collect(),
+        // Answers for scripts (the Ontologies tab shows them), or a pack
+        // to name.
+        scripts_only: matches!(id, "ontology.list" | "ontology.catalog" | "ontology.check" | "ontology.classify" | "ontology.install"),
+        ..ActionSpec::new(id, name, "Ontologies", "clipboard-check", desc, params)
+    }
 }
 
 use mapache_tools::str_param;

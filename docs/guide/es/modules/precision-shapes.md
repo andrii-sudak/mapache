@@ -1,13 +1,13 @@
-# Formas de precisión (módulo)
+# Dibujo de precisión (módulo)
 
 [English](../../modules/precision-shapes.md) · Español
 
 Diseña áreas en un plano medido en metros, con lados exactos, vértices
 alineados, simetría y huecos, y después colócalas en el mapa. Actívalo en
 Ajustes → Módulos y pulsa el botón de la brújula en la barra superior (o
-Ctrl+K / ⌘K → **Formas de precisión**).
+Ctrl+K / ⌘K → **Dibujo de precisión**).
 
-![La ventana Formas de precisión con un edificio abierto desde el mapa, sus lados y ángulos medidos, y su tamaño y su giro en números](../images/precision-shapes.jpg)
+![La ventana Dibujo de precisión con un edificio abierto desde el mapa, sus lados y ángulos medidos, y su tamaño y su giro en números](../images/precision-shapes.jpg)
 
 ## Dibujar
 

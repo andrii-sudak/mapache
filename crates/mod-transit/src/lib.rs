@@ -28,7 +28,7 @@ pub struct PublicTransport;
 
 impl Module for PublicTransport {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "pt", name: "Public transport", description: "Bus routes (PTv2): checks, member sorting and a route summary", opt_in: true }
+        ModuleInfo { id: "pt", name: "Public transport", description: "Bus routes (PTv2): checks, member sorting and a route summary", opt_in: true, early: true }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

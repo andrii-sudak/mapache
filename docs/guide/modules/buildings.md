@@ -41,6 +41,9 @@ In the building panel (also Ctrl+K / ⌘K):
 
 Tip: in building mode (B) the first two corners snap to a neighbour's
 corner or wall and share it, so a new house leans on the one next door.
+To grow a building instead (an annex, an L), put the two corners on its
+wall and hold Alt (⌥) on the last click: it stays one building (inside
+it, a notch). On a wall two buildings share, the one selected grows.
 
 ## 3D view
 

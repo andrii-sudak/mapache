@@ -150,12 +150,24 @@ pub fn current() -> &'static str {
     &lang().code
 }
 
+/// How much of the interface a language must have translated to be used
+/// on its own, as the system's: less is a mix of it and English. Chosen
+/// in Settings, any is used.
+const AUTO_PERCENT: u8 = 50;
+
 /// The setting's language, or the system's first preferred one that the
-/// app has (else English).
+/// app has well enough translated ([`AUTO_PERCENT`]; else English).
 pub fn resolve(setting: &str) -> &'static str {
-    let prefs = std::iter::once(setting.to_string()).filter(|s| !s.is_empty()).chain(system_languages());
-    for pref in prefs {
-        if let Some(i) = find(&pref) {
+    resolve_with(setting, system_languages())
+}
+
+/// [`resolve`] with the system's preferred languages given.
+fn resolve_with(setting: &str, system: Vec<String>) -> &'static str {
+    if let Some(i) = Some(setting).filter(|s| !s.is_empty()).and_then(find) {
+        return &languages()[i].code;
+    }
+    for pref in system {
+        if let Some(i) = find(&pref).filter(|&i| languages()[i].percent >= AUTO_PERCENT) {
             return &languages()[i].code;
         }
     }
@@ -526,6 +538,21 @@ mod tests {
         assert_eq!(resolve("es"), "es");
         let es = &languages()[find("es").unwrap()];
         assert_eq!((es.name.as_str(), es.percent), ("Español", 100));
+    }
+
+    #[test]
+    fn the_systems_language_only_when_mostly_translated() {
+        let sys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // German is just begun (well under half translated).
+        let de = &languages()[find("de").unwrap()];
+        assert!(de.percent < AUTO_PERCENT, "{}", de.percent);
+        // Chosen in Settings: used, however little is translated.
+        assert_eq!(resolve_with("de", sys(&["es"])), "de");
+        // The system's: not on its own, the next one it prefers instead,
+        // else English.
+        assert_eq!(resolve_with("", sys(&["de-DE", "es-MX"])), "es");
+        assert_eq!(resolve_with("", sys(&["de-DE"])), "en");
+        assert_eq!(resolve_with("", sys(&["es-ES"])), "es");
     }
 
     use super::LANGUAGE;

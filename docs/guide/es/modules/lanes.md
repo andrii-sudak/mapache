@@ -15,7 +15,9 @@ El panel dibuja la calle vista en el sentido de la vía, el que marcan sus
 flechas en el mapa.
 
 - Con más y menos eliges cuántos carriles hay en cada sentido, y una
-  casilla añade un carril central de giro. Si la calle no tiene etiquetas
+  casilla añade un carril central de giro (`lanes:both_ways=1` y
+  `turn:lanes:both_ways=left`, o `right` donde se circula por la
+  izquierda). Si la calle no tiene etiquetas
   de carriles, verás 0 carriles hasta que los añadas.
 - **Haz clic en un carril** para darle flechas de giro, convertirlo en
   carril bus, indicar quién más puede usarlo o fijar su anchura. También
@@ -57,7 +59,18 @@ acercas, las calles que tienen los carriles etiquetados. Las verás tan
 anchas como sus carriles, con sus marcas viales y sus flechas de giro, los
 carriles bus en rojo, los carriles bici en verde y bien encajadas en sus
 intersecciones. Vista → Pasos de cebra pinta encima los pasos de peatones
-marcados.
+marcados. Las líneas de detención van donde los carriles entran en una
+intersección, y también en un semáforo, un stop o un ceda el paso
+mapeados en la calle antes de ella (discontinua si es ceda el paso). Cruzan
+los carriles del tráfico al que se aplican, según su `direction` o
+`traffic_signals:direction`. Si no lo dice, en una calle de sentido único
+se usa su sentido, y en una de doble sentido el que va hacia una
+intersección cercana por un solo lado. Si no se puede saber, no se dibuja. Debajo, **Opacidad** (de 20 a 100 %) deja ver las marcas de la
+imagen a través de los carriles, para alinearlos con ellas o para hacer
+clic en una calle que queda debajo. La tecla V los muestra y los oculta
+(también **Calles con sus carriles: mostrar/ocultar** en la paleta de
+comandos, Ctrl+K / ⌘K; puedes cambiar la tecla en Ajustes > Teclado y
+ratón).
 
 Según el país, se circula por la derecha o por la izquierda. Si
 una calle tiene su propia etiqueta `driving_side`, manda esa. Además, en

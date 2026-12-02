@@ -1,0 +1,101 @@
+//! Whether a newer Mapache is out, for the start window: asked to GitHub's
+//! list of releases, only when the user turned it on (Settings > General >
+//! Updates), at most once a day. The request says nothing but the version
+//! (the User-Agent).
+
+use std::sync::mpsc;
+
+use eframe::egui;
+
+/// The public repository's releases, newest first.
+const RELEASES: &str = "https://api.github.com/repos/oxcar/mapache/releases?per_page=10";
+
+/// A version, which is a date: "2026.12.1" or the tag "v2026.12.1" →
+/// (2026, 12, 1). Anything else: None.
+pub fn parse(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some((y, m, d))
+}
+
+/// The newest release in GitHub's answer (a list of releases), as its
+/// version ("2026.12.5"): never a draft, a pre-release only with `pre`
+/// (while Mapache is in beta, every release is one).
+pub fn newest(json: &str, pre: bool) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.as_array()?
+        .iter()
+        .filter(|r| r["draft"] != true && (pre || r["prerelease"] != true))
+        .filter_map(|r| r["tag_name"].as_str())
+        .filter_map(|t| parse(t).map(|p| (p, t.trim().trim_start_matches('v').to_string())))
+        .max_by_key(|(p, _)| *p)
+        .map(|(_, v)| v)
+}
+
+/// `latest` is a newer version than `current`.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    matches!((parse(latest), parse(current)), (Some(a), Some(b)) if a > b)
+}
+
+/// Asked on `today` (YYYY-MM-DD) already when it was last asked on
+/// `checked`: not again until tomorrow.
+pub fn asked_today(checked: &str, today: &str) -> bool {
+    !checked.is_empty() && checked == today
+}
+
+/// Ask GitHub in the background. The answer comes through the receiver
+/// (None: no answer, as offline: nothing is said), and `ctx` repaints.
+pub fn ask(ctx: egui::Context, pre: bool) -> mpsc::Receiver<Option<String>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let json = mapache_io::http::get_text_with(mapache_io::http::brief_agent(), RELEASES, 1 << 20, "releases");
+        let _ = tx.send(json.ok().and_then(|j| newest(&j, pre)));
+        ctx.request_repaint();
+    });
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_dates() {
+        assert_eq!(parse("2026.12.1"), Some((2026, 12, 1)));
+        assert_eq!(parse("v2026.12.1"), Some((2026, 12, 1)));
+        assert_eq!(parse("2026.12"), None);
+        assert_eq!(parse("2026.12.1.2"), None);
+        assert_eq!(parse("v2026.12.1-rc"), None);
+        // By number, not as text: the 10th after the 9th.
+        assert!(is_newer("2026.12.10", "2026.12.9"));
+        assert!(is_newer("2027.1.1", "2026.12.31"));
+        assert!(!is_newer("2026.12.1", "2026.12.1"));
+        assert!(!is_newer("2026.11.30", "2026.12.1"));
+        assert!(!is_newer("nonsense", "2026.12.1"));
+    }
+
+    #[test]
+    fn the_newest_release() {
+        let json = r#"[
+            {"tag_name": "v2026.12.9", "draft": true, "prerelease": false},
+            {"tag_name": "v2026.12.5", "draft": false, "prerelease": true},
+            {"tag_name": "v2026.12.10", "draft": false, "prerelease": true},
+            {"tag_name": "v2026.12.2", "draft": false, "prerelease": false},
+            {"tag_name": "something else", "draft": false, "prerelease": false}
+        ]"#;
+        // In beta, pre-releases count (drafts never), by date not order.
+        assert_eq!(newest(json, true).as_deref(), Some("2026.12.10"));
+        // Out of it, only the stable ones.
+        assert_eq!(newest(json, false).as_deref(), Some("2026.12.2"));
+        assert_eq!(newest("[]", true), None);
+        assert_eq!(newest("{\"message\": \"rate limited\"}", true), None);
+        assert_eq!(newest("not json", true), None);
+    }
+
+    #[test]
+    fn once_a_day() {
+        assert!(asked_today("2026-12-02", "2026-12-02"));
+        assert!(!asked_today("2026-12-01", "2026-12-02"));
+        assert!(!asked_today("", "2026-12-02"));
+    }
+}

@@ -13,13 +13,19 @@ used lately; typing searches them, favorites first. The star next to a preset
 adds or removes it. Presets that fit only another geometry show greyed, so you
 see why one is missing (Building for a point: an area only).
 
+On a node of a line or area, it also offers what is usual there, as iD's
+presets list it: towers and poles on a power line, an entrance on a house's
+wall. These come first when you type too, so `t` on a power line finds the
+tower first. Where the node joins several ways, what more of them list comes
+first.
+
 ![Searching with Ctrl+K / ⌘K: the bakery preset among the results, the selected shop's fields on the right](images/presets-search.jpg)
 
 The fields help with common cases: yes/no lists (payment types, fuels…) as
 chips with "+ Add"; names in each language with "+ Language"; Wikidata fields
 that search Wikidata and show the item by its label; "Today" on date fields.
 
-**JOSM presets:** Settings → Presets adds a JOSM tagging presets file (`.xml`,
+**JOSM presets:** Settings > Tagging > Presets adds a JOSM tagging presets file (`.xml`,
 from a file or an address) or a Mapache pack (`.json`); each pack can be
 turned off or removed.
 
@@ -37,7 +43,7 @@ turned off or removed.
   for it: description, status, usage, what it goes on, what it implies and
   is often used with, and **Open in the wiki**. Ctrl+K / ⌘K → `highway=residential`
   does the same.
-- Settings → Interface → Tagging help turns the online lookups off (free text
+- Settings > Tagging > Tagging help turns the online lookups off (free text
   such as names is never sent), and has **Download the wiki for offline
   use**. With it the table also notes implied tags and lists **Often with**
   tags to add in a click.

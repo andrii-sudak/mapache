@@ -48,7 +48,7 @@ pub fn is_ring(ds: &DataSet, w: WayIdx) -> bool {
 
 impl Module for Lanes {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "lanes", name: "Lanes", description: "A road seen from above: its lanes each way and each lane's turn arrows", opt_in: true }
+        ModuleInfo { id: "lanes", name: "Lanes", description: "A road seen from above: its lanes each way and each lane's turn arrows", opt_in: true, early: false }
     }
     fn apply_settings(&self, s: &mapache_editor::config::Settings) {
         side::set_driving_side(&s.driving_side);

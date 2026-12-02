@@ -2,6 +2,10 @@
 
 [English](../../modules/public-transport.md) · Español
 
+> [!NOTE]
+> **En fase inicial.** Este módulo funciona, pero todavía le falta
+> mucho y puede cambiar. Revisa lo que hace antes de subir los cambios.
+
 Este módulo sirve para las rutas de autobús con el esquema PTv2
 (`public_transport:version=2`). Actívalo en Ajustes → Módulos → Transporte
 público. Sus herramientas están en Herramientas → Transporte público, y sus
