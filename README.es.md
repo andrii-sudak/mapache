@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://supporting.openstreetmap.org/"><img src="docs/images/donate-es.png" alt="OSM mueve el mundo, sigamos moviendo OSM. Dona a OpenStreetMap" width="100%"></a>
+  <a href="https://supporting.openstreetmap.org/"><img src="docs/images/donate-es.webp" alt="OSM mueve el mundo, sigamos moviendo OSM. Dona a OpenStreetMap" width="100%"></a>
   <br>
   <a href="https://supporting.openstreetmap.org/"><b>Dona a OpenStreetMap →</b></a>
 </p>
