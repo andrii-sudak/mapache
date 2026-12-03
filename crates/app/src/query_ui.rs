@@ -119,7 +119,7 @@ impl QueryWindow {
                     Ok(s) => trf("Only matching objects come (with what they need), from {server}.", &[("server", &crate::servers::label(s))]),
                     Err(e) => crate::i18n::tr_msg(e),
                 };
-                crate::theme::info(ui, format!("{} {from}", tr("Search syntax (key, key=value, -key, key~text, type:way, a | b) or Overpass QL: {{bbox}} is the area, and overpass-turbo's {{center}} and {{geocodeArea:…}} work too.")));
+                crate::theme::info(ui, format!("{} {from}", tr("Search syntax (key, key=value, -key, key~text, type:way, a | b) or Overpass QL, where {{bbox}} is the area and overpass-turbo's {{center}} and {{geocodeArea:…}} work too.")));
             });
             let text_ql = mapache_io::overpass::ql_text(&self.text);
             ui.add_space(space::S);
@@ -291,7 +291,7 @@ impl QueryWindow {
             ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::tr_msg(e))).color(crate::theme::error(ui)));
         }
         if large {
-            ui.label(RichText::new(icons::with("triangle-alert", tr("A large area: the query may take long or time out. Count first to see how much it brings."))).color(crate::theme::warning(ui)));
+            ui.label(RichText::new(icons::with("triangle-alert", tr("A large area, so the query may take long or time out. Count first to see how much it brings."))).color(crate::theme::warning(ui)));
         }
         if counting {
             ui.horizontal(|ui| {
@@ -304,7 +304,7 @@ impl QueryWindow {
                 ui.label(RichText::new(icons::with("info", tr("Nothing matches the query in this area"))).color(crate::theme::warning(ui)));
             }
             Some(Ok(c)) => {
-                let text = trf("{total} objects: {nodes} nodes, {ways} ways, {relations} relations", &[("total", &c.total()), ("nodes", &c.nodes), ("ways", &c.ways), ("relations", &c.relations)]);
+                let text = trf("{total} objects ({nodes} nodes, {ways} ways, {relations} relations)", &[("total", &c.total()), ("nodes", &c.nodes), ("ways", &c.ways), ("relations", &c.relations)]);
                 ui.label(icons::with("sigma", &text));
             }
             Some(Err(e)) => {

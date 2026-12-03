@@ -74,7 +74,7 @@ pub fn bbox(v: &serde_json::Value) -> Result<mapache_core::BBox, String> {
     let a: Vec<f64> = v.as_array().filter(|a| a.len() == 4).ok_or_else(bad)?.iter().map(serde_json::Value::as_f64).collect::<Option<_>>().ok_or_else(bad)?;
     let (lo, hi) = (latlon(&serde_json::json!([a[0], a[1]])).map_err(|_| bad())?, latlon(&serde_json::json!([a[2], a[3]])).map_err(|_| bad())?);
     if lo.lat() > hi.lat() || lo.lon() > hi.lon() {
-        return Err("a box's min is below and left of its max: [min_lat, min_lon, max_lat, max_lon]".into());
+        return Err("a box's min is below and left of its max, as in [min_lat, min_lon, max_lat, max_lon]".into());
     }
     Ok(mapache_core::BBox::from_degrees(a[0], a[1], a[2], a[3]))
 }

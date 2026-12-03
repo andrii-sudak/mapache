@@ -75,7 +75,7 @@ pub fn all_issues(ds: &DataSet) -> Vec<mapache_validator::Issue> {
 
 impl Module for Analysis {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "analysis", name: "Analysis", description: "How good the loaded data is: issues counted, how complete objects are by the ontology packs' classes, how old it is and how many edited it. Read-only; needs the Ontologies module for completeness", opt_in: true, early: true }
+        ModuleInfo { id: "analysis", name: "Analysis", description: "How good the loaded data is, from the issues counted, how complete objects are by the ontology packs' classes, how old it is and how many edited it. Read-only; needs the Ontologies module for completeness", opt_in: true, early: true }
     }
 
     fn actions(&self) -> Vec<ActionSpec> {

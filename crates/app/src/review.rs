@@ -25,7 +25,7 @@ pub const CODE_OF_CONDUCT: &str = "https://wiki.openstreetmap.org/wiki/Automated
 /// macro's result), with the code of conduct's link.
 pub fn automated_edit_hint(ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(icons::with("triangle-alert", tr("Changing many objects at once is an automated edit: OpenStreetMap expects it documented and agreed first."))).color(crate::theme::warning(ui)));
+        ui.label(RichText::new(icons::with("triangle-alert", tr("Changing many objects at once is an automated edit, so OpenStreetMap expects it documented and agreed first."))).color(crate::theme::warning(ui)));
         ui.hyperlink_to(tr("Automated Edits code of conduct"), CODE_OF_CONDUCT).on_hover_text(CODE_OF_CONDUCT);
     });
 }
@@ -67,6 +67,26 @@ pub fn ink(ui: &egui::Ui, c: Color32) -> Color32 {
         DELETED => crate::theme::error(ui),
         other => other,
     }
+}
+
+/// A thin line between the upload form's sections (comment and source,
+/// the changeset, the server and account).
+fn section_rule(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().horizontal().spacing(crate::theme::space::L));
+}
+
+/// Whether a changeset's source (";"-separated) already names `name`.
+fn in_source(source: &str, name: &str) -> bool {
+    source.split(';').any(|s| s.trim().eq_ignore_ascii_case(name))
+}
+
+/// `name` added to a changeset's source, after a "; ".
+fn add_source(source: &mut String, name: &str) {
+    if in_source(source, name) {
+        return;
+    }
+    let kept = source.trim().trim_end_matches(';').trim_end().to_string();
+    *source = if kept.is_empty() { name.to_string() } else { format!("{kept}; {name}") };
 }
 
 pub fn kind_color(k: ChangeKind) -> Color32 {
@@ -168,6 +188,12 @@ pub struct AccountView<'a> {
     pub busy: bool,
     /// Why the active layer can't go to this server (data from another).
     pub blocker: Option<String>,
+    /// The layer's data is from a file that doesn't say its server: it
+    /// can be checked against this one (`osm.match_server`), by its key.
+    pub can_match: Option<String>,
+    /// The imagery shown while the layer was edited, offered as the
+    /// changeset's source.
+    pub imagery_used: &'a [String],
     /// The mapper's open changesets (id, comment, changes so far).
     pub open_changesets: Vec<(u64, String, usize)>,
 }
@@ -244,9 +270,7 @@ impl ReviewPanel {
     /// The changeset's tags: those the fields above make (shown, edited
     /// there), then the user's own, editable, removable, and one more.
     fn changeset_tags(&mut self, ui: &mut egui::Ui) {
-        if !crate::theme::collapsible(ui, "review.changeset_tags", tr("Changeset tags"), Some(self.extra_tags.len() + 2), |_| {}) {
-            return;
-        }
+        crate::theme::section_title(ui, tr("Tags"), Some(self.extra_tags.len() + 2), |_| {});
         // Tight rows inside the list only, not in the panel after it.
         ui.scope(|ui| self.changeset_tag_rows(ui));
     }
@@ -300,7 +324,7 @@ impl ReviewPanel {
             self.focus_tag = None;
         }
         ui.add_space(crate::theme::space::S);
-        if ui.small_button(icons::with("plus", tr("Add a tag"))).on_hover_text(tr("hashtags, locale, imagery_used… (same key as one above: replaces it)")).clicked() {
+        if ui.small_button(icons::with("plus", tr("Add a tag"))).on_hover_text(tr("hashtags, locale, imagery_used… (one with the same key as above replaces it)")).clicked() {
             self.extra_tags.push((String::new(), String::new()));
         }
     }
@@ -355,7 +379,6 @@ impl ReviewPanel {
                         if ui.add_enabled(!acc.busy, egui::Button::new(icons::with("log-in", tr("Sign in…")))).on_hover_text(tr("Opens the server's sign-in page in your browser")).clicked() {
                             out.push(Out::App("app.sign_in"));
                         }
-                        ui.label(crate::theme::hint(tr("needed to upload")));
                     });
                 }
             }
@@ -428,7 +451,7 @@ impl ReviewPanel {
                     let (icon, color, text) = if errors > 0 {
                         ("circle-x", DELETED, trn("{n} error must be fixed before uploading", "{n} errors must be fixed before uploading", errors))
                     } else if warnings > 0 {
-                        ("triangle-alert", MODIFIED, trn("{n} warning: worth a look", "{n} warnings: worth a look", warnings))
+                        ("triangle-alert", MODIFIED, trn("{n} warning worth a look", "{n} warnings worth a look", warnings))
                     } else {
                         ("circle-check", CREATED, tr("No problems found").to_string())
                     };
@@ -470,7 +493,7 @@ impl ReviewPanel {
                     let agents = l.history.agents().join(", ");
                     if !agents.is_empty() && !self.comment.contains(&agents) {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(crate::theme::hint(icons::with("bot", &trf("An AI agent ({agents}) made some of these changes: other mappers may want to know.", &[("agents", &agents)]))));
+                            ui.label(crate::theme::hint(icons::with("bot", &trf("An AI agent ({agents}) made some of these changes, and other mappers may want to know.", &[("agents", &agents)]))));
                             if ui.small_button(tr("Say so in the comment")).clicked() {
                                 let sep = if self.comment.trim().is_empty() { "" } else { " " };
                                 self.comment = format!("{}{sep}{}", self.comment.trim_end(), trf("(with help from {agents})", &[("agents", &agents)]));
@@ -487,15 +510,30 @@ impl ReviewPanel {
                             ui.hyperlink_to(tr("Code of conduct"), CODE_OF_CONDUCT).on_hover_text(CODE_OF_CONDUCT);
                             if ui.small_button(tr("Mark as mechanical")).on_hover_text(tr("Adds mechanical=yes and a description tag for the link")).clicked() {
                                 self.focus_tag = mark_mechanical(&mut self.extra_tags);
-                                crate::theme::set_open("review.changeset_tags", true);
                             }
                         });
                     }
                     crate::theme::section_title(ui, tr("Source"), None, |_| {});
                     ui.add(egui::TextEdit::singleline(&mut self.source).desired_width(f32::INFINITY).hint_text(tr("survey; Esri World Imagery; …")));
-                    ui.add_space(crate::theme::space::S);
-                    ui.checkbox(&mut self.review_requested, tr("I'd like someone to review my edits"))
-                        .on_hover_text(tr("Adds review_requested=yes to the changeset: other mappers looking for edits to check will find it"));
+                    // The imagery shown while editing, offered, never
+                    // written by itself.
+                    let missing: Vec<&String> = acc.imagery_used.iter().filter(|n| !in_source(&self.source, n)).collect();
+                    if !missing.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for name in &missing {
+                                if ui.small_button(icons::with("plus", name)).on_hover_text(tr("Shown while you edited. Add it to the source")).clicked() {
+                                    add_source(&mut self.source, name);
+                                }
+                            }
+                            if missing.len() > 1 && ui.small_button(tr("Add all")).clicked() {
+                                for name in &missing {
+                                    add_source(&mut self.source, name);
+                                }
+                            }
+                        });
+                    }
+                    // ---- the changeset
+                    section_rule(ui);
                     self.changeset_tags(ui);
                     ui.add_space(crate::theme::space::M);
                     // Where it goes: a new changeset, or one of the mapper's still
@@ -526,24 +564,18 @@ impl ReviewPanel {
                             ui.label(crate::theme::hint(tr("It keeps its own comment and tags; the fields above are for new changesets.")));
                         }
                     }
-                    ui.checkbox(&mut self.keep_open, tr("Leave the changeset open after uploading"))
-                        .on_hover_text(tr("To add more to it later (Your changesets closes it, or the server after an hour without changes)"));
-                    ui.add_space(crate::theme::space::L);
+                    section_rule(ui);
 
                     // ---- account and actions
-                    if let Some(b) = &acc.blocker {
-                        ui.label(RichText::new(icons::with("ban", &trf("Can't upload: {why}.", &[("why", &crate::i18n::tr_msg(b))]))).color(ink(ui, DELETED)));
-                        ui.add_space(crate::theme::space::S);
-                    }
                     // An earlier upload whose part may have gone through:
                     // look again, or (having looked) go on.
                     if let Some(u) = mapache_editor::config::unsure_uploads().into_iter().find(|u| u.server == acc.web) {
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button(icons::with("refresh-cw", tr("Check the changeset again"))).on_hover_text(tr("Read the changeset from the server: if the part is there, this layer gets its ids; if not, uploads go on")).clicked() {
+                            if ui.button(icons::with("refresh-cw", tr("Check the changeset again"))).on_hover_text(tr("Read the changeset from the server. If the part is there, this layer gets its ids; if not, uploads go on")).clicked() {
                                 out.push(Out::Call(ActionCall::new("osm.upload_check", json!({}))));
                             }
                             ui.hyperlink_to(trf("Changeset {id} on the server", &[("id", &u.changeset)]), mapache_io::url::changeset_page(&u.server, u.changeset));
-                            if ui.small_button(tr("I looked: upload anyway")).on_hover_text(tr("Only once you know from the server: if the part did arrive, uploading again creates its new objects twice")).clicked() {
+                            if ui.small_button(tr("I looked: upload anyway")).on_hover_text(tr("Only once you know from the server, because if the part did arrive, uploading again creates its new objects twice")).clicked() {
                                 out.push(Out::Call(ActionCall::new("osm.upload_check", json!({ "discard": true }))));
                             }
                         });
@@ -551,21 +583,27 @@ impl ReviewPanel {
                     }
                     self.account_ui(ui, acc, &mut out);
                     ui.add_space(crate::theme::space::M);
+                    // Asked last, by the button that sends it.
+                    ui.checkbox(&mut self.keep_open, tr("Leave the changeset open after uploading"))
+                        .on_hover_text(tr("To add more to it later (Your changesets closes it, or the server after an hour without changes)"));
+                    ui.checkbox(&mut self.review_requested, tr("I'd like someone to review my edits"))
+                        .on_hover_text(tr("Adds review_requested=yes to the changeset, so other mappers looking for edits to check will find it"));
+                    ui.add_space(crate::theme::space::S);
                     ui.horizontal(|ui| {
                         let why = if acc.blocker.is_some() {
-                            Some("Can't upload: see above")
+                            Some(tr("Can't upload, see why above the changes"))
                         } else if errors > 0 {
-                            Some("Fix the errors first")
+                            Some(tr("Fix the errors first"))
                         } else if self.comment.trim().is_empty() {
-                            Some("Write a comment first")
+                            Some(tr("Write a comment first"))
                         } else if self.comment.chars().count() > 255 {
-                            Some("The comment is longer than 255 characters")
+                            Some(tr("The comment is longer than 255 characters"))
                         } else if !editor.conflicts.is_empty() {
-                            Some("Resolve the conflicts first")
+                            Some(tr("Resolve the conflicts first"))
                         } else if acc.user.is_none() {
-                            Some("Sign in first")
+                            Some(tr("Sign in first"))
                         } else if acc.busy {
-                            Some("Busy")
+                            Some(tr("Busy"))
                         } else {
                             None
                         };
@@ -609,6 +647,24 @@ impl ReviewPanel {
             });
             ui.separator();
             ui.vertical(|ui| {
+                // ---- why it can't be uploaded, first, in a card of its own
+                // (with the way out, when there is one)
+                if let Some(b) = &acc.blocker {
+                    let red = ink(ui, DELETED);
+                    crate::theme::block_frame(ui).stroke(egui::Stroke::new(1.0, red)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(icons::with("ban", &trf("Can't upload: {why}.", &[("why", &crate::i18n::tr_msg(b))]))).color(red));
+                        // A file's data: see whether it is this server's.
+                        if let Some(key) = &acc.can_match {
+                            ui.add_space(crate::theme::space::S);
+                            let tip = tr("Asks the server for the objects the upload would touch. If all are there at the same versions, the layer can be uploaded there.");
+                            if ui.add_enabled(!acc.busy, egui::Button::new(icons::with("search-check", &trf("Check it against {server}", &[("server", &acc.server)])))).on_hover_text(tip).clicked() {
+                                out.push(Out::Call(ActionCall::new("osm.match_server", serde_json::json!({ "server": key }))));
+                            }
+                        }
+                    });
+                    ui.add_space(crate::theme::space::M);
+                }
                 // ---- the changes
                 let items: Vec<&ChangeItem> = self.review.items.iter().filter(|i| self.filter.is_none_or(|f| i.kind == f)).collect();
                 change_rows(ui, l, &editor.data_server().web, &items, &mut out);
@@ -677,11 +733,11 @@ pub fn change_rows(ui: &mut egui::Ui, l: &mapache_editor::Layer, web: &str, item
                             let (label, hint) = if last == all {
                                 (tr("Undo its changes").to_string(), trn("Undo its {n} step", "Undo its {n} steps", all))
                             } else if last > 0 {
-                                (trn("Undo its last {n} step", "Undo its last {n} steps", last), crate::i18n::trf("Its earlier steps come before some of yours: undo those ({undo}) to reach them", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
+                                (trn("Undo its last {n} step", "Undo its last {n} steps", last), crate::i18n::trf("Its earlier steps come before some of yours, so undo those ({undo}) to reach them", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             } else {
-                                (tr("Undo its changes").to_string(), crate::i18n::trf("Your own steps come after its: undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
+                                (tr("Undo its changes").to_string(), crate::i18n::trf("Your own steps come after its, so undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             };
-                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(crate::i18n::trf("Your own steps come after its: undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
+                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(crate::i18n::trf("Your own steps come after its, so undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
                                 out.push(Out::UndoAgent(last));
                             }
                         });
@@ -833,7 +889,7 @@ fn task_row(ui: &mut egui::Ui, ds: &mapache_core::DataSet, task: &mapache_editor
     if !outside.is_empty() {
         ui.horizontal_wrapped(|ui| {
             let text = trn("{n} change outside the task's boundary", "{n} changes outside the task's boundary", outside.len());
-            ui.label(RichText::new(icons::with("triangle-alert", &text)).color(ink(ui, MODIFIED))).on_hover_text(tr("Changed objects with no point inside the task: they may belong to another task"));
+            ui.label(RichText::new(icons::with("triangle-alert", &text)).color(ink(ui, MODIFIED))).on_hover_text(tr("Changed objects with no point inside the task, which may belong to another task"));
             if ui.small_button(tr("Select")).clicked() {
                 out.push(Out::Call(crate::map::select(ds, outside)));
             }
@@ -844,6 +900,20 @@ fn task_row(ui: &mut egui::Ui, ds: &mapache_core::DataSet, task: &mapache_editor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imagery_joins_the_source_once() {
+        let mut s = String::new();
+        add_source(&mut s, "Esri World Imagery");
+        assert_eq!(s, "Esri World Imagery");
+        add_source(&mut s, "PNOA");
+        add_source(&mut s, "esri world imagery");
+        assert_eq!(s, "Esri World Imagery; PNOA");
+        let mut typed = "survey;".to_string();
+        add_source(&mut typed, "PNOA");
+        assert_eq!(typed, "survey; PNOA");
+        assert!(in_source("survey ; PNOA", "PNOA") && !in_source("PNOA 2020", "PNOA"));
+    }
 
     fn tags(t: &[(&str, &str)]) -> Vec<(String, String)> {
         t.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()

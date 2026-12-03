@@ -599,7 +599,7 @@ fn highway_value_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
         _ => None,
     };
     issues.push(match meant {
-        Some(m) => issue(Severity::Warning, "unknown_highway", "Unknown highway value", format!("highway={v}: did you mean highway={m}?"), vec![p], set_tags_fix(json!({ "highway": m }), "Use the suggested value")),
+        Some(m) => issue(Severity::Warning, "unknown_highway", "Unknown highway value", format!("highway={v}, did you mean highway={m}?"), vec![p], set_tags_fix(json!({ "highway": m }), "Use the suggested value")),
         None => issue(Severity::Warning, "unknown_highway", "Unknown highway value", format!("highway={v} isn't a value the presets know"), vec![p], None),
     });
 }

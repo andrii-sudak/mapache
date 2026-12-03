@@ -151,7 +151,7 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
     // one can come in along.
     let key = egui::Id::unique(("junction_from", j.arms.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(",")));
     let mut from = ui.data(|d| d.get_temp::<usize>(key)).filter(|&i| i < j.arms.len() && j.arms[i].enter).or_else(|| j.arms.iter().position(|a| a.enter));
-    ui.label(crate::theme::hint(tr("Pick where traffic comes from, then click a turn: allowed → forbidden → the only one.")));
+    ui.label(crate::theme::hint(tr("Pick where traffic comes from, then click a turn to cycle it through allowed → forbidden → the only one.")));
     let Arms { p, c, r } = arms(ui, 260.0, 12.0, j.arms.iter().map(|a| (a.bearing, a.label.as_str())));
     let edge = ui.visuals().widgets.inactive.bg_stroke.color;
     let ink = ui.visuals().text_color();

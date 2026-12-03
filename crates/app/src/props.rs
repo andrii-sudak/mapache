@@ -1271,7 +1271,7 @@ impl Props {
             self.aiming = None;
         }
         if let Some((key, _)) = &self.aiming {
-            let hint = trf("Click where it faces · {shift}: to the nearest 45° · Esc cancels", &[("shift", &icons::shortcut("Shift"))]);
+            let hint = trf("Click where it faces · {shift} snaps to 45° · Esc cancels", &[("shift", &icons::shortcut("Shift"))]);
             self.click = Some(("tool.aim_direction".into(), hint, true, json!({ "key": key })));
             self.click_once = true;
         }
@@ -1457,7 +1457,7 @@ impl Props {
                     }
                     for h in list {
                         let p = editor.presets.get(*h);
-                        let pack = &editor.presets.pack_of(*h).name;
+                        let pack = editor.presets.pack_of(*h).short_name();
                         let fav = self.favorites.contains(&p.id);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
@@ -1466,7 +1466,7 @@ impl Props {
                             if ui.add(egui::Button::new(icon).frame(false)).on_hover_text(if fav { tr("Remove from favorites") } else { tr("Add to favorites") }).clicked() {
                                 star = Some(p.id.clone());
                             }
-                            if crate::theme::list_row(ui, false, &format!("{}  ·  {}", p.name, tr(pack)), false).clicked() {
+                            if crate::theme::list_row(ui, false, &format!("{}  ·  {pack}", p.name), false).clicked() {
                                 chosen = Some(p.id.clone());
                             }
                         });
@@ -1482,7 +1482,7 @@ impl Props {
                     for r in &others {
                         let p = editor.presets.get(*r);
                         let theirs = p.geometry.iter().map(|g| tr(g.label()).to_string()).collect::<Vec<_>>().join(", ");
-                        ui.label(RichText::new(format!("{}  ·  {theirs}", p.name)).weak()).on_hover_text(trf("Only as {theirs}: not for this {mine}", &[("theirs", &theirs), ("mine", &mine)]));
+                        ui.label(RichText::new(format!("{}  ·  {theirs}", p.name)).weak()).on_hover_text(trf("Only as {theirs}, not for this {mine}", &[("theirs", &theirs), ("mine", &mine)]));
                     }
                 }
             });
@@ -1756,7 +1756,7 @@ impl Props {
         let mut download = false;
         let shown = crate::theme::collapsible_with(ui, id, tr("Members"), Some(members.len()), open, |ui| {
             if missing > 0 {
-                let hover = crate::i18n::trn("{n} member not downloaded: download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded: download them (ways with their nodes; a route master's routes whole)", missing);
+                let hover = crate::i18n::trn("{n} member not downloaded. Download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded. Download them (ways with their nodes; a route master's routes whole)", missing);
                 // TRANSLATORS: button in the Members header: members still to download.
                 if ui.small_button(icons::with("cloud-download", &crate::i18n::trn("{n} not downloaded", "{n} not downloaded", missing))).on_hover_text(hover).clicked() {
                     download = true;
@@ -1923,7 +1923,7 @@ impl Props {
                                     out.push(crate::map::select(ds, &[m.prim]));
                                 }
                             } else {
-                                ui.add(text).on_hover_text(tr("Not downloaded: use Download above the members, or download the area"));
+                                ui.add(text).on_hover_text(tr("Not downloaded. Use Download above the members, or download the area"));
                             }
                         });
                     });
@@ -2258,7 +2258,7 @@ fn facing_field(f: &mapache_presets::Field, editor: &Editor) -> bool {
 fn compass(ui: &mut egui::Ui, id: &str, now: Option<f64>) -> Option<i64> {
     let side = crate::theme::ROW;
     let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
-    let r = r.on_hover_text(trf("Click or drag to set where it faces ({shift}: by 45°)", &[("shift", &icons::shortcut("Shift"))]));
+    let r = r.on_hover_text(trf("Click or drag to set where it faces (by 45° with {shift})", &[("shift", &icons::shortcut("Shift"))]));
     let key = egui::Id::unique(("compass", id));
     let c = rect.center();
     let pointed = |ui: &egui::Ui| {

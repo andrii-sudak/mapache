@@ -1,7 +1,4 @@
-include!("../../build/version.rs");
-
 fn main() {
-    emit_version();
     emit_contact();
     emit_client_ids();
 }

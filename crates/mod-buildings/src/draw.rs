@@ -128,7 +128,7 @@ pub(crate) fn cut_across(ds: &mut DataSet, cmd: &mut Command, w: WayIdx, plane: 
     // must cross the outline just twice (a block, not a comb).
     for &x in cuts {
         if outline.iter().filter(|(_, ox)| (ox - x).abs() < 1e-6).count() != 2 {
-            return Err("The outline is too irregular to cut across: draw the cuts with Split area".into());
+            return Err("The outline is too irregular to cut across, so draw the cuts with Split area".into());
         }
     }
     let bounds: Vec<f64> = std::iter::once(f64::MIN).chain(cuts.iter().copied()).chain(std::iter::once(f64::MAX)).collect();
@@ -237,7 +237,7 @@ impl Tool for AlignStreet {
         nodes.sort();
         nodes.dedup();
         if let Some(o) = nodes.iter().flat_map(|&n| ds.parent_ways(n)).find(|o| !ways.contains(o)) {
-            return Err(if kind(ds, Prim::Way(o)).is_some() { "They share walls with other buildings: select those too".into() } else { "They share nodes with other lines or areas, which would bend".into() });
+            return Err(if kind(ds, Prim::Way(o)).is_some() { "They share walls with other buildings, so select those too".into() } else { "They share nodes with other lines or areas, which would bend".into() });
         }
         // Turned on the ground about their middle, in metres: a turn in the
         // map's projection skews them (its scales east and north differ).

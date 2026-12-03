@@ -336,7 +336,7 @@ impl SplitArea {
             return Err("Select one area and two of its nodes, or a way across it".into());
         };
         if !ds.relations_of(Prim::Way(area)).is_empty() {
-            return Err("The area is part of a relation (a multipolygon…): it isn't split".into());
+            return Err("The area is part of a relation (a multipolygon…), so it isn't split".into());
         }
         let r = ds.way(area).ring().to_vec();
         let cut = match (&lines[..], &nodes(sel)[..]) {
@@ -353,7 +353,7 @@ impl SplitArea {
                     return Err("The way must start and end on the area's outline".into());
                 }
                 if ln[1..ln.len() - 1].iter().any(|n| r.contains(n)) {
-                    return Err("The way touches the outline in between: split along a way that only meets it at its ends".into());
+                    return Err("The way touches the outline in between. Split along a way that only meets it at its ends".into());
                 }
                 Cut { area, from: first, to: last, between: ln[1..ln.len() - 1].to_vec(), line: Some(*l) }
             }
@@ -362,7 +362,7 @@ impl SplitArea {
         let (i, j) = (r.iter().position(|&n| n == cut.from).unwrap(), r.iter().position(|&n| n == cut.to).unwrap());
         let gap = (i as isize - j as isize).unsigned_abs();
         if cut.between.is_empty() && (gap == 1 || gap == r.len() - 1) {
-            return Err("The two nodes are next to each other: there's nothing to cut".into());
+            return Err("The two nodes are next to each other, so there's nothing to cut".into());
         }
         Ok(cut)
     }
@@ -374,7 +374,7 @@ impl Tool for SplitArea {
             id: "split_area",
             icon: "split-square-horizontal",
             name: "Split area",
-            description: "Split an area in two: along the line between two of its nodes, or along a way drawn across it (dropped if it has no tags)",
+            description: "Split an area in two, along the line between two of its nodes or along a way drawn across it (dropped if it has no tags)",
             category: Category::Topology,
             shortcut: None,
             params: vec![],

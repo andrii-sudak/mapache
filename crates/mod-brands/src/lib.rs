@@ -118,11 +118,14 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         }
         Some(idx) => {
             let matched = idx.matches(ds, p).into_iter().next();
-            if matched.is_none() && !idx.has_category(ds, p) {
+            // Nothing to offer where it is (a kind with brands only in
+            // other countries): no panel, rather than an empty one.
+            let options = idx.options(ds, p);
+            if matched.is_none() && options.is_empty() {
                 return None;
             }
             let changes = matched.map(|m| m.changes(ds, p).into_iter().map(|(key, from, to)| BrandChange { key, from, to }).collect()).unwrap_or_default();
-            BrandForm { status: String::new(), matched: matched.map(choice), changes, options: idx.options(ds, p).into_iter().map(choice).collect(), action: "tool.brand_set".into() }
+            BrandForm { status: String::new(), matched: matched.map(choice), changes, options: options.into_iter().map(choice).collect(), action: "tool.brand_set".into() }
         }
     };
     Some(Inspector {
@@ -135,7 +138,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
 
 impl Module for Brands {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "brands", name: "Brands", description: "Brands, operators and networks of the Name Suggestion Index: offered for places, applied when you choose", opt_in: true, early: false }
+        ModuleInfo { id: "brands", name: "Brands", description: "Brands, operators and networks of the Name Suggestion Index, offered for places and applied when you choose", opt_in: true, early: false }
     }
 
     fn earth_only(&self) -> bool {
@@ -169,6 +172,17 @@ mod tests {
     /// The test index for every test here (they share the global).
     fn with_index() {
         set_index(Arc::new(test_index()));
+    }
+
+    #[test]
+    fn no_panel_where_its_kind_has_no_brands() {
+        with_index();
+        let mut ds = DataSet::new();
+        // Government offices: the index has one, in Spain only.
+        let madrid = node(&mut ds, 40.42, -3.70, &[("office", "government")]);
+        let mexico = node(&mut ds, 19.43, -99.13, &[("office", "government")]);
+        assert!(inspect(&ds, &[madrid]).is_some());
+        assert!(inspect(&ds, &[mexico]).is_none());
     }
 
     #[test]

@@ -136,7 +136,7 @@ impl Purge {
                 })
                 .find(|u| !out.contains(u));
             if let Some(u) = user {
-                return Err(format!("{} uses {}: select it too, or delete instead", ds.osm_id(u), ds.osm_id(p)));
+                return Err(format!("{0} uses {1}. Select it too, or delete instead", ds.osm_id(u), ds.osm_id(p)));
             }
         }
         Ok(out)
@@ -149,7 +149,7 @@ impl Tool for Purge {
             id: "purge",
             icon: "eraser",
             name: "Purge",
-            description: "Take the selection out of this layer without deleting it on OSM: nothing about it is uploaded and your edits to it are dropped",
+            description: "Take the selection out of this layer without deleting it on OSM. Nothing about it is uploaded and your edits to it are dropped",
             category: Category::Edit,
             shortcut: None,
             params: vec![],

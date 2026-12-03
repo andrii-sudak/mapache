@@ -87,7 +87,7 @@ pub fn tab(ui: &mut egui::Ui, c: &mut Conformance, editor: &Editor, view: BBox, 
             c.report = Some((mapache_mod_ontology::report::report(ds, &objs, &packs, &lang), ds.generation(), c.area, packs_key));
         }
         if stale {
-            ui.label(crate::theme::hint(tr("The data, the area or the packs changed: check again")));
+            ui.label(crate::theme::hint(tr("The data, the area or the packs changed. Check again")));
         }
     });
     let Some((r, ..)) = &c.report else { return };
@@ -109,7 +109,7 @@ pub fn tab(ui: &mut egui::Ui, c: &mut Conformance, editor: &Editor, view: BBox, 
         let packs_now = mapache_mod_ontology::enabled();
         if r.ratings.iter().any(|x| !x.levels.is_empty()) {
             crate::theme::section_title(ui, tr("Accessibility"), None, |_| {});
-            ui.label(crate::theme::hint(tr("How each profile rates the objects the pack's rules say something about. White: no rule matched what is mapped, not proof that it's fine.")));
+            ui.label(crate::theme::hint(tr("How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine.")));
         }
         for row in &r.ratings {
             let Some(a) = packs_now.iter().find(|c| c.id() == row.pack).and_then(|c| c.assessment.as_ref()) else { continue };
@@ -153,7 +153,7 @@ pub fn tab(ui: &mut egui::Ui, c: &mut Conformance, editor: &Editor, view: BBox, 
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                         for (k, prims) in row.keys.iter().take(8) {
-                            count(ui, format!("{k} {}", prims.len()), &trf("Objects at fault on {key}: select them", &[("key", k)]), true, prims, ds, calls, hover);
+                            count(ui, format!("{k} {}", prims.len()), &trf("Select the objects at fault on {key}", &[("key", k)]), true, prims, ds, calls, hover);
                         }
                     });
                 });
@@ -208,7 +208,7 @@ pub fn rating_picker(ui: &mut egui::Ui, rating: &mut Option<(String, String)>) {
         });
     })
     .response
-    .on_hover_text(tr("Zoomed in, ways and points coloured by how this profile is rated (dashed: can't be passed). Where no rule matches what is mapped nothing is drawn: that isn't proof that it's fine."));
+    .on_hover_text(tr("Zoomed in, ways and points coloured by how this profile is rated (dashed where they can't be passed). Where no rule matches what is mapped nothing is drawn, which isn't proof that it's fine."));
     let Some((pk, _)) = rating.as_ref() else { return };
     let Some(a) = packs.iter().find(|c| c.id() == pk).and_then(|c| c.assessment.as_ref()) else { return };
     ui.indent("rating_legend", |ui| {

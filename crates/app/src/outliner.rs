@@ -425,7 +425,7 @@ impl Outliner {
         let mut shade = self.show_bounds;
         if ui
             .checkbox(&mut shade, tr("Shade areas not downloaded"))
-            .on_hover_text(tr("Outside the downloaded areas objects may be missing: drawing or connecting there can duplicate or miss what exists."))
+            .on_hover_text(tr("Outside the downloaded areas objects may be missing, so drawing or connecting there can duplicate or miss what exists."))
             .changed()
         {
             cmds.push("ui.toggle_download_bounds");
@@ -494,7 +494,7 @@ impl Outliner {
                         cmds.push("ui.toggle_zebras");
                     }
                     // Less opaque: the imagery's markings show through.
-                    let r = ui.add(egui::Slider::new(&mut self.lanes_opacity, 20..=100).suffix(" %").text(tr("Opacity"))).on_hover_text(tr("How opaque roads drawn with their lanes are: lower it to see the imagery's markings under them"));
+                    let r = ui.add(egui::Slider::new(&mut self.lanes_opacity, 20..=100).suffix(" %").text(tr("Opacity"))).on_hover_text(tr("How opaque roads drawn with their lanes are. Lower it to see the imagery's markings under them"));
                     self.lanes_opacity_changed |= r.changed();
                     self.lanes_opacity_done |= r.drag_stopped() || (r.changed() && !r.dragged());
                 });
@@ -709,7 +709,7 @@ impl Outliner {
                     cmds.push("app.open_reference");
                     ui.close();
                 }
-                if ui.button(icons::with("route", tr("Your GPS traces…"))).on_hover_text(tr("Your traces on OpenStreetMap: open one as a reference layer")).clicked() {
+                if ui.button(icons::with("route", tr("Your GPS traces…"))).on_hover_text(tr("Your traces on OpenStreetMap, to open one as a reference layer")).clicked() {
                     cmds.push("app.gpx_mine");
                     ui.close();
                 }
@@ -780,7 +780,7 @@ impl Outliner {
                                 ui.add(egui::TextEdit::singleline(query).desired_width(130.0).font(egui::TextStyle::Monospace));
                             });
                             ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(meters).range(0.5..=100.0).speed(0.5).suffix(" m"));
+                                ui.add(crate::theme::Number::new(meters).step(0.5).range(0.5..=100.0).speed(0.5).suffix(" m"));
                                 ui.checkbox(overwrite, tr("replace values"));
                             });
                             if ui.button(icons::with("arrow-right-left", tr("Copy to the ways"))).clicked() {
@@ -800,9 +800,9 @@ impl Outliner {
                 // Imagery of real places only where the data is of them
                 // (ADR 0027).
                 if !self.earth {
-                    ui.label(crate::theme::hint(tr("Imagery of real places isn't offered: this map's places aren't on Earth.")));
+                    ui.label(crate::theme::hint(tr("Imagery of real places isn't offered, because this map's places aren't on Earth.")));
                 }
-                for s in if self.earth { imagery::builtin() } else { imagery::from_modules() } {
+                for s in imagery.offered() {
                     if ui.button(icons::with("image", &s.name)).clicked() {
                         imagery.add(s);
                         ui.close();
@@ -837,7 +837,7 @@ impl Outliner {
                 if ui
                     .add_enabled(self.earth, egui::Button::new(icons::with("library", tr("Imagery for this area…"))))
                     .on_hover_text(tr("Aerial photos and maps from the editor-layer-index"))
-                    .on_disabled_hover_text(tr("Aerial photos and maps of real places: this map's places aren't on Earth"))
+                    .on_disabled_hover_text(tr("Aerial photos and maps are of real places, and this map's places aren't on Earth"))
                     .clicked()
                 {
                     imagery.browser.open = true;
@@ -871,9 +871,9 @@ impl Outliner {
                     if self.offset_open == Some(i) || l.offset != [0.0, 0.0] {
                         ui.horizontal(|ui| {
                             ui.add_space(crate::theme::space::XL + crate::theme::space::L);
-                            ui.label(RichText::new(icons::icon("move")).weak()).on_hover_text(tr("Offset: shift the imagery to line it up with GPS traces or other imagery"));
-                            ui.add(egui::DragValue::new(&mut l.offset[0]).speed(0.1).suffix(" m E").range(-500.0..=500.0));
-                            ui.add(egui::DragValue::new(&mut l.offset[1]).speed(0.1).suffix(" m N").range(-500.0..=500.0));
+                            ui.label(RichText::new(icons::icon("move")).weak()).on_hover_text(tr("Offset the imagery to line it up with GPS traces or other imagery"));
+                            ui.add(crate::theme::Number::new(&mut l.offset[0]).step(0.1).speed(0.1).suffix(" m E").range(-500.0..=500.0));
+                            ui.add(crate::theme::Number::new(&mut l.offset[1]).step(0.1).speed(0.1).suffix(" m N").range(-500.0..=500.0));
                             if l.offset != [0.0, 0.0] && ui.small_button(icons::icon("rotate-ccw")).on_hover_text(tr("No offset")).clicked() {
                                 l.offset = [0.0, 0.0];
                             }
@@ -1216,7 +1216,7 @@ impl Outliner {
                 // On the selected row's accent, in its ink.
                 let color = if selected { child.visuals().selection.stroke.color } else { crate::theme::warning(&child) };
                 let text = RichText::new(icons::with("cloud-download", &row.missing.to_string())).size(crate::theme::size::SMALL).color(color);
-                let tip = crate::i18n::trn("{n} member not downloaded: download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded: download them (ways with their nodes; a route master's routes whole)", row.missing);
+                let tip = crate::i18n::trn("{n} member not downloaded. Download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded. Download them (ways with their nodes; a route master's routes whole)", row.missing);
                 if child.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
                     if !active {
                         calls.push(ActionCall::new("layer.activate", json!({ "index": index })));
@@ -1327,7 +1327,7 @@ impl Outliner {
             let opacity = opacity.filter(|op| **op < 1.0 || ui.rect_contains_pointer(rect));
             if let Some(op) = opacity {
                 let mut pct = (*op * 100.0).round();
-                ui.add(egui::DragValue::new(&mut pct).range(0.0..=100.0).suffix("%").speed(1.0))
+                ui.add(crate::theme::Number::new(&mut pct).step(5.0).range(0.0..=100.0).suffix("%").speed(1.0))
                     .on_hover_text(tr("Opacity"));
                 *op = pct / 100.0;
             }
@@ -1428,6 +1428,12 @@ fn section_header(ui: &mut egui::Ui, title: &str, add_tip: &str, count: Option<u
 }
 
 
+/// The title of a check (built-in or a module's) as Settings > Validation
+/// lists it; None for rule files' rules.
+fn check_title(code: &str) -> Option<&'static str> {
+    mapache_validator::BUILTIN.iter().chain(mapache_validator::module_catalog().iter()).find(|(c, _)| *c == code).map(|(_, t)| *t)
+}
+
 /// Problems in what was created or modified, refreshed while editing.
 /// Click selects and frames the objects; Fix applies the suggestion.
 fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
@@ -1437,7 +1443,7 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
     // Rule sets in use, with the button to get JOSM's on the same line.
     let n: usize = sets.iter().map(|s| s.len()).sum();
     ui.horizontal_wrapped(|ui| {
-        ui.label(crate::theme::hint(if sets.is_empty() { tr("Built-in checks").to_string() } else { crate::i18n::trnf("Built-in + {n} rule from {files}", "Built-in + {n} rules from {files}", n, &[("files", &crate::i18n::trn("{n} file", "{n} files", sets.len()))]) }));
+        ui.label(crate::theme::hint(if sets.is_empty() { tr("Built-in checks").to_string() } else { crate::i18n::trnf("Built-in + {n} rule from {files}", "Built-in + {n} rules from {files}", n, &[("files", &crate::i18n::trn("{n} rule file", "{n} rule files", sets.len()))]) }));
         if sets.is_empty() && ui.small_button(icons::with("download", tr("JOSM rules"))).on_hover_text(tr("Download JOSM's tag-checker rules (about 500 checks; GPL, from the JOSM project)")).clicked() {
             cmds.push("app.josm_rules");
         }
@@ -1479,37 +1485,86 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
     ignored_line(ui, calls);
     ui.add_space(crate::theme::space::S);
     let selected = &l.selection;
-    // Ontology packs' issues ("Pack: …") in a folding group per pack,
-    // after the rest; each keeps its index for Fix and Ignore.
+    // Issues of one kind (same check and title) in a folding group, the
+    // kind's name once, then each one's objects; a kind found once stays
+    // a plain row. Ontology packs' issues ("Pack: …") in a group per pack,
+    // after the rest. Each keeps its index for Fix and Ignore.
+    enum Group {
+        Kind,
+        Pack(String),
+    }
+    enum Entry {
+        Head { id: String, title: String, source: Option<String>, idxs: Vec<usize>, group: Group },
+        Row(usize),
+        Loose(usize),
+    }
     let pack_of = |i: &mapache_validator::Issue| -> Option<String> { i.code.starts_with("onto_").then(|| i.message.split_once(": ").map(|(p, _)| p.to_string())).flatten() };
-    let mut order: Vec<Option<usize>> = Vec::new();
-    let mut groups: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+    // Where a kind comes from, when not built in: its module, or a rule file.
+    let modules = editor.module_checks();
+    let source_of = |code: &str| -> Option<String> {
+        if code == "rule" {
+            return Some(tr("rule file").to_string());
+        }
+        modules.iter().find(|(_, list)| list.iter().any(|(c, _)| *c == code)).map(|(name, _)| tr(name).to_string())
+    };
+    let mut kinds: Vec<((&str, &str), Vec<usize>)> = Vec::new();
+    let mut packs: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
     for (idx, issue) in issues.iter().enumerate() {
         match pack_of(issue) {
-            Some(p) => groups.entry(p).or_default().push(idx),
-            None => order.push(Some(idx)),
+            Some(p) => packs.entry(p).or_default().push(idx),
+            None => match kinds.iter_mut().find(|(k, _)| *k == (issue.code, issue.message.as_str())) {
+                Some((_, v)) => v.push(idx),
+                None => kinds.push(((issue.code, issue.message.as_str()), vec![idx])),
+            },
         }
     }
-    let mut heads: Vec<(String, usize)> = Vec::new();
-    for (pack, idxs) in groups {
-        order.push(None);
-        heads.push((pack, idxs.len()));
-        order.extend(idxs.into_iter().map(Some));
+    let mut order: Vec<Entry> = Vec::new();
+    for ((code, message), idxs) in kinds {
+        if let [one] = idxs[..] {
+            order.push(Entry::Loose(one));
+            continue;
+        }
+        let rows = idxs.iter().map(|&i| Entry::Row(i)).collect::<Vec<_>>();
+        order.push(Entry::Head { id: format!("issues.kind.{code}.{message}"), title: crate::i18n::tr_msg(message), source: source_of(code), idxs, group: Group::Kind });
+        order.extend(rows);
+    }
+    for (pack, idxs) in packs {
+        let rows = idxs.iter().map(|&i| Entry::Row(i)).collect::<Vec<_>>();
+        order.push(Entry::Head { id: format!("issues.pack.{pack}"), title: pack.clone(), source: None, idxs, group: Group::Pack(pack) });
+        order.extend(rows);
     }
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-        let mut heads = heads.into_iter();
-        let mut group: Option<String> = None;
+        let mut group: Option<Group> = None;
         let mut open = true;
         for entry in order {
-            let Some(idx) = entry else {
-                let (pack, n) = heads.next().expect("a head per group");
-                open = crate::theme::collapsible_with(ui, &format!("issues.pack.{pack}"), pack.clone(), Some(n), true, |_| {});
-                group = Some(pack);
-                continue;
+            let idx = match entry {
+                Entry::Head { id, title, source, idxs, group: g } => {
+                    let packed = matches!(g, Group::Pack(_));
+                    open = crate::theme::collapsible_with(ui, &id, title, Some(idxs.len()), packed, |ui| {
+                        // Select them all, to look at them together.
+                        if crate::theme::icon_button(ui, "scan").on_hover_text(tr("Select them all")).clicked() {
+                            let prims: Vec<mapache_core::Prim> = idxs.iter().flat_map(|&i| issues[i].prims.iter().copied()).collect();
+                            calls.push(ActionCall::new("selection.set", json!({ "ids": l.ds.id_strings(prims) })));
+                            cmds.push("view.zoom_selection");
+                        }
+                        if let Some(s) = &source {
+                            ui.label(crate::theme::hint(s));
+                        }
+                    });
+                    group = Some(g);
+                    continue;
+                }
+                Entry::Row(idx) => {
+                    if !open {
+                        continue;
+                    }
+                    idx
+                }
+                Entry::Loose(idx) => {
+                    group = None;
+                    idx
+                }
             };
-            if !open {
-                continue;
-            }
             let issue = &issues[idx];
             let on = !issue.prims.is_empty() && issue.prims.iter().all(|p| selected.contains(p));
             let ids: Vec<String> = l.ds.id_strings(issue.prims.iter().copied());
@@ -1544,22 +1599,25 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                 job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
                 ui.fonts_mut(|f| f.layout_job(job))
             };
-            // Under its pack's head, without the pack's name again.
+            // Under its pack's head, without the pack's name again; under
+            // its kind's, its objects and then what is particular to it.
             let message = crate::i18n::tr_msg(&issue.message);
-            let message = match &group {
-                Some(pack) => message.strip_prefix(&format!("{pack}: ")).map(str::to_string).unwrap_or(message),
-                None => message,
+            let detail = crate::i18n::tr_msg(&issue.detail);
+            let (message, what) = match &group {
+                Some(Group::Pack(pack)) => (message.strip_prefix(&format!("{pack}: ")).map(str::to_string).unwrap_or(message), None),
+                Some(Group::Kind) => (ids.join(", "), Some(detail.clone())),
+                None => (message, None),
             };
             let msg = line(message, egui::FontId::proportional(12.5), text_color);
             let msg_h = msg.size().y;
             painter.galley(egui::pos2(text_x, rect.top() + 3.0), msg, text_color);
-            let what = if issue.detail.is_empty() { ids.join(", ") } else { format!("{} · {}", ids.join(", "), crate::i18n::tr_msg(&issue.detail)) };
+            let what = what.unwrap_or_else(|| if issue.detail.is_empty() { ids.join(", ") } else { format!("{} · {detail}", ids.join(", ")) });
             let what = line(what, egui::FontId::proportional(11.0), ui.visuals().weak_text_color());
             painter.galley(egui::pos2(text_x, rect.top() + 4.0 + msg_h), what, text_color);
             let mut fixed = false;
             if can_ignore {
                 let b = egui::Rect::from_min_size(egui::pos2(rect.right() - fix_w - ignore_w, rect.center().y - 11.0), Vec2::new(ignore_w - 2.0, 22.0));
-                let r = ui.put(b, egui::Button::new(RichText::new(icons::icon("eye-off")).weak()).frame(false)).on_hover_text(tr("Ignore this one (right-click: every one like it)"));
+                let r = ui.put(b, egui::Button::new(RichText::new(icons::icon("eye-off")).weak()).frame(false)).on_hover_text(tr("Ignore this one (right-click for every one like it)"));
                 if r.clicked() {
                     calls.push(ActionCall::new("issue.ignore", json!({ "index": idx })));
                     fixed = true;
@@ -1588,6 +1646,15 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                     if ui.button(icons::with("eye-off", tr("Ignore every one like it"))).clicked() {
                         calls.push(ActionCall::new("issue.ignore", json!({ "index": idx, "all": true })));
                         ui.close();
+                    }
+                    // The whole check, as in Settings > Validation (not for
+                    // rule files' rules: those are turned off there, one by one).
+                    if let Some(title) = check_title(issue.code) {
+                        ui.separator();
+                        if ui.button(icons::with("circle-off", &trf("Turn off the check “{check}”", &[("check", &tr(title))]))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
+                            calls.push(ActionCall::new("validator.set_enabled", json!({ "id": issue.code, "enabled": false })));
+                            ui.close();
+                        }
                     }
                 });
             }

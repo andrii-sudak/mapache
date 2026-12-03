@@ -33,7 +33,7 @@ impl Licenses {
         }
         let lines = self.lines.get_or_insert_with(|| match path() {
             Some(p) => std::fs::read_to_string(&p).map(|t| t.lines().map(str::to_string).collect()).map_err(|e| e.to_string()),
-            None => Err(tr("This build has no licenses file: the builds handed out carry one, made by scripts/third-party-licenses.sh.").to_string()),
+            None => Err(tr("This build has no licenses file. The builds handed out carry one, made by scripts/third-party-licenses.sh.").to_string()),
         });
         egui::Window::new(tr("Third-party licenses")).id(egui::Id::unique("licenses_window")).open(&mut self.open).default_size([620.0, 520.0]).show(ctx, |ui| {
             ui.label(crate::theme::hint(tr("Mapache is free software under the GNU GPL, version 3 or later. It is built with the work of others, under the licenses below.")));

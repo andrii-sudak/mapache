@@ -189,7 +189,7 @@ pub fn access_for(id: &str) -> &'static [&'static str] {
         "tag.wiki_offline" | "validator.get_josm_rules" => &["network", "files"],
         "preset.add_pack" => &["files", "network"],
         "preset.set_pack_enabled" | "preset.remove_pack" => &["files"],
-        "osm.download" | "osm.download_query" | "osm.download_polygon" | "osm.download_along" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "osm.history" | "osm.conflicts" | "tag.wiki" | "place.search" | "gpx.mine" | "gpx.open" | "gpx.area" => &["network"],
+        "osm.download" | "osm.download_query" | "osm.download_polygon" | "osm.download_along" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "osm.match_server" | "osm.history" | "osm.conflicts" | "tag.wiki" | "place.search" | "gpx.mine" | "gpx.open" | "gpx.area" => &["network"],
         _ => &[],
     }
 }
@@ -365,6 +365,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("note.close", "Close a note", "Data", "Close an OSM note as resolved, with an optional comment", None, &[("id", "note id", true), ("text", "a closing comment", false), ACCOUNT], false),
         spec("note.reopen", "Reopen a note", "Data", "Reopen a closed OSM note, with an optional comment", None, &[("id", "note id", true), ("text", "why", false), ACCOUNT], false),
         spec("changeset.comment", "Comment on a changeset", "Data", "Add a comment to a changeset's discussion (needs the \"comment on changesets\" permission)", None, &[("id", "changeset id", true), ("text", "the comment", true), ACCOUNT], false),
+        spec("osm.match_server", "Check which server a file's data is from", "File", "For a layer read from a file that doesn't say its server: asks the server (default: the one uploads go to) for the objects an upload would touch (changed, deleted, and those new and changed ways and relations use); if all are there at the same versions, the layer is taken as that server's and can be uploaded there, else nothing changes and the answer lists those that differ", None, &[("server", "\"live\", \"dev\" or another server's key", false)], false),
         spec("osm.update", "Update selection", "Data", "Downloads the server's current version of the selected objects (ways with their nodes): newer versions replace untouched objects, edited ones are kept (the upload checks them), and objects deleted on the server since are dropped when untouched and unused", None, &[("ids", "objects; default: the selection", false)], true),
         spec("osm.update_areas", "Update data", "Data", "Downloads the active layer's downloaded areas again, and runs again the queries that brought data into it, and merges them; untouched objects the new download of an area lacks are asked for by id and dropped if the server deleted them", None, &[], true),
         spec("osm.download_referrers", "Download parent ways and relations", "Data", "Downloads the ways and relations that use the selected objects (a node's ways and relations, a way's or relation's relations), ways with their nodes", None, &[("ids", "objects; default: the selection", false)], true),
@@ -455,7 +456,7 @@ impl Editor {
         if mapache_io::osm_auth::same_world(from, &self.server.web) {
             return None;
         }
-        Some(format!("this data comes from {}, another map than the one in use ({}): switch to it to open this", crate::server_label(from), crate::server_label(&self.server.web)))
+        Some(format!("this data comes from {0}, another map than the one in use ({1}), so switch to it to open this", crate::server_label(from), crate::server_label(&self.server.web)))
     }
 
     fn add_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Result<Value, String> {
@@ -491,7 +492,7 @@ impl Editor {
                 // One format (the optional part as its last value) so the
                 // interface can translate the message whole.
                 let kept = if st.conflicts > 0 { format!(", {} changed on the server since you edited them (kept yours)", st.conflicts) } else { String::new() };
-                self.emit(Event::Message(format!("Downloaded {} nodes, {} ways: {} new, {} updated{kept}", counts.0, counts.1, st.added, st.updated)));
+                self.emit(Event::Message(format!("Downloaded {0} nodes and {1} ways ({2} new, {3} updated{kept})", counts.0, counts.1, st.added, st.updated)));
                 json!({ "merged": true, "added": st.added, "updated": st.updated, "conflicts": st.conflicts })
             }
             _ => {
@@ -577,7 +578,7 @@ impl Editor {
         }
         let ids: Vec<OsmId> = prims.iter().map(|&q| l.ds.osm_id(q)).filter(|i| i.id > 0).collect();
         if ids.is_empty() {
-            return Err("The selection is all new: nothing of it is on the server yet".into());
+            return Err("The selection is all new, and none of it is on the server yet".into());
         }
         Ok(ids)
     }
@@ -1146,7 +1147,7 @@ impl Editor {
                 };
                 let lang = if self.presets.lang.is_empty() { "en".to_string() } else { self.presets.lang.clone() };
                 let (pack, skipped, ext) = crate::preset_packs::read(&text, &hint, &lang)?;
-                if pack.id == "id-tagging-schema" {
+                if pack.is_built_in() {
                     return Err("that id belongs to the built-in presets".into());
                 }
                 crate::preset_packs::save(&pack.id, ext, &text)?;
@@ -1156,7 +1157,7 @@ impl Editor {
                 Ok(out)
             }
             "preset.packs" => Ok(Value::Array(
-                self.presets.packs().map(|(pk, on)| json!({ "id": pk.id, "name": pk.name, "presets": pk.presets.len(), "enabled": on, "builtin": pk.id == "id-tagging-schema" })).collect(),
+                self.presets.packs().map(|(pk, on)| json!({ "id": pk.id, "name": pk.name, "presets": pk.presets.len(), "enabled": on, "builtin": pk.is_built_in() })).collect(),
             )),
             "preset.set_pack_enabled" => {
                 let id = str_param(p, "id")?.to_string();
@@ -1176,7 +1177,7 @@ impl Editor {
             }
             "preset.remove_pack" => {
                 let id = str_param(p, "id")?.to_string();
-                if id == "id-tagging-schema" {
+                if id == mapache_presets::BUILT_IN {
                     return Err("the built-in presets can be turned off, not removed".into());
                 }
                 if !self.presets.remove_pack(&id) {
@@ -1499,7 +1500,7 @@ impl Editor {
                         (At::On(i), At::Node(x)) | (At::Node(x), At::On(i)) => nodes[i - 1] == x || nodes[i] == x,
                     };
                     if !side_by_side {
-                        return Err("a and b aren't side by side on the building's wall: put both on one wall".into());
+                        return Err("a and b aren't side by side on the building's wall, so put both on one wall".into());
                     }
                 }
                 // Corners on a neighbour's wall: a node put into it there
@@ -1552,7 +1553,7 @@ impl Editor {
                     let (Some((ida, _)), Some((idb, _))) = (&na, &nb) else { return Err("To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)".into()) };
                     let (Prim::Node(an), Prim::Node(bn)) = (self.resolve(ida)?, self.resolve(idb)?) else { return Err("a and b must be nodes".into()) };
                     let nodes = self.layer().ok_or("no layer")?.ds.way(way).nodes.clone();
-                    let i = (0..nodes.len().saturating_sub(1)).find(|&i| (nodes[i] == an && nodes[i + 1] == bn) || (nodes[i] == bn && nodes[i + 1] == an)).ok_or("a and b aren't side by side on the building's wall: put both on one wall")?;
+                    let i = (0..nodes.len().saturating_sub(1)).find(|&i| (nodes[i] == an && nodes[i + 1] == bn) || (nodes[i] == bn && nodes[i + 1] == an)).ok_or("a and b aren't side by side on the building's wall, so put both on one wall")?;
                     // The far corners in the way's order: a's beside a.
                     let far = |e: mapache_core::EastNorth| {
                         let ll = mapache_core::LatLon::from_en(e);
@@ -1648,7 +1649,7 @@ impl Editor {
                 if let Some(from) = &clip.from {
                     match l.ds.server.clone() {
                         Some(to) if !mapache_io::osm_auth::same_world(from, &to) => {
-                            return Err(format!("these objects come from {}, another map than this layer's ({}): they can't be pasted here", crate::server_label(from), crate::server_label(&to)));
+                            return Err(format!("these objects come from {0}, another map than this layer's ({1}), so they can't be pasted here", crate::server_label(from), crate::server_label(&to)));
                         }
                         Some(_) => {}
                         None if !l.ds.has_server_objects() => l.ds.server = Some(from.clone()),
@@ -2177,7 +2178,7 @@ impl Editor {
                 };
                 if p.get("discard").and_then(Value::as_bool) == Some(true) {
                     crate::config::forget_unsure(&server.web, u.changeset)?;
-                    self.emit(Event::Message(format!("Changeset {}: uploads can go on", u.changeset)));
+                    self.emit(Event::Message(format!("Uploads can go on (changeset {0})", u.changeset)));
                     return Ok(json!({ "pending": false, "discarded": true }));
                 }
                 let token = self.account_param(p).map(|a| a.token).unwrap_or_default();
@@ -2194,7 +2195,7 @@ impl Editor {
                     }
                     mapache_io::osmchange::Recovered::NotApplied => {
                         crate::config::forget_unsure(&server.web, u.changeset)?;
-                        self.emit(Event::Message(format!("Changeset {} didn't take that part: uploads can go on", u.changeset)));
+                        self.emit(Event::Message(format!("Changeset {0} didn't take that part, so uploads can go on", u.changeset)));
                         Ok(json!({ "pending": false, "arrived": false, "changeset": u.changeset }))
                     }
                     mapache_io::osmchange::Recovered::Unknown => Err(format!(
@@ -2255,7 +2256,7 @@ impl Editor {
                 let all = p.get("all").and_then(Value::as_bool).unwrap_or(false);
                 let issue = self.issues().get(i).cloned().ok_or("no such issue")?;
                 if issue.severity == mapache_validator::Severity::Error {
-                    return Err("Errors can't be ignored: fix them before uploading".into());
+                    return Err("Errors can't be ignored, so fix them before uploading".into());
                 }
                 let l = self.layer().ok_or("no layer")?;
                 let key = crate::issue_key(&l.ds, &issue, all);
@@ -2283,7 +2284,7 @@ impl Editor {
             }
             "app.actions" => serde_json::to_value(self.actions()).map_err(|e| e.to_string()),
             // The app moves its map; a session without one has none.
-            "view.go_to" => Err("view.go_to moves the map: only with Mapache open".into()),
+            "view.go_to" => Err("view.go_to moves the map, so it only works with Mapache open".into()),
             _ => {
                 let i = self.module_with_action(id).ok_or_else(|| format!("unknown action: {id}"))?;
                 let l = self.layer();
@@ -2596,7 +2597,7 @@ fn across(a: mapache_core::EastNorth, b: mapache_core::EastNorth, c: mapache_cor
     let n = plane::left_of(plane::unit(side).unwrap_or([1.0, 0.0]));
     let w = plane::dot(plane::sub(c.xy(), a.xy()), n);
     if w.abs() < 1e-6 {
-        return Err("c is on the line a–b: the rectangle would be flat".into());
+        return Err("c is on the line a–b, so the rectangle would be flat".into());
     }
     Ok((n, w))
 }
@@ -3804,7 +3805,7 @@ impl Editor {
         let Some(k) = p.get("server").and_then(Value::as_str) else { return Ok(self.download_server.clone()) };
         match Server::from_key(k) {
             // Only the world in use (the mode, ADR 0027).
-            Some(s) if !mapache_io::osm_auth::same_world(&s.web, &self.server.web) => Err(format!("that's another map ({}) than the one in use ({}): switch to it first", crate::server_label(&s.web), crate::server_label(&self.server.web))),
+            Some(s) if !mapache_io::osm_auth::same_world(&s.web, &self.server.web) => Err(format!("that's another map ({0}) than the one in use ({1}), so switch to it first", crate::server_label(&s.web), crate::server_label(&self.server.web))),
             Some(s) if Server::in_table(k).is_some() || self.accounts.iter().any(|a| a.server == s.web) || self.download_server.web == s.web => Ok(s),
             _ => Err(format!("unknown server {k:?}: use \"live\", \"dev\", another server's key or your account's server")),
         }

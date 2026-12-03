@@ -329,7 +329,7 @@ impl Tool for CreateReturn {
             id: "pt_create_return",
             icon: "arrow-right-left",
             name: "Create return route",
-            description: "A new route: this one the other way round (stops and ways reversed, from and to swapped), in the same line",
+            description: "A new route that runs this one the other way round (stops and ways reversed, from and to swapped), in the same line",
             category: Category::Transit,
             shortcut: None,
             params: Vec::new(),

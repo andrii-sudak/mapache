@@ -250,7 +250,7 @@ impl Tool for CreateCircle {
             id: "create_circle",
             icon: "circle-plus",
             name: "Create circle",
-            description: "A round area through the selected points: two across it, or three on it; they stay where they are",
+            description: "A round area through the selected points (two across it, or three on it); they stay where they are",
             category: Category::Geometry,
             shortcut: None,
             params: vec![ParamSpec { name: "nodes", label: "Nodes", kind: ParamKind::Number { default: 16.0, min: 6.0, max: 100.0, unit: "" } }],
@@ -262,7 +262,7 @@ impl Tool for CreateCircle {
         let ps: Vec<EastNorth> = ns.iter().map(|&n| l.en(ds, n)).collect();
         match Self::center_radius(&ps) {
             Some((_, r)) if r > 0.0 => Ok(()),
-            _ => Err("The points are in a line (or one spot): no circle goes through them".into()),
+            _ => Err("No circle goes through the points, as they are in a line (or one spot)".into()),
         }
     }
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
@@ -337,7 +337,7 @@ impl Tool for Extrude {
             id: "extrude",
             icon: "move-diagonal",
             name: "Extrude",
-            description: "Pull out the segment between two selected nodes of a way, square to it: an area grows outward (a negative distance pulls it in)",
+            description: "Pull out the segment between two selected nodes of a way, square to it. An area grows outward (a negative distance pulls it in)",
             category: Category::Geometry,
             shortcut: None,
             params: vec![ParamSpec { name: "distance", label: "Distance", kind: ParamKind::Number { default: 5.0, min: -500.0, max: 500.0, unit: "m" } }],

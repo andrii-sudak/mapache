@@ -155,7 +155,7 @@ pub fn build(ds: &DataSet, area: &Area3d, layers: &[&str]) -> Vec<Mesh3d> {
 
 impl Module for View3d {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "view3d", name: "3D view", description: "The data around a place in 3D: ground, water, roads, railways, barriers, buildings, trees and named places, as tagged", opt_in: true, early: false }
+        ModuleInfo { id: "view3d", name: "3D view", description: "The data around a place in 3D (ground, water, roads, railways, barriers, buildings, trees and named places), as tagged", opt_in: true, early: false }
     }
 
     fn actions(&self) -> Vec<mapache_editor::ActionSpec> {

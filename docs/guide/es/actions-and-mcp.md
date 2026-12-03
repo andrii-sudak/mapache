@@ -70,6 +70,7 @@ necesita una acción además de los datos abiertos.
 | Exportar cambios (osmChange) | `file.export_changes` | `path` | archivos |
 | Exportar como GeoJSON | `data.export_geojson` | `path` [`ids`] | archivos |
 | Comprobar una subida dudosa | `osm.upload_check` | [`discard`] [`account`] | red, subir |
+| Comprobar de qué servidor son los datos de un archivo | `osm.match_server` | [`server`] | red |
 | Comprobar conflictos de subida | `osm.conflicts` |  | red |
 | Listar conflictos de subida | `conflict.list` |  |  |
 | Elegir una versión en un conflicto | `conflict.choose` | `index` `side` [`part`] |  |

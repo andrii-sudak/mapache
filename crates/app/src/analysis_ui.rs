@@ -282,7 +282,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             _ => None,
         };
         if let Some(a) = chosen.or(selected) {
-            let tip = tr("Only what lies inside this area (a boundary, a multipolygon, a closed way): select one to choose it");
+            let tip = tr("Only what lies inside this area (a boundary, a multipolygon, a closed way). Select one to choose it");
             if ui.add(egui::Button::selectable(chosen == Some(a), trf("Inside {name}", &[("name", &area_name(ds, a))]))).on_hover_text(tip).clicked() {
                 t.area = Area::Inside(a);
             }
@@ -358,7 +358,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             ui.label(crate::theme::hint(tr("Analysing…")));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         } else if stale {
-            ui.label(crate::theme::hint(tr("The data, the area or the packs changed: analyse again")));
+            ui.label(crate::theme::hint(tr("The data, the area or the packs changed, so analyse again")));
         }
     });
     if t.result.is_none() {
@@ -444,7 +444,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             }
         });
         for z in [15u8, 16, 17] {
-            if ui.add(egui::Button::selectable(t.zoom == z, format!("z{z}"))).on_hover_text(tr("Cell size: map tiles at this zoom (z15 about 1 km, z16 600 m, z17 300 m)")).clicked() && t.zoom != z {
+            if ui.add(egui::Button::selectable(t.zoom == z, format!("z{z}"))).on_hover_text(tr("Cells are map tiles at this zoom (z15 about 1 km, z16 600 m, z17 300 m)")).clicked() && t.zoom != z {
                 t.zoom = z;
                 changed = true;
             }
@@ -515,7 +515,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         // Completeness by profile.
         if !s.profiles.is_empty() {
             crate::theme::section_title(ui, tr("Completeness"), None, |_| {});
-            ui.label(crate::theme::hint(tr("Per ontology class: how many of the keys its objects should carry they have.")));
+            ui.label(crate::theme::hint(tr("Per ontology class, how many of the keys its objects should carry they have.")));
             let mut pack = "";
             for r in &s.profiles {
                 if r.pack != pack {
@@ -534,7 +534,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                         ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                         for k in lacking {
                             let text = if k.counts { format!("{} {}", k.key, k.missing.len()) } else { format!("({}) {}", k.key, k.missing.len()) };
-                            count(ui, text, &trf("Objects without {key}: select them", &[("key", &k.key)]), true, &k.missing, ds, calls, hover);
+                            count(ui, text, &trf("Select the objects without {key}", &[("key", &k.key)]), true, &k.missing, ds, calls, hover);
                         }
                     });
                 }
@@ -552,7 +552,7 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
     let ds = &l.ds;
     let g = &mut t.gaps;
     crate::theme::section_title(ui, tr("Coverage gaps"), None, |_| {});
-    ui.label(crate::theme::hint(tr("Places where something is probably not mapped yet: to check, never issues.")));
+    ui.label(crate::theme::hint(tr("Places where something is probably not mapped yet. They are to check, never issues.")));
     let mut changed = false;
     egui::ComboBox::from_id_salt("analysis_gaps").selected_text(g.rule.name()).width(ui.available_width().min(320.0)).show_ui(ui, |ui| {
         for r in [GapRule::EmptyResidential, GapRule::BuildingsWithoutAddress, GapRule::StreetsWithoutAddresses, GapRule::Reference] {
@@ -579,14 +579,14 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
             });
             ui.horizontal(|ui| {
                 ui.label(tr("Answered by"));
-                changed |= ui.add(egui::TextEdit::singleline(&mut g.query).desired_width(160.0)).on_hover_text(tr("The OSM objects that answer a feature, in search syntax: building, highway, amenity=bench…")).changed();
+                changed |= ui.add(egui::TextEdit::singleline(&mut g.query).desired_width(160.0)).on_hover_text(tr("The OSM objects that answer a feature, in search syntax (building, highway, amenity=bench…)")).changed();
             });
         }
     }
     if g.rule.within().is_some() {
         ui.horizontal(|ui| {
             ui.label(tr("Within"));
-            changed |= ui.add(egui::DragValue::new(&mut g.within).range(1.0..=1000.0).speed(1.0).suffix(" m")).changed();
+            changed |= ui.add(crate::theme::Number::new(&mut g.within).range(1.0..=1000.0).speed(1.0).suffix(" m")).changed();
         });
     }
     if changed {

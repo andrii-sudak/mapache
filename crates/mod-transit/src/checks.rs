@@ -55,7 +55,7 @@ fn route_checks(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
     let rp = Prim::Relation(r);
     let a = route::analyze(ds, r);
     if ds.tag(rp, "public_transport:version") != Some("2") {
-        out.push(issue(Severity::Warning, "pt_version", "Route without public_transport:version=2", "PTv2: stops and platforms first, then the ways in travel order".into(), vec![rp], version_fix()));
+        out.push(issue(Severity::Warning, "pt_version", "Route without public_transport:version=2", "PTv2 puts stops and platforms first, then the ways in travel order".into(), vec![rp], version_fix()));
     }
     if !a.missing_tags.is_empty() {
         out.push(issue(Severity::Warning, "pt_tags", "Route missing tags", a.missing_tags.join(", "), vec![rp], None));

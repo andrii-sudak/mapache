@@ -60,7 +60,7 @@ impl ReplaceWindow {
             });
             ui.add_space(crate::theme::space::S);
             if !self.keys {
-                field(ui, tr("Keys (whole key, a regular expression; empty: any)"), &mut self.key, "name|addr:street");
+                field(ui, tr("Keys (whole key, a regular expression; empty for any)"), &mut self.key, "name|addr:street");
             }
             let f = field(ui, tr("Find (regular expression)"), &mut self.find, "^C/\\s*");
             if std::mem::take(&mut self.focus) {
@@ -120,7 +120,7 @@ impl ReplaceWindow {
                     }
                     let conflicts = v["conflicts"].as_array().map_or(0, Vec::len);
                     if conflicts > 0 {
-                        ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::trn("{n} key not renamed: the object already has the new key with another value", "{n} keys not renamed: the objects already have the new key with another value", conflicts))).color(crate::theme::warning(ui)));
+                        ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::trn("{n} key not renamed because the object already has the new key with another value", "{n} keys not renamed because the objects already have the new key with another value", conflicts))).color(crate::theme::warning(ui)));
                     }
                 }
                 Some((_, _, Err(e))) if !e.is_empty() => {

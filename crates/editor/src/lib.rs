@@ -115,7 +115,7 @@ impl Layer {
         if let Some(from) = &self.ds.server
             && !mapache_io::osm_auth::same_world(from, &target.web)
         {
-            return Some(format!("this layer's data comes from {}, another map than {}: it can't be uploaded there", server_label(from), server_label(&target.web)));
+            return Some(format!("this layer's data comes from {0}, another map than {1}, so it can't be uploaded there", server_label(from), server_label(&target.web)));
         }
         if !self.ds.has_server_objects() || self.ds.server.as_deref() == Some(target.web.as_str()) {
             return None;
@@ -126,7 +126,7 @@ impl Layer {
                 server_label(from),
                 target.name
             ),
-            None => format!("this layer's data comes from a file, not from the {}; only data downloaded from it can be uploaded there", target.name),
+            None => format!("this layer's data comes from a file that doesn't say its server, so it can't be uploaded to {} until checked against it", server_label(&target.web)),
         })
     }
     /// Make the steps since `since` one, named `name` (a batch). A save
@@ -609,6 +609,12 @@ impl Editor {
         self.issues_for = None;
     }
 
+    /// The checks of each module on, by module (name, codes and titles):
+    /// those with none left out.
+    pub fn module_checks(&self) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+        self.modules.iter().filter(|(_, on)| *on).map(|(m, _)| (m.info().name, m.check_catalog())).filter(|(_, c)| !c.is_empty()).collect()
+    }
+
     /// The keys of the servers module `id` adds (on or off).
     pub fn module_server_keys(&self, id: &str) -> Vec<String> {
         self.modules.iter().filter(|(m, _)| m.info().id == id).flat_map(|(m, _)| m.servers()).map(|s| s.key).collect()
@@ -619,9 +625,18 @@ impl Editor {
         self.modules.iter().any(|(m, _)| m.info().id == id && m.earth_only())
     }
 
-    /// The background maps the modules on add.
-    pub fn module_imagery(&self) -> Vec<module::Imagery> {
-        self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.imagery()).collect()
+    /// The background maps the modules on add, each with the world it is
+    /// a map of: that of the module's servers (ADR 0028), else
+    /// OpenStreetMap's.
+    pub fn module_imagery(&self) -> Vec<(module::Imagery, String)> {
+        self.modules
+            .iter()
+            .filter(|(_, on)| *on)
+            .flat_map(|(m, _)| {
+                let world = m.servers().first().map_or_else(|| mapache_io::osm_auth::OSM_WORLD.to_string(), |s| s.world.clone());
+                m.imagery().into_iter().map(move |i| (i, world.clone()))
+            })
+            .collect()
     }
 
     /// Use the server the settings say for downloads, uploads and place

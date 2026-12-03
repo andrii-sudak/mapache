@@ -360,14 +360,14 @@ pub fn ql_for(query: &str, bbox: &BBox) -> Result<String, String> {
     }
     let compact: String = ql.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.contains("[out:") && !compact.contains("[out:xml]") {
-        return Err("Mapache reads Overpass's XML: write [out:xml] or leave the output format out".into());
+        return Err("Mapache reads Overpass's XML, so write [out:xml] or leave the output format out".into());
     }
     let outs: Vec<Vec<&str>> = out_statements(&ql).collect();
     if outs.is_empty() {
         return Err("the query prints nothing: end it with out meta;".into());
     }
     if !outs.iter().all(|o| o.contains(&"meta")) {
-        return Err("write out meta (not just out): without versions, objects can't be edited and uploaded".into());
+        return Err("write out meta (not just out), because without versions objects can't be edited and uploaded".into());
     }
     Ok(ql)
 }

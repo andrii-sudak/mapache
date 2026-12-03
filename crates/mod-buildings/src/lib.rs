@@ -403,7 +403,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         map_modes.push(mapache_editor::module::MapMode {
             label: "Split into parts".into(),
             icon: "split-square-horizontal",
-            hint: "Click inside the building where to cut it in two, across its long side (⇧: along it)".into(),
+            hint: "Click inside the building where to cut it in two, across its long side (⇧ cuts along it)".into(),
             action: "tool.building_split_parts".into(),
             anywhere: true,
             start: false,

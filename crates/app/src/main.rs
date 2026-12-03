@@ -99,6 +99,7 @@ fn version_label() -> String {
 }
 
 fn main() -> eframe::Result {
+    mapache_io::api::set_version(env!("MAPACHE_VERSION"));
     // Old macOS versions pass a "-psn_…" process id when launched from Finder.
     let files: Vec<PathBuf> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).map(PathBuf::from).collect();
     #[cfg(target_os = "macos")]
@@ -202,6 +203,9 @@ struct App {
     /// again what was just put back on the map.
     shapes_win: shapes_ui::ShapesWindow,
     shapes_reopen: bool,
+    /// A check turned off from the Issues tab: kept in the settings once
+    /// its call has run (a script's or an agent's last only the session).
+    checks_from_issues: bool,
     /// Between the top bar and the status bar (last drawn): where a
     /// maximized window goes.
     room_top: f32,
@@ -296,6 +300,10 @@ struct App {
     /// The options each installed style offers.
     style_options: rustc_hash::FxHashMap<String, Vec<mapache_render::mapcss::StyleSetting>>,
     autosave: autosave::Autosave,
+    /// Per data layer (its uid): the imagery shown while it was edited, in
+    /// the order first seen, offered as the changeset's source; and the
+    /// history length last seen (a download changes the data, not it).
+    imagery_used: std::collections::HashMap<u64, (usize, Vec<String>)>,
     history_win: history_ui::HistoryWindow,
     photos: photos::Photos,
     /// Server picked in the download bar ("live" or "dev"); None: the
@@ -426,7 +434,7 @@ impl App {
     /// Save the settings; a failure says so in the status bar.
     fn save_settings(&mut self) {
         if let Err(e) = self.settings.save() {
-            self.set_status(trf("⚠ settings not saved: {e}", &[("e", &e)]));
+            self.set_status(trf("⚠ settings not saved ({e})", &[("e", &e)]));
         }
     }
 
@@ -483,6 +491,7 @@ impl App {
             view3d: Default::default(),
             shapes_win: Default::default(),
             shapes_reopen: false,
+            checks_from_issues: false,
             room_top: 0.0,
             room_bottom: 0.0,
             editor,
@@ -532,6 +541,7 @@ impl App {
             loading_for: None,
             data_changed_at: Instant::now(),
             autosave: autosave::Autosave::default(),
+            imagery_used: Default::default(),
             history_win: history_ui::HistoryWindow::default(),
             photos: photos::Photos::default(),
             download_from: None,
@@ -815,7 +825,7 @@ impl App {
     /// app registration on the server.
     fn sign_in_for(&mut self, server: mapache_io::osm_auth::Server, scopes: String) {
         match mapache_io::osm_auth::client_id(&server) {
-            None => self.set_status(trf("⚠ This build can't sign in to the {server}: it was built without an app registration there", &[("server", &tr(&server.name))])),
+            None => self.set_status(trf("⚠ This build can't sign in to the {server}, because it was built without an app registration there", &[("server", &tr(&server.name))])),
             Some(id) => {
                 self.queue_job(Job::SignIn(server, id.to_string(), scopes));
                 self.set_status(tr("Allow Mapache in the browser").into());
@@ -871,7 +881,7 @@ impl App {
     fn on_target<R>(&mut self, target: Option<u64>, f: impl FnOnce(&mut Editor) -> R) -> Option<R> {
         let r = target.and_then(|uid| self.editor.with_layer(uid, f));
         if r.is_none() {
-            self.set_status(tr("⚠ The layer this was for is closed: what came back is left out").into());
+            self.set_status(tr("⚠ The layer this was for is closed, so what came back is left out").into());
         }
         r
     }
@@ -1018,7 +1028,7 @@ impl App {
                             access.dedup();
                             self.script_run.show(name, calls, access);
                         }
-                        Err(e) => self.set_status(trf("⚠ {name}: not a macro ({e})", &[("name", &name), ("e", &e)])),
+                        Err(e) => self.set_status(trf("⚠ {name} is not a macro ({e})", &[("name", &name), ("e", &e)])),
                     }
                 }
                 return;
@@ -1168,7 +1178,9 @@ impl App {
                             mapache_tools::ParamKind::Number { default, min, max, unit } => {
                                 let mut v = params.get(spec.name).and_then(Value::as_f64).unwrap_or(default);
                                 let speed = ((max - min) / 400.0).max(0.01);
-                                if ui.add(egui::DragValue::new(&mut v).range(min..=max).speed(speed).suffix(format!(" {unit}"))).changed() {
+                                // A round step about a hundredth of the range.
+                                let step = 10f64.powf(((max - min) / 100.0).max(0.01).log10().floor());
+                                if ui.add(crate::theme::Number::new(&mut v).step(step).range(min..=max).speed(speed).suffix(format!(" {unit}"))).changed() {
                                     params[spec.name] = json!(v);
                                     changed = true;
                                 }
@@ -1357,7 +1369,7 @@ impl App {
                 let name = meta.name.clone().unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
                 self.editor.record(ActionCall::new("reference.open", meta.params(&path)));
                 let task = meta.task_url.as_deref().and_then(|u| mapache_editor::tasking::TaskArea::from_url(u, meta.site.as_deref()));
-                let task_msg = task.as_ref().map(|t| trf("Task {tasks} of Tasking Manager project #{project}: the review points out changes outside it", &[("tasks", &t.task_list()), ("project", &t.project)]));
+                let task_msg = task.as_ref().map(|t| trf("Task {tasks} of Tasking Manager project #{project}. The review points out changes outside it", &[("tasks", &t.task_list()), ("project", &t.project)]));
                 self.editor.add_reference_as(path, data, meta.name, task);
                 if !self.keep_view {
                     self.outliner.tab = outliner::Tab::Layers;
@@ -1389,7 +1401,7 @@ impl App {
                         self.set_status(if !new {
                             trf("Signed in again as {user} (to add another account, sign out of the site in the browser first)", &[("user", &account.user)])
                         } else if default != account.user {
-                            trf("Added {user}: uploads still go as {default} unless you pick {user} in Review & Upload", &[("user", &account.user), ("default", &default)])
+                            trf("Added {user}. Uploads still go as {default} unless you pick {user} in Review & Upload", &[("user", &account.user), ("default", &default)])
                         } else {
                             msg
                         });
@@ -1410,6 +1422,8 @@ impl App {
                     // whole upload.
                     if let (true, Some(uid)) = (clean, target) {
                         self.autosave.forget(uid);
+                        // The next changeset starts afresh.
+                        self.imagery_used.remove(&uid);
                     }
                     self.review.last_changesets = outcome.changesets.iter().map(|id| (*id, mapache_io::url::changeset_page(&server, id))).collect();
                     // Their counts (and open ones) changed.
@@ -1420,7 +1434,7 @@ impl App {
                         None => self.review.uploaded(),
                         Some(e) => {
                             self.handle_events();
-                            let msg = i18n::trnf("⚠ Uploaded {n} change, then the upload stopped: {e}. The rest is still to upload.", "⚠ Uploaded {n} changes, then the upload stopped: {e}. The rest is still to upload.", outcome.uploaded, &[("e", &i18n::tr_msg(&e))]);
+                            let msg = i18n::trnf("⚠ Uploaded {n} change, then the upload stopped ({e}). The rest is still to upload.", "⚠ Uploaded {n} changes, then the upload stopped ({e}). The rest is still to upload.", outcome.uploaded, &[("e", &i18n::tr_msg(&e))]);
                             if e.starts_with("conflict") {
                                 self.check_conflicts_of(target);
                             }
@@ -1432,7 +1446,7 @@ impl App {
                 {
                     // Its layer is gone, but uploads still stop until
                     // that part is checked.
-                    self.set_status(trf("⚠ settings not saved: {e}", &[("e", &e)]));
+                    self.set_status(trf("⚠ settings not saved ({e})", &[("e", &e)]));
                 }
             }
             Ok(loader::Done::Imported(path)) => self.open_file(path),
@@ -1442,11 +1456,11 @@ impl App {
                 self.styles.remove(&format!("layer:{id}"));
                 self.restyle();
                 let (rules, skipped) = self.style_stats.get(&id).copied().unwrap_or_default();
-                self.set_status(trf("Style {title}: {rules} rules drawn, {skipped} not supported", &[("title", &title), ("rules", &rules), ("skipped", &skipped)]));
+                self.set_status(trf("Style {title} draws {rules} rules ({skipped} not supported)", &[("title", &title), ("rules", &rules), ("skipped", &skipped)]));
                 self.save_settings();
             }
             Ok(loader::Done::Rules(files, rules, skipped)) => {
-                self.set_status(trf("Validator: {rules} rules from {files} files ({skipped} use unsupported MapCSS and are skipped)", &[("rules", &rules), ("files", &files), ("skipped", &skipped)]));
+                self.set_status(trf("{rules} validator rules from {files} files ({skipped} use unsupported MapCSS and are skipped)", &[("rules", &rules), ("files", &files), ("skipped", &skipped)]));
                 self.data_changed_at = Instant::now();
                 self.editor.validate(mapache_validator::Scope::Changes);
             }
@@ -1529,7 +1543,7 @@ impl App {
             // From the sites of a map whose module is off: not loaded.
             if let Some(module) = server.strip_prefix(remote::MODULE_OFF) {
                 let name = self.editor.modules().find(|(m, _)| m.id == module).map(|(m, _)| tr(m.name).to_string()).unwrap_or_default();
-                self.warn(trf("This link is from {map}: turn on its module in Settings > Modules to edit there", &[("map", &name)]));
+                self.warn(trf("This link is from {map}. Turn on its module in Settings > Modules to edit there", &[("map", &name)]));
                 return;
             }
             // Another world's: its mode, asked first; the link once in it.
@@ -1614,7 +1628,7 @@ impl App {
                 let id = v["id"].as_str().unwrap_or_default().to_string();
                 let n = v["classes"].as_u64().unwrap_or(0) as usize;
                 let skipped = v["report"].as_array().map_or(0, Vec::len);
-                let mut msg = i18n::trnf("{id} installed: {n} class", "{id} installed: {n} classes", n, &[("id", &id)]);
+                let mut msg = i18n::trnf("{id} installed, with {n} class", "{id} installed, with {n} classes", n, &[("id", &id)]);
                 if skipped > 0 {
                     msg = format!("{msg} · {}", i18n::trn("{n} thing its conversion didn't understand", "{n} things its conversion didn't understand", skipped));
                 }
@@ -1672,7 +1686,7 @@ impl App {
                 self.set_status(trf("{name} is already shown", &[("name", &l.name)]));
                 continue;
             }
-            if let Some(s) = imagery::builtin().into_iter().find(|s| s.id == id) {
+            if let Some(s) = self.imagery.offered().into_iter().find(|s| s.id == id) {
                 self.set_status(trf("Imagery added: {name}", &[("name", &s.name)]));
                 self.imagery.add(s);
                 continue;
@@ -1833,7 +1847,7 @@ impl App {
                 theme::modal(ctx, "agent-consent", |ui| {
                     ui.set_width(480.0);
                     theme::dialog_title(ui, icons::with("bot", &trf("Let {client} work on your open data?", &[("client", &client)])));
-                    ui.label(RichText::new(tr("An AI agent asks to read the data you have open and edit it. Each edit shows on the map, is marked as the agent's in the history and the changes, and can be undone. It can never upload: you review and upload.")).weak());
+                    ui.label(RichText::new(tr("An AI agent asks to read the data you have open and edit it. Each edit shows on the map, is marked as the agent's in the history and the changes, and can be undone. It can never upload. You review and upload.")).weak());
                     ui.add_space(theme::space::M);
                     ui.checkbox(&mut choice.files, tr("Also open and save files"));
                     ui.checkbox(&mut choice.network, tr("Also use the network (download data, look things up)"));
@@ -1864,7 +1878,7 @@ impl App {
             if let Some(d) = decided {
                 a.decide(conn, d);
                 if let agent::Consent::Allowed(_) = d {
-                    self.set_status(trf("{client} is connected: its edits are marked as its own", &[("client", &client)]));
+                    self.set_status(trf("{client} is connected, and its edits are marked as its own", &[("client", &client)]));
                 }
             }
             if save {
@@ -2326,7 +2340,7 @@ impl App {
         } else if m.placing_shape {
             tr("Click where the design's middle goes · Esc gives up").to_string()
         } else if m.rect_mode.is_some() {
-            trf("Buildings · click a corner, the next corner, then the width ({alt}: grow the building) · {back} undoes a corner · Esc leaves", &[("alt", &icons::shortcut("Alt")), ("back", &icons::shortcut("Backspace"))])
+            trf("Buildings · click a corner, the next corner, then the width ({alt} grows the building) · {back} undoes a corner · Esc leaves", &[("alt", &icons::shortcut("Alt")), ("back", &icons::shortcut("Backspace"))])
         } else if m.pending_area.is_some() {
             tr("Adjust the area by its handles · Enter downloads · Esc cancels").to_string()
         } else if m.picking_area {
@@ -2617,7 +2631,7 @@ impl App {
                 self.notes.added = true;
                 self.notes.enabled = true;
                 let server = self.settings.server();
-                self.set_status(trf("Notes from {server} on: zoom in to see them", &[("server", &tr(&server.name))]));
+                self.set_status(trf("Notes from {server} on. Zoom in to see them", &[("server", &tr(&server.name))]));
             }
             "app.add_panoramax" | "app.add_mapillary" => {
                 let source = if id == "app.add_mapillary" { photos::Source::Mapillary } else { photos::Source::Panoramax };
@@ -2625,9 +2639,9 @@ impl App {
                 if source == photos::Source::Mapillary && self.photos.mapillary_token.trim().is_empty() {
                     // Mapillary needs the user's client token: where to paste it.
                     self.settings_win.show_section("services");
-                    self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Services").into());
+                    self.set_status(tr("⚠ Mapillary needs a client token. Paste it in Settings → Services").into());
                 } else {
-                    self.set_status(trf("{source} photos added: zoom in (under {scale} m/pt) to see them", &[("source", &source.name()), ("scale", &source.max_scale())]));
+                    self.set_status(trf("{source} photos added. Zoom in (under {scale} m/pt) to see them", &[("source", &source.name()), ("scale", &source.max_scale())]));
                 }
             }
             "app.add_photo_folder" => self.run(ActionCall::new("photos.add_folder", json!({}))),
@@ -2717,23 +2731,44 @@ impl App {
     /// own background.
     fn add_start_imagery(&mut self) {
         self.imagery_world();
-        let find = |id: &str| imagery::builtin().into_iter().find(|s| s.id == id);
-        if let Some(src) = self.settings.start_imagery().and_then(|id| find(&id)) {
+        let offered = self.imagery.offered();
+        let find = |id: &str| offered.iter().find(|s| s.id == id).cloned();
+        let start = self.settings.start_imagery();
+        if let Some(src) = start.as_deref().and_then(find) {
             self.imagery.add(src);
         }
+        // One chosen for another map (not offered on this one) also gives
+        // way to it.
         if self.imagery.layers.is_empty()
-            && !self.imagery.refused.is_empty()
+            && (!self.imagery.refused.is_empty() || start.is_some())
             && let Some(src) = self.editor.server.info().background.and_then(|id| find(&id))
         {
             self.imagery.add(src);
         }
     }
 
-    /// Tell the imagery whether the server in use is of real places, and
-    /// its sites.
+    /// An edit (the active layer's history moved): the imagery shown now
+    /// was used for it.
+    fn note_imagery_used(&mut self) {
+        let Some(l) = self.editor.layer() else { return };
+        let (uid, done) = (l.uid, l.history.len_done());
+        let used = self.imagery_used.entry(uid).or_default();
+        if used.0 == done {
+            return;
+        }
+        used.0 = done;
+        for name in self.imagery.shown_sources() {
+            if !used.1.contains(&name) {
+                used.1.push(name);
+            }
+        }
+    }
+
+    /// Tell the imagery the world of the server in use, whether it is of
+    /// real places, and its sites.
     fn imagery_world(&mut self) {
         let info = self.editor.server.info();
-        self.imagery.set_earth(info.on_earth, info.sites);
+        self.imagery.set_world(&info.world, info.on_earth, info.sites);
     }
 
     /// The server in use changed: unless the user chose a background to
@@ -2746,7 +2781,7 @@ impl App {
         let defaults: Vec<String> = std::iter::once(mapache_editor::config::DEFAULT_IMAGERY.to_string()).chain(mapache_io::osm_auth::servers().into_iter().filter_map(|s| s.background)).collect();
         let want = self.settings.start_imagery();
         self.imagery.layers.retain(|l| !defaults.contains(&l.source.id) || Some(&l.source.id) == want.as_ref());
-        if let Some(src) = want.filter(|id| !self.imagery.layers.iter().any(|l| l.source.id == *id)).and_then(|id| imagery::builtin().into_iter().find(|s| s.id == id)) {
+        if let Some(src) = want.filter(|id| !self.imagery.layers.iter().any(|l| l.source.id == *id)).and_then(|id| self.imagery.offered().into_iter().find(|s| s.id == id)) {
             self.imagery.add_at(0, src);
         }
     }
@@ -2759,7 +2794,7 @@ impl App {
     /// script. How many objects the one step changed (0 run one by one).
     fn run_script(&mut self, name: &str, calls: Vec<ActionCall>) -> usize {
         if calls.iter().any(|c| c.action == "osm.upload") {
-            self.set_status(trf("⚠ {name}: macros don't upload — review and upload yourself", &[("name", &name)]));
+            self.set_status(trf("⚠ Macros don't upload, so review what {name} did and upload it yourself", &[("name", &name)]));
             return 0;
         }
         let n = calls.len();
@@ -2794,7 +2829,7 @@ impl App {
             }
         }
         self.handle_events();
-        self.set_status(i18n::trnf("Macro {name}: {n} action", "Macro {name}: {n} actions", n, &[("name", &name)]));
+        self.set_status(i18n::trnf("Macro {name} ran {n} action", "Macro {name} ran {n} actions", n, &[("name", &name)]));
         0
     }
 
@@ -3170,7 +3205,7 @@ impl App {
         match mapache_io::session::write(&path, &json, &data) {
             Ok(()) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                self.set_status(i18n::trnf("Session saved to {name}: {n} data layer", "Session saved to {name}: {n} data layers", data.len(), &[("name", &name)]));
+                self.set_status(i18n::trnf("Session saved to {name} with {n} data layer", "Session saved to {name} with {n} data layers", data.len(), &[("name", &name)]));
                 self.remember_file(&path);
                 self.session_path = Some(path);
                 self.update_title();
@@ -3184,7 +3219,7 @@ impl App {
     fn open_session(&mut self, path: PathBuf) {
         let unsaved = self.unsaved_layers();
         if !unsaved.is_empty() {
-            return self.set_status(trf("⚠ Save or close the layers with unsaved changes first: {names}", &[("names", &unsaved.join(", "))]));
+            return self.set_status(trf("⚠ Save or close the layers with unsaved changes first ({names})", &[("names", &unsaved.join(", "))]));
         }
         let (json, data) = match mapache_io::session::read(&path) {
             Ok(x) => x,
@@ -3206,7 +3241,7 @@ impl App {
             // Saving with ⌘S writes there: only somewhere safe to.
             let save_to = entry.path.as_deref().and_then(|p| session::save_path(&path, p));
             if entry.path.is_some() && save_to.is_none() {
-                problems.push(trf("{name} will ask where to save: its file isn't in the session's folder", &[("name", &entry.name)]));
+                problems.push(trf("{name} will ask where to save, because its file isn't in the session's folder", &[("name", &entry.name)]));
             }
             let at = save_to.clone().unwrap_or_else(|| path.with_file_name(&entry.name));
             // Checked above: of the world in use.
@@ -3270,7 +3305,7 @@ impl App {
             self.review.open();
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let msg = i18n::trnf("Opened session {name}: {n} data layer", "Opened session {name}: {n} data layers", file.layers.len(), &[("name", &name)]);
+        let msg = i18n::trnf("Opened session {name} with {n} data layer", "Opened session {name} with {n} data layers", file.layers.len(), &[("name", &name)]);
         self.set_status(if problems.is_empty() { msg } else { format!("{msg} · ⚠ {}", problems.join(" · ")) });
         self.session_path = Some(path);
         self.update_title();
@@ -4049,7 +4084,7 @@ impl eframe::App for App {
                 _ => {}
             }
             if let Some(i) = self.debug.imagery {
-                if let Some(src) = imagery::builtin().get(i) {
+                if let Some(src) = self.imagery.offered().get(i) {
                     self.imagery.add(src.clone());
                 }
                 self.outliner.tab = outliner::Tab::Layers;
@@ -4414,6 +4449,7 @@ impl eframe::App for App {
                     self.settings.accessibility_layer = layer;
                     self.save_settings();
                 }
+                self.checks_from_issues |= c.iter().any(|c| c.action == "validator.set_enabled");
                 calls.extend(c);
                 app_cmds.extend(cmds);
                 // On the map as it moves; kept once let go.
@@ -4512,7 +4548,9 @@ impl eframe::App for App {
                     can_sign_in: mapache_io::osm_auth::client_id(&server).is_some(),
                     busy: self.loading.is_some(),
                     blocker: self.editor.layer().and_then(|l| l.upload_blocker(&server)).map(|b| i18n::tr_msg(&b)),
+                    can_match: self.editor.layer().filter(|l| l.server().is_none() && l.ds.has_server_objects() && !l.ds.upload_never).map(|_| server.key()),
                     open_changesets: self.changesets.open_ones(),
+                    imagery_used: self.editor.layer().and_then(|l| self.imagery_used.get(&l.uid)).map(|u| u.1.as_slice()).unwrap_or_default(),
                 };
                 // The mapper's open changesets, to upload into one.
                 if let Some(u) = &user {
@@ -4680,7 +4718,7 @@ impl eframe::App for App {
                         let mut whole = self.settings.download_whole_relations;
                         if ui
                             .checkbox(&mut whole, tr("Whole relations"))
-                            .on_hover_text(tr("Also download the members the relations in the area lack (routes, multipolygons…; a route master's routes whole). Boundaries stay as they are: one can span a country."))
+                            .on_hover_text(tr("Also download the members the relations in the area lack (routes, multipolygons…; a route master's routes whole). Boundaries stay as they are, since one can span a country."))
                             .changed()
                         {
                             self.settings.download_whole_relations = whole;
@@ -5077,7 +5115,7 @@ impl eframe::App for App {
         self.imagery_world();
         if !self.imagery.refused.is_empty() {
             let names = std::mem::take(&mut self.imagery.refused).join(", ");
-            self.warn(trf("Imagery of real places isn't shown on this map: {names}", &[("names", &names)]));
+            self.warn(trf("Imagery of real places isn't shown on this map ({names})", &[("names", &names)]));
         }
         // Street photos.
         self.photos.tick(&ctx, self.map.view_bbox(), self.map.scale, self.editor.on_earth());
@@ -5116,7 +5154,7 @@ impl eframe::App for App {
             if let Some(s) = shown.iter().find(|s| self.map.scale > s.max_scale() && !(no_token && **s == photos::Source::Mapillary)) {
                 self.set_status(trf("Zoom in (under {scale} m/pt) to see {source} photos", &[("scale", &s.max_scale()), ("source", &s.name())]));
             } else if no_token {
-                self.set_status(tr("⚠ Mapillary needs a client token: paste it in Settings → Services").into());
+                self.set_status(tr("⚠ Mapillary needs a client token. Paste it in Settings → Services").into());
             }
         }
         self.map.notes = if self.notes.enabled { self.notes.notes.iter().map(|n| (n.at, n.open)).collect() } else { Vec::new() };
@@ -5280,6 +5318,7 @@ impl eframe::App for App {
                 overpass: &self.settings.overpass,
                 overpass_fallback: !self.settings.overpass_no_fallback,
                 start_imagery: self.settings.start_imagery(),
+                imagery_offered: self.imagery.offered(),
                 start_layer: !self.settings.start_layer_off,
                 start_window: !self.settings.start_window_off,
                 imagery_keys: &self.settings.imagery_keys,
@@ -5694,6 +5733,11 @@ impl App {
             self.settings.ignored_issues = self.editor.ignored.iter().cloned().collect();
             self.save_settings();
         }
+        // A check turned off from the Issues tab: kept, as Settings does.
+        if std::mem::take(&mut self.checks_from_issues) {
+            self.settings.disabled_checks = mapache_validator::disabled();
+            self.after_rules_change();
+        }
         for e in self.editor.take_events() {
             match e {
                 Event::Message(m) => self.set_status(m),
@@ -5713,6 +5757,7 @@ impl App {
                 }
                 Event::DataChanged => {
                     self.data_changed_at = Instant::now();
+                    self.note_imagery_used();
                     self.preview = None;
                     // What modules say may change without the data changing
                     // (an ontology pack turned on or off).

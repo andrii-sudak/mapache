@@ -2,7 +2,7 @@
 //! uploading in `upload`.
 
 use std::io::BufReader;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mapache_core::{BBox, DataSet, LatLon};
 
@@ -11,12 +11,31 @@ use crate::osm_xml::{self, ReadStats};
 use crate::progress::{CountingReader, Progress};
 
 pub const DEFAULT_API: &str = "https://api.openstreetmap.org/api/0.6";
+static VERSION: OnceLock<&'static str> = OnceLock::new();
+
+/// Says which version this program is, for the User-Agent and the
+/// changesets' `created_by`: the binaries call it first thing with their
+/// `MAPACHE_VERSION` (`build/version.rs`). It isn't built into this crate
+/// because it follows the last commit: a build script watching git would
+/// rebuild this crate, and all that depend on it, after every commit.
+pub fn set_version(v: &'static str) {
+    let _ = VERSION.set(v);
+}
+
+/// The version given to [`set_version`]; before it (tests, a library
+/// user), the package's.
+pub fn version() -> &'static str {
+    VERSION.get().copied().unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 /// Identifies the client to the OSM servers, as their usage policy asks,
 /// and to the other services (taginfo, Nominatim, Wikimedia), with a way
 /// to reach whoever built it when MAPACHE_CONTACT was set at build time
 /// (`build.rs`): "Mapache/2026.11.24 (OpenStreetMap editor;
 /// https://example.org/mapache)".
-pub const USER_AGENT: &str = concat!("Mapache/", env!("MAPACHE_VERSION"), " (OpenStreetMap editor", env!("MAPACHE_CONTACT_PART"), ")");
+pub fn user_agent() -> String {
+    format!("Mapache/{} (OpenStreetMap editor{})", version(), env!("MAPACHE_CONTACT_PART"))
+}
 /// The API refuses larger areas (square degrees).
 pub const MAX_AREA: f64 = 0.25;
 
@@ -361,8 +380,9 @@ mod tests {
     #[test]
     fn user_agent_says_who_to_reach() {
         let contact = env!("MAPACHE_CONTACT_PART");
-        assert!(USER_AGENT.starts_with("Mapache/") && USER_AGENT.ends_with(&format!("(OpenStreetMap editor{contact})")), "{USER_AGENT}");
-        eprintln!("{USER_AGENT}");
+        let ua = user_agent();
+        assert!(ua.starts_with("Mapache/") && ua.ends_with(&format!("(OpenStreetMap editor{contact})")), "{ua}");
+        eprintln!("{ua}");
     }
 
     use super::*;

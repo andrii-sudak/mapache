@@ -318,7 +318,21 @@ pub struct Pack {
     pub presets: Vec<Preset>,
 }
 
+/// The id of the pack Mapache comes with (iD's tagging schema).
+pub const BUILT_IN: &str = "id-tagging-schema";
+
 impl Pack {
+    /// The pack Mapache comes with (iD's tagging schema).
+    pub fn is_built_in(&self) -> bool {
+        self.id == BUILT_IN
+    }
+
+    /// Its name beside each of its presets: short for the built-in one
+    /// ("iD"), else the pack's own.
+    pub fn short_name(&self) -> &str {
+        if self.is_built_in() { "iD" } else { &self.name }
+    }
+
     pub fn from_json(s: &str) -> Result<Pack, String> {
         serde_json::from_str(s).map_err(|e| e.to_string())
     }

@@ -22,7 +22,7 @@ pub fn read(text: &str, hint: &str, lang: &str) -> Result<(Pack, usize, &'static
     } else {
         let p = Pack::from_json(text).map_err(|e| format!("not a JOSM presets file nor a Mapache pack: {e}"))?;
         if !safe_id(&p.id) {
-            return Err(format!("the pack's id {:?} can't name a file: letters, digits, - and _ only", p.id));
+            return Err(format!("the pack's id {0:?} can't name a file (letters, digits, - and _ only)", p.id));
         }
         Ok((p, 0, "json"))
     }

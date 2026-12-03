@@ -17,6 +17,8 @@ first). Imagery layers stack, each with its own opacity.
   need your key, in Settings > Services > Imagery keys.
 - **From an address…** adds imagery of your own (a drone flight, a city's
   orthophoto) from a tile or WMS address.
+- **Closer than the imagery goes:** where a layer has no imagery at the
+  zoom you are at, the closest zoom that has some is shown enlarged.
 
 Use only imagery whose terms allow mapping for OSM.
 
@@ -44,7 +46,8 @@ aren't drawn; a note at the bottom left says which.
 ## Styles and settings
 
 - **Settings** (Ctrl+, / ⌘,): the interface in a dark or a light theme and in
-  English or Spanish, and the blue tag at the top of the map that says what
+  your language (**Help us translate Mapache**, under the languages, shows
+  how to translate it into yours), and the blue tag at the top of the map that says what
   to do in a map mode (drawing, building mode, a module's tool), on or off
   (Settings > General), what a drag and two fingers do
   and the **shortcuts** (Settings > Keyboard and mouse: click a shortcut

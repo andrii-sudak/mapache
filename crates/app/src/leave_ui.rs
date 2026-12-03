@@ -40,7 +40,7 @@ pub fn ask(ctx: &egui::Context, why: Leaving, unsaved: &[String], ask_where: boo
     let modal = theme::modal(ctx, ("leave", why == Leaving::Quit), |ui| {
         ui.set_width(theme::ROW * 20.0);
         theme::dialog_title(ui, icons::with("triangle-alert", title));
-        ui.label(trnf("This layer is not saved or uploaded: {names}.", "These layers are not saved or uploaded: {names}.", unsaved.len(), &[("names", &unsaved.join(", "))]));
+        ui.label(trnf("This layer is not saved or uploaded ({names}).", "These layers are not saved or uploaded ({names}).", unsaved.len(), &[("names", &unsaved.join(", "))]));
         ui.label(egui::RichText::new(tr("A session keeps every layer with its edits, and the imagery and the view, in one file.")).weak());
         ui.add_space(theme::space::L);
         ui.horizontal(|ui| {

@@ -51,7 +51,7 @@ pub fn with_extra(mut base: Tags, extra: &[(String, String)]) -> Tags {
 /// and `review_requested=yes` when the mapper asks for a review (as JOSM's
 /// "I would like someone to review my edits").
 pub fn default_tags(comment: &str, source: &str, review: bool) -> Tags {
-    let mut t = vec![("created_by".to_string(), format!("Mapache {}", env!("MAPACHE_VERSION"))), ("comment".to_string(), comment.trim().to_string())];
+    let mut t = vec![("created_by".to_string(), format!("Mapache {}", crate::api::version())), ("comment".to_string(), comment.trim().to_string())];
     if !source.trim().is_empty() {
         t.push(("source".into(), source.trim().into()));
     }

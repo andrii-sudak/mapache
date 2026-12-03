@@ -290,7 +290,7 @@ impl Wiki {
                         }
                     });
                     if w.page_lang != lang && lang != "en" {
-                        ui.label(crate::theme::hint(tr("No page in your language yet: it opens in English.")));
+                        ui.label(crate::theme::hint(tr("No page in your language yet, so it opens in English.")));
                     }
                 }
             }
@@ -341,7 +341,7 @@ fn split_tag(t: &str) -> (String, Option<String>) {
 fn status_meaning(s: &str) -> String {
     match s {
         "approved" => tr("Accepted by a vote on its proposal"),
-        "de facto" => tr("In wide use without a vote: the accepted way to map it"),
+        "de facto" => tr("The accepted way to map it, in wide use without a vote"),
         "in use" => tr("Used by many mappers, without a vote"),
         "proposed" => tr("Proposed, not voted on yet"),
         "voting" => tr("Its proposal is being voted on"),

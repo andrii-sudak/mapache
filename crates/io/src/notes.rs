@@ -63,7 +63,7 @@ pub fn fetch(api: &str, b: &BBox) -> Result<Vec<Note>, String> {
 
 fn write(api: &str, token: &str, path: &str) -> Result<Note, String> {
     let r = crate::http::status_agent().post(&format!("{api}{path}")).header("Authorization", &format!("Bearer {token}")).send_empty();
-    let permission = "the server refused: sign in again (notes need the \"modify notes\" permission)";
+    let permission = "the server refused, so sign in again (notes need the \"modify notes\" permission)";
     let body = answer(r, &[(401, permission), (403, permission), (404, "no such note on this server"), (409, "the note was already closed or reopened")])?;
     let v: Value = serde_json::from_str(&body).map_err(|e| format!("notes: {e}"))?;
     parse_note(&v).ok_or_else(|| "notes: unexpected answer".into())

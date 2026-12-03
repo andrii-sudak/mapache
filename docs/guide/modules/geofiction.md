@@ -42,7 +42,7 @@ So does turning the module off while OpenGeofiction is in use.
 - **Settings > Services** gets an OpenGeofiction box. Sign in there and
   pick it as the server in use.
 - **Its maps**, OpenGeofiction Carto and OpenGeofiction Topo, are among the
-  imagery. Carto is the background while OpenGeofiction is in use, unless
+  imagery while OpenGeofiction is in use (never on OpenStreetMap). Carto is the background while OpenGeofiction is in use, unless
   you chose another one to start with. While it is in use, imagery of real
   places isn't shown: switching to it takes away what was open, and it
   can't be added from the menu, the imagery browser or a link. Its maps

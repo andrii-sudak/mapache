@@ -260,7 +260,7 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, out: &mut Vec<ActionCall>) -> 
             corner: 0.0,
             setback: mapache_mod_sidewalks::crossings::SETBACK as f32,
             crossings: with_crossings,
-            caption: trf("This street ({w} m) at a corner with one as wide. Dots: nodes; orange: kerbs.", &[("w", &format!("{road:.1}"))]),
+            caption: trf("This street ({w} m) at a corner with one as wide. Dots are nodes and kerbs are orange.", &[("w", &format!("{road:.1}"))]),
         },
         focus,
     );
@@ -286,7 +286,7 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, out: &mut Vec<ActionCall>) -> 
 }
 
 /// The width of the panel's meter fields (sidewalk width, distances).
-const METERS_W: f32 = 64.0;
+const METERS_W: f32 = 84.0;
 
 /// The generation form's choices (kept between uses).
 /// Where the generation choices are kept in the settings (shared by one
@@ -325,7 +325,7 @@ fn meters_cell(ui: &mut egui::Ui, label: &str, tip: &str, v: &mut f32, default: 
     ui.label(crate::theme::hint(label));
     let on = ui
         .horizontal(|ui| {
-            let d = ui.add_sized([METERS_W, crate::theme::ROW], egui::DragValue::new(v).range(range).speed(0.1).fixed_decimals(1)).on_hover_text(tip);
+            let d = ui.add_sized([METERS_W, crate::theme::ROW], crate::theme::Number::new(v).step(0.1).range(range).speed(0.1).fixed_decimals(1)).on_hover_text(tip);
             ui.label("m");
             let mut on = d.hovered() || d.dragged() || d.has_focus();
             if (*v - default).abs() > 0.05 {
@@ -362,7 +362,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
         // Streets differ in width: the distance is from each one's kerb.
         let label_w = label_width(ui, [tr("Distance from kerb"), tr("Distance from buildings"), tr("Sides with no sidewalk info")]);
         egui::Grid::new("sidewalks_generate").num_columns(2).min_col_width(label_w).spacing(Vec2::new(crate::theme::space::M, crate::theme::space::XS)).show(ui, |ui| {
-            if meters_cell(ui, &tr("Distance from kerb"), &tr("Each street: from its kerb (half its width: width, lanes, else by kind) to the sidewalk's axis"), &mut c.beyond, 1.5, &trf("Back to {v} m", &[("v", &"1.5")]), 0.3..=20.0) {
+            if meters_cell(ui, &tr("Distance from kerb"), &tr("From each street's kerb (half its width, from width, lanes or else its kind) to the sidewalk's axis"), &mut c.beyond, 1.5, &trf("Back to {v} m", &[("v", &"1.5")]), 0.3..=20.0) {
                 focus = Focus::Beyond;
                 hot = true;
             }
@@ -371,7 +371,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
                 hot = true;
             }
             ui.label(crate::theme::hint(tr("Sides with no sidewalk info")));
-            hot |= crate::theme::switch(ui, &mut c.unknown_draw, tr("Skip"), tr("Draw")).on_hover_text(tr("Skip: only sides tagged as having one. Draw: those with no info too.")).hovered();
+            hot |= crate::theme::switch(ui, &mut c.unknown_draw, tr("Skip"), tr("Draw")).on_hover_text(tr("Skip draws only sides tagged as having one. Draw adds those with no info too.")).hovered();
             ui.end_row();
         });
         let cb = ui.checkbox(&mut c.crossings, tr("With crossings over the streets")).on_hover_text(tr("Over each street at its junctions (their kind left to review)"));
@@ -380,7 +380,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
             hot = true;
         }
         if g.drawn > 0 {
-            ui.label(crate::theme::hint(crate::i18n::trn("{n} of them already has both sides drawn apart: left as it is.", "{n} of them already have both sides drawn apart: left as they are.", g.drawn)));
+            ui.label(crate::theme::hint(crate::i18n::trn("{n} of them already has both sides drawn apart and is left as it is.", "{n} of them already have both sides drawn apart and are left as they are.", g.drawn)));
         }
         // How it comes out at a corner, for a residential street.
         ui.add_space(crate::theme::space::XS);
@@ -393,7 +393,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
                 corner: 0.0,
                 setback: mapache_mod_sidewalks::crossings::SETBACK as f32,
                 crossings: c.crossings,
-                caption: trf("Example: two streets {w} m wide (residential, see Settings). Dots: nodes; orange: kerbs.", &[("w", &format!("{:.1}", mapache_mod_sidewalks::crossings::kind_width("residential")))]),
+                caption: trf("Two example streets {w} m wide (residential, see Settings). Dots are nodes and orange marks kerbs.", &[("w", &format!("{:.1}", mapache_mod_sidewalks::crossings::kind_width("residential")))]),
             },
             shown_focus,
         );

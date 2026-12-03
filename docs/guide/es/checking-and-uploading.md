@@ -18,8 +18,13 @@ estar unidas, etiquetas obsoletas, posibles erratas, nodos duplicados,
 
 Haz clic en uno para verlo en el mapa. **Arreglar** lo corrige con una
 edición que puedes deshacer. Si un aviso no te sirve, el botón del ojo lo
-ignora (con clic derecho, ignoras todos los de ese tipo). Los errores, en
-cambio, no se pueden ignorar.
+ignora (con clic derecho, ignoras todos los de ese tipo o desactivas su
+comprobación). Los errores, en cambio, no se pueden ignorar. En Ajustes >
+Validación ves lo que ignoraste y puedes volver a mostrar cada uno.
+
+Cuando un mismo tipo de problema aparece varias veces, se agrupa con su
+número y, si viene de un módulo o de un archivo de reglas, su nombre. El
+botón del grupo los selecciona todos.
 
 ![La pestaña Problemas con una etiqueta obsoleta y, a su lado, el botón Arreglar](images/issues.jpg)
 
@@ -28,8 +33,13 @@ cambio, no se pueden ignorar.
 **Revisar y subir** (el botón de la nube, Ctrl+⇧+U / ⇧⌘U) te muestra los objetos que
 creaste, modificaste y borraste, resaltados en el mapa. También ves lo que
 opina el validador (si hay errores, no puedes subir) y un comentario
-propuesto para el conjunto de cambios. Si prefieres guardar los cambios en
-un archivo en vez de subirlos, usa **Exportar .osc**. Y con **Subir
+propuesto para el conjunto de cambios. Debajo de **Fuente** te sugiere
+las imágenes que tenías visibles mientras editabas (no los mapas hechos
+con datos de OSM). Haz clic en una para añadirla. Si prefieres guardar los cambios en
+un archivo en vez de subirlos, usa **Exportar .osc**. Un archivo de otro
+editor que no dice de qué servidor son sus objetos no se puede subir
+hasta que **Comprobarlo con** ese servidor los encuentre allí con las
+mismas versiones. Y con **Subir
 selección…** (menú Archivo) envías solo los cambios de los objetos que
 tienes seleccionados.
 

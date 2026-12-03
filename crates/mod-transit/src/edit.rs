@@ -106,7 +106,7 @@ pub fn fill_gaps(ds: &mut DataSet, r: RelIdx, which: Option<&[usize]>) -> Result
     }
     if filled == 0 {
         return Err(if last_err == "no path over the downloaded streets" {
-            "No path over the downloaded streets: download the area around the gap".into()
+            "No path over the downloaded streets. Download the area around the gap".into()
         } else {
             last_err
         });

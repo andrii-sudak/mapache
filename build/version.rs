@@ -3,7 +3,9 @@
 // publication's, written by scripts/publish.sh in `build/release-version`
 // of the public copy; else the date of the last commit (the same for every
 // build of that code), else the day it is built. Shared by the build
-// scripts of the crates that show it (`include!`), as MAPACHE_VERSION.
+// scripts of the binaries (`include!`), as MAPACHE_VERSION, which hand it
+// to `mapache_io::api::set_version` at start: a library crate that built
+// it in would be rebuilt, with all that depend on it, after every commit.
 
 /// A publication's version as `build/release-version` says it, if it is
 /// one (YYYY.M.D and at most one letter a–z).
@@ -20,9 +22,13 @@ fn release_version(text: &str) -> Option<String> {
 
 fn emit_version() {
     let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    // A publication says its version.
+    // A publication says its version. Cargo takes a watched file that
+    // doesn't exist as changed on every build (and so rebuilt this crate
+    // and all that depend on it), so without the file the folder is
+    // watched: writing the file there is a change to it.
     let release = root.join("build/release-version");
-    println!("cargo:rerun-if-changed={}", release.display());
+    let watched = if release.exists() { release.clone() } else { root.join("build") };
+    println!("cargo:rerun-if-changed={}", watched.display());
     if let Some(v) = std::fs::read_to_string(&release).ok().and_then(|t| release_version(&t)) {
         println!("cargo:rustc-env=MAPACHE_VERSION={v}");
         return;

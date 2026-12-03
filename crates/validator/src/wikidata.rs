@@ -123,13 +123,13 @@ pub(crate) fn check(ds: &DataSet, p: Prim, facts: &dyn Fn(&str) -> Option<ItemFa
     {
         let tribute = ds.tag(p, "historic").is_some_and(|v| v == "memorial" || v == "monument") || ds.tag(p, "tourism") == Some("artwork") || ds.tag(p, "memorial").is_some();
         let (message, detail, fix) = match first {
-            NotAPlace::Person if tribute => ("Wikidata item is a person", format!("{id} is a person: who it honours goes in subject:wikidata"), move_to(ds, p, id, "subject:wikidata", "Move to subject:wikidata")),
-            NotAPlace::Person => ("Wikidata item is a person", format!("{id} is a person: who the name honours goes in name:etymology:wikidata"), move_to(ds, p, id, "name:etymology:wikidata", "Move to name:etymology:wikidata")),
+            NotAPlace::Person if tribute => ("Wikidata item is a person", format!("{id} is a person, so who it honours goes in subject:wikidata"), move_to(ds, p, id, "subject:wikidata", "Move to subject:wikidata")),
+            NotAPlace::Person => ("Wikidata item is a person", format!("{id} is a person, so who the name honours goes in name:etymology:wikidata"), move_to(ds, p, id, "name:etymology:wikidata", "Move to name:etymology:wikidata")),
             NotAPlace::Name => ("Wikidata item is a name", format!("{id} is a given or family name, not this place"), None),
             NotAPlace::Page => ("Wikidata item is a Wikimedia page", format!("{id} is a disambiguation page, list or category, not this place"), None),
-            NotAPlace::Taxon => ("Wikidata item is a species", format!("{id} is a species or other taxon: it goes in species:wikidata"), move_to(ds, p, id, "species:wikidata", "Move to species:wikidata")),
+            NotAPlace::Taxon => ("Wikidata item is a species", format!("{id} is a species or other taxon, so it goes in species:wikidata"), move_to(ds, p, id, "species:wikidata", "Move to species:wikidata")),
             NotAPlace::Chain if BRANCH_KEYS.iter().any(|k| ds.tag(p, k).is_some()) && ds.tag(p, "office").is_none() => {
-                ("Wikidata item is a brand or chain", format!("{id} is a brand or company: its places take it in brand:wikidata"), move_to(ds, p, id, "brand:wikidata", "Move to brand:wikidata"))
+                ("Wikidata item is a brand or chain", format!("{id} is a brand or company, so its places take it in brand:wikidata"), move_to(ds, p, id, "brand:wikidata", "Move to brand:wikidata"))
             }
             // A company's own office or building may be it.
             NotAPlace::Chain => return,

@@ -70,7 +70,7 @@ pub fn search(query: &str) -> Result<Vec<Place>, String> {
 /// `search`, with each place's outline when `outline` (simplified to
 /// about 5 m).
 pub fn search_with(query: &str, outline: bool) -> Result<Vec<Place>, String> {
-    let base = endpoint().ok_or("place search isn't available on the server in use: it has no Nominatim")?;
+    let base = endpoint().ok_or("place search isn't available on the server in use, because it has no Nominatim")?;
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap();

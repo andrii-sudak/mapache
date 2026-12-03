@@ -29,7 +29,7 @@ impl Module for Geofiction {
         ModuleInfo {
             id: "geofiction",
             name: "OpenGeofiction",
-            description: "Map OpenGeofiction, a shared fictional world made with OpenStreetMap's software: its server, maps and place search. Its data never mixes with OpenStreetMap's",
+            description: "Map OpenGeofiction, a shared fictional world made with OpenStreetMap's software, with its server, maps and place search. Its data never mixes with OpenStreetMap's",
             opt_in: true,
             early: true,
         }

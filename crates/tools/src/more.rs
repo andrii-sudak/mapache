@@ -84,7 +84,7 @@ impl Tool for Parallel {
             id: "parallel",
             icon: "between-vertical-start",
             name: "Parallel way",
-            description: "Copy a way at a distance to its side (negative: the other side)",
+            description: "Copy a way at a distance to its side (a negative one for the other side)",
             category: Category::Geometry,
             shortcut: None,
             params: vec![ParamSpec { name: "distance", label: "Distance", kind: ParamKind::Number { default: 5.0, min: -200.0, max: 200.0, unit: "m" } }],

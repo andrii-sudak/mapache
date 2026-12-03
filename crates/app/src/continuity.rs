@@ -338,10 +338,10 @@ pub fn cell(ui: &mut egui::Ui, ds: &DataSet, members: &[Member], links: &[Link],
 fn describe(l: &Link) -> String {
     match l.brk {
         Break::Gap { meters, .. } => trf("Gap: {m} m between the way above and this one", &[("m", &format!("{meters:.0}"))]),
-        Break::Fork { .. } => tr("Fork: this way starts in the middle of a way above; split that way there").to_string(),
+        Break::Fork { .. } => tr("Fork. This way starts in the middle of a way above, so split that way there").to_string(),
         Break::UTurn { .. } => tr("Turns back: this way goes back over the one above").to_string(),
         Break::None => match &l.fix {
-            Some(Fix::Remove(ix)) => trn("Branch that leads nowhere: the route goes on from where it leaves, not from its end ({n} way)", "Branch that leads nowhere: the route goes on from where it leaves, not from its end ({n} ways)", ix.len()),
+            Some(Fix::Remove(ix)) => trn("Branch that leads nowhere, since the route goes on from where it leaves, not from its end ({n} way)", "Branch that leads nowhere, since the route goes on from where it leaves, not from its end ({n} ways)", ix.len()),
             _ => String::new(),
         },
     }

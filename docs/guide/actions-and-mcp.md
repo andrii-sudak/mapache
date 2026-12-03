@@ -65,6 +65,7 @@ besides the open data.
 | Export changes (osmChange) | `file.export_changes` | `path` | files |
 | Export as GeoJSON | `data.export_geojson` | `path` [`ids`] | files |
 | Check an unsure upload | `osm.upload_check` | [`discard`] [`account`] | network, upload |
+| Check which server a file's data is from | `osm.match_server` | [`server`] | network |
 | Check upload conflicts | `osm.conflicts` |  | network |
 | List upload conflicts | `conflict.list` |  |  |
 | Choose a side in a conflict | `conflict.choose` | `index` `side` [`part`] |  |

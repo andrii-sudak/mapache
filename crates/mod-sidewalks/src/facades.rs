@@ -211,7 +211,7 @@ impl Tool for SplitFacades {
             id: "sidewalk_split_facades",
             icon: "panel-left-right-dashed",
             name: "Split a sidewalk by facades",
-            description: "Split a sidewalk drawn as its own way where the building it faces changes: one piece per facade, and one per stretch with no building in front (params: way, else the selected sidewalk)",
+            description: "Split a sidewalk drawn as its own way where the building it faces changes, one piece per facade and one per stretch with no building in front (params: way, else the selected sidewalk)",
             category: Category::Geometry,
             shortcut: None,
             params: vec![
@@ -239,7 +239,7 @@ impl Tool for SplitFacades {
         let info = self.info();
         let cuts = cuts(ds, w, param_f64(&info, params, "reach"), param_f64(&info, params, "min_length"));
         if cuts.is_empty() {
-            return Err("This sidewalk faces one facade all along: nothing to split".into());
+            return Err("This sidewalk faces one facade all along, so there is nothing to split".into());
         }
         // The new nodes in place, from the last so indices hold.
         let mut put: Vec<Edit> = Vec::new();

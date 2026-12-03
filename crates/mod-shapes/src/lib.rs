@@ -134,10 +134,10 @@ impl Design {
             }
             for ring in &shape.rings {
                 if ring.pts.len() < 3 {
-                    return Some(format!("Shape {}: a ring needs 3 points at least", s + 1));
+                    return Some(format!("A ring of shape {0} needs 3 points at least", s + 1));
                 }
                 if ring.pts.iter().flatten().any(|v| !v.is_finite()) {
-                    return Some(format!("Shape {}: a point isn't a number", s + 1));
+                    return Some(format!("Shape {0} has a point that isn't a number", s + 1));
                 }
             }
         }

@@ -245,8 +245,8 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
         });
     }
     Ok(Pack {
-        id: "id-tagging-schema".into(),
-        name: "OpenStreetMap (iD tagging schema)".into(),
+        id: crate::BUILT_IN.into(),
+        name: "iD tagging schema".into(),
         version: "7.3.0".into(),
         description: "Community presets from the iD editor's tagging schema (ISC license)".into(),
         fields: out_fields,

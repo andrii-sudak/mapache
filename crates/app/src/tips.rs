@@ -6,12 +6,12 @@ use crate::i18n::trf;
 
 /// Every tip, in the order they come.
 pub const TIPS: &[&str] = &[
-    "Right-click anything on the map for the radial menu: the tools that fit it, around the pointer.",
-    "{palette} opens the command palette: every command, preset and tag, by name. Type a place to go there.",
+    "Right-click anything on the map for the radial menu, with the tools that fit it around the pointer.",
+    "{palette} opens the command palette, with every command, preset and tag by name. Type a place to go there.",
     "Double-click on empty map to start drawing a way. {shift} keeps its angles in 15° steps, and typing a number sets the next segment's length in metres.",
     "While drawing a way, F follows the way the last two nodes are on, one node per press.",
     "Point at a tool in the column or the radial menu to see what it would do, on the map, before running it.",
-    "After a tool that takes values (Rotate, Scale, Parallel way…), change them in the card that opens beside the tools: it does it again with the new ones.",
+    "After a tool that takes values (Rotate, Scale, Parallel way…), change them in the card that opens beside the tools to do it again with the new ones.",
     "{alt} + drag on empty map selects with a lasso; {shift} + drag adds a box to the selection.",
     "Rather move the map by dragging it, as in iD? Settings > Keyboard and mouse > Mouse and trackpad.",
     "Coming from JOSM? Settings > Keyboard and mouse > Shortcuts like JOSM gives its keys to the commands both editors have.",
@@ -24,7 +24,7 @@ pub const TIPS: &[&str] = &[
     "Drag the dot in the middle of a selected way's segment to add a node there.",
     "Show Only the Selection (View menu) hides everything else, to work on a crowded spot.",
     "The Issues tab of the left panel lists what the validator found; click one to go to it.",
-    "Modules add tools for buildings, lanes, sidewalks, turn restrictions, public transport and more: Settings > Modules.",
+    "Modules add tools for buildings, lanes, sidewalks, turn restrictions, public transport and more. Find them in Settings > Modules.",
     "With the 3D view or Buildings module on, the box in the top bar shows the area around the selection in 3D, buildings with their heights and roofs.",
     "Z, then drag a rectangle, zooms to it; F frames the selection and Home all the data.",
     "{undo} undoes the last step; the History tab of the left panel goes back to any step of this session.",

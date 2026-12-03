@@ -48,7 +48,7 @@ pub fn is_ring(ds: &DataSet, w: WayIdx) -> bool {
 
 impl Module for Lanes {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "lanes", name: "Lanes", description: "A road seen from above: its lanes each way and each lane's turn arrows", opt_in: true, early: false }
+        ModuleInfo { id: "lanes", name: "Lanes", description: "A road seen from above, with its lanes each way and each lane's turn arrows", opt_in: true, early: false }
     }
     fn apply_settings(&self, s: &mapache_editor::config::Settings) {
         side::set_driving_side(&s.driving_side);
@@ -150,7 +150,7 @@ pub fn inspect(ds: &DataSet, w: WayIdx) -> Inspector {
             vec![MapMode {
                 label: "Change lanes from here".into(),
                 icon: "scissors",
-                hint: "Click the road where its lanes change: it is cut there and the piece after is selected".into(),
+                hint: "Click the road where its lanes change. It is cut there and the piece after is selected".into(),
                 action: "tool.lanes_split".into(),
                 anywhere: true,
                 start: false,

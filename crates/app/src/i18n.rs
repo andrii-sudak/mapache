@@ -111,13 +111,15 @@ impl Language {
     }
 }
 
-/// The interface languages: English first, then the translations by code.
+/// The interface languages: English first (the texts' own language, and
+/// index 0 is what `set` falls back to), then the translations, the most
+/// complete first and alphabetically by their own name among equals.
 pub fn languages() -> &'static [Language] {
     static ALL: OnceLock<Vec<Language>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut v = vec![Language::english()];
         v.extend(LOCALES.iter().map(|(code, src)| Language::from_po(code, src)));
-        v[1..].sort_by(|a, b| a.code.cmp(&b.code));
+        v[1..].sort_by(|a, b| b.percent.cmp(&a.percent).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         v
     })
 }
@@ -437,9 +439,9 @@ mod tests {
         assert_eq!(tr_msg_depth(es, &mapache_editor::trn("{n} wrong role", "{n} wrong roles", 1), 3), "1 rol incorrecto");
         assert_eq!(tr_msg_depth(es, &mapache_editor::trn("Fill a route gap", "Fill {n} route gaps", 4), 3), "Rellenar 4 huecos de la ruta");
         // A tool's command, its count inside another (the undo history).
-        let skipped = mapache_core::text::trn("{n} skipped: not orthogonal", "{n} skipped: not orthogonal", 1);
+        let skipped = mapache_core::text::trn("{n} skipped as not orthogonal", "{n} skipped as not orthogonal", 1);
         let name = mapache_core::text::trnf("Orthogonalize {n} way ({skipped})", "Orthogonalize {n} ways ({skipped})", 3, &[("skipped", &skipped)]);
-        assert_eq!(tr_msg_depth(es, &name, 3), "Ortogonalizar 3 vías (1 omitida: no ortogonal)");
+        assert_eq!(tr_msg_depth(es, &name, 3), "Ortogonalizar 3 vías (1 omitida por no ser ortogonal)");
         assert_eq!(tr_msg_depth(es, &mapache_core::text::trn("Rotate {n} node", "Rotate {n} nodes", 1), 3), "Rotar 1 nodo");
     }
 
@@ -541,6 +543,16 @@ mod tests {
     }
 
     #[test]
+    fn languages_most_complete_first_then_by_name() {
+        let all = languages();
+        assert_eq!(all[0].code, "en");
+        for w in all[1..].windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            assert!(a.percent > b.percent || (a.percent == b.percent && a.name.to_lowercase() <= b.name.to_lowercase()), "{} before {}", a.name, b.name);
+        }
+    }
+
+    #[test]
     fn the_systems_language_only_when_mostly_translated() {
         let sys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // German is just begun (well under half translated).
@@ -591,7 +603,7 @@ mod tests {
             tr_msg("Downloaded 261 nodes, 14 ways from the OSM development server into a new layer"),
             "Descargados 261 nodos y 14 vías desde el servidor de desarrollo de OSM en una capa nueva"
         );
-        assert_eq!(tr_msg("Downloaded 5 nodes, 1 ways: 5 new, 0 updated, 2 changed on the server since you edited them (kept yours)"), "Descargados 5 nodos y 1 vías: 5 nuevos, 0 actualizados, 2 cambiaron en el servidor desde que los editaste (se conservan los tuyos)");
+        assert_eq!(tr_msg("Downloaded 5 nodes and 1 ways (5 new, 0 updated, 2 changed on the server since you edited them (kept yours))"), "Descargados 5 nodos y 1 vías (5 nuevos, 0 actualizados, 2 cambiaron en el servidor desde que los editaste (se conservan los tuyos))");
         assert_eq!(tr_msg("Select one way"), "Selecciona una vía");
         assert_eq!(tr_msg("something nobody wrote"), "something nobody wrote");
         set("en");

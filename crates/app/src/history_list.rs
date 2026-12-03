@@ -43,7 +43,7 @@ pub fn ui(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>) -> Ou
     let done: Vec<Step> = h.done_steps().collect();
     let undone: Vec<Step> = h.undone_steps().collect();
     if done.is_empty() && undone.is_empty() {
-        ui.label(crate::theme::hint(tr("No edits yet. Each one shows up here: what it did and when.")));
+        ui.label(crate::theme::hint(tr("No edits yet. Each one shows up here with what it did and when.")));
         return out;
     }
     let n_done = done.len();
@@ -168,9 +168,9 @@ fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: 
         }
     }
     let tip = match place {
-        Place::Current => tr("Where the data is now · double click: frame it"),
+        Place::Current => tr("Where the data is now · double click to frame it"),
         Place::Done => tr("Click: go back to here · double click: frame it"),
-        Place::Undone => tr("Undone · click: redo up to here · double click: frame it"),
+        Place::Undone => tr("Undone · click to redo up to here · double click to frame it"),
     };
     resp.on_hover_text(tip)
 }

@@ -201,7 +201,7 @@ fn drawing_helps(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>)
             if r.clicked() {
                 out.push(call);
             }
-            if ui.add(egui::DragValue::new(&mut parts).range(2..=40).speed(0.1)).changed() {
+            if ui.add(crate::theme::Number::new(&mut parts).range(2..=40).speed(0.1)).changed() {
                 ui.data_mut(|d| d.insert_temp(id, parts));
             }
         }
@@ -348,7 +348,7 @@ fn direction(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set
                 out.push(set("roof:direction", Some(format!("{}", deg as i64))));
             }
         }
-        r.on_hover_text(crate::i18n::trf("Where the roof's main slope faces: click or drag ({shift} for small steps)", &[("shift", &crate::icons::shortcut("Shift"))]));
+        r.on_hover_text(crate::i18n::trf("Where the roof's main slope faces. Click or drag ({shift} for small steps)", &[("shift", &crate::icons::shortcut("Shift"))]));
         text(ui, f, "roof:direction", 46.0, Some("—"), out, set);
         if current.is_some() {
             if crate::theme::icon_button(ui, "x").on_hover_text(tr("Remove the direction: the ridge along the long side")).clicked() {
@@ -618,15 +618,15 @@ fn handles(ui: &mut egui::Ui, f: &BuildingForm, (l, r): (f32, f32), (k, ground):
     let Some(owner) = f.drawn else { return };
     let fmt = |v: f64| format!("{}", (v * 10.0).round() / 10.0);
     let going = current_drag(ui, f);
-    let mut list = vec![(Handle::Top, top, crate::i18n::trf("Drag to change its height ({shift}: finer)", &[("shift", &crate::icons::shortcut("Shift"))]))];
+    let mut list = vec![(Handle::Top, top, crate::i18n::trf("Drag to change its height ({shift} for finer steps)", &[("shift", &crate::icons::shortcut("Shift"))]))];
     let flat = top - base < 0.05;
     // The one being dragged stays, even where it wouldn't show (dragged
     // down to the ground, up to the top).
     if going.is_some_and(|d| d.which == Handle::Eaves) || (!flat && !f.roof_only && top > eaves + 0.05) {
-        list.push((Handle::Eaves, eaves, crate::i18n::trf("Drag to change the roof's height ({shift}: finer)", &[("shift", &crate::icons::shortcut("Shift"))])));
+        list.push((Handle::Eaves, eaves, crate::i18n::trf("Drag to change the roof's height ({shift} for finer steps)", &[("shift", &crate::icons::shortcut("Shift"))])));
     }
     if going.is_some_and(|d| d.which == Handle::Base) || (!flat && (f.parts || base > 0.05)) {
-        list.push((Handle::Base, base, crate::i18n::trf("Drag to change where it starts ({shift}: finer)", &[("shift", &crate::icons::shortcut("Shift"))])));
+        list.push((Handle::Base, base, crate::i18n::trf("Drag to change where it starts (finer with {shift})", &[("shift", &crate::icons::shortcut("Shift"))])));
     }
     for (which, value, tip) in list {
         let yy = ground - value as f32 * k;

@@ -84,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, f: &BrandForm, out: &mut Vec<ActionCall>) {
         }
     });
     if found.len() > SHOWN {
-        ui.label(theme::hint(trf("{n} more: type to narrow them down", &[("n", &(found.len() - SHOWN))])));
+        ui.label(theme::hint(trf("{n} more (type to narrow them down)", &[("n", &(found.len() - SHOWN))])));
     } else if found.is_empty() {
         ui.label(theme::hint(tr("None by that name here")));
     } else if needle.is_empty() {

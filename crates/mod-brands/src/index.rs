@@ -216,11 +216,6 @@ impl Index {
         out.dedup_by(|a, b| a.id == b.id);
         out
     }
-
-    /// Whether a place is of a kind the index has entries for.
-    pub fn has_category(&self, ds: &DataSet, p: Prim) -> bool {
-        ds.tag_pairs(p).any(|(k, v)| self.by_category.contains_key(&(k.to_string(), v.to_string())))
-    }
 }
 
 

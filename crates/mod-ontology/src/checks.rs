@@ -302,7 +302,7 @@ fn key_findings(pack: &str, class_name: &str, class: usize, key: &str, prop: &Pr
             }
             Problem::NotListed { open: true, .. } => {
                 let usual = list(&prop.values);
-                (Severity::Info, Element::NonQuantitativeAttribute, format!("{item} isn't one of the usual: {usual}"), None)
+                (Severity::Info, Element::NonQuantitativeAttribute, format!("{item} isn't one of the usual ({usual})"), None)
             }
             Problem::NotListed { .. } => {
                 let values = list(&prop.values);

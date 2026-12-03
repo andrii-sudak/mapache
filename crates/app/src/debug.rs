@@ -65,7 +65,7 @@ pub struct Debug {
     pub radial: Option<egui::Pos2>,
     /// MAPACHE_LANE_PICK: a road, a direction and a lane index.
     pub lane_pick: Option<(String, String, usize)>,
-    /// Index into imagery::builtin().
+    /// Index into the imagery offered (`Imagery::offered`).
     pub imagery: Option<usize>,
     /// MAPACHE_IMAGERY_ID's source was asked for (once, even when it
     /// needs a key or a lookup).

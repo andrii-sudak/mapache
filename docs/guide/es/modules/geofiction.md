@@ -45,7 +45,7 @@ OpenGeofiction.
 - **Ajustes > Servicios** tiene un recuadro de OpenGeofiction. Inicia
   sesión ahí y elígelo como servidor en uso.
 - **Sus mapas**, OpenGeofiction Carto y OpenGeofiction Topo, están entre
-  las imágenes. Carto es el fondo mientras usas OpenGeofiction, salvo que
+  las imágenes mientras usas OpenGeofiction (nunca en OpenStreetMap). Carto es el fondo mientras usas OpenGeofiction, salvo que
   hayas elegido otro para empezar. Mientras lo usas no se muestran
   imágenes de lugares reales. Al cambiar a él se quitan las que tenías
   abiertas, y no se pueden añadir desde el menú, el explorador de

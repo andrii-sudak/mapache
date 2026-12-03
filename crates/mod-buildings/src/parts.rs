@@ -45,7 +45,7 @@ impl Tool for MakePart {
             id: "building_make_part",
             icon: "copy-plus",
             name: "Make a part of its outline",
-            description: "A building part over the whole outline (same nodes), with the building's 3D tags: the first part, to split or raise later",
+            description: "A building part over the whole outline (same nodes), with the building's 3D tags, as the first part to split or raise later",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -94,7 +94,7 @@ impl SplitParts {
         let Some(at) = at else {
             return match p {
                 Prim::Way(w) => Ok(*w),
-                _ => Err("A building drawn as a multipolygon: click on one of its parts".into()),
+                _ => Err("This building is drawn as a multipolygon, so click on one of its parts".into()),
             };
         };
         let under = parts.iter().copied().filter(|&q| ds.tag(Prim::Way(q), "building:part") != Some("roof") && inside_way(ds, q, at)).min_by(|&a, &b| area(ds, a).total_cmp(&area(ds, b)));
@@ -111,7 +111,7 @@ impl SplitParts {
             // lay two parts over them.
             Some(_) if !parts.is_empty() => Err("No part here: click on one of its parts".into()),
             Some(b @ Prim::Way(bw)) if crate::inside_building(ds, b, at) => Ok(bw),
-            Some(Prim::Relation(_)) => Err("A building drawn as a multipolygon: click on one of its parts".into()),
+            Some(Prim::Relation(_)) => Err("This building is drawn as a multipolygon, so click on one of its parts".into()),
             _ => Err("Click inside the building".into()),
         }
     }
@@ -310,7 +310,7 @@ impl Tool for HeightFromParts {
             id: "building_height_from_parts",
             icon: "arrow-up-to-line",
             name: "Height from its parts",
-            description: "Set the building's height to its tallest part's top (and its levels to the most any part has): the outline says the whole building's",
+            description: "Set the building's height to its tallest part's top (and its levels to the most any part has), since the outline says the whole building's",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -351,7 +351,7 @@ impl Tool for CopyFirst {
             id: "building_copy_3d",
             icon: "copy",
             name: "Same 3D tags as the first",
-            description: "Give the selected buildings and parts the first one's 3D tags (levels, heights, roof, colours, materials): the others' are replaced",
+            description: "Give the selected buildings and parts the first one's 3D tags (levels, heights, roof, colours, materials), replacing the others'",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -399,7 +399,7 @@ impl Tool for Relation {
             id: "building_relation",
             icon: "network",
             name: "Group in a building relation",
-            description: "A type=building relation with the selected building as its outline and the selected parts as its parts (for parts outside the outline: overhangs, levels below ground); added to the building's relation if it has one",
+            description: "A type=building relation with the selected building as its outline and the selected parts as its parts (for parts outside the outline, such as overhangs or levels below ground); added to the building's relation if it has one",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -526,7 +526,7 @@ impl FillParts {
         // nodes, so what is left can't be told from their walls.
         let whole: Vec<rustc_hash::FxHashSet<Edge>> = rings.iter().map(|r| edge_set(r)).collect();
         if found.is_empty() || found.iter().any(|c| whole.contains(&edge_set(c))) {
-            return Err("Its parts don't share nodes with the outline: what is left can't be worked out".into());
+            return Err("Its parts don't share nodes with the outline, so what is left can't be worked out".into());
         }
         let gaps: Vec<Vec<NodeIdx>> = found.into_iter().filter(|c| ring_area(ds, c) > 1e-3).collect();
         if gaps.is_empty() {
@@ -582,7 +582,7 @@ impl MergeParts {
         let found = cycles(&odd_edges(&rings));
         match found.as_slice() {
             [one] if !rings.iter().any(|r| edge_set(r) == edge_set(one)) => Ok((parts, one.clone())),
-            _ => Err("They don't make one shape: parts to merge share walls (their nodes)".into()),
+            _ => Err("They don't make one shape. Parts to merge share walls (their nodes)".into()),
         }
     }
 }
@@ -593,7 +593,7 @@ impl Tool for MergeParts {
             id: "building_merge_parts",
             icon: "merge",
             name: "Merge parts",
-            description: "One building part of the selected ones (they share walls): the first keeps its tags and history, the others go",
+            description: "One building part of the selected ones (they share walls). The first keeps its tags and history, the others go",
             category: Category::Geometry,
             shortcut: None,
             params: vec![],

@@ -24,7 +24,7 @@ Norway terrain data © Kartverket;
 United Kingdom terrain data © Environment Agency copyright and/or database right 2015. All rights reserved;
 United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey.";
 
-pub const IGN_CREDIT: &str = "Elevation: MDT © Instituto Geográfico Nacional de España (CC BY 4.0 scne.es) · elsewhere Terrain Tiles (AWS Open Data)";
+pub const IGN_CREDIT: &str = "Elevation from MDT © Instituto Geográfico Nacional de España (CC BY 4.0 scne.es) · elsewhere from Terrain Tiles (AWS Open Data)";
 
 /// What a worker fetches: a Terrain Tile or an IGN cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

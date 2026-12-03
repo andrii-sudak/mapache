@@ -15,7 +15,11 @@ The Issues tab (⚠ on the left) lists problems in what you created or
 modified: crossings without a junction, outdated tags, likely typos,
 duplicate nodes, unclosed areas, untagged objects. Click one to frame it;
 **Fix** repairs it as an undoable edit. The eye button ignores a warning
-(right-click: every one like it); errors can't be ignored.
+(right-click: every one like it, or turn off its check for good); errors
+can't be ignored. Settings > Validation lists what you ignored, to show
+each one again. Problems of
+one kind found more than once fold into a group with their count, and
+the module or rule file they come from; its button selects them all.
 
 ![The Issues tab with an outdated tag, its Fix button beside it](images/issues.jpg)
 
@@ -23,8 +27,13 @@ duplicate nodes, unclosed areas, untagged objects. Click one to frame it;
 
 **Review & Upload** (cloud button, Ctrl+⇧+U / ⇧⌘U) lists the created, modified and
 deleted objects, highlighted on the map, with the validator's verdict
-(errors block the upload) and a suggested changeset comment. **Export
-.osc** saves the changes as a file instead. **Upload Selection…** (File
+(errors block the upload) and a suggested changeset comment. Under
+**Source** it offers the imagery shown while you edited (not maps drawn
+from OSM data): click one to add it. **Export
+.osc** saves the changes as a file instead. A file from another editor
+that doesn't say which server its objects are from can't be uploaded
+until **Check it against** that server finds them there at the same
+versions. **Upload Selection…** (File
 menu) sends only the selected objects' changes.
 
 In that list, and in the Changes to upload tab, point at a modified

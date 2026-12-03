@@ -159,7 +159,7 @@ pub fn comment(server: &Server, token: &str, id: u64, text: &str) -> Result<(), 
         .header("Authorization", &format!("Bearer {token}"))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(format!("text={}", encode(text.trim())));
-    let permission = "the server refused: sign in again (commenting needs the \"comment on changesets\" permission)";
+    let permission = "the server refused, so sign in again (commenting needs the \"comment on changesets\" permission)";
     answer(r, &[(401, permission), (403, permission), NO_CHANGESET]).map(|_| ())
 }
 

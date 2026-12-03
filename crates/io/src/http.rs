@@ -1,5 +1,5 @@
 //! Every request Mapache makes goes out through here: one User-Agent
-//! (with `MAPACHE_CONTACT`, see `api::USER_AGENT`), and time limits, so a
+//! (with `MAPACHE_CONTACT`, see `api::user_agent`), and time limits, so a
 //! server that stops answering gives an error instead of holding a thread
 //! (and the app's one background job) for ever.
 //!
@@ -13,7 +13,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::api::USER_AGENT;
+use crate::api::user_agent;
 
 /// How long a server may stay silent (no byte) before the request fails.
 pub const READ: Duration = Duration::from_secs(60);
@@ -27,7 +27,7 @@ pub const CONNECT: Duration = Duration::from_secs(20);
 /// and `read` of silence at most. Callers add theirs (status codes as
 /// answers, a total limit) and build it.
 pub fn config(read: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
-    ureq::Agent::config_builder().user_agent(USER_AGENT).timeout_connect(Some(CONNECT)).timeout_per_read(Some(read)).timeout_per_write(Some(read))
+    ureq::Agent::config_builder().user_agent(user_agent()).timeout_connect(Some(CONNECT)).timeout_per_read(Some(read)).timeout_per_write(Some(read))
 }
 
 /// The shared agent (its connections are reused): [`READ`]; an HTTP error

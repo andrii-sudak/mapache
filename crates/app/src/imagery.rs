@@ -122,7 +122,7 @@ pub fn address_problem(url: &str, wms: bool) -> Option<&'static str> {
         if !url.contains("{bbox}") {
             return Some("A WMS address has {bbox} (and {width}, {height})");
         }
-        wms_crs(url, &[]).is_err().then_some("Mapache can't reproject from this WMS's projection (SRS/CRS): try EPSG:3857, EPSG:4326 or a UTM zone")
+        wms_crs(url, &[]).is_err().then_some("Mapache can't reproject from this WMS's projection (SRS/CRS). Try EPSG:3857, EPSG:4326 or a UTM zone")
     } else {
         let xyz = (url.contains("{z}") || url.contains("{zoom}")) && url.contains("{x}") && (url.contains("{y}") || url.contains("{-y}"));
         (!xyz && !url.contains("{quadkey}")).then_some("A tile address has {zoom}, {x} and {y} (or {quadkey})")
@@ -155,7 +155,7 @@ impl Source {
         Source {
             id: id.into(),
             name: name.into(),
-            url: url.into(),
+            url: without_blank_tiles(url),
             kind: SourceKind::Tms,
             min_zoom: 0,
             max_zoom,
@@ -419,6 +419,19 @@ impl Source {
 }
 
 /// Bing's tile name: the tile's path from the top, one digit per zoom.
+/// ArcGIS tile services (Esri's imagery) answer a tile they have no
+/// imagery for with a "Map data not yet available" picture; asked with
+/// `blankTile=false` they answer 404, and the map stretches the nearest
+/// zoom that has some. (A changed address is a new disk cache too, so no
+/// such picture kept from before shows.)
+fn without_blank_tiles(url: &str) -> String {
+    if !url.contains("/MapServer/tile/") || url.contains("blankTile") {
+        return url.into();
+    }
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}blankTile=false")
+}
+
 fn quadkey(z: u8, x: u32, y: u32) -> String {
     (1..=z)
         .rev()
@@ -459,28 +472,30 @@ fn bing_source(base: &Source, key: &str) -> Result<Source, String> {
     Ok(Source { url, kind: SourceKind::Tms, max_zoom, needs_key: None, attribution: "© Microsoft".into(), ..base.clone() })
 }
 
-/// The background maps the modules on add (`Module::imagery`), as the
-/// app last set them.
-static FROM_MODULES: std::sync::RwLock<Vec<Arc<Source>>> = std::sync::RwLock::new(Vec::new());
+/// The background maps the modules on add (`Module::imagery`), each with
+/// the world it is a map of, as the app last set them.
+static FROM_MODULES: std::sync::RwLock<Vec<(Arc<Source>, String)>> = std::sync::RwLock::new(Vec::new());
 
-/// The modules on changed: their background maps are those now.
-pub fn set_from_modules(list: &[mapache_editor::module::Imagery]) {
-    let sources = list.iter().map(|m| Arc::new(Source::simple(m.id, m.name, m.url, m.max_zoom, m.attribution, "osmbasedmap"))).collect();
+/// The modules on changed: their background maps (and the world each is
+/// of) are those now.
+pub fn set_from_modules(list: &[(mapache_editor::module::Imagery, String)]) {
+    let sources = list.iter().map(|(m, world)| (Arc::new(Source::simple(m.id, m.name, m.url, m.max_zoom, m.attribution, "osmbasedmap")), world.clone())).collect();
     *FROM_MODULES.write().unwrap_or_else(|e| e.into_inner()) = sources;
 }
 
-/// Built-in sources (always available, also offline from the catalog),
-/// then those of the modules on.
-pub fn builtin() -> Vec<Arc<Source>> {
-    let mut all = own();
-    all.extend(FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).iter().cloned());
-    all
+/// The world a module's map is of; None for any other source.
+fn module_world(id: &str) -> Option<String> {
+    FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(s, _)| s.id == id).map(|(_, w)| w.clone())
 }
 
-/// The background maps of the modules on only (on a map that isn't of
-/// the Earth, the built-in ones, of real places, aren't offered).
-pub fn from_modules() -> Vec<Arc<Source>> {
-    FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).clone()
+/// The sources offered on a map of `world` (`earth`: of real places):
+/// the built-in ones (always available, also offline from the catalog)
+/// on a map of real places, then the modules' maps of that world. A map
+/// of another world is never offered (ADR 0028).
+pub fn offered(world: &str, earth: bool) -> Vec<Arc<Source>> {
+    let mut all = if earth { own() } else { Vec::new() };
+    all.extend(FROM_MODULES.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, w)| w == world).map(|(s, _)| s.clone()));
+    all
 }
 
 fn own() -> Vec<Arc<Source>> {
@@ -551,7 +566,7 @@ pub fn parse_catalog(json: &str) -> Result<Vec<Source>, String> {
         out.push(Source {
             id: p["id"].as_str().unwrap_or(url).to_string(),
             name: p["name"].as_str().unwrap_or("Unnamed").to_string(),
-            url: url.to_string(),
+            url: without_blank_tiles(url),
             kind,
             min_zoom: num(&p["min_zoom"]).unwrap_or(0).min(24) as u8,
             max_zoom: num(&p["max_zoom"]).unwrap_or(20).min(24) as u8,
@@ -789,6 +804,9 @@ pub struct Imagery {
     pub custom_changed: bool,
     /// Sources being looked up (Bing's metadata).
     pending: Vec<crate::loader::Pending<Result<Source, String>>>,
+    /// The world of the server in use (ADR 0028): the modules' maps of
+    /// another aren't shown.
+    world: String,
     /// The server in use is of real places (ADR 0027); when it isn't,
     /// only its own maps and the user's are shown, and `sites` are its.
     earth: bool,
@@ -831,33 +849,50 @@ impl Imagery {
             custom: Vec::new(),
             custom_changed: false,
             pending: Vec::new(),
+            world: mapache_io::osm_auth::OSM_WORLD.into(),
             earth: true,
             sites: Vec::new(),
             refused: Vec::new(),
         }
     }
 
-    /// Whether the server in use is of real places (ADR 0027), and its
-    /// sites. Turning to one that isn't takes away the imagery of real
-    /// places shown (its names in `refused`).
-    pub fn set_earth(&mut self, earth: bool, sites: Vec<String>) {
+    /// The world of the server in use, whether it is of real places (ADR
+    /// 0027) and its sites. Turning to another takes away the imagery
+    /// shown that isn't of it: of real places (its names in `refused`, to
+    /// say), and the modules' maps of other worlds.
+    pub fn set_world(&mut self, world: &str, earth: bool, sites: Vec<String>) {
         self.sites = sites;
-        if earth == self.earth {
+        if world == self.world && earth == self.earth {
             return;
         }
+        self.world = world.to_string();
         self.earth = earth;
-        if !earth {
-            let (keep, gone): (Vec<ImageryLayer>, Vec<ImageryLayer>) = std::mem::take(&mut self.layers).into_iter().partition(|l| self.of_this_map(&l.source));
-            self.layers = keep;
-            self.refused.extend(gone.into_iter().map(|l| l.name));
-        }
+        let (keep, gone): (Vec<ImageryLayer>, Vec<ImageryLayer>) = std::mem::take(&mut self.layers).into_iter().partition(|l| self.of_this_map(&l.source));
+        self.layers = keep;
+        self.refused.extend(gone.into_iter().filter(|l| module_world(&l.source.id).is_none()).map(|l| l.name));
     }
 
-    /// Whether a source may be shown on the map in use: anything on one of
-    /// real places; elsewhere the modules' maps, the user's own (added by
+    /// The names of the imagery shown now, for a changeset's source:
+    /// visible layers, not see-through, of aerial photos and the like
+    /// (maps drawn from OSM's own data, as OSM Carto, aren't a source).
+    pub fn shown_sources(&self) -> Vec<String> {
+        self.layers.iter().filter(|l| l.visible && l.opacity > 0.0 && l.source.category != "osmbasedmap").map(|l| l.name.clone()).collect()
+    }
+
+    /// The sources offered on the map in use ([`offered`]).
+    pub fn offered(&self) -> Vec<Arc<Source>> {
+        offered(&self.world, self.earth)
+    }
+
+    /// Whether a source may be shown on the map in use: the modules' maps
+    /// of its world only; anything else on one of real places; elsewhere
+    /// the user's own (added by
     /// their address), and what the server's own sites sent.
     fn of_this_map(&self, s: &Source) -> bool {
-        if self.earth || s.id.starts_with("custom:") || from_modules().iter().any(|m| m.id == s.id) {
+        if let Some(world) = module_world(&s.id) {
+            return world == self.world;
+        }
+        if self.earth || s.id.starts_with("custom:") {
             return true;
         }
         let host = |u: &str| u.split("://").nth(1).unwrap_or("").split(['/', ':', '?']).next().unwrap_or("").to_ascii_lowercase();
@@ -962,12 +997,28 @@ impl Imagery {
         }
     }
 
-    /// The nearest loaded tile above `key` (up to 4 levels), to stretch
-    /// over it while it loads: its texture and the part of it that is
-    /// `key`'s (uv corners).
+    /// What to draw where `key` isn't loaded: `key` is asked for, and
+    /// the nearest loaded tile above it is stretched over it. Past where
+    /// the source's imagery goes (tiles it has nothing for), the tile
+    /// above is asked for, and the one above that…, so the last zoom with
+    /// imagery stays on the map however far in one zooms.
+    fn stand_in(&mut self, src: &Source, key: Key) -> Option<(egui::TextureId, [[f32; 2]; 2])> {
+        self.request(src, key);
+        let (si, z, x, y) = key;
+        let mut up = 0;
+        while matches!(self.tiles.get(&(si, z - up, x >> up, y >> up)), Some(Tile::Empty)) && up < MAX_STRETCH && z - up > src.min_zoom {
+            up += 1;
+            self.request(src, (si, z - up, x >> up, y >> up));
+        }
+        self.ancestor(key)
+    }
+
+    /// The nearest loaded tile above `key` (up to [`MAX_STRETCH`]
+    /// levels), to stretch over it: its texture and the part of it that
+    /// is `key`'s (uv corners).
     fn ancestor(&mut self, key: Key) -> Option<(egui::TextureId, [[f32; 2]; 2])> {
         let (si, z, x, y) = key;
-        for up in 1..=4u8.min(z) {
+        for up in 1..=MAX_STRETCH.min(z) {
             let up_key = (si, z - up, x >> up, y >> up);
             if let Some(t) = self.texture(up_key) {
                 self.lru.touch(up_key);
@@ -994,7 +1045,10 @@ impl Imagery {
     /// places isn't, on a map that isn't of them (`refused` says so).
     pub fn add_at(&mut self, i: usize, source: Arc<Source>) {
         if !self.of_this_map(&source) {
-            self.refused.push(source.name.clone());
+            // A module's map of another world just isn't offered.
+            if module_world(&source.id).is_none() {
+                self.refused.push(source.name.clone());
+            }
             return;
         }
         self.layers.insert(i.min(self.layers.len()), ImageryLayer { name: source.name.clone(), source, visible: true, opacity: 1.0, offset: [0.0, 0.0] });
@@ -1009,7 +1063,7 @@ impl Imagery {
         };
         let Some(key) = self.keys.get(provider).map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else {
             let name = KEY_PROVIDERS.iter().find(|p| p.0 == provider).map_or(provider.as_str(), |p| p.1);
-            return Err(trf("{source} needs a key: {key} in Settings → Services", &[("source", &s.name), ("key", &tr(name))]));
+            return Err(trf("{source} needs a {key} key (Settings → Services)", &[("source", &s.name), ("key", &tr(name))]));
         };
         if s.kind == SourceKind::Bing {
             let base = (**s).clone();
@@ -1130,8 +1184,7 @@ impl Imagery {
                     out.push(GroundTile { world, texture: t, uv: [[0.0, 0.0], [1.0, 1.0]] });
                     continue;
                 }
-                self.request(&src, key);
-                if let Some((texture, uv)) = self.ancestor(key) {
+                if let Some((texture, uv)) = self.stand_in(&src, key) {
                     out.push(GroundTile { world, texture, uv });
                 }
             }
@@ -1189,9 +1242,8 @@ impl Imagery {
                     painter.image(t, target, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
                     continue;
                 }
-                self.request(src, key);
                 // Stretch the nearest loaded ancestor meanwhile.
-                if let Some((t, [a, b])) = self.ancestor(key) {
+                if let Some((t, [a, b])) = self.stand_in(src, key) {
                     painter.image(t, target, Rect::from_min_max(Pos2::new(a[0], a[1]), Pos2::new(b[0], b[1])), tint);
                 }
             }
@@ -1210,6 +1262,9 @@ pub struct GroundTile {
 
 /// Zooms past this aren't asked for (tile numbers stay in `u32`).
 const MAX_ZOOM: u8 = 30;
+/// The most zoom levels a tile is stretched over the ones below it
+/// (where those are loading, or past where the imagery goes).
+const MAX_STRETCH: u8 = 6;
 /// The most tiles one source draws at once.
 const MAX_TILES: u64 = 400;
 
@@ -1233,13 +1288,13 @@ fn tile_range(min_zoom: u8, max_zoom: u8, z_ideal: f64, tl: EastNorth, br: EastN
 fn explain_fetch(e: ureq::Error) -> String {
     let text = e.to_string();
     if text.contains("lookup address") || text.contains("nodename nor servname") || text.contains("Name or service not known") || text.contains("No such host") {
-        "imagery: the server's name can't be found: no internet connection, or a wrong address (tiles are asked for again shortly)".into()
+        "imagery: the server's name can't be found (no internet connection, or a wrong address). Tiles are asked for again shortly".into()
     } else if text.contains("close_notify") || text.contains("peer closed") || text.contains("connection reset") {
-        "imagery: the server closed the connection: it may want an HTTP header such as Referer (set in the imagery's address window), or be limiting how much it's asked (asked again later, waiting longer each time)".into()
+        "imagery: the server closed the connection. It may want an HTTP header such as Referer (set in the imagery's address window), or be limiting how much it's asked (asked again later, waiting longer each time)".into()
     } else if matches!(e, ureq::Error::Timeout(_)) {
         "imagery: the server took too long to answer (asked again later, waiting longer each time)".into()
     } else if matches!(e, ureq::Error::StatusCode(401 | 403)) {
-        format!("imagery: the server refused the request ({text}); it may need a key or an HTTP header such as Referer")
+        format!("the imagery server refused the request ({text}); it may need a key or an HTTP header such as Referer")
     } else {
         format!("imagery: {text}")
     }
@@ -1495,7 +1550,7 @@ impl Imagery {
                 crate::theme::switch(ui, &mut f.wms, tr("Tiles"), tr("WMS"));
                 ui.end_row();
                 ui.label(tr("Up to zoom"));
-                ui.add(egui::DragValue::new(&mut f.max_zoom).range(1..=24));
+                ui.add(crate::theme::Number::new(&mut f.max_zoom).range(1..=24));
                 ui.end_row();
                 ui.label(tr("HTTP headers"));
                 ui.add(egui::TextEdit::multiline(&mut f.headers).hint_text("referer = https://…").desired_rows(2).desired_width(340.0).font(egui::TextStyle::Monospace))
@@ -1531,8 +1586,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn esri_answers_404_where_it_has_no_imagery() {
+        let esri = own().into_iter().find(|s| s.id == "EsriWorldImagery").unwrap();
+        assert!(esri.tile_url(19, 1, 2).ends_with("/tile/19/2/1?blankTile=false"));
+        assert_eq!(without_blank_tiles("https://x/MapServer/tile/{z}/{y}/{x}?token=a"), "https://x/MapServer/tile/{z}/{y}/{x}?token=a&blankTile=false");
+        assert_eq!(without_blank_tiles("https://x/MapServer/tile/{z}/{y}/{x}?blankTile=true"), "https://x/MapServer/tile/{z}/{y}/{x}?blankTile=true");
+        assert_eq!(without_blank_tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png"), "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    }
+
+    #[test]
+    fn past_the_imagery_the_last_zoom_with_some_is_stretched() {
+        let ctx = egui::Context::default();
+        let mut im = Imagery::new(ctx.clone());
+        // Nothing answers there: requests fail without leaving the machine.
+        let src = Source::remote("Gaps", "http://127.0.0.1:9/{z}/{x}/{y}.png", false);
+        let si = src.key();
+        let (x, y) = (1000 << 4, 2000 << 4);
+        // Nothing at z20 nor z19: z18 is asked for, nothing to draw yet.
+        im.tiles.insert((si, 20, x, y), Tile::Empty);
+        im.tiles.insert((si, 19, x >> 1, y >> 1), Tile::Empty);
+        assert!(im.stand_in(&src, (si, 20, x, y)).is_none());
+        assert!(matches!(im.tiles.get(&(si, 18, x >> 2, y >> 2)), Some(Tile::Loading)));
+        // z18 has none either, z17 has: it's stretched over z20's tile.
+        im.tiles.insert((si, 18, x >> 2, y >> 2), Tile::Empty);
+        let picture = egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]);
+        im.tiles.insert((si, 17, x >> 3, y >> 3), Tile::Ready(ctx.load_texture("t", picture, egui::TextureOptions::LINEAR)));
+        let (_, uv) = im.stand_in(&src, (si, 20, x, y)).unwrap();
+        assert_eq!(uv, [[0.0, 0.0], [0.125, 0.125]]);
+    }
+
+    #[test]
     fn only_the_maps_own_imagery_where_it_isnt_of_real_places() {
-        set_from_modules(&[mapache_editor::module::Imagery { id: "fic-carto", name: "Fiction Carto", url: "https://tile.fic.example.org/{z}/{x}/{y}.png", max_zoom: 19, attribution: "© Fiction" }]);
+        set_from_modules(&[(mapache_editor::module::Imagery { id: "fic-carto", name: "Fiction Carto", url: "https://tile.fic.example.org/{z}/{x}/{y}.png", max_zoom: 19, attribution: "© Fiction" }, "fic".into())]);
         let mut im = Imagery::new(egui::Context::default());
         let esri = own().into_iter().find(|s| s.id == "EsriWorldImagery").unwrap();
         let mine = Arc::new(Source::custom(&mapache_editor::config::CustomImagery { name: "Mine".into(), url: "https://mine.example/{z}/{x}/{y}.png".into(), wms: false, max_zoom: 19, headers: Default::default() }));
@@ -1541,21 +1626,28 @@ mod tests {
         // On a map of real places, everything.
         assert_eq!(im.layers.len(), 2);
         // Turned to one that isn't: the Earth's goes, the user's own stays.
-        im.set_earth(false, vec!["fic.example.org".into()]);
+        im.set_world("fic", false, vec!["fic.example.org".into()]);
         assert_eq!(im.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Mine"]);
         assert_eq!(std::mem::take(&mut im.refused), ["Esri World Imagery"]);
         // And can't come back by any way; its own maps and its sites' can.
         im.add(esri.clone());
         im.add(Arc::new(Source::remote("Other", "https://tiles.example.com/{z}/{x}/{y}.png", false)));
         assert_eq!(std::mem::take(&mut im.refused).len(), 2);
-        im.add(from_modules().into_iter().next().unwrap());
+        assert_eq!(im.offered().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["fic-carto"]);
+        im.add(im.offered().into_iter().next().unwrap());
         im.add(Arc::new(Source::remote("Theirs", "https://tiles.fic.example.org/{z}/{x}/{y}.png", false)));
         assert_eq!(im.layers.len(), 3);
         assert!(im.refused.is_empty());
         // Back on a map of real places: as before.
-        im.set_earth(true, Vec::new());
+        // Back on OpenStreetMap's: its maps go and aren't offered, without
+        // a word (they aren't of real places).
+        im.set_world(mapache_io::osm_auth::OSM_WORLD, true, Vec::new());
+        assert_eq!(im.layers.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Mine", "Theirs"]);
+        assert!(!im.offered().iter().any(|s| s.id == "fic-carto"));
+        im.add(Arc::new(Source::simple("fic-carto", "Fiction Carto", "https://tile.fic.example.org/{z}/{x}/{y}.png", 19, "", "osmbasedmap")));
+        assert!(im.refused.is_empty());
         im.add(esri);
-        assert_eq!(im.layers.len(), 4);
+        assert_eq!(im.layers.len(), 3);
         set_from_modules(&[]);
     }
 

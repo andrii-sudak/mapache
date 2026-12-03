@@ -22,7 +22,7 @@ impl Tool for SetHours {
             id: "hours_set",
             icon: "clock",
             name: "Set opening hours",
-            description: "Set opening hours on the selected places (params: key: opening_hours or opening_hours:*; week: 8 days, Monday to Sunday then public holidays, each with a state (unset, closed or open) and its spans (from and to, in minutes; to 65535: open end); seasons: a list, each with months (Jun-Sep, or dates Dec 24, weeks week 01-10, SH) and a week whose unset days follow the first; or value: the text, null removes)",
+            description: "Set opening hours on the selected places (params: key: opening_hours or opening_hours:*; week: 8 days, Monday to Sunday then public holidays, each with a state (unset, closed or open) and its spans (from and to, in minutes; to 65535 for an open end); seasons: a list, each with months (Jun-Sep, or dates Dec 24, weeks week 01-10, SH) and a week whose unset days follow the first; or value: the text, null removes)",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -55,7 +55,7 @@ impl Tool for SetHours {
         };
         let value = value.filter(|v| !v.is_empty());
         if value.as_ref().is_some_and(|v| v.chars().count() > MAX_LEN) {
-            return Err(format!("{key}: longer than OSM's {MAX_LEN} characters"));
+            return Err(format!("{key} is longer than OSM's {MAX_LEN} characters"));
         }
         let targets: Vec<Prim> = sel.iter().copied().filter(|&p| has_hours(ds, p)).collect();
         if targets.is_empty() {
@@ -86,7 +86,7 @@ fn week_of(w: &Value, what: &str) -> Result<syntax::Week, String> {
     }
     // A comment is written between quotes: it can't hold one.
     if week.iter().filter_map(DayHours::comment).any(|c| c.contains('\u{22}') || c.trim().is_empty()) {
-        return Err(format!("{what}: a comment can't be empty or hold a \""));
+        return Err(format!("In {what}, a comment can't be empty or hold a \""));
     }
     Ok(week)
 }

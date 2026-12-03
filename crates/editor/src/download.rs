@@ -14,10 +14,10 @@ use mapache_io::osm_auth::Server;
 use mapache_io::Progress;
 use serde_json::{json, Value};
 
-use crate::{ActionCall, Editor};
+use crate::{ActionCall, Editor, Event};
 
 /// The actions that are downloads.
-pub const DOWNLOADS: &[&str] = &["osm.download", "osm.download_query", "osm.download_polygon", "osm.download_along", "osm.update", "osm.update_areas", "osm.download_object", "osm.download_referrers", "relation.download_members"];
+pub const DOWNLOADS: &[&str] = &["osm.download", "osm.download_query", "osm.download_polygon", "osm.download_along", "osm.update", "osm.update_areas", "osm.download_object", "osm.download_referrers", "relation.download_members", "osm.match_server"];
 
 /// A download's network part: what the server gives, nothing of the
 /// session.
@@ -55,6 +55,9 @@ pub enum Fetched {
     Referrers(DataSet),
     /// Missing members of relations (`gone`: not on the server).
     Members { rels: Vec<OsmId>, ds: DataSet, gone: usize },
+    /// The server's versions of a file's objects (`ids`), to see whether
+    /// they are its (`gone`: not there).
+    ServerMatch { ds: DataSet, gone: Vec<OsmId>, ids: Vec<OsmId>, server: Server },
 }
 
 /// A download applied: the action's answer, and what to download next
@@ -130,7 +133,57 @@ fn ids_json(ids: &[OsmId]) -> Value {
     Value::Array(ids.iter().map(|i| json!(i.to_string())).collect())
 }
 
+/// The server objects an upload of `ds` would touch: those changed or
+/// deleted, and those its new and changed ways and relations use. Each
+/// must be the server's, at the same version, before the layer is
+/// taken as that server's (`osm.match_server`).
+fn to_match(ds: &DataSet) -> Vec<OsmId> {
+    let c = ds.changes();
+    let mut out: Vec<Prim> = c.modified.iter().chain(&c.deleted).copied().collect();
+    for &p in c.created.iter().chain(&c.modified) {
+        match p {
+            Prim::Way(w) => out.extend(ds.way(w).nodes.iter().map(|&n| Prim::Node(n))),
+            Prim::Relation(r) => out.extend(ds.relation(r).members.iter().map(|m| m.prim)),
+            Prim::Node(_) => {}
+        }
+    }
+    let mut ids: Vec<OsmId> = out.into_iter().map(|p| ds.osm_id(p)).filter(|i| i.id > 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 impl Editor {
+    /// A file's objects compared with the server's: all there, at the same
+    /// versions, and the layer is taken as that server's (it can be
+    /// uploaded there); else nothing changes and the answer says which
+    /// differ.
+    fn apply_server_match(&mut self, theirs: &DataSet, gone: &[OsmId], ids: &[OsmId], server: &Server) -> Value {
+        let Some(l) = self.layer_mut() else { return Value::Null };
+        if l.server().is_some() {
+            return json!({ "matched": false });
+        }
+        let differ: Vec<String> = ids
+            .iter()
+            .filter(|&&id| {
+                let ours = l.ds.find(id).map(|p| l.ds.meta(p).version);
+                let there = (!gone.contains(&id)).then(|| theirs.find(id).map(|p| theirs.meta(p).version)).flatten();
+                ours.is_none() || ours != there
+            })
+            .map(|id| id.to_string())
+            .collect();
+        if differ.is_empty() {
+            l.ds.server = Some(server.web.clone());
+            self.emit(Event::Message(format!("This layer's data is {}'s, so it can be uploaded there", crate::server_label(&server.web))));
+            self.emit(Event::LayersChanged);
+            return json!({ "matched": true, "checked": ids.len(), "server": server.web });
+        }
+        let shown: Vec<&str> = differ.iter().take(5).map(String::as_str).collect();
+        let list = shown.join(", ") + if differ.len() > shown.len() { "…" } else { "" };
+        self.emit(Event::Message(format!("⚠ {} of {} objects aren't on {} as in this layer ({list}), so it still can't be uploaded there", differ.len(), ids.len(), crate::server_label(&server.web))));
+        json!({ "matched": false, "checked": ids.len(), "differ": differ })
+    }
+
     /// The download an action asks for (None for actions that aren't
     /// downloads): its params checked now, its work to run anywhere.
     pub fn plan_download(&self, id: &str, p: &Value) -> Option<Result<Download, String>> {
@@ -230,6 +283,22 @@ impl Editor {
                     }
                 }))
             }
+            "osm.match_server" => {
+                let l = self.layer().ok_or("no layer")?;
+                if l.server().is_some() {
+                    return Err("this layer already says which server its data comes from".into());
+                }
+                let ids = to_match(&l.ds);
+                if ids.is_empty() {
+                    return Err("this layer has no objects of a server to check (new objects upload anywhere)".into());
+                }
+                let server = self.server_param(p)?;
+                let (s, list) = (server.clone(), ids.clone());
+                plan(json!({ "server": server.key() }), String::new(), ids.len(), server, Box::new(move |_| {
+                    let (ds, gone) = mapache_io::api::download_latest(&s, &list)?;
+                    Ok(Fetched::ServerMatch { ds, gone, ids: list, server: s })
+                }))
+            }
             "osm.update_areas" => {
                 let (areas, queries) = self.update_sources()?;
                 let server = self.data_server();
@@ -301,6 +370,7 @@ impl Editor {
                 r
             }
             Fetched::Update { ds, gone } => self.apply_update(ds, &gone),
+            Fetched::ServerMatch { ds, gone, ids, server } => self.apply_server_match(&ds, &gone, &ids, &server),
             Fetched::Areas { ds, areas } => {
                 let (r, absent) = self.apply_area_update(ds, &areas);
                 // Untouched objects the download lacks: deleted on the
@@ -345,6 +415,41 @@ impl Editor {
 mod tests {
     use super::*;
     use mapache_core::{Meta, Tags};
+
+    fn data(xml: &str) -> DataSet {
+        mapache_io::osm_xml::read(xml.as_bytes()).unwrap().0
+    }
+
+    #[test]
+    fn a_files_data_is_a_servers_when_its_objects_are_there() {
+        // A file that doesn't say its server: node 1 moved, a new way on
+        // nodes 2 and 3 (untouched), node 4 untouched and unused.
+        let file = r#"<osm><node id="1" version="2" lat="1" lon="1" action="modify"/><node id="2" version="1" lat="1" lon="2"/><node id="3" version="5" lat="2" lon="2"/><node id="4" version="1" lat="3" lon="3"/><way id="-1" action="modify"><nd ref="2"/><nd ref="3"/><tag k="highway" v="path"/></way></osm>"#;
+        let mut e = Editor::new();
+        e.add_layer(crate::Layer::new("file", data(file), None));
+        let ids: Vec<String> = to_match(&e.layer().unwrap().ds).iter().map(|i| i.to_string()).collect();
+        assert_eq!(ids, ["n1", "n2", "n3"], "changed, and what the new way uses; not node 4");
+        let live = Server::live();
+        // Node 3 is at another version there: nothing changes.
+        let other = data(r#"<osm><node id="1" version="2" lat="1" lon="1"/><node id="2" version="1" lat="1" lon="2"/><node id="3" version="6" lat="2" lon="2"/></osm>"#);
+        let wanted = to_match(&e.layer().unwrap().ds);
+        let r = e.apply_server_match(&other, &[], &wanted, &live);
+        assert_eq!(r["differ"], json!(["n3"]));
+        assert!(e.layer().unwrap().server().is_none());
+        // Not there at all: nothing changes either.
+        let r = e.apply_server_match(&DataSet::new(), &wanted, &wanted, &live);
+        assert_eq!(r["matched"], json!(false));
+        // All there at the same versions: the layer is that server's.
+        let same = data(r#"<osm><node id="1" version="2" lat="1" lon="1"/><node id="2" version="1" lat="1" lon="2"/><node id="3" version="5" lat="2" lon="2"/></osm>"#);
+        let r = e.apply_server_match(&same, &[], &wanted, &live);
+        assert_eq!(r["matched"], json!(true));
+        assert_eq!(e.layer().unwrap().server(), Some(live.web.as_str()));
+        assert!(e.layer().unwrap().upload_blocker(&live).is_none());
+        // Only new objects: nothing to check (they upload anywhere).
+        let mut fresh = Editor::new();
+        fresh.add_layer(crate::Layer::new("new", data(r#"<osm><node id="-1" lat="1" lon="1"/></osm>"#), None));
+        assert!(fresh.plan_download("osm.match_server", &json!({})).unwrap().is_err());
+    }
 
     #[test]
     fn plans_check_their_params_and_say_what_they_ask() {

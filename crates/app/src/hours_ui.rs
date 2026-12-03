@@ -498,7 +498,7 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
     let first = &week[days[0]];
     theme::section_title(ui, days_label(&days, &names()), None, |_| {});
     if days.iter().any(|&d| week[d] != *first) {
-        ui.label(theme::hint(tr("These days have different hours: a change sets them all alike")));
+        ui.label(theme::hint(tr("These days have different hours, so a change sets them all alike")));
     }
     let with = |state: DayHours| {
         let mut w = week.to_vec();
@@ -572,7 +572,7 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
         for (label, state, tip) in [
             (tr("Closed"), DayHours::Closed { comment: note.clone() }, tr("Closed these days (off)")),
             (tr("All day"), all_day, tr("Open from 00:00 to 24:00")),
-            (leave, DayHours::Unset, tr("Not in the hours: a weekday left out is closed, holidays left out open as on other days")),
+            (leave, DayHours::Unset, tr("Left out of the hours, so a weekday is closed and a holiday opens as on other days")),
         ] {
             if ui.selectable_label(*first == state, label).on_hover_text(tip).clicked() && days.iter().any(|&d| week[d] != state) {
                 out.push(set(&with(state)));

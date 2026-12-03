@@ -123,7 +123,7 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     // crossing:markings, said apart (with traffic lights too).
     choices(ui, tr("Markings"), &[("zebra", tr("Zebra")), ("lines", tr("Lines")), ("ladder", tr("Ladder")), ("yes", tr("Other kind")), ("no", tr("None")), ("", tr("Unknown"))], a.markings.as_str(), &mut |v| out.push(call("markings", v)));
     if !a.drawn {
-        ui.label(crate::theme::hint(tr("Only a node on the road: choosing a kind draws the crossing and its kerbs.")));
+        ui.label(crate::theme::hint(tr("Only a node on the road. Choosing a kind draws the crossing and its kerbs.")));
         return;
     }
     choices(ui, tr("Kerbs"), &[("lowered", tr("Lowered")), ("flush", tr("Flush")), ("raised", tr("Raised")), ("rolled", tr("Rolled")), ("no", tr("No kerb")), ("", tr("Unknown"))], a.kerb.as_str(), &mut |v| out.push(call("kerb", v)));

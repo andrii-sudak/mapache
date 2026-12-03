@@ -20,6 +20,9 @@ capas de imágenes, cada una con su propia opacidad.
   de imágenes.
 - **Desde una dirección…** añade imágenes propias (el vuelo de un dron, la
   ortofoto de tu ciudad) a partir de una dirección de teselas o WMS.
+- **Más cerca de lo que llega la imagen.** Donde una capa no tiene
+  imagen al zoom en el que estás, se muestra ampliada la del zoom más
+  cercano que sí la tiene.
 
 Usa solo imágenes que permitan mapear para OSM.
 
@@ -56,7 +59,8 @@ abajo a la izquierda te dice qué se ocultó.
 ## Estilos y ajustes
 
 - **Ajustes** (Ctrl+, / ⌘,). En Ajustes > General eliges el tema oscuro o
-  claro y el idioma (inglés o español), y si quieres ver la etiqueta azul
+  claro y el idioma (con **Ayúdanos a traducir Mapache**, debajo de los
+  idiomas, ves cómo traducir Mapache al tuyo), y si quieres ver la etiqueta azul
   que aparece arriba en el mapa y explica qué hacer en cada modo (dibujar,
   el modo edificios, la herramienta de un módulo). En Ajustes > Teclado y ratón eliges
   qué hacen arrastrar y los dos dedos, y cambias los **atajos** (haz clic en

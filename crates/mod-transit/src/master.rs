@@ -42,7 +42,7 @@ pub fn create_master(ds: &mut DataSet, routes: &[RelIdx]) -> Result<(Command, Re
     }
     let mode = shared(ds, routes, "route").ok_or("The routes are of different kinds (bus, tram…)")?;
     if routes.iter().any(|&r| ds.relations_of(Prim::Relation(r)).iter().any(|&m| route::is_route_master(ds, m))) {
-        return Err("A route already belongs to a line: add the others to it from its panel".into());
+        return Err("A route already belongs to a line, so add the others to it from its panel".into());
     }
     let mut tags: Vec<(String, String)> = vec![("type".into(), "route_master".into()), ("route_master".into(), mode)];
     if let Some(n) = line_name(ds, routes) {

@@ -227,6 +227,8 @@ pub struct State<'a> {
     pub overpass: &'a str,
     pub overpass_fallback: bool,
     pub start_imagery: Option<String>,
+    /// The imagery offered on the map in use, to start with.
+    pub imagery_offered: Vec<std::sync::Arc<crate::imagery::Source>>,
     /// An empty data layer at start.
     pub start_layer: bool,
     /// The start window when the app opens.
@@ -343,16 +345,20 @@ impl SettingsWindow {
                         // Wide enough for the longest name ("Keyboard and mouse").
                         ui.set_width(185.0);
                         ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
+                        // Modules apart, after a line: they add to the rest.
                         for (s, icon, label) in [
                             (Section::General, "panels-top-left", tr("General")),
-                            (Section::Map, "map", tr("Map")),
                             (Section::Keyboard, "keyboard", tr("Keyboard and mouse")),
-                            (Section::Tagging, "tag", tr("Tagging")),
-                            (Section::Modules, "puzzle", tr("Modules")),
-                            (Section::Validation, "list-checks", tr("Validation")),
                             (Section::Services, "server", tr("Services")),
+                            (Section::Map, "map", tr("Map")),
+                            (Section::Tagging, "tag", tr("Tagging")),
+                            (Section::Validation, "list-checks", tr("Validation")),
                             (Section::Automation, "bot", tr("Automation")),
+                            (Section::Modules, "puzzle", tr("Modules")),
                         ] {
+                            if s == Section::Modules {
+                                ui.separator();
+                            }
                             let on = self.section.unwrap_or(Section::General) == s;
                             if crate::theme::list_row(ui, on, &icons::with(icon, label), false).clicked() {
                                 self.section = Some(s);
@@ -458,7 +464,7 @@ impl SettingsWindow {
 
     /// The user's point icons: which points (search syntax) get which icon.
     fn icon_rules(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-        crate::theme::group_title(ui, tr("Point icons"), Some(tr("Points show their preset's icon. Give some points another icon (or none): the first rule that matches wins.")));
+        crate::theme::group_title(ui, tr("Point icons"), Some(tr("Points show their preset's icon. Give some points another icon (or none). The first rule that matches wins.")));
         let atlas = crate::poi::atlas(ui.ctx());
         let ink = ui.visuals().text_color();
         let icon_image = move |name: &str, side: f32| atlas.find(name).map(|i| egui::Image::new((atlas.tex.id(), egui::vec2(side, side))).uv(atlas.uv(i)).tint(ink));
@@ -562,27 +568,59 @@ impl SettingsWindow {
         };
         // ---- built-in checks and those of modules
         crate::theme::group_title(ui, tr("Checks"), Some(tr("Turn off what doesn't apply to your mapping. Changes apply at once.")));
-        // Two columns: the list is long.
-        let columns = |ui: &mut egui::Ui, id: &str, list: &[(&str, &str)], out: &mut Vec<Out>| {
-            egui::Grid::new(id).num_columns(2).spacing([crate::theme::space::L, crate::theme::space::XS]).show(ui, |ui| {
+        // Two columns (the list is long), the modules' in the same ones,
+        // under each module's name.
+        let modules = st.editor.module_checks();
+        egui::Grid::new("checks").num_columns(2).spacing([crate::theme::space::L, crate::theme::space::XS]).show(ui, |ui| {
+            let mut rows = |ui: &mut egui::Ui, list: &[(&str, &str)]| {
                 for pair in list.chunks(2) {
                     for (code, title) in pair {
                         toggle(ui, code, tr(title), out);
                     }
                     ui.end_row();
                 }
-            });
-        };
-        columns(ui, "builtin_checks", mapache_validator::BUILTIN, out);
-        let modules = mapache_validator::module_catalog();
-        if !modules.is_empty() {
-            ui.add_space(crate::theme::space::S);
-            ui.label(crate::theme::strong(tr("Modules"), crate::theme::size::SECTION));
-            columns(ui, "module_checks", &modules, out);
+            };
+            rows(ui, mapache_validator::BUILTIN);
+            if !modules.is_empty() {
+                ui.vertical(|ui| {
+                    ui.add_space(crate::theme::space::S);
+                    ui.horizontal(|ui| {
+                        ui.label(crate::theme::strong(tr("Module checks"), crate::theme::size::SECTION));
+                        crate::theme::info(ui, tr("Checks added by the modules you turned on."));
+                    });
+                });
+                ui.end_row();
+                for (name, list) in &modules {
+                    ui.vertical(|ui| {
+                        ui.add_space(crate::theme::space::XS);
+                        ui.label(crate::theme::hint(tr(name)));
+                    });
+                    ui.end_row();
+                    rows(ui, list);
+                }
+            }
+        });
+        // ---- ignored issues, each to bring back
+        if !st.editor.ignored.is_empty() {
+            crate::theme::group_gap(ui);
+            crate::theme::group_title(ui, trf("Ignored ({n})", &[("n", &st.editor.ignored.len())]), Some(tr("Warnings and notes you set aside in the Issues tab, every one of a kind or one on its objects. Their checks still run.")));
+            for key in &st.editor.ignored {
+                let (title, ids) = ignored_parts(key);
+                ui.horizontal(|ui| {
+                    if ui.small_button(icons::with("eye", tr("Show again"))).clicked() {
+                        out.push(Out::Call(ActionCall::new("issue.unignore", json!({ "key": key }))));
+                    }
+                    ui.label(crate::i18n::tr_msg(title));
+                    ui.label(crate::theme::hint(match ids {
+                        Some(ids) => ids.replace(',', ", "),
+                        None => tr("every one").to_string(),
+                    }));
+                });
+            }
         }
         // ---- rule files
         crate::theme::group_gap(ui);
-        crate::theme::group_title(ui, tr("Rule files"), Some(tr("MapCSS rules as JOSM's validator uses them (tag checker). JOSM's are GPL: they are downloaded on request, not shipped.")));
+        crate::theme::group_title(ui, tr("Rule files"), Some(tr("More checks, written in MapCSS as JOSM's validator rules are. Each rule picks objects by their tags and says what is wrong with them. Get JOSM's own or add any rule file.")));
         let sets = mapache_validator::rule_sets();
         for set in &sets {
             let name = set.name.clone();
@@ -651,7 +689,7 @@ impl SettingsWindow {
         });
         // ---- the user's own rules
         crate::theme::group_gap(ui);
-        crate::theme::group_title(ui, tr("My rules"), Some(tr("Rules of your own, without writing MapCSS: which objects, and what they must (or must not) have. They are saved as a rule file JOSM can use too.")));
+        crate::theme::group_title(ui, tr("My rules"), Some(tr("Rules of your own, without writing MapCSS, saying which objects and what they must (or must not) have. They are saved as a rule file JOSM can use too.")));
         let mut rules = st.my_rules.to_vec();
         let mut changed = false;
         let mut edit = None;
@@ -818,7 +856,7 @@ impl SettingsWindow {
         ui.horizontal(|ui| {
             ui.label(tr("Shortcuts like"));
             let mut josm = st.keymap_preset == "josm";
-            if crate::theme::switch(ui, &mut josm, "Mapache", "JOSM").on_hover_text(crate::i18n::trf("JOSM: its keys for the commands both editors have ({multipolygon} multipolygon, 1 and 3 zoom, {download} download…). Your own changes stay on top", &[("multipolygon", &icons::shortcut("Cmd+B")), ("download", &icons::shortcut("Cmd+Shift+Down"))])).changed() {
+            if crate::theme::switch(ui, &mut josm, "Mapache", "JOSM").on_hover_text(crate::i18n::trf("JOSM's keys for the commands both editors have ({multipolygon} multipolygon, 1 and 3 zoom, {download} download…). Your own changes stay on top", &[("multipolygon", &icons::shortcut("Cmd+B")), ("download", &icons::shortcut("Cmd+Shift+Down"))])).changed() {
                 out.push(Out::SetKeymapPreset(if josm { "josm" } else { "mapache" }));
             }
         });
@@ -1047,7 +1085,7 @@ impl SettingsWindow {
         let current = mapache_io::overpass::endpoint();
         let picked = public.iter().position(|(_, e)| *e == current);
         crate::theme::group_gap(ui);
-        crate::theme::group_title(ui, "Overpass", Some(tr("Where queries, large areas, polygons and lines come from on openstreetmap.org. The public instances are run by volunteers and are often busy: if one is slow, pick another.")));
+        crate::theme::group_title(ui, "Overpass", Some(tr("Where queries, large areas, polygons and lines come from on openstreetmap.org. The public instances are run by volunteers and are often busy. If one is slow, pick another.")));
         let other = picked.is_none() || self.overpass_other;
         let shown = match picked {
             Some(i) if !self.overpass_other => public[i].0.to_string(),
@@ -1108,7 +1146,7 @@ impl SettingsWindow {
         }
         let busy = self.overpass_probes.iter().any(|(_, _, a)| a.is_none());
         ui.add_space(space::M);
-        if ui.add_enabled(!busy, egui::Button::new(icons::with("gauge", tr("Test the instances")))).on_hover_text(tr("Asks each one a tiny query: how long it takes, and how recent its data is")).clicked() {
+        if ui.add_enabled(!busy, egui::Button::new(icons::with("gauge", tr("Test the instances")))).on_hover_text(tr("Asks each one a tiny query to see how long it takes and how recent its data is")).clicked() {
             let mut endpoints: Vec<String> = public.iter().map(|(_, e)| e.to_string()).collect();
             if !endpoints.iter().any(|e| e == current) {
                 endpoints.push(current.to_string());
@@ -1229,6 +1267,9 @@ fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
+/// Where translators start: the public repository's contributing guide.
+const TRANSLATING_URL: &str = "https://github.com/oxcar/mapache/blob/main/CONTRIBUTING.md#translations";
+
 /// General: the theme with its colors, the language, and what Mapache
 /// opens with.
 fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
@@ -1248,13 +1289,19 @@ fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     ui.horizontal_wrapped(|ui| {
         // Each language by its own name, so it can be found in any; the
         // ones still being translated say how far along they are.
-        for l in crate::i18n::languages() {
+        for (i, l) in crate::i18n::languages().into_iter().enumerate() {
+            if i > 0 {
+                ui.add(egui::Separator::default().vertical().spacing(crate::theme::space::S));
+            }
             let text = if l.percent < 100 { format!("{} · {} %", l.name, l.percent) } else { l.name.clone() };
             if ui.add(egui::Button::selectable(crate::i18n::current() == l.code, text)).clicked() {
                 out.push(Out::SetLanguage(&l.code));
             }
         }
     });
+    ui.add_space(crate::theme::space::M);
+    ui.hyperlink_to(icons::with("languages", tr("Help us translate Mapache")), TRANSLATING_URL)
+        .on_hover_text(tr("How to translate it, in the contributing guide"));
     crate::theme::group_gap(ui);
     crate::theme::group_title(ui, tr("Help"), None);
     let mut on = st.mode_help;
@@ -1262,7 +1309,7 @@ fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         if ui.checkbox(&mut on, tr("Show what to do in a map mode, over the map")).changed() {
             out.push(Out::SetModeHelp(on));
         }
-        crate::theme::info(ui, tr("Drawing, building mode, a new note, an area to download, and the modules' tools on the map (cutting a building, moving a sidewalk…): a blue tag at the top of the map says what each click does and how to leave."));
+        crate::theme::info(ui, tr("In drawing, building mode, a new note, an area to download and the modules' tools on the map (cutting a building, moving a sidewalk…), a blue tag at the top of the map says what each click does and how to leave."));
     });
     crate::theme::group_gap(ui);
     crate::theme::group_title(ui, tr("Updates"), None);
@@ -1307,7 +1354,7 @@ fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
                 }
             }
             (None, None) if off.stale => {
-                ui.label(RichText::new(icons::with("triangle-alert", tr("The wiki saved for offline use comes from an older Mapache: update it to use it"))).color(crate::theme::warning(ui)));
+                ui.label(RichText::new(icons::with("triangle-alert", tr("The wiki saved for offline use comes from an older Mapache. Update it to use it"))).color(crate::theme::warning(ui)));
                 if ui.small_button(tr("Update")).clicked() {
                     out.push(Out::Call(ActionCall::new("tag.wiki_offline", serde_json::json!({}))));
                 }
@@ -1347,7 +1394,7 @@ impl SettingsWindow {
         for (pack, on) in st.editor.presets.packs() {
             ui.horizontal(|ui| {
                 let mut enabled = on;
-                let builtin = pack.id == "id-tagging-schema";
+                let builtin = pack.is_built_in();
                 let name = if builtin { tr("iD tagging schema (built in)").to_string() } else { pack.name.clone() };
                 if ui.checkbox(&mut enabled, crate::theme::strong(name, crate::theme::size::BODY)).changed() {
                     out.push(Out::Call(ActionCall::new("preset.set_pack_enabled", json!({ "id": pack.id, "enabled": enabled }))));
@@ -1388,7 +1435,7 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
     ui.horizontal(|ui| {
         ui.label(crate::theme::strong(tr("Modules"), crate::theme::size::TITLE));
         ui.label(crate::theme::hint(crate::i18n::trnf("{on} of {n} on", "{on} of {n} on", all.len(), &[("on", &on)])));
-        crate::theme::info(ui, tr("Optional parts of the editor: each brings its own tools, checks and panels."));
+        crate::theme::info(ui, tr("Optional parts of the editor, each with its own tools, checks and panels."));
     });
     ui.add_space(crate::theme::space::M);
     for (info, enabled) in all {
@@ -1410,10 +1457,10 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
                             crate::theme::pill(ui, tr("On"));
                         }
                         if unavailable {
-                            crate::theme::warning_pill(ui, tr("Not on this map")).on_hover_text(tr("It works with real places, and this map's aren't on Earth: it does nothing here"));
+                            crate::theme::warning_pill(ui, tr("Not on this map")).on_hover_text(tr("It works with real places, and this map's aren't on Earth, so it does nothing here"));
                         }
                         if info.early {
-                            crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change: check what it does before uploading."));
+                            crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change, so check what it does before uploading."));
                         }
                     });
                 }
@@ -1427,7 +1474,7 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
             if let Some(title) = options.filter(|_| enabled)
                 && crate::theme::collapsible_with(ui, &format!("settings.module.{}", info.id), title, None, false, |ui| {
                     if info.id == "sidewalks" {
-                        crate::theme::info(ui, tr("For streets without width or lanes tags: sidewalks go half this width plus the distance beyond the kerb from their axis."));
+                        crate::theme::info(ui, tr("On streets without width or lanes tags, sidewalks go half this width plus the distance beyond the kerb from their axis."));
                     }
                 })
             {
@@ -1463,7 +1510,7 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
         });
     }
     if packs.is_empty() {
-        ui.label(crate::theme::hint(tr("No ontology packs yet: install one from the catalog below, add a file, or make one from the OSM wiki or the presets.")));
+        ui.label(crate::theme::hint(tr("No ontology packs yet. Install one from the catalog below, add a file, or make one from the OSM wiki or the presets.")));
     }
     for p in packs.iter() {
         let newer = p.catalog.as_ref().and_then(|c| cat.entry(c)).filter(|e| e.version != p.version);
@@ -1549,7 +1596,7 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
                 ui.label(crate::theme::hint(d));
             }
             if confirm.as_deref() == Some(e.id.as_str()) {
-                ui.label(trf("{licence}: Mapache downloads it from its source for your own use and converts it on this computer; it isn't shared.", &[("licence", &e.licence)]));
+                ui.label(trf("Under {licence}, Mapache downloads it from its source for your own use and converts it on this computer; it isn't shared.", &[("licence", &e.licence)]));
                 ui.horizontal(|ui| {
                     if ui.add_enabled(busy.is_none(), egui::Button::new(tr("Accept and install"))).clicked() {
                         out.push(Out::InstallOntology(json!({ "id": e.id, "accept_licence": true })));
@@ -1627,9 +1674,9 @@ fn lanes_drawing(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         ui.add_enabled_ui(o.repeat_arrows, |ui| {
             // TRANSLATORS: "Repeat turn arrows along the road" every … m.
             ui.label(tr("every"));
-            ui.add(egui::DragValue::new(&mut o.arrow_every).range(LANES_ARROW_EVERY).suffix(" m"));
+            ui.add(crate::theme::Number::new(&mut o.arrow_every).range(LANES_ARROW_EVERY).suffix(" m"));
         });
-        crate::theme::info(ui, tr("A lane that turns has its arrow again along the road, evenly, about this often, so you see where it starts. Off: one arrow before the road's end."));
+        crate::theme::info(ui, tr("A lane that turns has its arrow again along the road, evenly, about this often, so you see where it starts. When off, it has one arrow before the road's end."));
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut o.sign_lines, tr("Stop lines at signals, stops and give ways along the road"));
@@ -1675,7 +1722,7 @@ fn road_widths(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             };
             ui.label(label);
             let mut v = widths.get(*kind).copied().unwrap_or(*default) as f32;
-            if ui.add(egui::DragValue::new(&mut v).range(2.0..=40.0).speed(0.1).fixed_decimals(1).suffix(" m")).changed() {
+            if ui.add(crate::theme::Number::new(&mut v).step(0.1).range(2.0..=40.0).speed(0.1).fixed_decimals(1).suffix(" m")).changed() {
                 widths.insert(kind.to_string(), ((v * 10.0).round() / 10.0) as f64);
                 changed = true;
             }
@@ -1712,7 +1759,7 @@ fn mouse(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         ui.end_row();
         ui.horizontal(|ui| {
             ui.label(tr("Two fingers on a trackpad"));
-            crate::theme::info(ui, crate::i18n::trf("Pinching zooms, and so does {cmd} + scrolling. A trackpad that scrolls in steps, as a mouse wheel does, can't be told apart from one: it zooms.", &[("cmd", &cmd)]));
+            crate::theme::info(ui, crate::i18n::trf("Pinching zooms, and so does {cmd} + scrolling. A trackpad that scrolls in steps, as a mouse wheel does, can't be told apart from one, so it zooms.", &[("cmd", &cmd)]));
         });
         let mut pad = st.pad_pans;
         if crate::theme::switch(ui, &mut pad, tr("Zoom"), tr("Move the map")).changed() {
@@ -1723,7 +1770,7 @@ fn mouse(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
 }
 
 fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-    crate::theme::group_title(ui, tr("Map style"), Some(tr("Styles are MapCSS, as JOSM's: node/way/area/relation selectors with tag conditions (also regexes, numbers, classes, zoom ranges, parent > child, the style's options); color, width, z-index (draw layer 0–9), casings, dashes, fills, symbol shapes and outlines, icons, text labels, visibility. Rules Mapache can't draw yet are left out. The canvas block sets the background and selection colors. See crates/render/styles/ for the built-in ones.")));
+    crate::theme::group_title(ui, tr("Map style"), Some(tr("Styles are MapCSS, as JOSM's. They support node/way/area/relation selectors with tag conditions (also regexes, numbers, classes, zoom ranges, parent > child, the style's options); color, width, z-index (draw layer 0–9), casings, dashes, fills, symbol shapes and outlines, icons, text labels, visibility. Rules Mapache can't draw yet are left out. The canvas block sets the background and selection colors. See crates/render/styles/ for the built-in ones.")));
     let style = st.editor.view.style.as_str();
     ui.horizontal(|ui| {
         for (id, icon, label) in [("dark", "moon", "Dark"), ("light", "sun", "Light"), ("wireframe", "scan", "Wireframe")] {
@@ -1796,12 +1843,25 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         if ui.add(egui::Button::selectable(st.start_imagery.is_none(), "None")).clicked() {
             out.push(Out::SetStartImagery(None));
         }
-        for s in crate::imagery::builtin() {
+        for s in &st.imagery_offered {
             if ui.add(egui::Button::selectable(st.start_imagery.as_deref() == Some(s.id.as_str()), icons::with("image", &s.name))).clicked() {
                 out.push(Out::SetStartImagery(Some(s.id.clone())));
             }
         }
     });
+}
+
+/// An ignore key's title and, for one ignored on its objects, their ids:
+/// "code|title" (every one like it) or "code|title|n1,w2" (`issue_key`).
+/// A rule's title may hold "|" itself: the last part is ids only when it
+/// reads as ids.
+fn ignored_parts(key: &str) -> (&str, Option<&str>) {
+    let rest = key.split_once('|').map_or(key, |(_, r)| r);
+    let is_id = |s: &str| s.len() > 1 && matches!(s.as_bytes()[0], b'n' | b'w' | b'r') && s[1..].trim_start_matches('-').parse::<u64>().is_ok();
+    match rest.rsplit_once('|') {
+        Some((title, ids)) if ids.split(',').all(is_id) => (title, Some(ids)),
+        _ => (rest, None),
+    }
 }
 
 /// What Mapache opens with: an empty layer, the start window.
@@ -1877,5 +1937,19 @@ fn sev_label(s: &str) -> &'static str {
         "error" => tr("Error"),
         "info" => tr("Info"),
         _ => tr("Warning"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignore_keys_read_back() {
+        assert_eq!(ignored_parts("crossing_ways|Buildings overlap"), ("Buildings overlap", None));
+        assert_eq!(ignored_parts("fixme|Marked fixme|w-5,n12"), ("Marked fixme", Some("w-5,n12")));
+        // A rule's own "|", with or without objects.
+        assert_eq!(ignored_parts("rule|a|b"), ("a|b", None));
+        assert_eq!(ignored_parts("rule|a|b|w3"), ("a|b", Some("w3")));
     }
 }

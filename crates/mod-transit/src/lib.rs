@@ -28,7 +28,7 @@ pub struct PublicTransport;
 
 impl Module for PublicTransport {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "pt", name: "Public transport", description: "Bus routes (PTv2): checks, member sorting and a route summary", opt_in: true, early: true }
+        ModuleInfo { id: "pt", name: "Public transport", description: "Checks, member sorting and a route summary for bus routes (PTv2)", opt_in: true, early: true }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {
@@ -99,7 +99,7 @@ fn inspect_route(ds: &DataSet, r: RelIdx) -> Inspector {
     let ways = |v: &[mapache_core::WayIdx]| v.iter().map(|&w| Prim::Way(w)).collect::<Vec<_>>();
     let mut rows = Vec::new();
     if a.incomplete {
-        rows.push(Row::new("cloud-download", "Some members aren't downloaded: partial checks", Status::Info, vec![]));
+        rows.push(Row::new("cloud-download", "Some members aren't downloaded, so checks are partial", Status::Info, vec![]));
     }
     if ds.tag(rp, "public_transport:version") != Some("2") {
         rows.push(Row::new("tag", "Not marked public_transport:version=2", Status::Warning, vec![rp]));

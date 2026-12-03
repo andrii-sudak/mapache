@@ -227,7 +227,7 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     match &cli {
         Some(p) => copy_block(ui, "cli_path", &p.display().to_string()),
         None => {
-            ui.label(crate::theme::hint(tr("This build has no mapache-cli beside it: the builds handed out carry one.")));
+            ui.label(crate::theme::hint(tr("This build has no mapache-cli beside it. The builds handed out carry one.")));
         }
     }
 }

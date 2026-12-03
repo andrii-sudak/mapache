@@ -105,7 +105,7 @@ fn http() -> &'static ureq::Agent {
 /// A failed request in words (Mapillary answers 429 when asked too fast).
 fn why(e: ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(429) => crate::i18n::tr("The server is limiting requests: try again in a moment").to_string(),
+        ureq::Error::StatusCode(429) => crate::i18n::tr("The server is limiting requests. Try again in a moment").to_string(),
         ureq::Error::Timeout(_) => crate::i18n::tr("The server took too long to answer").to_string(),
         e => e.to_string(),
     }
@@ -648,7 +648,7 @@ impl Photos {
         if !earth {
             // Said once, when a street-level layer is shown.
             if !self.off_earth && (self.visible(Source::Panoramax) || self.visible(Source::Mapillary)) {
-                self.error = Some(crate::i18n::tr("Street-level photos are of real places: this map has none").to_string());
+                self.error = Some(crate::i18n::tr("Street-level photos are of real places, so this map has none").to_string());
             }
             self.off_earth = true;
             self.photos.retain(|p| p.source == "Local");

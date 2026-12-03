@@ -719,7 +719,7 @@ impl Tool for SplitLanes {
         };
         let ns = if put.is_empty() { nodes.clone() } else { let mut l = nodes.clone(); l.insert(seg + 1, cut); l };
         if cut == ns[0] || cut == ns[ns.len() - 1] {
-            return Err("That is the road's end: its lanes can change there already".into());
+            return Err("That is the road's end, so its lanes can change there already".into());
         }
         // Split with the new node in place, then put things back: the
         // command does it all again, in order.

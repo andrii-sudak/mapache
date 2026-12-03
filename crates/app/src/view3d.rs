@@ -1060,16 +1060,16 @@ impl View3d {
                     ui.checkbox(&mut self.imagery, tr("Imagery on the ground")).on_hover_text(tr("The map's top imagery under the 3D view, in place of the Ground and Water layers")).on_disabled_hover_text(tr("Show an imagery layer on the map first"));
                 });
                 ui.add_enabled_ui(self.earth, |ui| {
-                    ui.checkbox(&mut self.relief, tr("Terrain")).on_hover_text(tr("The ground's elevation, downloaded while on")).on_disabled_hover_text(tr("Elevation is of real places: this map has none, its ground is flat"));
+                    ui.checkbox(&mut self.relief, tr("Terrain")).on_hover_text(tr("The ground's elevation, downloaded while on")).on_disabled_hover_text(tr("Elevation is only for real places. This map has none, so its ground is flat"));
                 });
                 ui.add_enabled_ui(self.relief_on(), |ui| {
                     ui.indent("terrain_source", |ui| {
                         use crate::terrain::Source;
-                        ui.radio_value(&mut self.terrain_source, Source::Tiles, tr("Worldwide: Terrain Tiles")).on_hover_text(tr("AWS Terrain Tiles: about 30 m apart, and in towns partly the tops of buildings and trees"));
+                        ui.radio_value(&mut self.terrain_source, Source::Tiles, tr("Worldwide: Terrain Tiles")).on_hover_text(tr("Terrain Tiles from AWS, about 30 m apart, and in towns partly the tops of buildings and trees"));
                         ui.radio_value(&mut self.terrain_source, Source::Ign, tr("Spain: IGN MDT")).on_hover_text(tr("The IGN's bare-earth model, 5 m apart (LiDAR); Terrain Tiles outside Spain and at sea"));
                     });
                 });
-                ui.checkbox(&mut self.guessed, tr("Show guesses")).on_hover_text(tr("Tint in orange what is drawn with a usual value because it isn't tagged: a building's height, a road's width, a tree's height, a bridge's layer"));
+                ui.checkbox(&mut self.guessed, tr("Show guesses")).on_hover_text(tr("Tint in orange what is drawn with a usual value because it isn't tagged, such as a building's height, a road's width, a tree's height or a bridge's layer"));
             });
             let km = |r: u32| if r < 1000 { format!("{r} m") } else { format!("{} km", r / 1000) };
             ui.menu_button(crate::icons::with("radius", &km(self.reach)), |ui| {
@@ -1077,7 +1077,7 @@ impl View3d {
                 for r in REACHES {
                     ui.radio_value(&mut self.reach, r, km(r));
                 }
-                ui.label(crate::theme::hint(tr("Far: more to make and to draw; a big area of dense data needs a good GPU")));
+                ui.label(crate::theme::hint(tr("Farther means more to make and to draw; a big area of dense data needs a good GPU")));
             })
             .response
             .on_hover_text(tr("How far the view reaches"));
@@ -1086,7 +1086,7 @@ impl View3d {
             ui.checkbox(&mut self.select, tr("Select")).on_hover_text(tr("Point at things to light and name them, click to select them; off, the pointer only moves the view"));
             ui.checkbox(&mut self.follow, tr("Follow the map")).on_hover_text(tr("The view goes where the map's middle goes"));
             let mut walk = self.walk;
-            if ui.add(egui::Button::selectable(walk, crate::icons::with("footprints", tr("Walk")))).on_hover_text(crate::i18n::trf("Walk at eye height: drag to look around, W A S D to move ({shift} faster)", &[("shift", &crate::icons::shortcut("Shift"))])).clicked() {
+            if ui.add(egui::Button::selectable(walk, crate::icons::with("footprints", tr("Walk")))).on_hover_text(crate::i18n::trf("Walk at eye height. Drag to look around, W A S D to move ({shift} faster)", &[("shift", &crate::icons::shortcut("Shift"))])).clicked() {
                 walk = !walk;
                 self.set_walk(walk);
             }
@@ -1122,7 +1122,7 @@ impl View3d {
         });
         if layers.is_empty() {
             ui.add_space(crate::theme::space::L);
-            ui.label(crate::theme::hint(tr("Nothing to draw: turn on the 3D view or Buildings module in Settings → Modules")));
+            ui.label(crate::theme::hint(tr("Nothing to draw. Turn on the 3D view or Buildings module in Settings → Modules")));
         }
         // The view, with a status line under it.
         let line = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
@@ -1167,11 +1167,11 @@ impl View3d {
                 if ui.button(crate::icons::with("picture-in-picture", tr("Into the main window"))).on_hover_text(tr("Show the 3D view inside Mapache's window again")).clicked() {
                     self.separate = false;
                 }
-            } else if ui.button(crate::icons::with("external-link", tr("Own window"))).on_hover_text(tr("Show the 3D view in a window of its own: move it to another screen or desktop, make it full screen")).clicked() {
+            } else if ui.button(crate::icons::with("external-link", tr("Own window"))).on_hover_text(tr("Show the 3D view in a window of its own, to move it to another screen or desktop or make it full screen")).clicked() {
                 self.separate = true;
             }
         }
-        if ui.button(crate::icons::with("download", tr("Export…"))).on_hover_text(tr("Write what the view shows as glTF (.glb) or OBJ: around where it looks, as far as it reaches, its layers and terrain")).clicked() {
+        if ui.button(crate::icons::with("download", tr("Export…"))).on_hover_text(tr("Write what the view shows as glTF (.glb) or OBJ, around where it looks and as far as it reaches, with its layers and terrain")).clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name("3d-view.glb").add_filter("glTF", &["glb"]).add_filter("OBJ", &["obj"]).save_file() {
                 out.push(ActionCall::new("view3d.export", self.export_params(layers, &path.to_string_lossy())));
             }

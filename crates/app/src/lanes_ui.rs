@@ -405,7 +405,7 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     let park = [0, 1].map(|i| park_code(p.parking[i].kind.as_deref(), p.parking[i].orientation.as_deref()));
     let strips = strips(p.oneway, nf, nb, nc, &p.cycle, park, p.left_hand);
     if p.tagged && nf + nb + nc as usize == 0 {
-        ui.label(crate::theme::hint(tr("No lanes marked (lanes=0): add them with +.")));
+        ui.label(crate::theme::hint(tr("No lanes marked (lanes=0). Add them with +.")));
     } else if p.tagged {
         ui.label(crate::theme::hint(tr("Click a lane to give it its arrows.")));
     } else {
@@ -894,7 +894,7 @@ pub(crate) fn turned(painter: &egui::Painter, text: String, c: Pos2, travel: Vec
 pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec<ActionCall>) {
     use mapache_mod_lanes::connectivity::{format, parse, LaneId, Links};
     if c.through > 0 {
-        ui.label(crate::theme::hint(tr("A road goes through the junction: split it here to connect its lanes.")));
+        ui.label(crate::theme::hint(tr("A road goes through the junction. Split it here to connect its lanes.")));
         if ui.button(icons::with("scissors", tr("Split the roads here"))).clicked() {
             out.push(ActionCall::new("tool.lanes_split_junction", json!({ "node": c.node })));
         }
@@ -1104,7 +1104,7 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     let a = &c.arms[from];
     ui.label(RichText::new(trf("Coming in on {road}", &[("road", &a.label)])).strong());
     match lane {
-        Some(LaneId::N(k)) => ui.label(trf("Lane {n} picked: click the lanes it goes on to.", &[("n", &k)])),
+        Some(LaneId::N(k)) => ui.label(trf("Lane {n} picked. Click the lanes it goes on to.", &[("n", &k)])),
         Some(LaneId::Bw) => ui.label(tr("The centre lane picked: click the lanes it goes on to.")),
         None => ui.label(crate::theme::hint(tr("Click one of its lanes to connect it."))),
     };

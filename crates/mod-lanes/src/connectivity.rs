@@ -441,7 +441,7 @@ impl Tool for ConnectLanes {
             id: "lanes_connect",
             icon: "git-merge",
             name: "Connect lanes",
-            description: "Which lanes of a road go on to which of another at a junction: a connectivity relation (params: node, from, to: way ids, value: 1:1|2:2,(3); null for none, as usual)",
+            description: "Which lanes of a road go on to which of another at a junction, as a connectivity relation (params: node, from, to: way ids, value: 1:1|2:2,(3); null for none, as usual)",
             category: Category::Panel,
             shortcut: None,
             params: vec![],

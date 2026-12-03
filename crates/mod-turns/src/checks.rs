@@ -73,7 +73,7 @@ pub fn restriction_issues(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
             if !ns.contains(&n) {
                 out.push(issue(Severity::Error, "turn_broken", "Turn restriction is broken", format!("its {role} road doesn't reach the junction"), vec![rp, Prim::Way(w)]));
             } else if !ends_at(w) && !ds.way(w).is_closed() {
-                out.push(issue(Severity::Error, "turn_broken", "Turn restriction is broken", format!("its {role} road runs through the junction: split it there"), vec![rp, Prim::Way(w), Prim::Node(n)]));
+                out.push(issue(Severity::Error, "turn_broken", "Turn restriction is broken", format!("its {role} road runs through the junction, so split it there"), vec![rp, Prim::Way(w), Prim::Node(n)]));
             }
         }
     }

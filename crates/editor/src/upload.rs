@@ -63,7 +63,7 @@ impl UploadOutcome {
             Some(e) => {
                 let (n, total) = (self.uploaded, self.total);
                 let list = self.changesets.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
-                Err(format!("uploaded {n} of {total} changes (changesets {list}), then: {e}"))
+                Err(format!("uploaded {n} of {total} changes (changesets {list}), then stopped ({e})"))
             }
             None => Ok(json!({ "changesets": self.changesets, "uploaded": self.uploaded, "server": self.server })),
         }

@@ -53,6 +53,7 @@ settings.json (the development server by default), or the one its
 (\"live\" for openstreetmap.org).";
 
 fn main() -> ExitCode {
+    mapache_io::api::set_version(env!("MAPACHE_VERSION"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("actions") => actions(&args[1..]),

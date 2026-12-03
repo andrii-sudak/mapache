@@ -212,6 +212,11 @@ fn palette(v: &mut egui::Visuals, light: bool, accent: Color32, link: Option<Col
     v.extreme_bg_color = sunken;
     v.code_bg_color = sunken;
     v.window_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(190) } else { grey(26) });
+    // Compact shadows, straight below (egui's fall far to the right and
+    // down): windows a little more than menus.
+    let shade = |a: u8| Color32::from_black_alpha(if light { a / 2 } else { a });
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: shade(90) };
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 2], blur: 6, spread: 0, color: shade(80) };
     v.window_corner_radius = 6.0.into();
     v.menu_corner_radius = 5.0.into();
     v.selection.bg_fill = accent;
@@ -291,7 +296,7 @@ pub fn user_link(ui: &mut egui::Ui, web: &str, user: &str) -> egui::Response {
     let site = web.trim_start_matches("https://").trim_end_matches('/');
     let color = ui.visuals().hyperlink_color;
     ui.hyperlink_to(egui::RichText::new(user).color(color), url)
-        .on_hover_text(crate::i18n::trf("{user} on {site}: edits, notes, send a message", &[("user", &user), ("site", &site)]))
+        .on_hover_text(crate::i18n::trf("See {user}'s edits and notes on {site}, or send a message", &[("user", &user), ("site", &site)]))
 }
 
 /// A question to answer before going on: a title, what it means
@@ -794,4 +799,209 @@ pub fn list_row(ui: &mut egui::Ui, selected: bool, text: &str, weak: bool) -> eg
     let pos = egui::pos2(rect.left() + space::M, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(pos, galley, color);
     resp
+}
+
+/// Room each side of a [`Number`] for its arrow.
+const STEP_ARROW: f32 = 14.0;
+/// How long an arrow is held before it steps again and again, and how
+/// often then (seconds).
+const STEP_DELAY: f64 = 0.4;
+const STEP_EVERY: f64 = 0.06;
+
+/// A number dragged sideways or typed (double click), as
+/// `egui::DragValue`, with an arrow each side that says it can be dragged
+/// and steps it: by `step` a click, again and again while held, ten steps
+/// with Shift. An arrow at the end of the range is greyed out.
+pub struct Number<'a, N: egui::emath::Numeric> {
+    value: &'a mut N,
+    step: f64,
+    range: Option<std::ops::RangeInclusive<f64>>,
+    speed: Option<f64>,
+    suffix: String,
+    decimals: Option<usize>,
+}
+
+impl<'a, N: egui::emath::Numeric> Number<'a, N> {
+    /// Steps of 1 unless [`Self::step`] says otherwise.
+    pub fn new(value: &'a mut N) -> Self {
+        Number { value, step: 1.0, range: None, speed: None, suffix: String::new(), decimals: None }
+    }
+    pub fn range<M: egui::emath::Numeric>(mut self, range: std::ops::RangeInclusive<M>) -> Self {
+        self.range = Some(range.start().to_f64()..=range.end().to_f64());
+        self
+    }
+    pub fn speed(mut self, speed: impl Into<f64>) -> Self {
+        self.speed = Some(speed.into());
+        self
+    }
+    pub fn suffix(mut self, suffix: impl ToString) -> Self {
+        self.suffix = suffix.to_string();
+        self
+    }
+    pub fn fixed_decimals(mut self, decimals: usize) -> Self {
+        self.decimals = Some(decimals);
+        self
+    }
+    /// What an arrow adds or takes away.
+    pub fn step(mut self, step: f64) -> Self {
+        self.step = step;
+        self
+    }
+}
+
+impl<N: egui::emath::Numeric> egui::Widget for Number<'_, N> {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        let Number { value, step, range, speed, suffix, decimals } = self;
+        let (lo, hi) = range.as_ref().map_or((f64::NEG_INFINITY, f64::INFINITY), |r| (*r.start(), *r.end()));
+        let mut drag = egui::DragValue::new(&mut *value).suffix(suffix);
+        if let Some(r) = range {
+            drag = drag.range(r);
+        }
+        if let Some(s) = speed {
+            drag = drag.speed(s);
+        }
+        if let Some(d) = decimals {
+            drag = drag.fixed_decimals(d);
+        }
+        // Room for the arrows, the value in the middle.
+        let mut resp = ui
+            .scope(|ui| {
+                let s = ui.spacing_mut();
+                s.button_padding.x += STEP_ARROW;
+                s.interact_size.x += 2.0 * STEP_ARROW;
+                ui.add(drag)
+            })
+            .inner;
+        // Typed: a text field, without arrows.
+        if resp.has_focus() {
+            return resp;
+        }
+        let now = value.to_f64();
+        let mut steps = 0i32;
+        for (dir, side) in [(-1i32, "less"), (1, "more")] {
+            let r = resp.rect;
+            let rect = if dir < 0 { egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + STEP_ARROW, r.max.y)) } else { egui::Rect::from_min_max(egui::pos2(r.max.x - STEP_ARROW, r.min.y), r.max) };
+            let can = if dir < 0 { now > lo } else { now < hi };
+            let id = resp.id.with(side);
+            // Clicked and dragged too, so the value under it isn't dragged
+            // from there (egui looks for each apart): a plain pointer.
+            let arrow = ui.interact(rect, id, egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Default);
+            if can {
+                steps += dir * held_steps(ui, &arrow);
+            }
+            let v = ui.visuals();
+            if can && arrow.hovered() {
+                let w = v.widgets.hovered;
+                let round = w.corner_radius;
+                let corners = if dir < 0 { egui::CornerRadius { nw: round.nw, sw: round.sw, ..Default::default() } } else { egui::CornerRadius { ne: round.ne, se: round.se, ..Default::default() } };
+                ui.painter().rect_filled(rect.shrink(w.bg_stroke.width), corners, w.bg_fill);
+            }
+            // The whole control's outline, as when its middle is pointed at.
+            if arrow.hovered() {
+                let w = v.widgets.hovered;
+                ui.painter().rect_stroke(resp.rect, w.corner_radius, w.bg_stroke, egui::StrokeKind::Inside);
+            }
+            let colour = if !can || !ui.is_enabled() { v.weak_text_color().gamma_multiply(0.4) } else if arrow.hovered() { v.strong_text_color() } else { v.weak_text_color() };
+            let (c, h) = (rect.center(), 3.5);
+            let tip = egui::pos2(c.x + dir as f32 * h / 2.0, c.y);
+            let back = c.x - dir as f32 * h / 2.0;
+            ui.painter().add(egui::Shape::line(vec![egui::pos2(back, c.y - h), tip, egui::pos2(back, c.y + h)], egui::Stroke::new(1.5, colour)));
+            resp = resp.union(arrow);
+        }
+        if steps != 0 {
+            let times = if ui.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+            let next = ((now + steps as f64 * step * times).clamp(lo, hi) * 1e6).round() / 1e6;
+            if next != now {
+                *value = N::from_f64(next);
+                resp.mark_changed();
+            }
+        }
+        resp
+    }
+}
+
+/// How many steps an arrow gives this frame: one when pressed, then,
+/// held a while, one every [`STEP_EVERY`].
+fn held_steps(ui: &egui::Ui, arrow: &egui::Response) -> i32 {
+    let id = arrow.id;
+    if !arrow.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<u32>(id));
+        return 0;
+    }
+    let (now, start) = ui.input(|i| (i.time, i.pointer.press_start_time()));
+    let held = now - start.unwrap_or(now);
+    let due = 1 + if held > STEP_DELAY { ((held - STEP_DELAY) / STEP_EVERY) as u32 + 1 } else { 0 };
+    let done = ui.data(|d| d.get_temp::<u32>(id)).unwrap_or(0);
+    ui.data_mut(|d| d.insert_temp(id, due));
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STEP_EVERY));
+    due.saturating_sub(done) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
+
+    /// One frame of a window holding a [`Number`] of `v` (0 to 3, steps
+    /// of 0.5) with `events`; its rect.
+    fn frame(ctx: &egui::Context, v: &mut f64, events: Vec<Event>, modifiers: Modifiers) -> egui::Rect {
+        frame_cursor(ctx, v, events, modifiers).0
+    }
+
+    /// The same, and the pointer's cursor after it.
+    fn frame_cursor(ctx: &egui::Context, v: &mut f64, mut events: Vec<Event>, modifiers: Modifiers) -> (egui::Rect, egui::CursorIcon) {
+        let mut rect = egui::Rect::NOTHING;
+        events.insert(0, Event::ModifiersChanged(modifiers));
+        let input = RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            rect = ui.add(Number::new(v).range(0.0..=3.0).step(0.5).suffix(" m")).rect;
+        });
+        out.textures_delta.clear();
+        (rect, out.platform_output.cursor_icon)
+    }
+
+    fn click(ctx: &egui::Context, v: &mut f64, at: egui::Pos2, modifiers: Modifiers) {
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers };
+        frame(ctx, v, vec![Event::PointerMoved(at), button(true)], modifiers);
+        frame(ctx, v, vec![button(false)], modifiers);
+        frame(ctx, v, vec![Event::PointerGone], Modifiers::NONE);
+    }
+
+    #[test]
+    fn the_arrows_step_the_number() {
+        let ctx = egui::Context::default();
+        let mut v = 1.0;
+        let r = frame(&ctx, &mut v, Vec::new(), Modifiers::NONE);
+        let (less, more) = (pos2(r.left() + 4.0, r.center().y), pos2(r.right() - 4.0, r.center().y));
+        click(&ctx, &mut v, more, Modifiers::NONE);
+        assert_eq!(v, 1.5);
+        click(&ctx, &mut v, less, Modifiers::NONE);
+        click(&ctx, &mut v, less, Modifiers::NONE);
+        assert_eq!(v, 0.5);
+        // Ten steps with Shift, no further than the range.
+        click(&ctx, &mut v, more, Modifiers::SHIFT);
+        assert_eq!(v, 3.0);
+        click(&ctx, &mut v, more, Modifiers::NONE);
+        assert_eq!(v, 3.0);
+    }
+
+    #[test]
+    fn only_the_middle_drags() {
+        let ctx = egui::Context::default();
+        let mut v = 1.0;
+        let r = frame(&ctx, &mut v, Vec::new(), Modifiers::NONE);
+        let less = pos2(r.left() + 4.0, r.center().y);
+        // A plain pointer on an arrow, the sideways one in the middle.
+        frame(&ctx, &mut v, vec![Event::PointerMoved(less)], Modifiers::NONE);
+        assert_eq!(frame_cursor(&ctx, &mut v, Vec::new(), Modifiers::NONE).1, egui::CursorIcon::Default);
+        frame(&ctx, &mut v, vec![Event::PointerMoved(r.center())], Modifiers::NONE);
+        assert_ne!(frame_cursor(&ctx, &mut v, Vec::new(), Modifiers::NONE).1, egui::CursorIcon::Default);
+        // Dragged from an arrow: one step, nothing dragged.
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(&ctx, &mut v, vec![Event::PointerMoved(less), button(less, true)], Modifiers::NONE);
+        let far = pos2(less.x + 60.0, less.y);
+        frame(&ctx, &mut v, vec![Event::PointerMoved(far)], Modifiers::NONE);
+        frame(&ctx, &mut v, vec![button(far, false)], Modifiers::NONE);
+        assert_eq!(v, 0.5);
+    }
 }

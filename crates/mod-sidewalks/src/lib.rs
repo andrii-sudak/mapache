@@ -76,7 +76,7 @@ pub fn cuts(ds: &DataSet, w: WayIdx) -> bool {
 
 impl Module for Sidewalks {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "sidewalks", name: "Sidewalks", description: "A street seen across: whether each side has a sidewalk, its pavement, width and state", opt_in: true, early: false }
+        ModuleInfo { id: "sidewalks", name: "Sidewalks", description: "A street seen across, showing whether each side has a sidewalk, and its pavement, width and state", opt_in: true, early: false }
     }
     fn apply_settings(&self, s: &mapache_editor::config::Settings) {
         crossings::set_road_widths(s.sidewalk_road_widths.clone());
@@ -416,7 +416,7 @@ pub fn sidewalk_inspector(ds: &DataSet, w: WayIdx) -> Inspector {
         map_modes: vec![mapache_editor::module::MapMode {
             label: "Free move".into(),
             icon: "move-horizontal",
-            hint: "Click where the sidewalk should run: it moves sideways there, its crossings and footways sliding along".into(),
+            hint: "Click where the sidewalk should run. It moves sideways there, its crossings and footways sliding along".into(),
             action: "tool.sidewalk_shift".into(),
             anywhere: true,
             start: false,

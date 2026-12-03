@@ -29,7 +29,7 @@ impl Grants {
             match part {
                 "files" => g.files = true,
                 "network" => g.network = true,
-                "upload" => return Err("upload can't be granted: only the user uploads, from the app or `mapache-cli do osm.upload`".into()),
+                "upload" => return Err("upload can't be granted. Only the user uploads, from the app or `mapache-cli do osm.upload`".into()),
                 other => return Err(format!("unknown access \"{other}\" (files, network)")),
             }
         }
@@ -125,7 +125,7 @@ impl Editor {
         // Looked at in a batch's calls too, at any depth.
         for (id, _) in calls_within(&call.action, &call.params) {
             match id.as_str() {
-                "edit.history_go" => return Err("edit.history_go moves the user's history: an agent takes back its own steps with edit.undo".into()),
+                "edit.history_go" => return Err("edit.history_go moves the user's history. An agent takes back its own steps with edit.undo".into()),
                 // What can lose the user's work outside the history.
                 "session.reset" | "layer.merge" => return Err(format!("{id} is the user's: it can lose work that can't be undone")),
                 // `layer.close` of a layer with unsaved edits is refused
@@ -138,7 +138,7 @@ impl Editor {
             let undo = call.action == "edit.undo";
             let (u, r) = self.layer().map(|l| l.history.last_by()).unwrap_or((None, None));
             if (if undo { u } else { r }) != Some(agent) {
-                return Err(format!("the {} step isn't yours: an agent only undoes and redoes its own", if undo { "last" } else { "next" }));
+                return Err(format!("the {0} step isn't yours, and an agent only undoes and redoes its own", if undo { "last" } else { "next" }));
             }
         }
         self.acting = Some(agent.to_string());
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(Grants::parse("").unwrap(), Grants::NONE);
         assert_eq!(Grants::parse("none").unwrap(), Grants::NONE);
         assert_eq!(Grants::parse("files, network").unwrap(), Grants { files: true, network: true });
-        assert!(Grants::parse("upload").unwrap_err().contains("only the user"));
+        assert!(Grants::parse("upload").unwrap_err().contains("Only the user"));
         assert!(Grants::parse("disk").is_err());
     }
 

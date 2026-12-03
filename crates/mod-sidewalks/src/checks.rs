@@ -43,7 +43,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     let Prim::Way(w) = p else { return };
     let pedestrian = footway == Some("sidewalk") || is_crossing_way;
     if pedestrian && ds.tag(p, "kerb").is_some() {
-        out.push(issue(Severity::Warning, "sw_kerb_on_way", "Kerb tagged on a way", "kerbs are points: barrier=kerb nodes where it meets the kerb".into(), vec![p], set_tags(json!({ "kerb": null }), "Remove kerb=*")));
+        out.push(issue(Severity::Warning, "sw_kerb_on_way", "Kerb tagged on a way", "kerbs are points, barrier=kerb nodes where it meets the kerb".into(), vec![p], set_tags(json!({ "kerb": null }), "Remove kerb=*")));
     }
     if pedestrian && ds.tag(p, "surface").is_none() {
         out.push(issue(Severity::Info, "sw_surface", "Sidewalk or crossing without surface", "surface=* tells how accessible it is".into(), vec![p], None));
@@ -100,7 +100,7 @@ fn street(ds: &DataSet, w: WayIdx, out: &mut Vec<Issue>) {
                 Severity::Warning,
                 "sw_separate_missing",
                 "Street says its sidewalk is drawn apart, but none is",
-                format!("{name} side: no footway=sidewalk along it"),
+                format!("No footway=sidewalk along the {name} side"),
                 vec![p],
                 Some(Fix::new("Draw it", "tool.sidewalk_draw", json!({ "way": ds.osm_id(p).to_string(), "side": name }))),
             )),
@@ -108,7 +108,7 @@ fn street(ds: &DataSet, w: WayIdx, out: &mut Vec<Issue>) {
                 Severity::Warning,
                 "sw_twice",
                 "Sidewalk mapped twice",
-                format!("{name} side: tagged on the street and drawn apart"),
+                format!("{name} side is tagged on the street and also drawn apart"),
                 vec![p],
                 Some(Fix::new("Say it's drawn apart", "tool.sidewalk_set", json!({ "way": ds.osm_id(p).to_string(), "side": name, "key": "presence", "value": "separate" }))),
             )),

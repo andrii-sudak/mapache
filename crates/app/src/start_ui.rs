@@ -177,7 +177,7 @@ fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &
     if let Some((map, host)) = &st.mode {
         ui.add_space(theme::space::S);
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(icons::with("map", &trf("{map} mode: what you upload goes to {host}, a fictional world shared with other mappers, not to OpenStreetMap.", &[("map", map), ("host", host)]))).color(theme::warning(ui)));
+            ui.label(egui::RichText::new(icons::with("map", &trf("In {map} mode, what you upload goes to {host}, a fictional world shared with other mappers, not to OpenStreetMap.", &[("map", map), ("host", host)]))).color(theme::warning(ui)));
             if ui.link(tr("Change")).clicked() {
                 out.push(StartOut::Settings("services"));
             }
@@ -186,7 +186,7 @@ fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &
     if let Some(host) = &st.dev_server {
         ui.add_space(theme::space::S);
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(icons::with("flask-conical", &trf("Development server: what you upload goes to {host}, for trying things out, not to OpenStreetMap.", &[("host", host)]))).color(theme::warning(ui)));
+            ui.label(egui::RichText::new(icons::with("flask-conical", &trf("Development server. What you upload goes to {host}, for trying things out, not to OpenStreetMap.", &[("host", host)]))).color(theme::warning(ui)));
             if ui.link(tr("Change")).clicked() {
                 out.push(StartOut::Settings("services"));
             }

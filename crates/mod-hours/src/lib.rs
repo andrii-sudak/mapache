@@ -99,7 +99,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
 
 impl Module for Hours {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "hours", name: "Opening hours", description: "Opening hours as a week: see each day's hours and set them by typing or dragging", opt_in: true, early: false }
+        ModuleInfo { id: "hours", name: "Opening hours", description: "Opening hours as a week, to see each day's hours and set them by typing or dragging", opt_in: true, early: false }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

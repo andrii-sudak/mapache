@@ -235,7 +235,7 @@ fn perpendicular_pair(ds: &DataSet, sel: &[Prim]) -> Result<(WayIdx, WayIdx), St
     }
     let shared = ds.way(b).nodes.iter().filter(|n| ds.way(a).nodes.contains(n)).collect::<std::collections::HashSet<_>>().len();
     if shared > 1 {
-        return Err("The ways share more than one node: the second can't turn".into());
+        return Err("The ways share more than one node, so the second can't turn".into());
     }
     Ok((a, b))
 }
@@ -518,7 +518,7 @@ impl Tool for Orthogonalize {
             return Err(last_err);
         }
         let name = if skipped > 0 {
-            let skipped = mapache_core::text::trn("{n} skipped: not orthogonal", "{n} skipped: not orthogonal", skipped);
+            let skipped = mapache_core::text::trn("{n} skipped as not orthogonal", "{n} skipped as not orthogonal", skipped);
             mapache_core::text::trnf("Orthogonalize {n} way ({skipped})", "Orthogonalize {n} ways ({skipped})", done, &[("skipped", &skipped)])
         } else {
             mapache_core::text::trn("Orthogonalize {n} way", "Orthogonalize {n} ways", done)
