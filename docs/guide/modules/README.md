@@ -4,8 +4,10 @@ English · [Español](../es/modules/README.md)
 
 Optional parts of the editor are modules: each brings its own tools,
 validator checks and a panel for the selection. Every module is off until
-you turn it on in Settings → Modules, where each is a card (the ones on
-have an "On" badge) with its options folded underneath. Those marked
+you turn it on in Settings > Modules, which lists them all (the ones on
+have an "On" badge). A module with options of its own gets a page under
+Modules in the sidebar while it's on, as Settings > Modules > Lanes;
+its Options button goes there too. Those marked
 **Early development** come last: they work, but much is still missing.
 
 | Module | For |

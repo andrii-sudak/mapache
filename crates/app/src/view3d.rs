@@ -1016,7 +1016,7 @@ impl View3d {
             let max = self.maximized && self.room.is_positive();
             // Its own title bar: maximize beside close, as the system's.
             // Maximized, it fills its room (not placed as windows are).
-            let w = if max { egui::Window::new(tr("3D view")).id(id.with("max")) } else { crate::theme::window(ctx, tr("3D view"), id) }.title_bar(false).collapsible(false);
+            let w = if max { egui::Window::new(tr("3D view")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::window(ctx, tr("3D view"), id) }.title_bar(false).collapsible(false);
             let w = if max { w.fixed_rect(self.room) } else { w.default_size([1000.0, 640.0]) };
             w.show(ctx, |ui| {
                 crate::theme::window_bar(ui, &crate::icons::with("box", tr("3D view")), &mut self.maximized, &mut open);

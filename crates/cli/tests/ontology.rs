@@ -143,9 +143,10 @@ fn oswm_pack() {
     };
     let (crossing, codes) = per(0);
     assert_eq!(crossing, "Crossing ⊂ Footway ⊂ Pathway");
-    // zebra → uncontrolled; surface expected (the sidewalks module's
-    // sw_surface stands for it, so skipped); 1 kerb of 2 (sw_crossing_kerbs).
-    assert_eq!(codes, ["onto_replace:crossing"], "{:?}", a[2]);
+    // The sidewalks module's checks stand for OSWM's here, so skipped:
+    // zebra → uncontrolled (sw_zebra), surface expected (sw_surface), 1
+    // kerb of 2 (sw_crossing_kerbs).
+    assert!(codes.is_empty(), "{:?}", a[2]);
     let (sidewalk, codes) = per(1);
     assert_eq!(sidewalk, "Sidewalk ⊂ Footway ⊂ Pathway");
     assert_eq!(codes, ["onto_suspicious:name"]);

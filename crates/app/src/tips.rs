@@ -22,7 +22,7 @@ pub const TIPS: &[&str] = &[
     "Review & Upload Changes ({review}) shows each change before it goes, and what the validator found.",
     "Drag a node onto another to merge them, or onto a way to join it there; {alt} places it freely and {shift} slides it along its way.",
     "Drag the dot in the middle of a selected way's segment to add a node there.",
-    "Show Only the Selection (View menu) hides everything else, to work on a crowded spot.",
+    "Focus on the Selection (View menu) hides everything else, to work on a crowded spot.",
     "The Issues tab of the left panel lists what the validator found; click one to go to it.",
     "Modules add tools for buildings, lanes, sidewalks, turn restrictions, public transport and more. Find them in Settings > Modules.",
     "With the 3D view or Buildings module on, the box in the top bar shows the area around the selection in 3D, buildings with their heights and roofs.",

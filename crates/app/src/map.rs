@@ -26,6 +26,9 @@ use serde_json::{json, Value};
 /// leaving small things out zoomed far out is for big data (a city, a
 /// country), and with a few objects it only hides them.
 const FEW_NODES: usize = 20_000;
+/// Points still show zoomed far out when around the view there are at
+/// most this many (in a big layer, a quiet area doesn't look empty).
+const FEW_POINTS: usize = 2_000;
 /// Below this many meters per point, way vertices are shown and pickable.
 const VERTEX_SCALE: f64 = 1.2;
 const PICK_PX: f32 = 7.0;
@@ -353,6 +356,8 @@ pub struct MapView {
     pub lanes_look: crate::lanes_mesh::Look,
     /// How opaque roads drawn with their lanes are (0.2 to 1).
     pub lanes_opacity: f32,
+    /// How opaque the analysis heatmap's cells are (0 to 1).
+    pub grid_opacity: f32,
     /// The drawn rectangle, editable until confirmed (projected min, max).
     pub pending_area: Option<(EastNorth, EastNorth)>,
     /// Panning with the right or middle button (or the left with Space
@@ -498,6 +503,7 @@ impl Default for MapView {
             lanes_scale: LANES_SCALE,
             lanes_look: Default::default(),
             lanes_opacity: 1.0,
+            grid_opacity: f32::from(crate::analysis_ui::HEATMAP_OPACITY) / 100.0,
             pending_area: None,
             button_pan: false,
             drag_pans: false,
@@ -732,7 +738,7 @@ impl MapView {
             return None;
         }
         let selected = |w: WayIdx| selection.contains(&Prim::Way(w)) && ds.is_live(Prim::Way(w));
-        match self.pick(ds, p, &FxHashSet::default())? {
+        match self.pick_data(ds, p, &FxHashSet::default())? {
             Hit::Node(n) if keys.alt => {
                 let way = ds.ways_of(n).find(|&w| selected(w))?;
                 Some(QuickEdit::Remove { way, node: n, result: mapache_core::edit::node_removal(ds, way, n) })
@@ -1023,12 +1029,17 @@ impl MapView {
             let active = editor.active_index();
             let mut order: Vec<usize> = (0..editor.layers().len()).filter(|&i| editor.layers()[i].visible).collect();
             order.sort_by_key(|&i| Some(i) == active);
+            let view = self.view_bbox();
+            // Focus mode: only a few objects drawn, so all of them, at any
+            // zoom.
+            let focus = !editor.view.filters.only.is_empty();
             let draws = order
                 .into_iter()
                 .filter_map(|i| {
                     let l = &editor.layers()[i];
                     let scene = self.scenes.get(&l.uid)?;
-                    let few = l.ds.node_count() <= FEW_NODES;
+                    let few = focus || l.ds.node_count() <= FEW_NODES;
+                    let few_points = few || l.ds.nodes_near_count(&view) <= FEW_POINTS;
                     Some(LayerDraw {
                         uid: l.uid,
                         view: ViewUniform {
@@ -1038,11 +1049,13 @@ impl MapView {
                             viewport: [self.rect.width() * ppp, self.rect.height() * ppp],
                             show_vertices: if self.shows_vertices() && Some(i) == active { 1.0 } else { 0.0 },
                             point_scale: match self.scale {
+                                // In focus: few, each worth seeing.
+                                _ if focus => 1.0,
                                 s if s < 1.0 => 1.0,
                                 s if s < 3.0 => 0.75,
                                 s if s < 8.0 => 0.5,
                                 s if s < 25.0 => 0.35,
-                                _ if few => 0.35,
+                                _ if few_points => 0.35,
                                 _ => 0.0,
                             },
                             alpha: if Some(i) == active { 1.0 } else { 0.4 },
@@ -1090,7 +1103,7 @@ impl MapView {
             if editor.modules().any(|(m, on)| on && m.id == "turns") {
                 self.draw_turn_signs(&painter, &l.ds);
             }
-            if l.ds.node_count() > FEW_NODES {
+            if l.ds.node_count() > FEW_NODES && editor.view.filters.only.is_empty() {
                 self.draw_lod_hint(&painter);
             }
             self.draw_overlays(&painter, &l.ds, &l.selection, preview);
@@ -1251,7 +1264,7 @@ impl MapView {
             Gesture::Move { moving, .. } => moving.clone(),
             _ => FxHashSet::default(),
         };
-        self.hover = pointer.and_then(|p| self.pick(ds, p, &skip));
+        self.hover = pointer.and_then(|p| self.pick_data(ds, p, &skip));
         let keys = ui.input(|i| i.modifiers) | modifiers_hook();
         self.quick = match (&self.gesture, pointer) {
             (Gesture::Idle, Some(p)) if self.drawing.is_none() && self.rect_mode.is_none() => self.quick_edit(ds, &l.selection, p, keys),
@@ -1349,8 +1362,14 @@ impl MapView {
             // drag is only recognized a few pixels later, by when a node
             // can be out of reach (and the way under it got picked).
             let press = press_pos(ui, &response).unwrap_or_default();
-            let hit = self.pick(ds, press, &FxHashSet::default());
+            let hit = self.pick_data(ds, press, &FxHashSet::default());
             let alt = ui.input(|i| i.modifiers.alt);
+            // On the heatmap a drag only moves the map: what is under it
+            // is picked a cell at a time.
+            if self.grid_cell_at(press).is_some() {
+                self.start_pan(ui, response);
+                return;
+            }
             let midpoint = self.midpoints(ds, &l.selection).into_iter().find(|m| m.2.distance(press) <= MIDPOINT_REACH);
             self.gesture = match (drag_start(self.drag_pans, hit.is_some(), midpoint.is_some(), shift, alt), hit, midpoint) {
                 (DragStart::Insert, _, Some((way, index, _))) => Gesture::Insert { way, index, at: self.to_world(press) },
@@ -1606,17 +1625,21 @@ impl MapView {
                         }
                         return;
                     }
+                    // The analysis heatmap on: where it has cells, a click
+                    // picks a cell, which selects its objects (Shift: adds
+                    // them); what lies under it can't be picked there.
+                    if let Some(c) = self.grid_cell_at(p) {
+                        let mut all = if shift { l.selection.clone() } else { Vec::new() };
+                        all.extend(c.behind.iter().filter(|p| !all.contains(p)).copied().collect::<Vec<_>>());
+                        out.push(if all.is_empty() { ActionCall::new("selection.clear", Value::Null) } else { select(ds, &all) });
+                        return;
+                    }
                     let data_hit = self.pick(ds, p, &FxHashSet::default());
                     match data_hit {
                         Some(h) if shift => out.push(ActionCall::new("selection.toggle", json!({ "ids": [ds.osm_id(h.prim()).to_string()] }))),
                         Some(h) => out.push(select(ds, &[h.prim()])),
                         None if shift => {}
                         None => {
-                            // The analysis grid on: a cell's objects.
-                            if let Some(c) = self.grid_cell_at(p).filter(|c| !c.behind.is_empty()) {
-                                out.push(select(ds, &c.behind));
-                                return;
-                            }
                             if !l.selection.is_empty() {
                                 out.push(ActionCall::new("selection.clear", Value::Null));
                             }
@@ -2103,6 +2126,10 @@ impl MapView {
             self.finish_drawing(ds, out);
             return;
         }
+        // On the heatmap: the cell, as a click (nothing drawn from there).
+        if self.grid_cell_at(p).is_some() {
+            return;
+        }
         match self.pick(ds, p, &FxHashSet::default()) {
             None => {
                 self.drawing = Some(Drawing { extend: None, nodes: vec![DrawNode::New(self.to_world(p))], length: String::new() });
@@ -2521,6 +2548,15 @@ impl MapView {
         }
     }
 
+    /// [`Self::pick`], but nothing where the analysis heatmap has a cell:
+    /// there only cells are picked.
+    fn pick_data(&self, ds: &DataSet, p: Pos2, skip: &FxHashSet<NodeIdx>) -> Option<Hit> {
+        if self.grid_cell_at(p).is_some() {
+            return None;
+        }
+        self.pick(ds, p, skip)
+    }
+
     /// The analysis grid's cell under a screen point.
     fn grid_cell_at(&self, p: Pos2) -> Option<mapache_mod_analysis::grid::Cell> {
         let g = self.grid.as_ref()?;
@@ -2536,17 +2572,33 @@ impl MapView {
         let mut shapes = Vec::new();
         for c in g.cells.iter().filter(|c| c.bbox.intersects(&view)) {
             let [r, gg, b] = crate::analysis_ui::STEPS[c.step.min(4) as usize];
-            shapes.push(Shape::rect_filled(rect_of(&c.bbox), 0.0, Color32::from_rgba_unmultiplied(r, gg, b, 100)));
+            shapes.push(Shape::rect_filled(rect_of(&c.bbox), 0.0, Color32::from_rgba_unmultiplied(r, gg, b, (self.grid_opacity * 255.0) as u8)));
         }
         painter.extend(shapes);
         let Some(pos) = ctx.pointer_hover_pos().filter(|p| painter.clip_rect().contains(*p)) else { return };
         let Some(c) = self.grid_cell_at(pos) else { return };
+        // The cell's outline and its value by the pointer, above everything
+        // (the data would cover the outline): light under dark, so it
+        // shows on any colour.
+        let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("analysis_grid_value"))).with_clip_rect(painter.clip_rect());
         let rect = rect_of(&c.bbox);
-        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, Color32::from_black_alpha(200)), egui::StrokeKind::Inside);
-        // The value by the pointer, above everything.
-        let text = format!("{} · {}", crate::analysis_ui::grid_value(&g.measure, c.value), crate::i18n::trn("{n} object", "{n} objects", c.objects));
-        let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("analysis_grid_value")));
-        top.extend(map_tag(&top, text, None, |_| pos + egui::vec2(14.0, 14.0)));
+        top.rect_stroke(rect, 0.0, Stroke::new(3.5, Color32::from_white_alpha(200)), egui::StrokeKind::Inside);
+        top.rect_stroke(rect, 0.0, Stroke::new(1.5, Color32::from_black_alpha(230)), egui::StrokeKind::Inside);
+        let text = crate::analysis_ui::cell_tag(&c, &g.measure);
+        // Unclipped, kept inside the map: left of the pointer near its
+        // right edge, above it near the bottom.
+        let tag = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("analysis_grid_tag")));
+        let map = painter.clip_rect();
+        tag.extend(map_tag(&tag, text, None, |size| {
+            let mut at = pos + egui::vec2(14.0, 14.0);
+            if at.x + size.x > map.right() {
+                at.x = (pos.x - 14.0 - size.x).max(map.left());
+            }
+            if at.y + size.y > map.bottom() {
+                at.y = (pos.y - 14.0 - size.y).max(map.top());
+            }
+            at
+        }));
     }
 
     /// The coverage gaps found: each place's box outlined (a ring when
@@ -2945,7 +2997,10 @@ impl MapView {
     fn poi_shapes(&self, painter: &egui::Painter, editor: &Editor, l: &mapache_editor::Layer, avoid: &[Rect]) -> (Vec<Shape>, Vec<Rect>) {
         let avoid: Vec<Rect> = avoid.iter().map(|r| r.expand(9.0)).collect();
         let mut rects = Vec::new();
-        if !self.poi.on || self.wireframe || self.scale > 4.0 {
+        // Zoomed out, only in focus mode: few points then, each worth seeing.
+        let focus = &editor.view.filters.only;
+        let far = self.scale > 4.0;
+        if !self.poi.on || self.wireframe || (far && focus.is_empty()) {
             return (Vec::new(), rects);
         }
         let ds = &l.ds;
@@ -2974,7 +3029,10 @@ impl MapView {
                 facing_wedge(shapes, q, a, b, 26.0, disc.gamma_multiply(0.7 * alpha));
             }
         };
-        for n in ds.nodes_in(&self.view_bbox()) {
+        let view = self.view_bbox();
+        // Far out, the points in focus rather than every node around.
+        let nodes = if far { focus_points(ds, focus, &view) } else { ds.nodes_in(&view) };
+        for n in nodes {
             let p = Prim::Node(n);
             if drawn > 4000 || !ds.node(n).meta.is_live() || ds.tags(p).is_empty() {
                 continue;
@@ -2990,24 +3048,26 @@ impl MapView {
             if hidden.contains(&group) {
                 continue;
             }
+            let Some(fade) = self.filter_fade(ds, p) else { continue };
             // The style's icon, unless a rule of the user's decided: one of
             // the atlas, or an image that came with the style.
             let style_icon = if self.look.style.has_icons() && !self.poi.rules.iter().any(|(q, _)| q.matches(ds, p)) { self.look.style.icon(ds, p, self.look.zoom) } else { None };
             if let Some(look) = &style_icon {
                 let name = &look.name;
-                let fade = Color32::WHITE.gamma_multiply(look.opacity);
+                let opacity = look.opacity * fade;
+                let tint = Color32::WHITE.gamma_multiply(opacity);
                 if let Some(i) = atlas.find(name) {
                     let q = self.shown_at(ds, n);
-                    facing(&mut shapes, n, q, look.opacity);
-                    shapes.push(Shape::circle_filled(q, 9.0, disc.gamma_multiply(look.opacity)));
-                    shapes.push(Shape::image(atlas.tex.id(), Rect::from_center_size(q, Vec2::splat(12.0)), atlas.uv(i), ink.gamma_multiply(look.opacity)));
+                    facing(&mut shapes, n, q, opacity);
+                    shapes.push(Shape::circle_filled(q, 9.0, disc.gamma_multiply(opacity)));
+                    shapes.push(Shape::image(atlas.tex.id(), Rect::from_center_size(q, Vec2::splat(12.0)), atlas.uv(i), ink.gamma_multiply(opacity)));
                     rects.push(Rect::from_center_size(q, Vec2::splat(14.0)));
                     drawn += 1;
                     continue;
                 }
                 if let Some(tex) = self.style_image(painter.ctx(), name) {
                     let q = self.shown_at(ds, n);
-                    facing(&mut shapes, n, q, look.opacity);
+                    facing(&mut shapes, n, q, opacity);
                     let own = tex.size_vec2();
                     // The style's size (one side given keeps the shape),
                     // else the image's own, at most 18 points.
@@ -3018,14 +3078,13 @@ impl MapView {
                         (None, None) => own * (18.0 / own.x.max(own.y)).min(1.0),
                     }
                     .clamp(Vec2::splat(2.0), Vec2::splat(64.0));
-                    shapes.push(Shape::image(tex.id(), Rect::from_center_size(q, size), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), fade));
+                    shapes.push(Shape::image(tex.id(), Rect::from_center_size(q, size), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), tint));
                     rects.push(Rect::from_center_size(q, (size - Vec2::splat(4.0)).max(Vec2::splat(2.0))));
                     drawn += 1;
                     continue;
                 }
             }
             let Some(icon) = icon else { continue };
-            let Some(fade) = self.filter_fade(ds, p) else { continue };
             drawn += 1;
             let q = self.shown_at(ds, n);
             facing(&mut shapes, n, q, fade);
@@ -4251,6 +4310,36 @@ fn halo_text(painter: &egui::Painter, shapes: &mut Vec<Shape>, label: &mapache_r
 fn chevron(tip: Pos2, dir: Vec2, length: f32, half: f32, stroke: Stroke) -> Shape {
     let (back, n) = (tip - dir * length, Vec2::new(-dir.y, dir.x));
     Shape::line(vec![back + n * half, tip, back - n * half], stroke)
+}
+
+/// The points focus mode shows inside `view`: the nodes in focus, and
+/// those of the relations in focus (and of their member relations, as
+/// the filter has it). A way's own nodes are vertices, not points.
+fn focus_points(ds: &DataSet, only: &[mapache_core::OsmId], view: &mapache_core::BBox) -> Vec<NodeIdx> {
+    let mut out = Vec::new();
+    let mut add = |n: NodeIdx| {
+        if view.contains(ds.coord(n)) {
+            out.push(n);
+        }
+    };
+    for &id in only {
+        match ds.find(id) {
+            Some(Prim::Node(n)) => add(n),
+            Some(Prim::Relation(r)) => {
+                for m in &ds.relation(r).members {
+                    match m.prim {
+                        Prim::Node(n) => add(n),
+                        Prim::Relation(sub) => ds.relation(sub).members.iter().filter_map(|m| m.prim.node()).for_each(&mut add),
+                        Prim::Way(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// An SVG icon as an image, `px` on its longer side.

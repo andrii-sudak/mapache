@@ -95,6 +95,57 @@ impl Condition {
     }
 }
 
+/// As a pack writes it (`footway=sidewalk`, `-crossing`, `incline>8%`).
+impl std::fmt::Display for Condition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::value::Unit;
+        match self {
+            Condition::Is(k, vs) => write!(f, "{k}={}", vs.join("|")),
+            Condition::Has(k) => write!(f, "{k}"),
+            Condition::Lacks(k) => write!(f, "-{k}"),
+            Condition::Compare { key, abs, op, value, unit } => {
+                let key = if *abs { format!("|{key}|") } else { key.clone() };
+                let op = match op {
+                    Op::Gt => ">",
+                    Op::Ge => ">=",
+                    Op::Lt => "<",
+                    Op::Le => "<=",
+                };
+                // Rounded: 0.08 is 8%, not 8.000000000000002%.
+                let n = |x: f64| {
+                    let s = format!("{x:.4}");
+                    let s = s.trim_end_matches('0').trim_end_matches('.');
+                    if s.is_empty() || s == "-" { "0".to_string() } else { s.to_string() }
+                };
+                let value = match unit {
+                    None => n(*value),
+                    Some(Unit::Ratio) => format!("{}%", n(value * 100.0)),
+                    Some(Unit::Metre) => format!("{} m", n(*value)),
+                    Some(Unit::Kmh) => format!("{} km/h", n(*value)),
+                    Some(Unit::Tonne) => format!("{} t", n(*value)),
+                    Some(Unit::Degree) => format!("{}°", n(*value)),
+                };
+                write!(f, "{key}{op}{value}")
+            }
+        }
+    }
+}
+
+/// A class an object nearly belongs to: some of its conditions hold
+/// (one at least that asks for a tag), and these don't.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Near {
+    pub class: usize,
+    /// Indices in the class's `conditions`.
+    pub failing: Vec<usize>,
+}
+
+/// Conditions a class may miss and still be near: more is another kind
+/// of thing.
+const NEAR_FAILING: usize = 2;
+/// Near classes said per pack.
+const NEAR_SHOWN: usize = 3;
+
 /// A pack key's value on an object. A key can name alternatives
 /// (`addr:street|addr:place`: the first present counts), and each can be
 /// a prefix (`sidewalk:*`: any key starting `sidewalk:`), so
@@ -446,6 +497,45 @@ impl Compiled {
     }
 
     /// "Curb ramp ⊂ Curb ⊂ Pedestrian node": a class and its parents.
+    /// Classes the object nearly belongs to, and why it doesn't: their
+    /// geometry fits and a condition asking for a tag holds, but one or
+    /// two others don't. Not a class whose missing condition is on a key
+    /// one of its classes has as it is (a crossing is not nearly a
+    /// sidewalk), unless a tag it asks for is one none of them do (a path
+    /// tagged footway=sidewalk is nearly a sidewalk); nor one whose parent
+    /// is nearly it too: the parent says it. Fewest missing first.
+    pub fn near(&self, ds: &DataSet, p: Prim, classes: &Classes) -> Vec<Near> {
+        if ds.tags(p).is_empty() {
+            return Vec::new();
+        }
+        let g = geometry_of(ds, p);
+        // What the object is something by, on purpose.
+        let held: Vec<&Condition> = classes.all.iter().flat_map(|&i| &self.classes[i].conditions).filter(|c| !matches!(c, Condition::Lacks(_)) && c.holds(ds, p)).collect();
+        let mut out: Vec<(Near, usize)> = Vec::new();
+        for (i, c) in self.classes.iter().enumerate() {
+            if c.is_abstract || classes.all.contains(&i) || classes.wrong_geometry.contains(&i) || !fits(c, g, p) {
+                continue;
+            }
+            let failing: Vec<usize> = (0..c.conditions.len()).filter(|&j| !c.conditions[j].holds(ds, p)).collect();
+            let holding: Vec<&Condition> = c.conditions.iter().filter(|x| !matches!(x, Condition::Lacks(_)) && x.holds(ds, p)).collect();
+            if failing.is_empty() || failing.len() > NEAR_FAILING || holding.is_empty() {
+                continue;
+            }
+            // Unless the object has a tag of its own for it (a path
+            // tagged footway=sidewalk is nearly a sidewalk).
+            let own = holding.iter().any(|x| !held.contains(x));
+            if !own && failing.iter().any(|&j| held.iter().any(|h| h.key() == c.conditions[j].key())) {
+                continue;
+            }
+            let holding = holding.len();
+            out.push((Near { class: i, failing }, holding));
+        }
+        let near: Vec<usize> = out.iter().map(|(n, _)| n.class).collect();
+        out.retain(|(n, _)| !self.classes[n.class].ancestors.iter().any(|a| near.contains(a)));
+        out.sort_by_key(|(n, holding)| (n.failing.len(), std::cmp::Reverse(*holding), n.class));
+        out.into_iter().take(NEAR_SHOWN).map(|(n, _)| n).collect()
+    }
+
     pub fn chain(&self, i: usize, lang: &str) -> String {
         std::iter::once(i).chain(self.classes[i].ancestors.iter().copied()).map(|j| self.classes[j].name(lang)).collect::<Vec<_>>().join(" ⊂ ")
     }
@@ -521,6 +611,56 @@ pub(crate) mod tests {
         let up = b.way(&[("incline", "up")]);
         let c = Condition::parse("|incline|>8%").unwrap();
         assert!(c.holds(&b.0.ds, steep) && !c.holds(&b.0.ds, flat) && !c.holds(&b.0.ds, up));
+    }
+
+    #[test]
+    fn conditions_read_as_written() {
+        for s in ["highway=footway|path", "kerb", "-name", "|incline|>8%", "width<=1.2 m", "lanes>2", "maxspeed<30 km/h", "incline>=0"] {
+            assert_eq!(Condition::parse(s).unwrap().to_string(), s);
+        }
+    }
+
+    #[test]
+    fn says_why_not_a_near_class() {
+        let c = example();
+        let id = |x: &str| c.classes.iter().position(|k| k.id == x).unwrap();
+        let near = |b: &B, p: Prim| c.near(&b.0.ds, p, &c.classify(&b.0.ds, p));
+        let mut b = B::new();
+        // A footway that says nothing more: nearly a sidewalk, nearly a
+        // crossing, each for its footway tag.
+        let plain = b.way(&[("highway", "footway")]);
+        let got = near(&b, plain);
+        assert_eq!(got.iter().map(|n| n.class).collect::<Vec<_>>(), [id("sidewalk"), id("crossing")]);
+        assert_eq!(c.classes[got[0].class].conditions[got[0].failing[0]].to_string(), "footway=sidewalk");
+        // A crossing isn't nearly a sidewalk: its footway tag says what it is.
+        let crossing = b.way(&[("highway", "footway"), ("footway", "crossing")]);
+        assert!(near(&b, crossing).is_empty());
+        // Unless it says so itself: a path tagged as a sidewalk.
+        let pack = r#"{"format":"mapache-ontology/1","id":"t","name":"t","classes":[
+          {"id":"path","match":["highway=path"]},
+          {"id":"sidewalk","match":["highway=footway","footway=sidewalk"]}]}"#;
+        let t = Compiled::new(Pack::parse(pack).unwrap());
+        let path = b.way(&[("highway", "path"), ("footway", "sidewalk")]);
+        assert_eq!(t.near(&b.0.ds, path, &t.classify(&b.0.ds, path)), [Near { class: 1, failing: vec![0] }]);
+        // A raised kerb is nearly a curb ramp; as a line it isn't (its
+        // geometry), nor is a node with no tag a curb ramp asks for.
+        let kerb = b.node(&[("barrier", "kerb"), ("kerb", "raised")]);
+        assert_eq!(near(&b, Prim::Node(kerb)), [Near { class: id("curb_ramp"), failing: vec![1] }]);
+        let line = b.way(&[("barrier", "kerb"), ("kerb", "raised")]);
+        assert!(near(&b, line).is_empty());
+        let other = b.node(&[("amenity", "bench")]);
+        assert!(near(&b, Prim::Node(other)).is_empty());
+    }
+
+    #[test]
+    fn a_near_parent_speaks_for_its_children() {
+        let pack = r#"{"format":"mapache-ontology/1","id":"t","name":"t","classes":[
+          {"id":"footway","match":["highway=footway","access=yes"]},
+          {"id":"sidewalk","parent":"footway","match":["footway=sidewalk"]}]}"#;
+        let c = Compiled::new(Pack::parse(pack).unwrap());
+        let mut b = B::new();
+        let w = b.way(&[("highway", "footway"), ("footway", "sidewalk")]);
+        assert_eq!(c.near(&b.0.ds, w, &c.classify(&b.0.ds, w)), [Near { class: 0, failing: vec![1] }]);
     }
 
     #[test]

@@ -16,14 +16,24 @@ packs are managed too (each starts off).
   [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)…),
   from an address or a file, or make one from the OSM wiki or the presets.
   A pack whose licence isn't open is installed only once you accept it.
+- **Build on a pack** for a project of your own: a pack can extend
+  another (add classes, ask more or less of a class) without copying it,
+  and keeps getting its updates. Settings shows what each pack extends;
+  with both on, the base is checked inside the extension. How to write
+  one: [`ontologies/README.md`](../../../ontologies/README.md). A pack
+  added from a file is installed again each time you save that file, so
+  you see each change while you write it.
 - **Check an object**: the **Ontologies** panel shows its classes per pack
   and what doesn't fit, with the pack's reasons (a missing key, a value out
-  of range, a crossing without kerbs…). For objects you edit, they also
+  of range, a crossing without kerbs…). It also names classes the
+  object nearly belongs to and the tag each one misses (a footway with
+  no `footway=sidewalk` isn't a sidewalk). For objects you edit, they also
   appear in the Issues tab, under the pack's name. Fixes are offered only where unambiguous, and
   nothing is written until you click.
-- **Check an area**: the **Conformance** tab (left panel) checks all data,
-  the view or the selection: per class, the share that fits and the keys at
-  fault. Click a number to select its objects.
+- **Check an area**: with the [Analysis](analysis.md) module on, its tab
+  measures all data, the view, the selection or what lies inside a
+  boundary: per class, the objects that don't fit, those lacking keys,
+  and the keys at fault. Click a number to select its objects.
 - **Accessibility ratings**: OpenSidewalkMap's pack rates objects for a
   pedestrian, a wheelchair user, a blind or low-vision pedestrian and an
   older or reduced-mobility one. View → "Accessibility for" a profile

@@ -19,9 +19,8 @@ pub enum Tab {
     Issues,
     History,
     Changes,
-    /// The ontology module's conformance report (while the module is on).
-    Ontologies,
-    /// The analysis module's measures (while the module is on).
+    /// The analysis module's measures, the ontology packs' conformance
+    /// with them (while the module is on).
     Analysis,
 }
 
@@ -34,13 +33,14 @@ impl Tab {
             Tab::Issues => "issues",
             Tab::History => "history",
             Tab::Changes => "changes",
-            Tab::Ontologies => "ontologies",
             Tab::Analysis => "analysis",
         }
     }
 
     pub fn from_name(s: &str) -> Option<Tab> {
-        [Tab::Layers, Tab::View, Tab::Issues, Tab::History, Tab::Changes, Tab::Ontologies, Tab::Analysis].into_iter().find(|t| t.name() == s)
+        // "ontologies": the Conformance tab's, which Analysis took in.
+        let s = if s == "ontologies" { "analysis" } else { s };
+        [Tab::Layers, Tab::View, Tab::Issues, Tab::History, Tab::Changes, Tab::Analysis].into_iter().find(|t| t.name() == s)
     }
 }
 
@@ -150,11 +150,10 @@ pub struct Outliner {
     /// View tab (the app saves them).
     pub poi_on: bool,
     pub poi_hidden: Vec<String>,
-    /// The map's view (set by the app), for the conformance report's area.
+    /// The map's view (set by the app), for the Analysis tab's area.
     pub view: mapache_core::BBox,
     /// The ontology pack and profile whose ratings colour the map.
     pub rating: Option<(String, String)>,
-    onto: crate::ontology_ui::Conformance,
     pub analysis: crate::analysis_ui::AnalysisTab,
     pub poi_changed: bool,
     /// The Changes tab: (layer uid, data generation) it describes, the
@@ -204,7 +203,6 @@ impl Default for Outliner {
             tab: Tab::Layers,
             view: mapache_core::BBox::EMPTY,
             rating: None,
-            onto: Default::default(),
             analysis: Default::default(),
             show_bounds: true,
             show_direction: true,
@@ -300,15 +298,14 @@ impl Outliner {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let issues = editor.issues();
-                let onto = editor.modules().any(|(m, on)| m.id == "ontology" && on);
                 let analysis = editor.modules().any(|(m, on)| m.id == "analysis" && on);
-                if (!onto && self.tab == Tab::Ontologies) || (!analysis && self.tab == Tab::Analysis) {
+                if !analysis && self.tab == Tab::Analysis {
                     self.tab = Tab::Layers;
                 }
                 // In groups: the data and how it shows; what to check it
                 // against; what was done (the changes to upload, the edits).
-                let tabs = [(Tab::Layers, "layers", tr("Layers")), (Tab::View, "eye", tr("View: filters")), (Tab::Issues, "triangle-alert", tr("Issues")), (Tab::Ontologies, "clipboard-check", tr("Conformance to ontologies")), (Tab::Analysis, "gauge", tr("Analysis")), (Tab::Changes, "file-diff", tr("Changes to upload")), (Tab::History, "history", tr("History"))];
-                for (tab, icon, tip) in tabs.into_iter().filter(|(t, ..)| (*t != Tab::Ontologies || onto) && (*t != Tab::Analysis || analysis)) {
+                let tabs = [(Tab::Layers, "layers", tr("Layers")), (Tab::View, "eye", tr("View: filters")), (Tab::Issues, "triangle-alert", tr("Issues")), (Tab::Analysis, "chart-no-axes-combined", tr("Analysis")), (Tab::Changes, "file-diff", tr("Changes to upload")), (Tab::History, "history", tr("History"))];
+                for (tab, icon, tip) in tabs.into_iter().filter(|(t, ..)| *t != Tab::Analysis || analysis) {
                     if matches!(tab, Tab::Issues | Tab::Changes) {
                         // A short rule, a button wide, between groups.
                         let (r, _) = ui.allocate_exact_size(Vec2::new(28.0, crate::theme::space::M), egui::Sense::hover());
@@ -370,7 +367,6 @@ impl Outliner {
                     }
                 }
                 Tab::Changes => self.changes_tab(ui, editor, &mut calls, &mut cmds),
-                Tab::Ontologies => crate::ontology_ui::tab(ui, &mut self.onto, editor, self.view, &mut calls, &mut self.hover),
                 Tab::Analysis => crate::analysis_ui::tab(ui, &mut self.analysis, editor, self.view, &mut calls, &mut self.hover),
             });
         });
@@ -656,7 +652,7 @@ impl Outliner {
     fn layers_tab(&mut self, ui: &mut egui::Ui, editor: &Editor, imagery: &mut Imagery, overlays: Overlays, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
         crate::theme::panel_title(ui, tr("Layers"), |_| {});
 
-        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+        crate::theme::scroll(ui, |ui| {
             // Data layers (active one highlighted, top of the list = last drawn).
             let n = editor.layers().len();
             if section_header(ui, tr("Data"), tr("Add data"), Some(n), |ui| {
@@ -1570,7 +1566,7 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
         order.push(Entry::Head { id: format!("issues.pack.{pack}"), title: pack.clone(), source: None, idxs, group: Group::Pack(pack) });
         order.extend(rows);
     }
-    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+    crate::theme::scroll(ui, |ui| {
         let mut group: Option<Group> = None;
         let mut open = true;
         for entry in order {

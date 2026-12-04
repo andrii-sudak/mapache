@@ -130,6 +130,10 @@ pub struct Settings {
     /// 100), to see the imagery's markings under them.
     #[serde(default = "full")]
     pub lanes_opacity: u8,
+    /// Analysis module: how opaque the heatmap's cells are (%, 10 to 90;
+    /// none: 40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heatmap_opacity: Option<u8>,
     /// Lanes module: don't draw marked crossings on roads drawn with lanes.
     #[serde(default)]
     pub hide_zebras: bool,
@@ -220,15 +224,10 @@ pub struct Settings {
     #[serde(default)]
     pub start_window_off: bool,
     /// Ask GitHub, when the start window opens, whether a newer Mapache is
-    /// out (at most once a day). Off unless the user turns it on.
+    /// out (each time the app opens; its answer holds 6 hours while it
+    /// stays open). Off unless the user turns it on.
     #[serde(default)]
     pub check_updates: bool,
-    /// The day it last asked (YYYY-MM-DD), and the newest version found
-    /// then: the same day, that answer is used.
-    #[serde(default)]
-    pub updates_checked: String,
-    #[serde(default)]
-    pub updates_latest: String,
     /// Files and sessions opened or saved, the latest first.
     #[serde(default)]
     pub recent_files: Vec<Recent>,

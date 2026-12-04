@@ -354,6 +354,13 @@ pub fn upload_errors(ds: &DataSet, changes: &mapache_core::Changes) -> usize {
         .count()
 }
 
+/// Objects as a GeoJSON FeatureCollection, a closed way a polygon when
+/// its tags make it an area (as the presets decide).
+pub fn geojson(ds: &DataSet, prims: &[Prim]) -> serde_json::Value {
+    let is_area = |ds: &DataSet, w: mapache_core::WayIdx| mapache_presets::geometry_of(ds, Prim::Way(w)) == mapache_presets::Geometry::Area;
+    mapache_io::geojson::features(ds, prims, &is_area)
+}
+
 /// A name for the layer of a download of `area`: the named place
 /// (neighbourhood, suburb, town…) closest to its middle, else the suburb
 /// or city its addresses name most, else its coordinates.

@@ -232,6 +232,14 @@ impl SpatialIndex {
         self.for_cells(b, |cell| out.extend_from_slice(&cell.nodes.items));
     }
 
+    /// How many nodes sit in the cells overlapping `b`: never fewer than
+    /// inside it, and nothing copied.
+    pub fn nodes_near_count(&self, b: &BBox) -> usize {
+        let mut n = 0;
+        self.for_cells(b, |cell| n += cell.nodes.items.len());
+        n
+    }
+
     /// Ways whose bbox intersects `b`, deduplicated.
     pub fn ways_in(&self, b: &BBox, out: &mut Vec<WayIdx>) {
         let start = out.len();
@@ -308,6 +316,12 @@ mod tests {
         assert!(probes <= 4, "{probes}");
         // Outside the data: nothing.
         assert_eq!(ix.for_cells(&BBox::from_degrees(60.0, 60.0, 61.0, 61.0), |_| {}), 0);
+        // Counted without a list: all of them, those around a box (at
+        // least those inside it), none away from the data.
+        assert_eq!(ix.nodes_near_count(&world), 101);
+        let around = ix.nodes_near_count(&BBox::from_degrees(40.40, -3.71, 40.42, -3.69));
+        assert!((2..=10).contains(&around), "{around}");
+        assert_eq!(ix.nodes_near_count(&BBox::from_degrees(60.0, 60.0, 61.0, 61.0)), 0);
     }
 
     #[test]

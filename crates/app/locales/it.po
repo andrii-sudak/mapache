@@ -314,7 +314,7 @@ msgstr ""
 msgid "Access said for another number of lanes"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Accessibility"
 msgstr ""
 
@@ -606,10 +606,6 @@ msgstr ""
 msgid "Against traffic"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "Against {packs}"
-msgstr ""
-
 #: crates/app/src/analysis_ui.rs
 msgid "Age"
 msgstr ""
@@ -644,6 +640,10 @@ msgstr ""
 
 #: crates/app/src/hours_ui.rs
 msgid "All day"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "All fit"
 msgstr ""
 
 #: crates/app/src/profile_ui.rs
@@ -1404,10 +1404,6 @@ msgstr ""
 msgid "Charging only"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "Check"
-msgstr ""
-
 #: crates/mod-ontology/src/actions.rs
 msgid "Check against ontologies"
 msgstr ""
@@ -1438,6 +1434,10 @@ msgstr ""
 
 #: crates/editor/src/actions.rs
 msgid "Check which server a file's data is from"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "Checked inside {pack}, which extends it"
 msgstr ""
 
 #: crates/app/src/settings_ui.rs
@@ -1474,6 +1474,10 @@ msgstr ""
 msgid "City"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Classes"
+msgstr ""
+
 #: crates/mod-ontology/src/actions.rs
 msgid "Classify with ontologies"
 msgstr ""
@@ -1484,6 +1488,10 @@ msgstr ""
 
 #: crates/app/src/outliner.rs crates/app/src/start_ui.rs
 msgid "Clear"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Clear the places and their marks on the map"
 msgstr ""
 
 #: crates/mod-buildings/src/parts.rs
@@ -1512,10 +1520,6 @@ msgstr ""
 
 #: crates/mod-transit/src/edit.rs crates/mod-transit/src/tools.rs
 msgid "Click a way, a stop or a platform"
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "Click an empty spot of a cell to select its objects."
 msgstr ""
 
 #: crates/mod-buildings/src/lib.rs
@@ -1751,12 +1755,16 @@ msgstr ""
 msgid "Common"
 msgstr ""
 
-#: crates/app/src/loader.rs
-msgid "Comparing versions"
+#: crates/app/src/analysis_ui.rs
+msgid "Compare with an earlier JSON export of the same area: what changed since"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
-msgid "Completeness"
+msgid "Compare…"
+msgstr ""
+
+#: crates/app/src/loader.rs
+msgid "Comparing versions"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
@@ -1767,11 +1775,11 @@ msgstr ""
 msgid "Completeness needs the Ontologies module and a pack with profiles, such as Mapping basics (Settings → Modules → Ontologies)."
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Completeness: commission"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Completeness: omission"
 msgstr ""
 
@@ -1789,14 +1797,6 @@ msgstr ""
 
 #: crates/tools/src/topology.rs
 msgid "Conflicting tags: {0}"
-msgstr ""
-
-#: crates/app/src/ontology_ui.rs
-msgid "Conformance"
-msgstr ""
-
-#: crates/app/src/outliner.rs
-msgid "Conformance to ontologies"
 msgstr ""
 
 #: crates/validator/src/lib.rs
@@ -2021,18 +2021,6 @@ msgstr ""
 msgid "Dark"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs
-msgid "Darker: more objects."
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "Darker: more people edited last."
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "Darker: more to do."
-msgstr ""
-
 #: crates/app/src/lanes_ui.rs
 msgctxt "centre line"
 msgid "Dashed"
@@ -2204,6 +2192,14 @@ msgstr ""
 
 #: crates/tools/src/transform.rs
 msgid "Distribute {0} nodes"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Doesn't fit (every class)"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Doesn't fit: {class}"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -2605,6 +2601,10 @@ msgstr ""
 msgid "Each layer to its file (asked where for those without one)"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Each object a pack says something about, with its classes, whether it fits, its keys at fault and its level per profile"
+msgstr ""
+
 #: crates/app/src/settings_ui.rs
 msgid "Each theme's own blue"
 msgstr ""
@@ -2964,6 +2964,10 @@ msgstr ""
 msgid "Find: not a valid regular expression ({why})"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Finds places where data is probably still missing, such as residential areas without buildings or streets without addresses. They're hints to check on imagery or on the ground, not errors."
+msgstr ""
+
 #: crates/app/src/shapes_ui.rs
 msgid "Finish drawing first"
 msgstr ""
@@ -3019,6 +3023,36 @@ msgstr ""
 #: crates/app/src/crossings_ui.rs
 msgid "Flush"
 msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Focus mode"
+msgstr ""
+
+#: crates/app/src/main.rs crates/app/src/props.rs
+msgid "Focus mode off"
+msgstr ""
+
+#: crates/app/src/main.rs
+msgid "Focus mode: {name}"
+msgstr ""
+
+#: crates/app/src/menus.rs
+msgid "Focus on the Selection"
+msgstr ""
+
+#: crates/app/src/tips.rs
+msgid "Focus on the Selection (View menu) hides everything else, to work on a crowded spot."
+msgstr ""
+
+#: crates/app/src/palette.rs
+msgid "Focus on the selection (again to show everything)"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Focus on this object"
+msgid_plural "Focus on these objects"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/app/src/main.rs
 msgid "Folder with geotagged photos"
@@ -3110,6 +3144,10 @@ msgstr ""
 
 #: crates/app/src/profile_ui.rs
 msgid "From the street's axis to the sidewalk's (drag, or type)"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "From {file}, installed again each time it is saved"
 msgstr ""
 
 #: crates/app/src/outliner.rs
@@ -3288,6 +3326,10 @@ msgstr ""
 msgid "Half-hipped at one end"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Heatmap"
+msgstr ""
+
 #: crates/app/src/building_ui.rs
 msgid "Height"
 msgstr ""
@@ -3326,6 +3368,10 @@ msgstr ""
 
 #: crates/app/src/outliner.rs
 msgid "Hide everything except: {query}"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Hide heatmap"
 msgstr ""
 
 #: crates/editor/src/actions.rs
@@ -3396,7 +3442,7 @@ msgstr ""
 msgid "How close you zoom in before roads are drawn with their lanes. Farther shows more of them, and takes longer to draw."
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine."
 msgstr ""
 
@@ -3420,12 +3466,31 @@ msgstr ""
 msgid "How many lanes a road has each way, each lane's turn arrows, bus lanes and access, its bike lanes and parking (params: way, direction: forward, backward or both_ways, key: count, turns, bus, access, width, change, placement, divider, cycle, cycle_oneway, parking, parking_orientation, parking_tidy or tidy, lane: index from the left as driven, mode: for access, side: left or right (both for parking), value)"
 msgstr ""
 
+#: crates/app/src/download_object_ui.rs
+msgid ""
+"How many levels deep to fetch nested members of relations:\n"
+"\n"
+"0: Direct members only (nested relations come without their members)\n"
+"\n"
+"1: Members of nested relations\n"
+"\n"
+"2: Members of the relations nested in those, and so on\n"
+"\n"
+"∞ (click the left arrow at 0): All levels\n"
+"\n"
+"Click the arrows to step by 1 (hold to repeat, or hold Shift to step by 10). You can also drag the number, or double-click to type a value. Loops are skipped automatically (each relation is fetched once). Requests exceeding 50,000 objects are blocked: download the area instead."
+msgstr ""
+
 #: crates/app/src/query_ui.rs
 msgid "How many objects it would bring, without downloading them"
 msgstr ""
 
 #: crates/app/src/outliner.rs
 msgid "How opaque roads drawn with their lanes are. Lower it to see the imagery's markings under them"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "How opaque the cells are. Lower it to see the map under them"
 msgstr ""
 
 #: crates/app/src/settings_ui.rs
@@ -3539,6 +3604,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "In drawing, building mode, a new note, an area to download and the modules' tools on the map (cutting a building, moving a sidewalk…), a blue tag at the top of the map says what each click does and how to leave."
+msgstr ""
+
+#: crates/mod-ontology/src/lib.rs
+msgid "In none of its classes"
 msgstr ""
 
 #: crates/mod-transit/src/lib.rs
@@ -3695,6 +3764,10 @@ msgstr ""
 
 #: crates/app/src/lanes_ui.rs
 msgid "Its lanes connect as usual."
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "Its last save couldn't be read, so the pack is as it was: {why}"
 msgstr ""
 
 #: crates/app/src/outliner.rs
@@ -3992,6 +4065,10 @@ msgid "Last edited by"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
+msgid "Last edited: half within {median}"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
 msgid "Last edited: half within {median}, 90 % within {p90}"
 msgstr ""
 
@@ -4072,6 +4149,10 @@ msgstr ""
 
 #: crates/app/src/shapes_ui.rs
 msgid "Level"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Level {n}"
 msgstr ""
 
 #: crates/app/src/shapes_ui.rs
@@ -4172,15 +4253,15 @@ msgstr ""
 msgid "Loam"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Logical consistency: conceptual"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Logical consistency: domain"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Logical consistency: topological"
 msgstr ""
 
@@ -4313,7 +4394,7 @@ msgid "Mapache"
 msgstr ""
 
 #: crates/app/src/settings_ui.rs
-msgid "Mapache asks GitHub at most once a day, when the start window opens. It sends nothing but its version."
+msgid "Mapache asks GitHub each time it opens, in the start window, and again 6 hours later if it stays open. It sends nothing but its version."
 msgstr ""
 
 #: crates/app/src/imagery.rs
@@ -4599,6 +4680,10 @@ msgstr ""
 msgid "Missing tags: {tags}"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Mixed types"
+msgstr ""
+
 #: crates/app/src/settings_ui.rs
 msgid "Module checks"
 msgstr ""
@@ -4637,6 +4722,10 @@ msgstr ""
 
 #: crates/app/src/props.rs
 msgid "More fields ({n})"
+msgstr ""
+
+#: crates/io/src/api.rs
+msgid "More than {n} objects down these relations: download their area instead"
 msgstr ""
 
 #: crates/app/src/lanes_ui.rs
@@ -4909,12 +4998,16 @@ msgstr ""
 msgid "No crossings without a shared node"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs crates/app/src/ontology_ui.rs crates/app/src/outliner.rs crates/app/src/palette.rs
+#: crates/app/src/analysis_ui.rs crates/app/src/outliner.rs crates/app/src/palette.rs
 msgid "No data"
 msgstr ""
 
 #: crates/app/src/history_list.rs crates/app/src/outliner.rs crates/app/src/review.rs
 msgid "No data layer"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "No data loaded in this layer"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -5178,6 +5271,10 @@ msgstr ""
 msgid "Not at a junction: its own tags"
 msgstr ""
 
+#: crates/app/src/settings_ui.rs
+msgid "Not checked: {why}"
+msgstr ""
+
 #: crates/app/src/props.rs
 msgid "Not downloaded. Use Download above the members, or download the area"
 msgstr ""
@@ -5222,6 +5319,10 @@ msgstr ""
 msgid "Not uploaded yet: it isn't on OpenStreetMap"
 msgstr ""
 
+#: crates/mod-ontology/src/lib.rs
+msgid "Not {name}: needs {needs}"
+msgstr ""
+
 #: crates/app/src/hours_ui.rs
 msgid "Note"
 msgstr ""
@@ -5243,7 +5344,7 @@ msgid "Notes in an area"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
-msgid "Nothing"
+msgid "Nothing changed"
 msgstr ""
 
 #: crates/app/src/scripts_ui.rs
@@ -5260,10 +5361,6 @@ msgstr ""
 
 #: crates/app/src/query_ui.rs crates/editor/src/download.rs
 msgid "Nothing matches the query in this area"
-msgstr ""
-
-#: crates/app/src/props.rs
-msgid "Nothing selected"
 msgstr ""
 
 #: crates/app/src/main.rs
@@ -5360,6 +5457,10 @@ msgstr ""
 msgid "Objects missing keys"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Objects with their classes (GeoJSON)"
+msgstr ""
+
 #. TRANSLATORS: a month's short name (a season's tab: "Jun–Sep").
 #: crates/app/src/hours_ui.rs
 msgctxt "month"
@@ -5372,6 +5473,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "Off, queries go only to the instance chosen here (Try another instance still asks the next one)"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "Off: turn it on in Modules to change its options."
 msgstr ""
 
 #: crates/app/src/outliner.rs
@@ -5398,6 +5503,10 @@ msgstr ""
 msgid "On / off"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "On average, {share} % of the keys its objects should carry"
+msgstr ""
+
 #: crates/app/src/lanes_ui.rs
 msgid "On kerb"
 msgstr ""
@@ -5410,7 +5519,7 @@ msgstr ""
 msgid "On the ground"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs crates/app/src/shapes_ui.rs
+#: crates/app/src/shapes_ui.rs
 msgid "On the map"
 msgstr ""
 
@@ -5420,6 +5529,10 @@ msgstr ""
 
 #: crates/mod-buildings/src/parts.rs
 msgid "One building part of the selected ones (they share walls). The first keeps its tags and history, the others go"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "One by one: {what}"
 msgstr ""
 
 #: crates/mod-sidewalks/src/lib.rs
@@ -5514,10 +5627,6 @@ msgstr ""
 msgid "Only what lies inside this area (a boundary, a multipolygon, a closed way). Select one to choose it"
 msgstr ""
 
-#: crates/app/src/main.rs
-msgid "Only {name}"
-msgstr ""
-
 #: crates/mod-ontology/src/lib.rs
 msgid "Ontologies"
 msgstr ""
@@ -5590,7 +5699,7 @@ msgstr ""
 msgid "Ontology: value to replace"
 msgstr ""
 
-#: crates/app/src/outliner.rs crates/app/src/shapes_ui.rs
+#: crates/app/src/analysis_ui.rs crates/app/src/outliner.rs crates/app/src/shapes_ui.rs
 msgid "Opacity"
 msgstr ""
 
@@ -5922,10 +6031,6 @@ msgstr ""
 msgid "PTv2 puts stops and platforms first, then the ways in travel order"
 msgstr ""
 
-#: crates/app/src/settings_ui.rs
-msgid "Packs and catalog"
-msgstr ""
-
 #: crates/mod-ontology/src/lib.rs
 msgid "Packs that describe kinds of things and what each should carry, to classify objects and check them against the packs you turn on"
 msgstr ""
@@ -6063,7 +6168,7 @@ msgid "Pending changes"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
-msgid "Per ontology class, how many of the keys its objects should carry they have."
+msgid "Per ontology class: its objects, those that don't fit the pack (a warning or an error), those without every key they should carry, and the keys at fault."
 msgstr ""
 
 #: crates/app/src/shapes_ui.rs
@@ -6140,10 +6245,6 @@ msgstr ""
 
 #: crates/mod-view3d/src/lib.rs
 msgid "Places"
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "Places where something is probably not mapped yet. They are to check, never issues."
 msgstr ""
 
 #: crates/app/src/building_ui.rs
@@ -6313,7 +6414,7 @@ msgstr ""
 msgid "Pyramidal"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Quality elements (ISO 19157)"
 msgstr ""
 
@@ -6521,6 +6622,10 @@ msgstr ""
 
 #: crates/mod-ontology/src/actions.rs
 msgid "Remove an ontology pack"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "Remove anyway"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -7266,7 +7371,7 @@ msgstr ""
 msgid "Select a way with a loose end (or its end node)"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs
+#: crates/app/src/analysis_ui.rs crates/app/src/props.rs
 msgid "Select all"
 msgstr ""
 
@@ -7304,6 +7409,10 @@ msgstr ""
 
 #: crates/editor/src/actions.rs
 msgid "Select inside a shape"
+msgstr ""
+
+#: crates/app/src/profile_ui.rs
+msgid "Select it"
 msgstr ""
 
 #: crates/tools/src/geometry.rs
@@ -7394,16 +7503,12 @@ msgstr ""
 msgid "Select the node to split at"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Select the objects at fault on {key}"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
 msgid "Select the objects of every place"
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "Select the objects without {key}"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -7422,7 +7527,7 @@ msgstr ""
 msgid "Select the ways that outline the area (outer and inner rings)"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs crates/app/src/ontology_ui.rs crates/app/src/props.rs crates/app/src/settings_ui.rs
+#: crates/app/src/analysis_ui.rs crates/app/src/props.rs crates/app/src/settings_ui.rs
 msgid "Select them"
 msgstr ""
 
@@ -7432,6 +7537,14 @@ msgstr ""
 
 #: crates/app/src/props.rs
 msgid "Select this member"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Select those with a warning or an error about the class"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Select those without every key they should carry"
 msgstr ""
 
 #: crates/tools/src/transform.rs
@@ -7752,20 +7865,8 @@ msgstr ""
 msgid "Show All"
 msgstr ""
 
-#: crates/app/src/menus.rs
-msgid "Show Only the Selection"
-msgstr ""
-
-#: crates/app/src/tips.rs
-msgid "Show Only the Selection (View menu) hides everything else, to work on a crowded spot."
-msgstr ""
-
 #: crates/app/src/settings_ui.rs
 msgid "Show again"
-msgstr ""
-
-#: crates/app/src/main.rs
-msgid "Show all"
 msgstr ""
 
 #: crates/app/src/view3d.rs
@@ -7780,12 +7881,16 @@ msgstr ""
 msgid "Show everything"
 msgstr ""
 
-#: crates/app/src/outliner.rs crates/app/src/props.rs
+#: crates/app/src/outliner.rs
 msgid "Show everything again"
 msgstr ""
 
 #: crates/app/src/view3d.rs
 msgid "Show guesses"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Show heatmap"
 msgstr ""
 
 #: crates/editor/src/actions.rs
@@ -7798,10 +7903,6 @@ msgstr ""
 
 #: crates/editor/src/actions.rs
 msgid "Show only some objects"
-msgstr ""
-
-#: crates/app/src/palette.rs
-msgid "Show only the selection (again to show everything)"
 msgstr ""
 
 #: crates/app/src/review.rs
@@ -7928,6 +8029,10 @@ msgstr ""
 msgid "Sidewalk or crossing without surface"
 msgstr ""
 
+#: crates/app/src/profile_ui.rs
+msgid "Sidewalk {id}"
+msgstr ""
+
 #: crates/mod-sidewalks/src/lib.rs
 msgid "Sidewalks"
 msgstr ""
@@ -8013,6 +8118,14 @@ msgid "Simplify way: {n} node removed"
 msgid_plural "Simplify way: {n} nodes removed"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Since the earlier measure"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Since {date}"
+msgstr ""
 
 #: crates/tools/src/transform.rs
 msgid "Size"
@@ -8279,6 +8392,14 @@ msgstr ""
 msgid "Stop areas"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Stop comparing"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "Stop going through them"
+msgstr ""
+
 #: crates/app/src/settings_ui.rs
 msgid "Stop lines at signals, stops and give ways along the road"
 msgstr ""
@@ -8359,6 +8480,10 @@ msgstr ""
 msgid "Street-level photos from {source}"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "Streets without sidewalk information"
+msgstr ""
+
 #: crates/app/src/settings_ui.rs
 msgid "Style layers"
 msgstr ""
@@ -8369,6 +8494,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "Styles are MapCSS, as JOSM's. They support node/way/area/relation selectors with tag conditions (also regexes, numbers, classes, zoom ranges, parent > child, the style's options); color, width, z-index (draw layer 0–9), casings, dashes, fills, symbol shapes and outlines, icons, text labels, visibility. Rules Mapache can't draw yet are left out. The canvas block sets the background and selection colors. See crates/render/styles/ for the built-in ones."
+msgstr ""
+
+#: crates/app/src/download_object_ui.rs
+msgid "Sublevels of member relations"
 msgstr ""
 
 #: crates/mod-transit/src/edit.rs crates/mod-transit/src/tools.rs
@@ -8495,7 +8624,7 @@ msgstr ""
 msgid "Tell me in the start window when a new version is out"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Temporal quality: validity"
 msgstr ""
 
@@ -8615,10 +8744,6 @@ msgstr ""
 msgid "The data, the area or the packs changed, so analyse again"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "The data, the area or the packs changed. Check again"
-msgstr ""
-
 #: crates/mod-shapes/src/lib.rs
 msgid "The design has no shape"
 msgstr ""
@@ -8633,10 +8758,6 @@ msgstr ""
 
 #: crates/app/src/analysis_ui.rs
 msgid "The grid (GeoJSON)"
-msgstr ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "The grid follows your edits; the overview and lists wait for Analyse."
 msgstr ""
 
 #: crates/app/src/view3d.rs
@@ -8697,6 +8818,10 @@ msgstr ""
 
 #: crates/mod-buildings/src/draw.rs
 msgid "The outline is too irregular to cut across, so draw the cuts with Split area"
+msgstr ""
+
+#: crates/app/src/profile_ui.rs
+msgid "The packs expect nothing more of it"
 msgstr ""
 
 #: crates/app/src/outliner.rs
@@ -8887,11 +9012,11 @@ msgstr ""
 msgid "Their edits are marked as theirs, and they never upload."
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Thematic accuracy: attributes"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "Thematic accuracy: classification"
 msgstr ""
 
@@ -9200,10 +9325,6 @@ msgstr ""
 msgid "Turn off what doesn't apply to your mapping. Changes apply at once."
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "Turn on an ontology pack in Settings → Modules → Ontologies to check the data against it."
-msgstr ""
-
 #: crates/mod-turns/src/checks.rs
 msgid "Turn restriction is broken"
 msgstr ""
@@ -9394,6 +9515,10 @@ msgstr ""
 
 #: crates/app/src/main.rs
 msgid "Untitled"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Untyped"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -10372,7 +10497,7 @@ msgstr ""
 msgid "can only save OSM XML (.osm); choose a .osm path instead of {0}"
 msgstr ""
 
-#: crates/mod-ontology/src/lib.rs
+#: crates/app/src/analysis_ui.rs crates/mod-ontology/src/lib.rs
 msgid "can't be passed"
 msgstr ""
 
@@ -10488,6 +10613,10 @@ msgstr ""
 msgid "direction must be forward, backward or both_ways, not {d}"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "don't fit"
+msgstr ""
+
 #: crates/io/src/api.rs
 msgid "download failed: {e}"
 msgstr ""
@@ -10535,6 +10664,10 @@ msgstr ""
 
 #: crates/mod-turns/src/junction.rs
 msgid "except {e}"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "extends {pack}"
 msgstr ""
 
 #: crates/app/src/photos.rs
@@ -10617,8 +10750,16 @@ msgstr ""
 msgid "has gaps"
 msgstr ""
 
+#: crates/mod-ontology/src/lib.rs
+msgid "has no {key}"
+msgstr ""
+
 #: crates/mod-transit/src/others.rs
 msgid "has problems"
+msgstr ""
+
+#: crates/mod-ontology/src/lib.rs
+msgid "has {tag}"
 msgstr ""
 
 #: crates/app/src/review.rs
@@ -10667,7 +10808,7 @@ msgstr ""
 msgid "imagery: the tile could not be read"
 msgstr ""
 
-#: crates/mod-ontology/src/actions.rs
+#: crates/app/src/analysis_ui.rs
 msgid "impassable"
 msgstr ""
 
@@ -10678,6 +10819,10 @@ msgstr ""
 #. TRANSLATORS: the server Mapache downloads from and uploads to.
 #: crates/app/src/settings_ui.rs
 msgid "in use"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "incomplete"
 msgstr ""
 
 #: crates/editor/src/replace.rs
@@ -10738,6 +10883,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "key=value to add (optional)"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "keys {change} %"
 msgstr ""
 
 #: crates/app/src/map.rs
@@ -11104,6 +11253,10 @@ msgstr ""
 
 #: crates/mod-ontology/src/checks.rs
 msgid "number in its unit"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "objects"
 msgstr ""
 
 #: crates/validator/src/lib.rs
@@ -11688,6 +11841,10 @@ msgstr ""
 msgid "unrecognized escape sequence"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "untagged"
+msgstr ""
+
 #: crates/app/src/reference_doc.rs
 msgid "upload"
 msgstr ""
@@ -11786,6 +11943,10 @@ msgstr ""
 
 #: crates/app/src/reference_doc.rs
 msgid "with"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "with problems"
 msgstr ""
 
 #: crates/io/src/overpass.rs
@@ -11892,10 +12053,6 @@ msgstr ""
 msgid "{dist} m from {0} without joining it"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs
-msgid "{done} of {n} complete"
-msgstr ""
-
 #: crates/mod-sidewalks/src/lib.rs
 msgid "{drawn} of {n} roads with a crossing"
 msgstr ""
@@ -11986,6 +12143,12 @@ msgstr ""
 msgid "{id} is {km} km away"
 msgstr ""
 
+#: crates/app/src/main.rs
+msgid "{id} reloaded, with {n} class"
+msgid_plural "{id} reloaded, with {n} classes"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/validator/src/wikidata.rs
 msgid "{id} was deleted, or never existed"
 msgstr ""
@@ -11996,6 +12159,10 @@ msgstr ""
 
 #: crates/mod-ontology/src/checks.rs
 msgid "{item} ({n}{unit}) is outside {range}"
+msgstr ""
+
+#: crates/mod-ontology/src/checks.rs
+msgid "{item} is outside {range}"
 msgstr ""
 
 #: crates/mod-ontology/src/checks.rs
@@ -12106,6 +12273,10 @@ msgstr ""
 msgid "{label} · {alt} to place freely"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "{level} or worse: {profile}"
+msgstr ""
+
 #: crates/app/src/main.rs
 msgid "{map} mode"
 msgstr ""
@@ -12188,15 +12359,9 @@ msgstr ""
 msgid "{n} buildings"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
+#: crates/app/src/analysis_ui.rs
 msgid "{n} can't be passed"
 msgid_plural "{n} can't be passed"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/app/src/analysis_ui.rs
-msgid "{n} cell."
-msgid_plural "{n} cells."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -12225,6 +12390,12 @@ msgstr ""
 #: crates/app/src/settings_ui.rs
 msgid "{n} class"
 msgid_plural "{n} classes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{n} class with nothing to check"
+msgid_plural "{n} classes with nothing to check"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -12257,6 +12428,12 @@ msgstr[1] ""
 #: crates/app/src/review.rs
 msgid "{n} deleted"
 msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{n} doesn't fit"
+msgid_plural "{n} don't fit"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/app/src/start_ui.rs
 msgid "{n} download"
@@ -12324,6 +12501,12 @@ msgstr[1] ""
 msgid "{n} h ago"
 msgstr ""
 
+#: crates/app/src/analysis_ui.rs
+msgid "{n} hard going"
+msgid_plural "{n} hard going"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/app/src/main.rs
 msgid "{n} has no GPS position"
 msgid_plural "{n} have no GPS position"
@@ -12339,6 +12522,12 @@ msgstr[1] ""
 #: crates/app/src/outliner.rs
 msgid "{n} ignored here"
 msgid_plural "{n} ignored here"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{n} incomplete"
+msgid_plural "{n} incomplete"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -12451,7 +12640,7 @@ msgstr[1] ""
 msgid "{n} notes"
 msgstr ""
 
-#: crates/app/src/analysis_ui.rs crates/app/src/download_object_ui.rs crates/app/src/main.rs crates/app/src/map.rs crates/app/src/ontology_ui.rs crates/app/src/props.rs crates/app/src/replace_ui.rs
+#: crates/app/src/analysis_ui.rs crates/app/src/download_object_ui.rs crates/app/src/main.rs crates/app/src/replace_ui.rs
 msgid "{n} object"
 msgid_plural "{n} objects"
 msgstr[0] ""
@@ -12469,9 +12658,9 @@ msgid_plural "{n} objects deleted"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "{n} object looked at, {k} in a class"
-msgid_plural "{n} objects looked at, {k} in a class"
+#: crates/app/src/props.rs
+msgid "{n} object in focus"
+msgid_plural "{n} objects in focus"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -12684,6 +12873,18 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/app/src/analysis_ui.rs
+msgid "{n} to check"
+msgid_plural "{n} to check"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{n} untagged"
+msgid_plural "{n} untagged"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/analysis_ui.rs
 msgid "{n} untagged way or relation"
 msgid_plural "{n} untagged ways and relations"
 msgstr[0] ""
@@ -12779,6 +12980,14 @@ msgstr ""
 
 #: crates/app/src/props.rs
 msgid "{outer} outer, {inner} inner rings"
+msgstr ""
+
+#: crates/app/src/profile_ui.rs
+msgid "{pack} expects: {what}"
+msgstr ""
+
+#: crates/app/src/settings_ui.rs
+msgid "{pack} extends it, and won't be checked without it."
 msgstr ""
 
 #: crates/mod-ontology/src/checks.rs
@@ -12878,8 +13087,24 @@ msgstr ""
 msgid "{server} Server"
 msgstr ""
 
-#: crates/app/src/ontology_ui.rs
-msgid "{share} % of {n}"
+#: crates/app/src/analysis_ui.rs
+msgid "{share} % of the keys"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{share} don't fit"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{share} hard going"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{share} of the keys missing"
+msgstr ""
+
+#: crates/app/src/analysis_ui.rs
+msgid "{share} with problems"
 msgstr ""
 
 #: crates/app/src/imagery.rs

@@ -139,7 +139,7 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 item("view.zoom_data", tr("Zoom to All Data  (Home)"), Some("Cmd+0"), Some("maximize")),
                 item("view.zoom_selection", tr("Zoom to Selection  (F)"), Some("Cmd+E"), Some("scan")),
                 item("view.zoom_area", tr("Zoom to an Area…  (Z)"), None, Some("zoom-in")),
-                item("view.isolate", tr("Show Only the Selection"), None, Some("focus")),
+                item("view.isolate", tr("Focus on the Selection"), None, Some("focus")),
                 Entry::Separator,
                 item("ui.toggle_download_bounds", tr("Shade Areas Not Downloaded"), None, Some("square-dashed")),
                 item("ui.toggle_way_direction", tr("Direction of Selected Ways"), None, Some("move-right")),

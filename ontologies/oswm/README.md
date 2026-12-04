@@ -19,7 +19,7 @@ Kauê de Moraes Vestena, MIT licence (`LICENSE`), as a pack for Mapache.
     reason and ISO 19157 element.
 
 The pack's version is OSWM's commit date, with the mapping's revision
-after the dot (`2026-11-11.2`).
+after the dot (`2026-11-11.4`).
 
 `mapping.json` also carries OSWM's hazard analysis
 (`hazard_analysis/rules.py` at that commit) as the pack's
@@ -52,5 +52,7 @@ crossings without kerbs, crossings not joined.
 
 OSWM replaces `crossing=zebra` and `crossing=marked` with
 `crossing=uncontrolled`. The OSM wiki now recommends `crossing=marked`
-(with `crossing:markings`), as Mapache's sidewalks module does, so with
-both on the two disagree. Kept as OSWM has it.
+(with `crossing:markings`), as Mapache's sidewalks module does. Both
+replacements name the module's zebra check (`same_as`): with the
+sidewalks module on, its fix is the only one offered; with it off,
+OSWM's rules apply as OSWM has them.

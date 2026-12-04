@@ -84,7 +84,11 @@ data, or with the layer hidden, a drag always moves the map.
 - **Download Objects** (File menu, Layers → Add): objects by their ids, as
   you paste them: `n123, w45, r6`, `way/45` or openstreetmap.org addresses,
   each with its type. It shows what it understood before downloading, and
-  can bring relations with their members, the ways and relations that use
+  can bring relations with their members (and, under **Sublevels of
+  member relations**, how many levels of member relations come with
+  their own members too, ∞ for all of them: a relation of relations
+  whole), the ways and
+  relations that use
   the objects, and put them in a new layer. The window stays open while
   they come, with how it's going and a **Cancel** button; if some don't, it says which: deleted on the server (with
   their last version and a **History** button) or never there. The rest
@@ -127,5 +131,10 @@ under the scale bar changes them and redoes the tool live.
 - **Edit history** (left panel, clock tab): this session's edits; click one
   to go back or forward to it. **History** (H): every version of the selected
   object on openstreetmap.org.
-- The properties' header shows length, area and perimeter, or coordinates.
+- The properties' header shows the type (**Mixed types** when they
+  differ), how many objects are selected, length, area and perimeter, or
+  coordinates. **Focus on this object** above it (or View > Focus on the
+  Selection) leaves only the selection on the map, to work with it. While
+  in focus mode, the top of the right panel says how many objects are in
+  focus, with **Select all**, and **Focus mode off** to leave it.
   The validator is in [Checking and uploading](checking-and-uploading.md).

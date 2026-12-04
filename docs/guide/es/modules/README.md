@@ -5,8 +5,10 @@
 Las partes opcionales del editor son módulos. Cada uno trae sus propias
 herramientas, sus comprobaciones para el validador y un panel para lo que
 tengas seleccionado. Todos vienen desactivados hasta que los activas en
-Ajustes → Módulos. Ahí cada módulo es una tarjeta, con sus opciones
-plegadas debajo, y los que están activados llevan la etiqueta «Activo».
+Ajustes > Módulos, donde aparecen todos, y los que están activados llevan
+la etiqueta «Activo». Si un módulo tiene opciones propias, mientras esté
+activado tiene su propia página bajo Módulos en la barra lateral, como
+Ajustes > Módulos > Carriles; su botón Opciones también lleva ahí.
 Los marcados **En fase inicial** van al final: funcionan, pero
 todavía les falta mucho.
 

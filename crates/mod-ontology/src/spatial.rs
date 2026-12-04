@@ -43,7 +43,7 @@ pub fn grown(ds: &DataSet, p: Prim, m: f64) -> Option<BBox> {
 
 /// The objects whose shapes come within the box: nodes in it, ways
 /// crossing it, and the relations of either (a stop area of nodes
-/// only counts too). The view of the Conformance and Analysis tabs.
+/// only counts too). The view of the Analysis tab.
 pub fn around(ds: &DataSet, b: &BBox) -> Vec<Prim> {
     let mut v: Vec<Prim> = ds.nodes_in(b).into_iter().map(Prim::Node).collect();
     let ways = ds.ways_in(b);

@@ -205,13 +205,17 @@ pub fn emphasis(ui: &egui::Ui) -> Color32 {
 fn palette(v: &mut egui::Visuals, light: bool, accent: Color32, link: Option<Color32>) {
     // Dark greys mirror into light ones around the middle.
     let grey = |g: u8| Color32::from_gray(if light { 255 - g / 2 - g / 4 + 8 } else { g });
-    let (panel, window, faint, sunken) = if light { (grey(43), grey(36), grey(51), Color32::from_gray(252)) } else { (grey(43), grey(48), grey(51), grey(29)) };
+    // On the dark theme menus and tooltips (`window_fill`) are lighter
+    // than the panels, their boxes and the windows (`window_frame`), with
+    // a light edge, so they stand out from what they cover (as macOS
+    // draws its own).
+    let (panel, window, faint, sunken) = if light { (grey(43), grey(36), grey(51), Color32::from_gray(252)) } else { (grey(43), grey(58), grey(51), grey(29)) };
     v.panel_fill = panel;
     v.window_fill = window;
     v.faint_bg_color = faint;
     v.extreme_bg_color = sunken;
     v.code_bg_color = sunken;
-    v.window_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(190) } else { grey(26) });
+    v.window_stroke = egui::Stroke::new(1.0, if light { Color32::from_gray(190) } else { grey(75) });
     // Compact shadows, straight below (egui's fall far to the right and
     // down): windows a little more than menus.
     let shade = |a: u8| Color32::from_black_alpha(if light { a / 2 } else { a });
@@ -260,6 +264,38 @@ pub fn strong(text: impl Into<String>, size: f32) -> egui::RichText {
     egui::RichText::new(text).font(FontId::new(size, FontFamily::Name(SEMIBOLD.into())))
 }
 
+/// A vertical scroll area under what stays put (a tab's title and
+/// controls). Once scrolled, a shade at its top edge shows the content
+/// slides under them; another at its bottom while more is below.
+pub fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let out = egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, add);
+    let r = out.inner_rect;
+    let y = out.state.clamped_offset().y;
+    let c = Color32::from_black_alpha(if ui.visuals().dark_mode { 140 } else { 40 });
+    let painter = ui.painter_at(r);
+    if y > 0.5 {
+        shade(&painter, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), space::M)), c, true);
+    }
+    if y + r.height() < out.content_size.y - 0.5 {
+        shade(&painter, egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - space::M), r.max), c, false);
+    }
+    out.inner
+}
+
+/// A shade fading from `c` at one edge of `r` to nothing at the other
+/// (the top edge when `down`).
+fn shade(painter: &egui::Painter, r: egui::Rect, c: Color32, down: bool) {
+    let (a, b) = if down { (c, Color32::TRANSPARENT) } else { (Color32::TRANSPARENT, c) };
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(r.left_top(), a);
+    m.colored_vertex(r.right_top(), a);
+    m.colored_vertex(r.right_bottom(), b);
+    m.colored_vertex(r.left_bottom(), b);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    painter.add(m);
+}
+
 /// Frame for the side panels: the panel fill and the standard margin.
 pub fn panel_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::side_top_panel(style).inner_margin(MARGIN)
@@ -270,9 +306,25 @@ pub fn bar_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::popup(style).inner_margin(space::S + space::XS)
 }
 
-/// Floating cards with text (loading, confirmations).
+/// Floating cards with text (loading, confirmations): as windows, so
+/// tooltips and menus stand out over them.
 pub fn card_frame(style: &egui::Style) -> egui::Frame {
-    egui::Frame::popup(style).inner_margin(MARGIN)
+    egui::Frame::popup(style).fill(window_fill(&style.visuals)).inner_margin(MARGIN)
+}
+
+/// Gray of windows and dialogs on the dark theme: darker than tooltips
+/// and menus.
+const DARK_WINDOW: u8 = 48;
+
+/// Fill of windows and dialogs: on the dark theme darker than tooltips
+/// and menus (`window_fill`), so these stand out over them too.
+fn window_fill(v: &egui::Visuals) -> Color32 {
+    if v.dark_mode { Color32::from_gray(DARK_WINDOW) } else { v.window_fill }
+}
+
+/// Frame of floating windows (Settings, the 3D view…).
+pub fn window_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::window(style).fill(window_fill(&style.visuals))
 }
 
 /// A dialog's title: a step more room under it than a panel's, as the
@@ -289,7 +341,7 @@ pub fn dialog_title(ui: &mut egui::Ui, title: impl Into<String>) {
 /// usual, so it grows downwards when what it shows grows. Every window of
 /// the app goes through here (one maximized fills its room instead).
 pub fn window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>, id: egui::Id) -> egui::Window<'a> {
-    let w = egui::Window::new(title).id(id);
+    let w = egui::Window::new(title).id(id).frame(window_frame(&ctx.global_style()));
     match egui::AreaState::load(ctx, id) {
         // Never shown, or still being sized: by its middle.
         None => w.pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()),
@@ -482,6 +534,16 @@ pub fn section_title(ui: &mut egui::Ui, title: impl Into<String>, count: Option<
     header(ui, strong(title, size::SECTION), count, right);
 }
 
+/// [`section_title`] with what the section is about in an (i) after it.
+pub fn section_title_info(ui: &mut egui::Ui, title: impl Into<String>, about: &str) {
+    ui.add_space(space::M);
+    ui.horizontal(|ui| {
+        ui.set_min_height(ROW);
+        ui.label(strong(title, size::SECTION));
+        info(ui, about);
+    });
+}
+
 /// A section of a panel after another: the line between groups
 /// ([`group_gap`]), then its header as [`section_title`]'s.
 pub fn section_after_rule(ui: &mut egui::Ui, title: impl Into<String>, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
@@ -657,24 +719,12 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, left: impl Into<String>, right: 
 }
 
 fn header(ui: &mut egui::Ui, title: egui::RichText, count: Option<usize>, right: impl FnOnce(&mut egui::Ui)) {
-    header_lead(ui, title, count, |_| {}, right);
-}
-
-/// A panel title with a control before it (at the left), buttons at the
-/// right.
-pub fn panel_title_lead(ui: &mut egui::Ui, title: impl Into<String>, lead: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
-    header_lead(ui, strong(title, size::TITLE), None, lead, right);
-    ui.add_space(space::S);
-}
-
-fn header_lead(ui: &mut egui::Ui, title: egui::RichText, count: Option<usize>, lead: impl FnOnce(&mut egui::Ui), right: impl FnOnce(&mut egui::Ui)) {
     let w = ui.available_width();
     // Buttons at the right first; the title gets what's left, cut with "…".
     ui.allocate_ui_with_layout(egui::vec2(w, ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.set_min_size(egui::vec2(w, ROW));
         right(ui);
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            lead(ui);
             let full = title.text().to_string();
             ui.add(egui::Label::new(title).truncate()).on_hover_text(full);
             if let Some(n) = count {
@@ -843,12 +893,15 @@ pub struct Number<'a, N: egui::emath::Numeric> {
     speed: Option<f64>,
     suffix: String,
     decimals: Option<usize>,
+    /// How a value is written and read back, if not as a plain number.
+    formatter: Option<Box<dyn 'a + Fn(f64, std::ops::RangeInclusive<usize>) -> String>>,
+    parser: Option<Box<dyn 'a + Fn(&str) -> Option<f64>>>,
 }
 
 impl<'a, N: egui::emath::Numeric> Number<'a, N> {
     /// Steps of 1 unless [`Self::step`] says otherwise.
     pub fn new(value: &'a mut N) -> Self {
-        Number { value, step: 1.0, range: None, speed: None, suffix: String::new(), decimals: None }
+        Number { value, step: 1.0, range: None, speed: None, suffix: String::new(), decimals: None, formatter: None, parser: None }
     }
     pub fn range<M: egui::emath::Numeric>(mut self, range: std::ops::RangeInclusive<M>) -> Self {
         self.range = Some(range.start().to_f64()..=range.end().to_f64());
@@ -871,11 +924,21 @@ impl<'a, N: egui::emath::Numeric> Number<'a, N> {
         self.step = step;
         self
     }
+    /// How a value is written (as `egui::DragValue::custom_formatter`).
+    pub fn formatter(mut self, f: impl 'a + Fn(f64, std::ops::RangeInclusive<usize>) -> String) -> Self {
+        self.formatter = Some(Box::new(f));
+        self
+    }
+    /// How typed text is read (as `egui::DragValue::custom_parser`).
+    pub fn parser(mut self, f: impl 'a + Fn(&str) -> Option<f64>) -> Self {
+        self.parser = Some(Box::new(f));
+        self
+    }
 }
 
 impl<N: egui::emath::Numeric> egui::Widget for Number<'_, N> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let Number { value, step, range, speed, suffix, decimals } = self;
+        let Number { value, step, range, speed, suffix, decimals, formatter, parser } = self;
         let (lo, hi) = range.as_ref().map_or((f64::NEG_INFINITY, f64::INFINITY), |r| (*r.start(), *r.end()));
         let mut drag = egui::DragValue::new(&mut *value).suffix(suffix);
         if let Some(r) = range {
@@ -886,6 +949,12 @@ impl<N: egui::emath::Numeric> egui::Widget for Number<'_, N> {
         }
         if let Some(d) = decimals {
             drag = drag.fixed_decimals(d);
+        }
+        if let Some(f) = formatter {
+            drag = drag.custom_formatter(f);
+        }
+        if let Some(p) = parser {
+            drag = drag.custom_parser(p);
         }
         // Room for the arrows, the value in the middle.
         let mut resp = ui

@@ -68,6 +68,9 @@ pub struct Props {
     pub wants_history: bool,
     /// "Show only this" was pressed (the app runs view.isolate).
     pub wants_isolate: bool,
+    /// The panel's scrolling part is longer than it (has a scroll bar),
+    /// as of the last frame.
+    pub scrolls: bool,
     /// A panel asks to preview this tool call on the map (set each frame).
     pub preview_call: Option<ActionCall>,
     /// Field showing suggestions: ("v:<key>" for a value, "k:new" for the
@@ -1240,6 +1243,47 @@ impl Props {
         }
     }
 
+    /// Focus mode (only some objects on the map, to work with them):
+    /// how many, and buttons to select them all or show everything again.
+    /// Above the panel's scrolling part, so it stays in sight.
+    pub fn isolated(&self, ui: &mut egui::Ui, editor: &Editor) -> Vec<ActionCall> {
+        let mut out = Vec::new();
+        let only = &editor.view.filters.only;
+        if only.is_empty() {
+            return out;
+        }
+        // As wide as the cards under it, which leave room for a scroll bar
+        // when there is one.
+        if self.scrolls {
+            ui.set_max_width(ui.available_width() - ui.spacing().scroll.allocated_width());
+        }
+        crate::theme::header_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icons::icon("focus")).size(crate::theme::size::ICON));
+                ui.label(crate::theme::strong(tr("Focus mode"), crate::theme::size::SECTION));
+            });
+            ui.label(crate::theme::hint(trn("{n} object in focus", "{n} objects in focus", only.len())));
+            // One: which.
+            if let [id] = only.as_slice() {
+                let name = editor.layer().and_then(|l| l.ds.find(*id).map(|p| l.ds.label(p))).unwrap_or_else(|| id.to_string());
+                ui.label(crate::theme::hint(name));
+            }
+            ui.add_space(crate::theme::space::XS);
+            ui.columns(2, |c| {
+                let w = c[0].available_width();
+                if c[0].add_sized([w, crate::theme::ROW], egui::Button::new(icons::with("scan", tr("Select all")))).clicked() {
+                    let ids: Vec<String> = only.iter().map(|i| i.to_string()).filter(|i| editor.resolve(i).is_ok()).collect();
+                    out.push(ActionCall::new("selection.set", json!({ "ids": ids })));
+                }
+                if c[1].add_sized([w, crate::theme::ROW], egui::Button::new(icons::with("eye", tr("Focus mode off")))).clicked() {
+                    out.push(ActionCall::new("filter.only", json!({})));
+                }
+            });
+        });
+        ui.add_space(crate::theme::space::S);
+        out
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, editor: &Editor) -> Vec<ActionCall> {
         let mut out = Vec::new();
         self.inspecting = false;
@@ -1277,7 +1321,10 @@ impl Props {
         }
         if sel.is_empty() {
             self.shown = None;
-            crate::theme::panel_title(ui, tr("Nothing selected"), |_| {});
+            // In focus mode the focus block above says it all.
+            if !editor.view.filters.only.is_empty() {
+                return out;
+            }
             // How to start, in boxes: each gesture drawn (keys as keys, the
             // mouse button pressed), what it does beside it. The map and
             // selecting first, then adding to the map.
@@ -1316,7 +1363,8 @@ impl Props {
         let geoms = geometries_for(ds, sel[0]);
         let title = match preset {
             Some(r) => editor.presets.get(r).name.clone(),
-            None if sel.len() > 1 => trn("{n} object", "{n} objects", sel.len()),
+            None if sel.len() > 1 && sel.iter().take(300).all(|&p| editor.presets.match_prim(ds, p).is_none()) => tr("Untyped").to_string(),
+            None if sel.len() > 1 => tr("Mixed types").to_string(),
             None if geoms.len() > 1 => tr("Untyped (area or line)").to_string(),
             None => trf("Untyped ({geometry})", &[("geometry", &tr(geom.label()))]),
         };
@@ -1326,22 +1374,25 @@ impl Props {
         let mut history = false;
         let mut isolate = false;
         let mut search_button = egui::Rect::NOTHING;
+        // Focus on the selection: only it on the map, to work with it
+        // (unless it has the focus already: the block above offers all
+        // again).
+        let solo = sel.len() == editor.view.filters.only.len() && {
+            let mut a: Vec<_> = sel.iter().map(|&p| ds.osm_id(p)).collect();
+            let mut b = editor.view.filters.only.clone();
+            a.sort();
+            b.sort();
+            a == b
+        };
+        if !solo {
+            let text = trn("Focus on this object", "Focus on these objects", sel.len());
+            if ui.add_sized([ui.available_width(), crate::theme::ROW], egui::Button::new(icons::with("focus", &text))).clicked() {
+                isolate = true;
+            }
+            ui.add_space(crate::theme::space::S);
+        }
         crate::theme::header_card(ui, |ui| {
-            // Show only this (these), before what it is; again: everything.
-            let solo = sel.len() == editor.view.filters.only.len() && {
-                let mut a: Vec<_> = sel.iter().map(|&p| ds.osm_id(p)).collect();
-                let mut b = editor.view.filters.only.clone();
-                a.sort();
-                b.sort();
-                a == b
-            };
-            let lead = |ui: &mut egui::Ui| {
-                let b = egui::Button::selectable(solo, RichText::new(icons::icon("focus")).size(crate::theme::size::ICON));
-                if ui.add(b).on_hover_text(if solo { tr("Show everything again") } else { tr("Show only this") }).clicked() {
-                    isolate = true;
-                }
-            };
-            crate::theme::panel_title_lead(ui, title, lead, |ui| {
+            crate::theme::panel_title(ui, title, |ui| {
                 let r = ui.button(if self.search.is_some() { tr("Cancel") } else { tr("Change type…") });
                 search_button = r.rect;
                 toggle_search = r.clicked();
@@ -1349,9 +1400,8 @@ impl Props {
             // What it measures on the ground (a point: where it is).
             let measured = measured.clone();
             if sel.len() > 1 {
-                if preset.is_some() {
-                    ui.label(crate::theme::hint(trn("{n} object selected", "{n} objects selected", sel.len())));
-                }
+                // How many, right under what they are, whatever they are.
+                ui.label(crate::theme::hint(trn("{n} object selected", "{n} objects selected", sel.len())));
                 if let Some(line) = measured {
                     ui.label(crate::theme::hint(line));
                 }
@@ -1509,6 +1559,8 @@ impl Props {
             self.inspectors = Some((key, editor.inspectors()));
         }
         let mut replaces_members = false;
+        // Packs on: the sidewalks panel says what they expect.
+        let onto = editor.modules().any(|(m, on)| m.id == "ontology" && on);
         if let Some((_, list)) = &self.inspectors {
             let (mut hover, mut focus) = (Vec::new(), None);
             let mut mode_on: Option<(usize, usize)> = self.map_mode_for.as_ref().filter(|m| m.0 == *sel).map(|m| (m.1, m.2));
@@ -1522,7 +1574,7 @@ impl Props {
             for (k, ins) in list.iter().enumerate() {
                 // This inspector's mode on, if one is.
                 let mut mine = mode_on.filter(|m| m.0 == k).map(|m| m.1);
-                inspector(ui, k, ins, ds, &mut out, &mut hover, &mut focus, &mut mine, &mut self.preview_call, &mut self.button_marks);
+                inspector(ui, k, ins, ds, &mut out, &mut hover, &mut focus, &mut mine, &mut self.preview_call, &mut self.button_marks, onto);
                 match mine {
                     Some(i) => mode_on = Some((k, i)),
                     None if mode_on.is_some_and(|m| m.0 == k) => mode_on = None,
@@ -1960,12 +2012,40 @@ fn status_look(ui: &egui::Ui, status: mapache_editor::module::Status, icon: &'st
     }
 }
 
+/// One status row of a module's panel: its icon, its text (a click
+/// selects what it's about) and its detail.
+fn panel_row(ui: &mut egui::Ui, row: &mapache_editor::module::Row, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
+    let (icon, color) = status_look(ui, row.status, row.icon);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+        ui.label(RichText::new(crate::icons::icon(icon)).color(color).size(crate::theme::size::ROW_ICON));
+        let text = tr_msg(&row.text);
+        if row.prims.is_empty() {
+            ui.add(egui::Label::new(text).truncate());
+        } else {
+            let r = ui.add(egui::Label::new(text).truncate().selectable(false).sense(egui::Sense::click())).on_hover_text(tr("Select them"));
+            if r.hovered() {
+                *hover = row.prims.clone();
+                // Underlined under the pointer, as a link.
+                let y = r.rect.bottom() - 1.0;
+                ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(1.0, ui.visuals().text_color()));
+            }
+            if r.clicked() {
+                out.push(crate::map::select(ds, &row.prims));
+            }
+        }
+    });
+    if !row.detail.is_empty() {
+        ui.label(crate::theme::hint(tr_parts(&row.detail)));
+    }
+}
+
 /// A module's panel: status rows (click: select what they're about),
 /// buttons, and lists whose items show on the map on hover and click
 /// (double-click selects them).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn inspector(ui: &mut egui::Ui, k: usize, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>) {
+fn inspector(ui: &mut egui::Ui, k: usize, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>, onto: bool) {
     // The title like any other section's; once open, its panel and its
     // lists framed as one block.
     let open = crate::theme::collapsible(ui, &format!("props.inspector.{k}"), tr_msg(&ins.title), None, |ui| {
@@ -1983,40 +2063,24 @@ fn inspector(ui: &mut egui::Ui, k: usize, ins: &mapache_editor::module::Inspecto
     ui.add_space(crate::theme::space::XS);
     crate::theme::block_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        inspector_body(ui, ins, ds, out, hover, focus, mode_on, preview, marks);
+        inspector_body(ui, ins, ds, out, hover, focus, mode_on, preview, marks, onto);
     });
 }
 
 #[allow(clippy::too_many_arguments)]
-fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>) {
+fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>, onto: bool) {
     if !ins.summary.is_empty() {
         ui.label(crate::theme::hint(tr_msg(&ins.summary)));
     }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
-        for row in &ins.rows {
-            let (icon, color) = status_look(ui, row.status, row.icon);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                ui.label(RichText::new(crate::icons::icon(icon)).color(color).size(crate::theme::size::ROW_ICON));
-                let text = tr_msg(&row.text);
-                if row.prims.is_empty() {
-                    ui.add(egui::Label::new(text).truncate());
-                } else {
-                    let r = ui.add(egui::Label::new(text).truncate().selectable(false).sense(egui::Sense::click())).on_hover_text(tr("Select them"));
-                    if r.hovered() {
-                        *hover = row.prims.clone();
-                        // Underlined under the pointer, as a link.
-                        let y = r.rect.bottom() - 1.0;
-                        ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(1.0, ui.visuals().text_color()));
-                    }
-                    if r.clicked() {
-                        out.push(crate::map::select(ds, &row.prims));
-                    }
-                }
-            });
-            if !row.detail.is_empty() {
-                ui.label(crate::theme::hint(tr_parts(&row.detail)));
+        for (i, row) in ins.rows.iter().enumerate() {
+            if row.indent {
+                // A little in, under the row it belongs to.
+                ui.spacing_mut().indent = crate::theme::space::L;
+                ui.indent(("row_indent", i), |ui| panel_row(ui, row, ds, out, hover));
+            } else {
+                panel_row(ui, row, ds, out, hover);
             }
         }
     });
@@ -2096,7 +2160,7 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
     }
     if let Some(p) = &ins.profile {
         ui.add_space(crate::theme::space::S);
-        if let Some(c) = crate::profile_ui::show(ui, p, out) {
+        if let Some(c) = crate::profile_ui::show(ui, p, ds, onto, out, hover) {
             *preview = Some(c);
         }
     }

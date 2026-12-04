@@ -12,6 +12,7 @@ mapache-io.workspace = true
 mapache-validator.workspace = true
 mapache-editor.workspace = true
 mapache-mod-ontology.workspace = true
+mapache-mod-sidewalks.workspace = true
 serde_json.workspace = true
 rustc-hash.workspace = true
 rayon = "1.12"

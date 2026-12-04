@@ -190,7 +190,10 @@ fn untagged_leaves(pack: &Pack) -> Vec<String> {
             guard += 1;
             at = x.parent.as_ref().filter(|_| guard < 64).and_then(|p| pack.classes.iter().find(|y| &y.id == p));
         }
-        if !c.is_abstract && !has_child && !tagged {
+        // A class that may be a base's (refined, or a parent's child),
+        // its tags in the base: said once resolved over it.
+        let base_class = (pack.extends.is_some() || !pack.imports.is_empty()) && at.is_none_or(|x| x.parent.is_some());
+        if !c.is_abstract && !has_child && !tagged && !base_class {
             out.push(format!("{}: no OSM tags (mapache:osmTag, P1282 or a mapping file): never matched", c.id));
         }
     }

@@ -349,13 +349,15 @@ impl Editor {
                 };
                 let members = p.get("members").and_then(Value::as_bool).unwrap_or(true);
                 let referrers = p.get("referrers").and_then(Value::as_bool).unwrap_or(false);
+                // Below 0: all the way down.
+                let levels = if members { p.get("levels").and_then(Value::as_i64).map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX)) } else { 0 };
                 let label = ids.iter().take(3).map(ToString::to_string).collect::<Vec<_>>().join(", ");
                 let (s, list, name) = (server.clone(), ids.clone(), label.clone());
                 plan(with(p, "server", json!(server.key())), label, ids.len(), server, Box::new(move |_| {
                     let t = Instant::now();
                     // Those not there are said, not an error: the others
                     // still come, and the window lists each.
-                    let got = mapache_io::api::download_objects(&s, &list, members, referrers)?;
+                    let got = mapache_io::api::download_objects(&s, &list, members, levels, referrers)?;
                     let by_id = NotThere { deleted: got.deleted, missing: got.missing };
                     Ok(Fetched::Data { ds: got.ds, name, new_layer, server: s, source: "OSM API".into(), millis: millis(t), select: Some(list), query: None, by_id: Some(by_id) })
                 }))

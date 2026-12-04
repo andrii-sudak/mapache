@@ -871,6 +871,11 @@ impl DataSet {
         self.nodes.iter().any(|n| n.meta.id > 0) || self.ways.iter().any(|w| w.meta.id > 0) || self.relations.iter().any(|r| r.meta.id > 0)
     }
 
+    /// Whether anything is left (not deleted): stops at the first.
+    pub fn has_live(&self) -> bool {
+        self.nodes.iter().any(|n| n.meta.is_live()) || self.ways.iter().any(|w| w.meta.is_live()) || self.relations.iter().any(|r| r.meta.is_live())
+    }
+
     /// Counts of live primitives (nodes, ways, relations).
     pub fn live_counts(&self) -> (usize, usize, usize) {
         (
@@ -1055,6 +1060,12 @@ impl DataSet {
         let mut out: Vec<Prim> = self.ways_in(&b).into_iter().filter(|&w| self.way(w).nodes.iter().all(|&n| inside(self.coord(n)))).map(Prim::Way).collect();
         out.extend(self.nodes_in(&b).into_iter().filter(|&n| (self.is_standalone(n) || !self.node(n).tags.is_empty()) && inside(self.coord(n))).map(Prim::Node));
         out
+    }
+
+    /// About how many tagged or lone nodes are around `b` (in the index
+    /// cells it overlaps, a few km each): never fewer than inside it.
+    pub fn nodes_near_count(&self, b: &BBox) -> usize {
+        self.index.nodes_near_count(b)
     }
 
     /// Live ways whose bbox intersects `b`.

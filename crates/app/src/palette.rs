@@ -31,7 +31,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.save_as", name: "Save as…", shortcut: Some("Cmd+Shift+S"), icon: "save" },
     AppCommand { id: "view.zoom_data", name: "Zoom to all data", shortcut: Some("Home"), icon: "maximize" },
     AppCommand { id: "view.zoom_selection", name: "Zoom to selection (frame selected)", shortcut: Some("F"), icon: "scan" },
-    AppCommand { id: "view.isolate", name: "Show only the selection (again to show everything)", shortcut: None, icon: "focus" },
+    AppCommand { id: "view.isolate", name: "Focus on the selection (again to show everything)", shortcut: None, icon: "focus" },
     AppCommand { id: "view.zoom_area", name: "Zoom to an area (drag a rectangle)", shortcut: Some("Z"), icon: "zoom-in" },
     AppCommand { id: "ui.toggle_left", name: "Show/hide the left panel", shortcut: Some("Cmd+B"), icon: "panel-left" },
     AppCommand { id: "ui.toggle_right", name: "Show/hide the right panel", shortcut: Some("Cmd+Alt+B"), icon: "panel-right" },

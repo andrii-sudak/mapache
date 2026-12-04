@@ -1,9 +1,11 @@
 //! Whether a newer Mapache is out, for the start window: asked to GitHub's
 //! list of releases, only when the user turned it on (Settings > General >
-//! Updates), at most once a day. The request says nothing but the version
+//! Updates), each time the app opens and, while it stays open, again once
+//! the answer is 6 hours old. The request says nothing but the version
 //! (the User-Agent).
 
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -44,10 +46,13 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse(latest), parse(current)), (Some(a), Some(b)) if a > b)
 }
 
-/// Asked on `today` (YYYY-MM-DD) already when it was last asked on
-/// `checked`: not again until tomorrow.
-pub fn asked_today(checked: &str, today: &str) -> bool {
-    !checked.is_empty() && checked == today
+/// How long an answer holds while the app stays open: a later
+/// publication the same day is told once the start window opens after it.
+pub const FRESH: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// An answer got at `asked` still holds at `now`.
+pub fn fresh(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|a| now.saturating_duration_since(a) < FRESH)
 }
 
 /// Ask GitHub in the background. The answer comes through the receiver
@@ -107,9 +112,10 @@ mod tests {
     }
 
     #[test]
-    fn once_a_day() {
-        assert!(asked_today("2026-12-02", "2026-12-02"));
-        assert!(!asked_today("2026-12-01", "2026-12-02"));
-        assert!(!asked_today("", "2026-12-02"));
+    fn an_answer_holds_6_hours() {
+        let now = Instant::now();
+        assert!(!fresh(None, now));
+        assert!(fresh(Some(now), now + Duration::from_secs(5 * 60 * 60)));
+        assert!(!fresh(Some(now), now + FRESH));
     }
 }

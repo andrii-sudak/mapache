@@ -450,7 +450,7 @@ impl ShapesWindow {
         let max = self.maximized && self.room.is_positive();
         // Its own title bar: maximize beside close, as the system's.
         // Maximized, it fills its room (not placed as windows are).
-        let w = if max { egui::Window::new(tr("Precision shapes")).id(id.with("max")) } else { crate::theme::window(ctx, tr("Precision shapes"), id) }.title_bar(false);
+        let w = if max { egui::Window::new(tr("Precision shapes")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::window(ctx, tr("Precision shapes"), id) }.title_bar(false);
         let w = if max { w.fixed_rect(self.room) } else { w.default_size([980.0, 640.0]).resizable(true) };
         let was = self.maximized;
         let shown = w.show(ctx, |ui| {

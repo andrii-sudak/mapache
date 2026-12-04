@@ -163,6 +163,11 @@ pub struct Replacement {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub reason: Text,
+    /// A validator or module check that covers this value: while it is
+    /// on, this replacement is skipped (two fixes for one value, maybe
+    /// undoing each other, become one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<String>,
 }
 
 /// What a class says about one key. Every field is optional so a child
@@ -407,7 +412,11 @@ pub struct AssessRule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_when: Vec<String>,
     /// Per profile id, what it means for them.
+    #[serde(default)]
     pub effects: BTreeMap<String, Effect>,
+    /// In a pack that extends another: drops the base's rule with this id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -424,6 +433,12 @@ pub struct Effect {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
+    /// Names it, so a pack that extends this one can replace or drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// In a pack that extends another: drops the base's rule with this id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// An object can't be of both classes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disjoint: Option<[String; 2]>,
@@ -509,6 +524,17 @@ pub struct Pack {
     pub source: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub homepage: String,
+    /// Its ontology's IRI (the `owl:Ontology` node's), by which another
+    /// ontology's `owl:imports` names it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub iri: String,
+    /// The pack this one builds on, by id or ontology IRI (`extend`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    /// Its ontology's `owl:imports`: one that is an installed pack's IRI
+    /// is its base when `extends` doesn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<String>,
     #[serde(default)]
     pub classes: Vec<Class>,
     /// Shared property definitions classes refer to by id.
@@ -534,9 +560,13 @@ impl Pack {
         Ok(pack)
     }
 
-    /// The problems that keep it from being used, all of them.
+    /// The problems that keep it from being used, all of them. A pack
+    /// that extends another may name what its base has (classes, shared
+    /// properties, profiles): those are checked once it is resolved over
+    /// its base (`extend::resolve`).
     pub fn validate(&self) -> Result<(), String> {
         let mut errs: Vec<String> = Vec::new();
+        let open = self.extends.is_some() || !self.imports.is_empty();
         if self.format != FORMAT {
             errs.push(format!("format \"{}\" isn't {FORMAT}", self.format));
         }
@@ -551,6 +581,7 @@ impl Pack {
         }
         for c in &self.classes {
             if let Some(p) = &c.parent
+                && !open
                 && !ids.contains(p.as_str())
             {
                 errs.push(format!("class {}: no parent class {p}", c.id));
@@ -562,7 +593,7 @@ impl Pack {
             }
             for (k, p) in &c.properties {
                 match p {
-                    PropertyRef::Shared(s) if !self.properties.contains_key(s) => errs.push(format!("class {}: {k} refers to no shared property {s}", c.id)),
+                    PropertyRef::Shared(s) if !open && !self.properties.contains_key(s) => errs.push(format!("class {}: {k} refers to no shared property {s}", c.id)),
                     PropertyRef::Own(con) => check_constraint(&format!("class {}: {k}", c.id), con, &mut errs),
                     _ => {}
                 }
@@ -583,12 +614,24 @@ impl Pack {
                 at = x.parent.as_ref().and_then(|p| self.classes.iter().find(|y| &y.id == p));
             }
         }
+        let mut rule_ids = FxHashSet::default();
         for (i, r) in self.rules.iter().enumerate() {
+            if let Some(id) = &r.id
+                && !rule_ids.insert(id.as_str())
+            {
+                errs.push(format!("rule {id} is defined twice"));
+            }
+            if r.off {
+                if r.id.is_none() {
+                    errs.push(format!("rule {}: off needs the id of the base's rule to drop", i + 1));
+                }
+                continue;
+            }
             if r.kinds() != 1 {
                 errs.push(format!("rule {}: one of disjoint, implies, older_than, nodes_of, on, connected, inside, near", i + 1));
             }
             for c in r.classes() {
-                if !ids.contains(c) {
+                if !open && !ids.contains(c) {
                     errs.push(format!("rule {}: no class {c}", i + 1));
                 }
             }
@@ -605,7 +648,7 @@ impl Pack {
         }
         if let Some(a) = &self.assessments {
             let profiles: FxHashSet<&str> = a.profiles.iter().map(|p| p.id.as_str()).collect();
-            if profiles.is_empty() {
+            if profiles.is_empty() && !open {
                 errs.push("assessments: no profiles".into());
             }
             let cats: FxHashSet<&str> = a.categories.iter().map(|c| c.id.as_str()).collect();
@@ -614,12 +657,17 @@ impl Pack {
                 if !rule_ids.insert(r.id.as_str()) {
                     errs.push(format!("assessment rule {} is defined twice", r.id));
                 }
+                if r.off {
+                    continue;
+                }
                 if let Some(c) = &r.category
+                    && !open
                     && !cats.contains(c.as_str())
                 {
                     errs.push(format!("assessment rule {}: no category {c}", r.id));
                 }
                 if let Some(c) = &r.class
+                    && !open
                     && !ids.contains(c.as_str())
                 {
                     errs.push(format!("assessment rule {}: no class {c}", r.id));
@@ -633,7 +681,7 @@ impl Pack {
                     }
                 }
                 for (p, e) in &r.effects {
-                    if !profiles.contains(p.as_str()) {
+                    if !open && !profiles.contains(p.as_str()) {
                         errs.push(format!("assessment rule {}: no profile {p}", r.id));
                     }
                     if e.level > 9 {

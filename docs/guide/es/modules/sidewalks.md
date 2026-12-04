@@ -16,6 +16,14 @@ anchura y su estado. Mapache lo guarda en las etiquetas
 `sidewalk:both|left|right` de la calle y en sus `:surface`, `:width` y
 `:smoothness`.
 
+Si la acera de un lado está dibujada aparte, el panel lista las vías de
+acera que corren a lo largo de ese lado; haz clic en una para
+seleccionarla. Debajo de cada una aparece lo que encuentran las
+comprobaciones de este módulo y, con el módulo
+[Ontologías](ontologies.md) activado, lo que los packs activos todavía
+esperan de ella (una clave que falta, una acera que no se une a los
+cruces…).
+
 **Crear vía de acera** dibuja la acera de un lado como una vía
 `footway=sidewalk`, a la **Distancia a la calle** y la **Distancia a los
 edificios** que elijas. Al pasar el puntero por el botón, ves en el mapa

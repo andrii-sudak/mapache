@@ -168,7 +168,7 @@ necesita una acción además de los datos abiertos.
 | Obtener objetos | `data.get` | [`ids`] |  |
 | Cambios pendientes | `data.changes` |  |  |
 | Descargar miembros que faltan | `relation.download_members` | [`ids`] | red |
-| Descargar objetos por id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`referrers`] | red |
+| Descargar objetos por id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`levels`] [`referrers`] | red |
 | Tus trazas GPS | `gpx.mine` | [`account`] | red |
 | Abrir una de tus trazas GPS | `gpx.open` | `id` [`name`] [`account`] | red |
 | Trazas GPS de una zona | `gpx.area` | `bbox` [`pages`] [`name`] | red |
@@ -245,9 +245,9 @@ necesita una acción además de los datos abiertos.
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Analizar los datos | `analysis.summary` | [`area`] [`issues`] |  |
-| Cuadrícula de análisis | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
-| Exportar el análisis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | archivos |
+| Analizar los datos | `analysis.summary` | [`area`] [`issues`] [`compare`] | archivos (con `compare`) |
+| Cuadrícula de análisis | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`profile`] [`area`] |  |
+| Exportar el análisis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`profile`] [`area`] | archivos |
 | Huecos de cobertura | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
 | Objetos a los que les faltan claves | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
 
@@ -255,12 +255,12 @@ necesita una acción además de los datos abiertos.
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Pack de ontología | `ontology.get` | `id` |  |
+| Pack de ontología | `ontology.get` | `id` [`merged`] |  |
 | Packs de ontología | `ontology.list` |  |  |
 | Catálogo de ontologías | `ontology.catalog` | [`refresh`] | red |
 | Instalar un pack de ontología | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | archivos, red |
-| Exportar un pack de ontología | `ontology.export` | `id` [`path`] | archivos |
-| Quitar un pack de ontología | `ontology.remove` | `id` | archivos |
+| Exportar un pack de ontología | `ontology.export` | `id` [`path`] [`merged`] | archivos |
+| Quitar un pack de ontología | `ontology.remove` | `id` [`force`] | archivos |
 | Activar o desactivar un pack de ontología | `ontology.enable` | `id` `on` | archivos |
 | Crear un pack de ontología | `ontology.generate` | `source` | archivos |
 | Clasificar con ontologías | `ontology.classify` | [`ids`] [`pack`] |  |

@@ -54,6 +54,11 @@ fn summary_and_missing() {
     assert_eq!(shop["completeness"], 0.5);
     let street = s["profiles"].as_array().unwrap().iter().find(|p| p["class"] == "street").cloned().unwrap();
     assert_eq!(street["complete"], 0, "no name");
+    // The packs' conformance with it, their findings on data nobody
+    // edited counted as issues.
+    let c = s["conformance"]["classes"].as_array().unwrap().iter().find(|p| p["class"] == "shop").cloned().unwrap();
+    assert_eq!((c["objects"].as_u64(), c["fitting"].as_u64()), (Some(2), Some(2)), "expected keys are information: both fit");
+    assert!(s["issues"].as_array().unwrap().iter().any(|i| i["code"] == "onto_expected"), "{s}");
     assert_eq!(a[4]["ok"]["ids"], json!(["n2"]));
     // A box around the shops only.
     assert_eq!(a[5]["ok"]["objects"], 2);

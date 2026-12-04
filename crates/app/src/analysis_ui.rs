@@ -1,10 +1,12 @@
 //! The analysis module's tab: how good the data is in an area (all, the
-//! view, the selection), measured on request. The overview (objects,
-//! those with problems, untagged, age, editors), the issues by code, and
-//! per ontology class how complete its objects are and which keys they
-//! lack. A click on a number selects the objects behind it. Coverage
-//! gaps: places where something is probably not mapped yet, gone through
-//! one by one.
+//! view, the selection, inside a boundary), measured on request. The
+//! overview (objects, those with problems, untagged, age, editors), the
+//! issues by code, and per ontology class its objects, those that don't
+//! fit the pack, those lacking keys they should carry and the keys at
+//! fault; the quality elements (ISO 19157) and the ratings per profile.
+//! A click on a number selects the objects behind it. Coverage gaps:
+//! places where something is probably not mapped yet, gone through one by
+//! one.
 
 use eframe::egui::{self, RichText};
 use mapache_core::{BBox, DataSet, Prim};
@@ -14,7 +16,7 @@ use crate::i18n::{tr, trf, trn, trnf};
 use crate::icons;
 use crate::ontology_ui::count;
 
-/// What a measure or a check looks at (Analysis and Conformance).
+/// What a measure looks at.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Area {
     #[default]
@@ -54,18 +56,21 @@ fn spawn<T: Send + 'static>(ctx: &egui::Context, auto: bool, f: impl FnOnce() ->
     Running { work: crate::loader::Pending::spawn(ctx, f), auto }
 }
 
-/// What the map's grid shows (None: no grid).
+/// What the heatmap shows (kept while it's off, for when it's on again).
 #[derive(Clone, PartialEq, Default)]
 pub enum MapMeasure {
-    #[default]
-    None,
     Objects,
+    #[default]
     Problems,
     /// Every profile, or one pack's class.
     Incomplete(Option<(String, String)>),
+    /// Every class, or one pack's class.
+    Unfit(Option<(String, String)>),
     Untagged,
     Age,
     Editors,
+    /// A pack's profile: the share it rates hard going.
+    Rating(String, String),
 }
 
 /// The coverage rules offered.
@@ -75,6 +80,7 @@ enum GapRule {
     EmptyResidential,
     BuildingsWithoutAddress,
     StreetsWithoutAddresses,
+    StreetsWithoutSidewalks,
     Reference,
 }
 
@@ -84,6 +90,7 @@ impl GapRule {
             GapRule::EmptyResidential => tr("Residential areas without buildings").to_string(),
             GapRule::BuildingsWithoutAddress => tr("Buildings without an address by a named street").to_string(),
             GapRule::StreetsWithoutAddresses => tr("Named streets without addresses").to_string(),
+            GapRule::StreetsWithoutSidewalks => tr("Streets without sidewalk information").to_string(),
             GapRule::Reference => tr("A reference layer's features not in OSM").to_string(),
         }
     }
@@ -91,7 +98,7 @@ impl GapRule {
     /// The default distance (metres), where the rule has one.
     fn within(self) -> Option<f64> {
         match self {
-            GapRule::EmptyResidential => None,
+            GapRule::EmptyResidential | GapRule::StreetsWithoutSidewalks => None,
             GapRule::BuildingsWithoutAddress => Some(50.0),
             GapRule::StreetsWithoutAddresses => Some(100.0),
             GapRule::Reference => Some(10.0),
@@ -120,14 +127,195 @@ impl Default for Gaps {
     }
 }
 
+/// One ontology class as the tab shows it: its conformance and, when it
+/// has keys to carry, its completeness, in one.
+struct ClassLine {
+    pack: String,
+    pack_name: String,
+    class: String,
+    label: String,
+    objects: Vec<Prim>,
+    /// A warning or an error about the class.
+    unfit: Vec<Prim>,
+    /// For a class with keys to carry: its objects without all of them,
+    /// and the mean share they have (0–1).
+    incomplete: Option<(Vec<Prim>, f64)>,
+    /// Per key, the objects at fault on it (lacking it, or a value that
+    /// doesn't fit), and whether it counts (an optional key lacking:
+    /// shown, not counted). Those that count first, most objects first.
+    keys: Vec<(String, Vec<Prim>, bool)>,
+}
+
+/// The packs' classes: the conformance report's rows, each with its
+/// completeness when it has keys to carry.
+fn class_lines(s: &mapache_mod_analysis::Summary) -> Vec<ClassLine> {
+    let mut out: Vec<ClassLine> = s
+        .conformance
+        .classes
+        .iter()
+        .map(|c| ClassLine { pack: c.pack.clone(), pack_name: c.pack_name.clone(), class: c.class.clone(), label: c.label.clone(), objects: c.objects.clone(), unfit: c.unfit.clone(), incomplete: None, keys: c.keys.iter().map(|(k, v)| (k.clone(), v.clone(), true)).collect() })
+        .collect();
+    for p in &s.profiles {
+        let i = match s.conformance.classes.iter().position(|c| c.pack == p.pack && c.class == p.class) {
+            Some(i) => i,
+            None => {
+                out.push(ClassLine { pack: p.pack.clone(), pack_name: p.pack_name.clone(), class: p.class.clone(), label: p.label.clone(), objects: p.objects.clone(), unfit: Vec::new(), incomplete: None, keys: Vec::new() });
+                out.len() - 1
+            }
+        };
+        let line = &mut out[i];
+        let complete: rustc_hash::FxHashSet<Prim> = p.complete.iter().copied().collect();
+        line.incomplete = Some((p.objects.iter().copied().filter(|q| !complete.contains(q)).collect(), p.completeness));
+        for k in p.keys.iter().filter(|k| !k.missing.is_empty()) {
+            match line.keys.iter_mut().find(|(name, ..)| *name == k.key) {
+                Some((_, v, _)) => {
+                    v.extend(&k.missing);
+                    v.sort_unstable();
+                    v.dedup();
+                }
+                None => line.keys.push((k.key.clone(), k.missing.clone(), k.counts)),
+            }
+        }
+    }
+    for l in &mut out {
+        l.keys.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.len().cmp(&a.1.len())).then(a.0.cmp(&b.0)));
+    }
+    out
+}
+
+/// The objects behind the number clicked last, gone through one by one.
+struct Walk {
+    /// The number's text ("3 don't fit").
+    title: String,
+    prims: Vec<Prim>,
+    at: usize,
+}
+
+/// Whether a class has something to do: objects that don't fit it, or
+/// without every key they should carry.
+fn to_check(l: &ClassLine) -> bool {
+    !l.unfit.is_empty() || l.incomplete.as_ref().is_some_and(|(v, _)| !v.is_empty())
+}
+
+/// One class in the Classes section: its objects, how complete they are,
+/// those that don't fit or lack keys, and the keys at fault.
+fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, picked: &mut Option<Walk>) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(&l.label).truncate());
+        number(ui, trn("{n} object", "{n} objects", l.objects.len()), tr("Select them"), false, &l.objects, ds, calls, hover, &l.label, picked);
+    });
+    if let Some((_, share)) = &l.incomplete {
+        // The share written in it; filled grey, as the accent may be as
+        // dark as the track.
+        let pct = format!("{:.0}", share * 100.0);
+        let fill = if ui.visuals().dark_mode { egui::Color32::from_gray(90) } else { egui::Color32::from_gray(200) };
+        let text = RichText::new(trf("{share} % of the keys", &[("share", &pct)])).size(crate::theme::size::SMALL).color(ui.visuals().strong_text_color());
+        ui.add(egui::ProgressBar::new(*share as f32).desired_height(16.0).fill(fill).text(text)).on_hover_text(trf("On average, {share} % of the keys its objects should carry", &[("share", &pct)]));
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+        if !l.unfit.is_empty() {
+            number(ui, trn("{n} doesn't fit", "{n} don't fit", l.unfit.len()), tr("Select those with a warning or an error about the class"), true, &l.unfit, ds, calls, hover, &l.label, picked);
+        }
+        if let Some((incomplete, _)) = &l.incomplete
+            && !incomplete.is_empty()
+        {
+            number(ui, trn("{n} incomplete", "{n} incomplete", incomplete.len()), tr("Select those without every key they should carry"), true, incomplete, ds, calls, hover, &l.label, picked);
+        }
+        if l.unfit.is_empty() && l.incomplete.as_ref().is_none_or(|(v, _)| v.is_empty()) {
+            ui.label(crate::theme::hint(tr("All fit")));
+        }
+    });
+    if !l.keys.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+            for (k, prims, counts) in l.keys.iter().take(8) {
+                let text = if *counts { format!("{k} {}", prims.len()) } else { format!("({k}) {}", prims.len()) };
+                number(ui, text, &trf("Select the objects at fault on {key}", &[("key", k)]), true, prims, ds, calls, hover, &l.label, picked);
+            }
+        });
+    }
+    ui.add_space(crate::theme::space::XS);
+}
+
+/// A number of the tab: it selects its objects, and when there are
+/// several they become the ones to go through, named by `what` they are
+/// of (a class, an issue) and the number.
+#[allow(clippy::too_many_arguments)]
+fn number(ui: &mut egui::Ui, text: String, tip: &str, framed: bool, prims: &[Prim], ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, what: &str, picked: &mut Option<Walk>) {
+    number_shown(ui, text.clone().into(), text, tip, framed, prims, ds, calls, hover, what, picked);
+}
+
+/// [`number`] shown otherwise (a swatch before it): `text` names it in
+/// the walk.
+#[allow(clippy::too_many_arguments)]
+fn number_shown(ui: &mut egui::Ui, shown: egui::WidgetText, text: String, tip: &str, framed: bool, prims: &[Prim], ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, what: &str, picked: &mut Option<Walk>) {
+    if count(ui, shown, tip, framed, prims, ds, calls, hover) && prims.len() > 1 {
+        let title = if what.is_empty() { text } else { format!("{what}: {text}") };
+        *picked = Some(Walk { title, prims: prims.to_vec(), at: 0 });
+    }
+}
+
+/// Previous, "i of n" (going to it again) and next: where to go, if
+/// asked. Hovering the middle shows `current` on the map.
+fn stepper(ui: &mut egui::Ui, at: usize, n: usize, current: &[Prim], hover: &mut Vec<Prim>) -> Option<usize> {
+    let mut go = None;
+    if ui.add_enabled(at > 0, egui::Button::new(icons::icon("chevron-left")).small()).on_hover_text(tr("Previous")).clicked() {
+        go = Some(at - 1);
+    }
+    let r = ui.add(egui::Button::new(trf("{i} of {n}", &[("i", &(at + 1)), ("n", &n)])).small().frame(false)).on_hover_text(tr("Go to it"));
+    if r.hovered() {
+        *hover = current.to_vec();
+    }
+    if r.clicked() {
+        go = Some(at);
+    }
+    if ui.add_enabled(at + 1 < n, egui::Button::new(icons::icon("chevron-right")).small()).on_hover_text(tr("Next")).clicked() {
+        go = Some(at + 1);
+    }
+    go
+}
+
+/// The view framing a box, a little room around it.
+fn frame(calls: &mut Vec<ActionCall>, b: BBox) {
+    calls.push(ActionCall::new("view.fit", serde_json::json!({ "points": [[b.min.lat(), b.min.lon()], [b.max.lat(), b.max.lon()]], "meters": 120 })));
+}
+
+fn element_label(e: mapache_mod_ontology::pack::Element) -> &'static str {
+    use mapache_mod_ontology::pack::Element;
+    match e {
+        Element::Omission => tr("Completeness: omission"),
+        Element::Commission => tr("Completeness: commission"),
+        Element::ConceptualConsistency => tr("Logical consistency: conceptual"),
+        Element::DomainConsistency => tr("Logical consistency: domain"),
+        Element::TopologicalConsistency => tr("Logical consistency: topological"),
+        Element::NonQuantitativeAttribute => tr("Thematic accuracy: attributes"),
+        Element::ClassificationCorrectness => tr("Thematic accuracy: classification"),
+        Element::TemporalValidity => tr("Temporal quality: validity"),
+    }
+}
+
+/// The heatmap's opacity (%) until changed.
+pub const HEATMAP_OPACITY: u8 = 40;
+
 pub struct AnalysisTab {
     area: Area,
+    /// The packs' classes of the last measures.
+    lines: Vec<ClassLine>,
+    /// The objects being gone through one by one.
+    walk: Option<Walk>,
+    /// An earlier measure (a JSON export) the measures are compared
+    /// with, and why one couldn't be read.
+    before: Option<mapache_mod_analysis::compare::Figures>,
+    before_error: Option<String>,
     /// The last measures, and the data's generation, the area and the
     /// enabled packs they were for.
     result: Option<(mapache_mod_analysis::Summary, u64, Area, usize)>,
     /// What they were measured on: the objects and the whole data's issues.
     measured: Option<(Vec<Prim>, Vec<mapache_validator::Issue>)>,
     map: MapMeasure,
+    /// The heatmap is on (its measure, cells and opacity kept while off).
+    heatmap: bool,
     zoom: u8,
     /// The grid, following edits (only changed cells measured again).
     live: Option<mapache_mod_analysis::grid::LiveGrid>,
@@ -137,6 +325,11 @@ pub struct AnalysisTab {
     /// The area the grid was made for.
     grid_area: Option<mapache_mod_analysis::grid::Area>,
     gaps: Gaps,
+    /// How opaque the heatmap's cells are (%), and whether the slider
+    /// moved this frame or was let go (to keep it).
+    pub heatmap_opacity: u8,
+    pub heatmap_opacity_changed: bool,
+    pub heatmap_opacity_done: bool,
     /// A measure running, for the area and packs it was asked for.
     running: Option<(Running<Measured>, Area, usize, mapache_mod_analysis::grid::Area)>,
     /// The places found, drawn on the map, and the one looked at.
@@ -148,7 +341,7 @@ pub struct AnalysisTab {
 
 impl Default for AnalysisTab {
     fn default() -> Self {
-        AnalysisTab { area: Area::All, result: None, measured: None, map: MapMeasure::None, zoom: 16, live: None, grid: None, grid_error: None, grid_area: None, gaps: Gaps::default(), running: None, gap_marks: None, layer: None }
+        AnalysisTab { area: Area::All, lines: Vec::new(), walk: None, before: None, before_error: None, result: None, measured: None, map: MapMeasure::default(), heatmap: false, zoom: 16, live: None, grid: None, grid_error: None, grid_area: None, gaps: Gaps::default(), heatmap_opacity: HEATMAP_OPACITY, heatmap_opacity_changed: false, heatmap_opacity_done: false, running: None, gap_marks: None, layer: None }
     }
 }
 
@@ -156,10 +349,37 @@ impl Default for AnalysisTab {
 pub fn grid_value(m: &mapache_mod_analysis::grid::Measure, v: f64) -> String {
     use mapache_mod_analysis::grid::Measure as M;
     match m {
-        M::Problems | M::Incomplete { .. } => format!("{:.0} %", v * 100.0),
+        // Whole when it is ("20 %"), else two decimals: a few objects
+        // among hundreds aren't "0 %".
+        M::Problems | M::Incomplete { .. } | M::Unfit { .. } | M::Rating { .. } => {
+            let pct = v * 100.0;
+            if (pct - pct.round()).abs() < 0.005 { format!("{pct:.0} %") } else { format!("{pct:.2} %") }
+        }
         M::Age => span(v as u32),
         M::Objects | M::Untagged | M::Editors => format!("{v:.0}"),
     }
+}
+
+/// What a heatmap cell says by the pointer: its value and what it means,
+/// how many objects a click selects (when not all of them), and how many
+/// it has ("50 % of the keys missing · 2 incomplete · 157 objects").
+pub fn cell_tag(c: &mapache_mod_analysis::grid::Cell, m: &mapache_mod_analysis::grid::Measure) -> String {
+    use mapache_mod_analysis::grid::Measure as M;
+    let v = grid_value(m, c.value);
+    let k = c.behind.len();
+    let parts = match m {
+        M::Objects => Vec::new(),
+        M::Problems => vec![trf("{share} with problems", &[("share", &v)]), trn("{n} with problems", "{n} with problems", k)],
+        M::Incomplete { .. } => vec![trf("{share} of the keys missing", &[("share", &v)]), trn("{n} incomplete", "{n} incomplete", k)],
+        M::Unfit { .. } => vec![trf("{share} don't fit", &[("share", &v)]), trn("{n} doesn't fit", "{n} don't fit", k)],
+        M::Rating { .. } => vec![trf("{share} hard going", &[("share", &v)]), trn("{n} hard going", "{n} hard going", k)],
+        M::Untagged => vec![trn("{n} untagged", "{n} untagged", k)],
+        M::Age => vec![trf("Last edited: half within {median}", &[("median", &v)])],
+        M::Editors => vec![trn("{n} person edited it last", "{n} people edited it last", c.value as usize)],
+    };
+    let mut parts = parts;
+    parts.push(trn("{n} object", "{n} objects", c.objects));
+    parts.join(" · ")
 }
 
 /// The five steps' colours, light to dark: one blue ramp (sequential;
@@ -170,17 +390,20 @@ pub const STEPS: [[u8; 3]; 5] = [[0xb7, 0xd3, 0xf6], [0x6d, 0xa7, 0xec], [0x39, 
 fn rebuild_grid(t: &mut AnalysisTab, ds: &DataSet, packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>], ignored: impl Fn(&mapache_validator::Issue) -> bool) {
     use mapache_mod_analysis::grid::Measure as M;
     t.grid_error = None;
+    if !t.heatmap {
+        t.grid = None;
+        t.live = None;
+        return;
+    }
     let measure = match &t.map {
-        MapMeasure::None => {
-            t.grid = None;
-            return;
-        }
         MapMeasure::Objects => M::Objects,
         MapMeasure::Problems => M::Problems,
         MapMeasure::Incomplete(c) => M::Incomplete { pack: c.as_ref().map(|x| x.0.clone()), class: c.as_ref().map(|x| x.1.clone()) },
+        MapMeasure::Unfit(c) => M::Unfit { pack: c.as_ref().map(|x| x.0.clone()), class: c.as_ref().map(|x| x.1.clone()) },
         MapMeasure::Untagged => M::Untagged,
         MapMeasure::Age => M::Age,
         MapMeasure::Editors => M::Editors,
+        MapMeasure::Rating(pack, profile) => M::Rating { pack: pack.clone(), profile: profile.clone() },
     };
     let (Some((_, issues)), Some(area)) = (&t.measured, &t.grid_area) else { return };
     match mapache_mod_analysis::grid::LiveGrid::new(ds, area.clone(), t.zoom, measure, packs, issues.clone(), ignored) {
@@ -203,8 +426,8 @@ fn on_layer(t: &mut AnalysisTab, layer: Option<u64>) {
     if t.layer == layer {
         return;
     }
-    let (map, zoom) = (t.map.clone(), t.zoom);
-    *t = AnalysisTab { map, zoom, layer, ..AnalysisTab::default() };
+    let (map, heatmap, zoom, heatmap_opacity) = (t.map.clone(), t.heatmap, t.zoom, t.heatmap_opacity);
+    *t = AnalysisTab { map, heatmap, zoom, heatmap_opacity, layer, ..AnalysisTab::default() };
 }
 
 pub fn follow(t: &mut AnalysisTab, editor: &Editor) {
@@ -232,18 +455,136 @@ fn objects(ds: &DataSet, area: Area, view: BBox, selection: &[Prim]) -> Vec<Prim
     }
 }
 
-/// The buttons for all the data, the view and the selection.
-pub fn pick_area(ui: &mut egui::Ui, area: &mut Area) {
-    for (a, name) in [(Area::All, tr("All data")), (Area::View, tr("The view")), (Area::Selection, tr("The selection"))] {
-        if ui.add(egui::Button::selectable(*area == a, name)).clicked() {
-            *area = a;
+/// The heatmap's controls: the measure, the cells' size, the legend and
+/// how opaque the cells are.
+fn heatmap(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>], editor: &Editor) {
+    let profiles: Vec<(String, String, String)> = t.result.as_ref().map(|(s, ..)| s.profiles.iter().map(|r| (r.pack.clone(), r.class.clone(), r.label.clone())).collect()).unwrap_or_default();
+    // Classes with objects that don't fit, for the grid of one of them.
+    let unfit: Vec<(String, String, String)> = t.lines.iter().filter(|l| !l.unfit.is_empty()).map(|l| (l.pack.clone(), l.class.clone(), l.label.clone())).collect();
+    let name_of = |list: &[(String, String, String)], pk: &str, cl: &str| list.iter().find(|x| x.0 == pk && x.1 == cl).map(|x| x.2.clone()).unwrap_or_else(|| cl.to_string());
+    // Packs' profiles, for the grid of what each finds hard going: (pack,
+    // profile, "Unfavorable or worse: Wheelchair user").
+    let lang = mapache_mod_ontology::language();
+    let rated: Vec<(String, String, String)> = packs
+        .iter()
+        .filter_map(|c| c.assessment.as_ref().map(|a| (c, a)))
+        .flat_map(|(c, a)| {
+            let hard = a.level(mapache_mod_analysis::grid::HARD).and_then(|l| l.label.get(&lang)).map_or_else(|| trf("Level {n}", &[("n", &mapache_mod_analysis::grid::HARD.to_string())]), str::to_string);
+            let lang = &lang;
+            a.profiles.iter().map(move |p| (c.id().to_string(), p.id.clone(), trf("{level} or worse: {profile}", &[("level", &hard), ("profile", &p.label.get(lang).unwrap_or(&p.id))])))
+        })
+        .collect();
+    let label = |m: &MapMeasure| -> String {
+        match m {
+            MapMeasure::Objects => tr("Objects").to_string(),
+            MapMeasure::Problems => tr("With problems").to_string(),
+            MapMeasure::Incomplete(None) => tr("Incomplete (every class)").to_string(),
+            MapMeasure::Incomplete(Some((pk, cl))) => trf("Incomplete: {class}", &[("class", &name_of(&profiles, pk, cl))]),
+            MapMeasure::Unfit(None) => tr("Doesn't fit (every class)").to_string(),
+            MapMeasure::Unfit(Some((pk, cl))) => trf("Doesn't fit: {class}", &[("class", &name_of(&unfit, pk, cl))]),
+            MapMeasure::Untagged => tr("Untagged").to_string(),
+            MapMeasure::Age => tr("Age").to_string(),
+            MapMeasure::Editors => tr("Editors").to_string(),
+            MapMeasure::Rating(pk, pr) => name_of(&rated, pk, pr),
         }
+    };
+    crate::theme::group_title(ui, tr("Heatmap"), None);
+    // The measure, as wide as the zoom buttons after it leave.
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let zooms = [15u8, 16, 17];
+        let buttons: f32 = zooms.iter().map(|z| button_width(ui, &format!("z{z}")) + ui.spacing().item_spacing.x).sum();
+        let width = ui.available_width() - buttons;
+        let shown = label(&t.map);
+        egui::ComboBox::from_id_salt("analysis_map").selected_text(shown.clone()).width(width.max(combo_width(ui, &shown))).show_ui(ui, |ui| {
+            let mut choices = vec![MapMeasure::Objects, MapMeasure::Problems, MapMeasure::Incomplete(None)];
+            choices.extend(profiles.iter().map(|(pk, cl, _)| MapMeasure::Incomplete(Some((pk.clone(), cl.clone())))));
+            choices.push(MapMeasure::Unfit(None));
+            choices.extend(unfit.iter().map(|(pk, cl, _)| MapMeasure::Unfit(Some((pk.clone(), cl.clone())))));
+            choices.extend([MapMeasure::Untagged, MapMeasure::Age, MapMeasure::Editors]);
+            choices.extend(rated.iter().map(|(pk, pr, _)| MapMeasure::Rating(pk.clone(), pr.clone())));
+            for c in choices {
+                let text = label(&c);
+                if ui.selectable_label(t.map == c, text).clicked() && t.map != c {
+                    t.map = c;
+                    changed = true;
+                }
+            }
+        });
+        for z in zooms {
+            if ui.add(egui::Button::selectable(t.zoom == z, format!("z{z}"))).on_hover_text(tr("Cells are map tiles at this zoom (z15 about 1 km, z16 600 m, z17 300 m)")).clicked() && t.zoom != z {
+                t.zoom = z;
+                changed = true;
+            }
+        }
+    });
+    if changed {
+        rebuild_grid(t, ds, packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
+    }
+    if let Some(e) = &t.grid_error {
+        ui.label(crate::theme::hint(crate::i18n::tr_msg(e)));
+    }
+    if let Some(g) = &t.grid {
+        // The legend: each step's colour and where it starts.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+            for (i, c) in STEPS.iter().enumerate() {
+                let from = if i == 0 { None } else { Some(g.breaks[i - 1]) };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                    ui.label(RichText::new("■").color(crate::theme::rgb(*c)));
+                    ui.label(crate::theme::hint(match from {
+                        None => trf("under {v}", &[("v", &grid_value(&g.measure, g.breaks[0]))]),
+                        Some(v) => format!("≥ {}", grid_value(&g.measure, v)),
+                    }));
+                });
+            }
+        });
+        let r = ui.add(egui::Slider::new(&mut t.heatmap_opacity, 10..=90).suffix(" %").text(tr("Opacity"))).on_hover_text(tr("How opaque the cells are. Lower it to see the map under them"));
+        t.heatmap_opacity_changed |= r.changed();
+        t.heatmap_opacity_done |= r.drag_stopped() || (r.changed() && !r.dragged());
     }
 }
 
-/// An area's name for its button: its name or ref, else its id.
-fn area_name(ds: &DataSet, a: Prim) -> String {
-    ds.label(a)
+/// How wide a button must be to show `text` on one line.
+fn button_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, egui::Color32::WHITE).size().x) + 2.0 * ui.spacing().button_padding.x
+}
+
+/// How wide a list must be to show `text` whole (the panel widens
+/// rather than cut it).
+fn combo_width(ui: &egui::Ui, text: &str) -> f32 {
+    button_width(ui, text) + ui.spacing().icon_width + ui.spacing().icon_spacing
+}
+
+/// What to measure, in a list as wide as `width`: all the data, the
+/// view, the selection, or inside an area (the one chosen, and the one
+/// selected if it's another).
+fn pick_area(ui: &mut egui::Ui, area: &mut Area, ds: &DataSet, selection: &[Prim], width: f32) {
+    let chosen = match *area {
+        Area::Inside(a) if ds.is_live(a) => Some(a),
+        _ => None,
+    };
+    let selected = match selection {
+        [a] if mapache_mod_analysis::is_area(ds, *a) => Some(*a),
+        _ => None,
+    };
+    let inside = |a: Prim| trf("Inside {name}", &[("name", &ds.label(a))]);
+    let mut options = vec![(Area::All, tr("All data").to_string()), (Area::View, tr("The view").to_string()), (Area::Selection, tr("The selection").to_string())];
+    for a in chosen.into_iter().chain(selected.filter(|&s| Some(s) != chosen)) {
+        options.push((Area::Inside(a), inside(a)));
+    }
+    let shown = options.iter().find(|(a, _)| a == area).map_or_else(|| tr("All data").to_string(), |(_, n)| n.clone());
+    let tip = tr("Only what lies inside this area (a boundary, a multipolygon, a closed way). Select one to choose it");
+    egui::ComboBox::from_id_salt("analysis_area").selected_text(shown.clone()).width(width.max(combo_width(ui, &shown))).show_ui(ui, |ui| {
+        for (a, name) in options {
+            let r = ui.selectable_value(area, a, name);
+            if matches!(a, Area::Inside(_)) {
+                r.on_hover_text(tip);
+            }
+        }
+    });
 }
 
 impl AnalysisTab {
@@ -270,31 +611,19 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         return;
     };
     let ds = &l.ds;
-    ui.horizontal_wrapped(|ui| {
-        pick_area(ui, &mut t.area);
-        // Inside an area: the one chosen, or the selected one.
-        let chosen = match t.area {
-            Area::Inside(a) if ds.is_live(a) => Some(a),
-            _ => None,
-        };
-        let selected = match l.selection.as_slice() {
-            [a] if mapache_mod_analysis::is_area(ds, *a) => Some(*a),
-            _ => None,
-        };
-        if let Some(a) = chosen.or(selected) {
-            let tip = tr("Only what lies inside this area (a boundary, a multipolygon, a closed way). Select one to choose it");
-            if ui.add(egui::Button::selectable(chosen == Some(a), trf("Inside {name}", &[("name", &area_name(ds, a))]))).on_hover_text(tip).clicked() {
-                t.area = Area::Inside(a);
-            }
-            // Another area selected since: offered too.
-            if let (Some(c), Some(s)) = (chosen, selected)
-                && c != s
-            {
-                if ui.add(egui::Button::selectable(false, trf("Inside {name}", &[("name", &area_name(ds, s))]))).on_hover_text(tip).clicked() {
-                    t.area = Area::Inside(s);
-                }
-            }
-        }
+    // A new layer, or one emptied: nothing to measure.
+    if !ds.has_live() {
+        ui.label(RichText::new(tr("No data loaded in this layer")).weak());
+        t.gap_marks = None;
+        return;
+    }
+    // What to measure, taking the room the Analyse button leaves.
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        let analyse = icons::with("chart-no-axes-combined", tr("Analyse"));
+        let width = ui.available_width() - button_width(ui, &analyse) - ui.spacing().item_spacing.x;
+        pick_area(ui, &mut t.area, ds, &l.selection, width);
+        clicked = ui.add_enabled(t.running.is_none(), egui::Button::new(analyse)).on_hover_text(tr("Measure the area; the whole data is checked for issues first")).clicked();
     });
     let packs = mapache_mod_ontology::enabled();
     let packs_key = std::sync::Arc::as_ptr(&packs) as usize;
@@ -313,28 +642,46 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 return;
             }
         };
+        t.lines = class_lines(&m.summary);
+        t.walk = None;
         t.result = Some((m.summary, m.generation, area, pk));
         t.grid_area = Some(grid_area);
         t.measured = Some((m.objects, m.issues));
-        // UI checks (MAPACHE_ANALYSIS_MAP=objects|problems|incomplete|untagged|age|editors).
-        if auto {
-            t.map = match std::env::var("MAPACHE_ANALYSIS_MAP").as_deref() {
-                Ok("objects") => MapMeasure::Objects,
-                Ok("problems") => MapMeasure::Problems,
-                Ok("incomplete") => MapMeasure::Incomplete(None),
-                Ok("untagged") => MapMeasure::Untagged,
-                Ok("age") => MapMeasure::Age,
-                Ok("editors") => MapMeasure::Editors,
+        // UI checks (MAPACHE_ANALYSIS_MAP=objects|problems|incomplete|unfit|untagged|age|editors).
+        if auto && let Ok(m) = std::env::var("MAPACHE_ANALYSIS_MAP") {
+            t.heatmap = true;
+            t.map = match m.as_str() {
+                "objects" => MapMeasure::Objects,
+                "problems" => MapMeasure::Problems,
+                "incomplete" => MapMeasure::Incomplete(None),
+                "unfit" => MapMeasure::Unfit(None),
+                "untagged" => MapMeasure::Untagged,
+                "age" => MapMeasure::Age,
+                "editors" => MapMeasure::Editors,
+                // The first pack's first profile.
+                "rating" => packs.iter().find_map(|c| c.assessment.as_ref().and_then(|a| a.profiles.first()).map(|p| MapMeasure::Rating(c.id().to_string(), p.id.clone()))).unwrap_or_default(),
                 _ => t.map.clone(),
             };
         }
         rebuild_grid(t, ds, &packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
+        // UI checks (MAPACHE_ANALYSIS_COMPARE=<an earlier JSON export>).
+        if auto && let Some(path) = std::env::var_os("MAPACHE_ANALYSIS_COMPARE") {
+            t.before = std::fs::read_to_string(path).ok().and_then(|text| mapache_mod_analysis::compare::Figures::read(&text).ok());
+        }
+        // UI checks (MAPACHE_ANALYSIS_WALK=1): the first class's objects
+        // that don't fit, gone through from the first.
+        if auto
+            && std::env::var_os("MAPACHE_ANALYSIS_WALK").is_some()
+            && let Some(l) = t.lines.iter().find(|l| !l.unfit.is_empty())
+        {
+            t.walk = Some(Walk { title: format!("{}: {}", l.label, trn("{n} doesn't fit", "{n} don't fit", l.unfit.len())), prims: l.unfit.clone(), at: 0 });
+            visit(ds, l.unfit[0], calls);
+        }
     }
-    ui.horizontal(|ui| {
+    {
         // UI checks (MAPACHE_ANALYSIS): measured once without a click.
         let auto = t.result.is_none() && t.running.is_none() && std::env::var_os("MAPACHE_ANALYSIS").is_some();
-        let clicked = ui.add_enabled(t.running.is_none(), egui::Button::new(icons::with("gauge", tr("Analyse")))).on_hover_text(tr("Measure the area; the whole data is checked for issues first")).clicked();
-        if clicked || auto {
+        if (clicked && t.running.is_none()) || auto {
             // Measured on a copy of the data, in the background.
             let copy = ds.copy_for_reading();
             let (area, selection, ignored, packs) = (t.area, l.selection.clone(), editor.ignored.clone(), packs.clone());
@@ -347,152 +694,143 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             let run = spawn(ui.ctx(), auto, move || {
                 let ds = copy;
                 let objects = objects(&ds, area, view, &selection);
-                let issues = mapache_mod_analysis::all_issues(&ds);
+                let issues = mapache_mod_analysis::all_issues(&ds, &packs);
                 let summary = mapache_mod_analysis::measure::summary(&ds, &objects, &packs, &issues, |i| mapache_mod_analysis::ignored_by(&ds, &ignored, i));
                 Measured { summary, objects, issues, generation: ds.generation() }
             });
             t.running = Some((run, t.area, packs_key, grid_area));
         }
+        // Under them, a line only when there is something to say.
         if t.running.is_some() {
-            ui.spinner();
-            ui.label(crate::theme::hint(tr("Analysing…")));
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(crate::theme::hint(tr("Analysing…")));
+            });
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         } else if stale {
             ui.label(crate::theme::hint(tr("The data, the area or the packs changed, so analyse again")));
         }
-    });
+    }
     if t.result.is_none() {
         gaps(ui, t, editor, view, calls, hover);
         return;
     }
-    // Export: the measures as files (the action measures again, so the
-    // files say what the data is now).
-    ui.menu_button(icons::with("file-output", tr("Export")), |ui| {
-        let area = match &t.grid_area {
-            Some(mapache_mod_analysis::grid::Area::Box(b)) => serde_json::json!(b.swne()),
-            Some(mapache_mod_analysis::grid::Area::These(_)) => serde_json::json!("selection"),
-            Some(mapache_mod_analysis::grid::Area::Inside(a)) => serde_json::json!({ "inside": ds.osm_id(*a).to_string() }),
-            _ => serde_json::json!("all"),
-        };
-        let measure: Option<serde_json::Value> = match &t.map {
-            MapMeasure::None => None,
-            MapMeasure::Objects => Some(serde_json::json!({ "measure": "objects" })),
-            MapMeasure::Problems => Some(serde_json::json!({ "measure": "problems" })),
-            MapMeasure::Incomplete(None) => Some(serde_json::json!({ "measure": "incomplete" })),
-            MapMeasure::Incomplete(Some((pk, cl))) => Some(serde_json::json!({ "measure": "incomplete", "pack": pk, "class": cl })),
-            MapMeasure::Untagged => Some(serde_json::json!({ "measure": "untagged" })),
-            MapMeasure::Age => Some(serde_json::json!({ "measure": "age" })),
-            MapMeasure::Editors => Some(serde_json::json!({ "measure": "editors" })),
-        };
-        let mut export = |name: &str, ext: &str, filter: &str, grid: bool| {
-            let Some(path) = rfd::FileDialog::new().set_file_name(format!("{name}.{ext}")).add_filter(filter, &[ext]).save_file() else { return };
-            let mut p = serde_json::json!({ "path": path.to_string_lossy(), "format": ext, "area": area });
-            if grid && let (Some(m), Some(obj)) = (&measure, p.as_object_mut()) {
-                if let Some(mo) = m.as_object() {
-                    obj.extend(mo.clone());
-                }
-                obj.insert("zoom".into(), serde_json::json!(t.zoom));
-            }
-            calls.push(ActionCall::new("analysis.export", p));
-        };
-        if ui.button(tr("Summary (JSON)")).clicked() {
-            export("analysis", "json", "JSON", true);
-            ui.close();
-        }
-        if ui.button(tr("Completeness by class and key (CSV)")).clicked() {
-            export("completeness", "csv", "CSV", false);
-            ui.close();
-        }
-        if measure.is_some() {
-            if ui.button(tr("The grid (GeoJSON)")).clicked() {
-                export("analysis-grid", "geojson", "GeoJSON", true);
-                ui.close();
-            }
-            if ui.button(tr("The grid (CSV)")).clicked() {
-                export("analysis-grid", "csv", "CSV", true);
-                ui.close();
-            }
-        }
-    });
-    // On the map: a grid of one measure.
-    crate::theme::section_title(ui, tr("On the map"), None, |_| {});
-    let mut changed = false;
-    let profiles: Vec<(String, String, String)> = t.result.as_ref().map(|(s, ..)| s.profiles.iter().map(|r| (r.pack.clone(), r.class.clone(), r.label.clone())).collect()).unwrap_or_default();
-    let label = |m: &MapMeasure| -> String {
-        match m {
-            MapMeasure::None => tr("Nothing").to_string(),
-            MapMeasure::Objects => tr("Objects").to_string(),
-            MapMeasure::Problems => tr("With problems").to_string(),
-            MapMeasure::Incomplete(None) => tr("Incomplete (every class)").to_string(),
-            MapMeasure::Incomplete(Some((pk, cl))) => trf("Incomplete: {class}", &[("class", &profiles.iter().find(|x| &x.0 == pk && &x.1 == cl).map(|x| x.2.clone()).unwrap_or_else(|| cl.clone()))]),
-            MapMeasure::Untagged => tr("Untagged").to_string(),
-            MapMeasure::Age => tr("Age").to_string(),
-            MapMeasure::Editors => tr("Editors").to_string(),
-        }
-    };
+    // Export, Compare and the heatmap, filling the row.
+    let mut heatmap_toggled = false;
     ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("analysis_map").selected_text(label(&t.map)).show_ui(ui, |ui| {
-            let mut choices = vec![MapMeasure::None, MapMeasure::Objects, MapMeasure::Problems, MapMeasure::Incomplete(None)];
-            choices.extend(profiles.iter().map(|(pk, cl, _)| MapMeasure::Incomplete(Some((pk.clone(), cl.clone())))));
-            choices.extend([MapMeasure::Untagged, MapMeasure::Age, MapMeasure::Editors]);
-            for c in choices {
-                let text = label(&c);
-                if ui.selectable_label(t.map == c, text).clicked() && t.map != c {
-                    t.map = c;
-                    changed = true;
+        // Each as wide as its text needs, and what's left of the row
+        // shared out evenly, the text centred.
+        let labels = [icons::with("file-output", tr("Export")), icons::with("git-compare", tr("Compare…")), icons::with("grid", tr("Heatmap"))];
+        let need: Vec<f32> = labels.iter().map(|l| button_width(ui, l)).collect();
+        let gaps = ui.spacing().item_spacing.x * (labels.len() - 1) as f32;
+        let extra = ((ui.available_width() - gaps - need.iter().sum::<f32>()) / labels.len() as f32).max(0.0);
+        let size = |i: usize| egui::vec2(need[i] + extra, crate::theme::ROW);
+        let centred = |text: &String| (egui::Atom::grow(), text.clone(), egui::Atom::grow());
+        // Export: the measures as files (the action measures again, so the
+        // files say what the data is now).
+        egui::containers::menu::MenuButton::from_button(egui::Button::new(centred(&labels[0])).min_size(size(0)).wrap_mode(egui::TextWrapMode::Extend)).ui(ui, |ui| {
+            let area = match &t.grid_area {
+                Some(mapache_mod_analysis::grid::Area::Box(b)) => serde_json::json!(b.swne()),
+                Some(mapache_mod_analysis::grid::Area::These(_)) => serde_json::json!("selection"),
+                Some(mapache_mod_analysis::grid::Area::Inside(a)) => serde_json::json!({ "inside": ds.osm_id(*a).to_string() }),
+                _ => serde_json::json!("all"),
+            };
+            // The grid's files only while the heatmap is on.
+            let measure: Option<serde_json::Value> = t.heatmap.then(|| match &t.map {
+                MapMeasure::Objects => serde_json::json!({ "measure": "objects" }),
+                MapMeasure::Problems => serde_json::json!({ "measure": "problems" }),
+                MapMeasure::Incomplete(None) => serde_json::json!({ "measure": "incomplete" }),
+                MapMeasure::Incomplete(Some((pk, cl))) => serde_json::json!({ "measure": "incomplete", "pack": pk, "class": cl }),
+                MapMeasure::Unfit(None) => serde_json::json!({ "measure": "unfit" }),
+                MapMeasure::Unfit(Some((pk, cl))) => serde_json::json!({ "measure": "unfit", "pack": pk, "class": cl }),
+                MapMeasure::Untagged => serde_json::json!({ "measure": "untagged" }),
+                MapMeasure::Age => serde_json::json!({ "measure": "age" }),
+                MapMeasure::Editors => serde_json::json!({ "measure": "editors" }),
+                MapMeasure::Rating(pk, pr) => serde_json::json!({ "measure": "rating", "pack": pk, "profile": pr }),
+            });
+            let mut export = |name: &str, ext: &str, filter: &str, grid: bool| {
+                let Some(path) = rfd::FileDialog::new().set_file_name(format!("{name}.{ext}")).add_filter(filter, &[ext]).save_file() else { return };
+                let mut p = serde_json::json!({ "path": path.to_string_lossy(), "format": ext, "area": area });
+                if grid && let (Some(m), Some(obj)) = (&measure, p.as_object_mut()) {
+                    if let Some(mo) = m.as_object() {
+                        obj.extend(mo.clone());
+                    }
+                    obj.insert("zoom".into(), serde_json::json!(t.zoom));
+                }
+                calls.push(ActionCall::new("analysis.export", p));
+            };
+            if ui.button(tr("Summary (JSON)")).clicked() {
+                export("analysis", "json", "JSON", true);
+                ui.close();
+            }
+            if ui.button(tr("Completeness by class and key (CSV)")).clicked() {
+                export("completeness", "csv", "CSV", false);
+                ui.close();
+            }
+            if ui.button(tr("Objects with their classes (GeoJSON)")).on_hover_text(tr("Each object a pack says something about, with its classes, whether it fits, its keys at fault and its level per profile")).clicked() {
+                export("analysis-objects", "geojson", "GeoJSON", false);
+                ui.close();
+            }
+            if measure.is_some() {
+                if ui.button(tr("The grid (GeoJSON)")).clicked() {
+                    export("analysis-grid", "geojson", "GeoJSON", true);
+                    ui.close();
+                }
+                if ui.button(tr("The grid (CSV)")).clicked() {
+                    export("analysis-grid", "csv", "CSV", true);
+                    ui.close();
                 }
             }
         });
-        for z in [15u8, 16, 17] {
-            if ui.add(egui::Button::selectable(t.zoom == z, format!("z{z}"))).on_hover_text(tr("Cells are map tiles at this zoom (z15 about 1 km, z16 600 m, z17 300 m)")).clicked() && t.zoom != z {
-                t.zoom = z;
-                changed = true;
-            }
+        if ui.add(egui::Button::new(centred(&labels[1])).min_size(size(1)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tr("Compare with an earlier JSON export of the same area: what changed since")).clicked()
+            && let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file()
+        {
+            let got = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| mapache_mod_analysis::compare::Figures::read(&text));
+            (t.before, t.before_error) = match got {
+                Ok(f) => (Some(f), None),
+                Err(e) => (None, Some(e)),
+            };
         }
+        let tip = if t.heatmap { tr("Hide heatmap") } else { tr("Show heatmap") };
+        heatmap_toggled = ui.add(egui::Button::new(centred(&labels[2])).selected(t.heatmap).min_size(size(2)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tip).clicked();
     });
-    if changed {
+    if heatmap_toggled {
+        t.heatmap = !t.heatmap;
         rebuild_grid(t, ds, &packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
     }
-    if let Some(e) = &t.grid_error {
-        ui.label(crate::theme::hint(crate::i18n::tr_msg(e)));
+    if let Some(e) = &t.before_error {
+        ui.label(RichText::new(e).color(crate::theme::error(ui)));
     }
-    if let Some(g) = &t.grid {
-        // The legend: each step's colour and where it starts.
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-            for (i, c) in STEPS.iter().enumerate() {
-                let from = if i == 0 { None } else { Some(g.breaks[i - 1]) };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-                    ui.label(RichText::new("■").color(crate::theme::rgb(*c)));
-                    ui.label(crate::theme::hint(match from {
-                        None => trf("under {v}", &[("v", &grid_value(&g.measure, g.breaks[0]))]),
-                        Some(v) => format!("≥ {}", grid_value(&g.measure, v)),
-                    }));
-                });
-            }
+    walk(ui, t, ds, calls, hover);
+    // The heatmap, while on: a grid of one measure, in a box of its own.
+    if t.heatmap {
+        ui.add_space(crate::theme::space::M);
+        crate::theme::block_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            heatmap(ui, t, ds, &packs, editor);
         });
-        let darker = match g.measure {
-            mapache_mod_analysis::grid::Measure::Objects => tr("Darker: more objects."),
-            mapache_mod_analysis::grid::Measure::Editors => tr("Darker: more people edited last."),
-            _ => tr("Darker: more to do."),
-        };
-        ui.label(crate::theme::hint(format!("{} {} {}", trn("{n} cell.", "{n} cells.", g.cells.len()), darker, tr("Click an empty spot of a cell to select its objects."))));
-        ui.label(crate::theme::hint(tr("The grid follows your edits; the overview and lists wait for Analyse.")));
     }
     // Out while the scroll area lends the tab to the gaps section.
     let Some(result) = t.result.take() else { return };
     let s = &result.0;
-    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+    let mut picked: Option<Walk> = None;
+    // Room between the controls that stay and what slides under them.
+    ui.add_space(crate::theme::space::M);
+    crate::theme::scroll(ui, |ui| {
+        if let Some(before) = &t.before
+            && !changes(ui, s, before, &t.lines)
+        {
+            t.before = None;
+        }
         // Overview.
         crate::theme::section_title(ui, tr("Overview"), None, |_| {});
         ui.label(trn("{n} object", "{n} objects", s.objects));
         ui.horizontal_wrapped(|ui| {
-            count(ui, trnf("{n} with problems", "{n} with problems", s.with_problems.len(), &[]), tr("Select them"), true, &s.with_problems, ds, calls, hover);
+            number(ui, trnf("{n} with problems", "{n} with problems", s.with_problems.len(), &[]), tr("Select them"), true, &s.with_problems, ds, calls, hover, "", &mut picked);
             ui.label(crate::theme::hint(trf("{rate} % have an error or warning", &[("rate", &format!("{:.1}", s.issue_rate()))])));
         });
         if !s.untagged.is_empty() {
-            count(ui, trn("{n} untagged way or relation", "{n} untagged ways and relations", s.untagged.len()), tr("Select them"), true, &s.untagged, ds, calls, hover);
+            number(ui, trn("{n} untagged way or relation", "{n} untagged ways and relations", s.untagged.len()), tr("Select them"), true, &s.untagged, ds, calls, hover, "", &mut picked);
         }
         if s.objects > s.age.unknown {
             ui.label(crate::theme::hint(trf("Last edited: half within {median}, 90 % within {p90}", &[("median", &span(s.age.median_days)), ("p90", &span(s.age.p90_days))])));
@@ -507,43 +845,150 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                     let (icon, color) = crate::theme::severity(ui, r.severity);
                     ui.label(RichText::new(icons::icon(icon)).color(color));
                     ui.add(egui::Label::new(crate::i18n::tr_msg(&r.title)).truncate());
-                    count(ui, r.count.to_string(), tr("Select them"), true, &r.objects, ds, calls, hover);
+                    number(ui, r.count.to_string(), tr("Select them"), true, &r.objects, ds, calls, hover, &crate::i18n::tr_msg(&r.title), &mut picked);
                 });
             }
         }
 
-        // Completeness by profile.
-        if !s.profiles.is_empty() {
-            crate::theme::section_title(ui, tr("Completeness"), None, |_| {});
-            ui.label(crate::theme::hint(tr("Per ontology class, how many of the keys its objects should carry they have.")));
-            let mut pack = "";
-            for r in &s.profiles {
-                if r.pack != pack {
-                    pack = &r.pack;
-                    ui.add_space(crate::theme::space::S);
-                    ui.label(RichText::new(&r.pack_name).strong());
-                }
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(&r.label).truncate());
-                    count(ui, trf("{done} of {n} complete", &[("done", &r.complete.len()), ("n", &r.objects.len())]), tr("Select them"), false, &r.objects, ds, calls, hover);
+        // Per class: conformance and completeness.
+        if !t.lines.is_empty() {
+            crate::theme::section_title_info(ui, tr("Classes"), tr("Per ontology class: its objects, those that don't fit the pack (a warning or an error), those without every key they should carry, and the keys at fault."));
+            // Per pack, folding: the classes with something to do, and
+            // those with nothing folded in one line (a generated pack has
+            // thousands).
+            let mut rest = &t.lines[..];
+            while let Some(first) = rest.first() {
+                let n = rest.iter().take_while(|l| l.pack == first.pack).count();
+                let (group, after) = rest.split_at(n);
+                rest = after;
+                let (todo, fine): (Vec<&ClassLine>, Vec<&ClassLine>) = group.iter().partition(|l| to_check(l));
+                let open = crate::theme::collapsible(ui, &format!("analysis.classes.{}", first.pack), &first.pack_name, Some(group.len()), |ui| {
+                    ui.label(crate::theme::hint(trn("{n} to check", "{n} to check", todo.len())));
                 });
-                ui.add(egui::ProgressBar::new(r.completeness as f32).desired_height(6.0));
-                let lacking: Vec<_> = r.keys.iter().filter(|k| !k.missing.is_empty()).take(8).collect();
-                if !lacking.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-                        for k in lacking {
-                            let text = if k.counts { format!("{} {}", k.key, k.missing.len()) } else { format!("({}) {}", k.key, k.missing.len()) };
-                            count(ui, text, &trf("Select the objects without {key}", &[("key", &k.key)]), true, &k.missing, ds, calls, hover);
+                if !open {
+                    continue;
+                }
+                for l in todo {
+                    class_line(ui, l, ds, calls, hover, &mut picked);
+                }
+                if !fine.is_empty() {
+                    ui.spacing_mut().indent = crate::theme::space::L;
+                    ui.indent(("analysis.fine", &first.pack), |ui| {
+                        if crate::theme::collapsible_with(ui, &format!("analysis.classes.{}.fine", first.pack), trn("{n} class with nothing to check", "{n} classes with nothing to check", fine.len()), None, false, |_| {}) {
+                            for l in fine {
+                                class_line(ui, l, ds, calls, hover, &mut picked);
+                            }
                         }
                     });
                 }
-                ui.add_space(crate::theme::space::XS);
             }
+        }
+        let c = &s.conformance;
+        if !c.elements.is_empty() {
+            crate::theme::section_title(ui, tr("Quality elements (ISO 19157)"), None, |_| {});
+            for e in &c.elements {
+                ui.horizontal(|ui| {
+                    ui.label(element_label(e.element));
+                    number(ui, trn("{n} object", "{n} objects", e.objects.len()), tr("Select them"), false, &e.objects, ds, calls, hover, element_label(e.element), &mut picked);
+                });
+            }
+        }
+        // Ratings: per pack's profile, objects per level.
+        if c.ratings.iter().any(|x| !x.levels.is_empty()) {
+            crate::theme::section_title_info(ui, tr("Accessibility"), tr("How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine."));
+        }
+        let lang = mapache_mod_ontology::language();
+        for row in &c.ratings {
+            let Some(a) = packs.iter().find(|p| p.id() == row.pack).and_then(|p| p.assessment.as_ref()) else { continue };
+            if row.levels.is_empty() {
+                continue;
+            }
+            ui.add_space(crate::theme::space::S);
+            ui.label(RichText::new(format!("{} · {}", row.pack_name, row.label)).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                for (level, prims) in &row.levels {
+                    let l = a.level(*level);
+                    let name = l.and_then(|x| x.label.get(&lang)).map(str::to_string).unwrap_or_else(|| level.to_string());
+                    // The swatch in the button, so they wrap together (a
+                    // row inside the wrapping one widened the panel).
+                    let text = format!("{name} {}", prims.len());
+                    let mut job = egui::text::LayoutJob::default();
+                    let font = egui::FontId::proportional(crate::theme::size::SMALL);
+                    job.append("■ ", 0.0, egui::TextFormat { font_id: font.clone(), color: l.map_or(egui::Color32::GRAY, |x| crate::ontology_ui::colour(&x.colour)), ..Default::default() });
+                    job.append(&text, 0.0, egui::TextFormat { font_id: font, color: ui.visuals().text_color(), ..Default::default() });
+                    number_shown(ui, job.into(), text, tr("Select them"), true, prims, ds, calls, hover, &format!("{} · {}", row.pack_name, row.label), &mut picked);
+                }
+                if !row.impassable.is_empty() {
+                    number(ui, trn("{n} can't be passed", "{n} can't be passed", row.impassable.len()), tr("Select them"), true, &row.impassable, ds, calls, hover, &format!("{} · {}", row.pack_name, row.label), &mut picked);
+                }
+            });
         }
         gaps(ui, t, editor, view, calls, hover);
     });
+    if picked.is_some() {
+        t.walk = picked;
+    }
     t.result = Some(result);
+}
+
+/// "+3", "−2".
+fn signed(d: i64) -> String {
+    if d < 0 { format!("−{}", -d) } else { format!("+{d}") }
+}
+
+/// What changed since an earlier measure, from the counts that did.
+/// False: stop comparing.
+fn changes(ui: &mut egui::Ui, s: &mapache_mod_analysis::Summary, before: &mapache_mod_analysis::compare::Figures, lines: &[ClassLine]) -> bool {
+    let d = mapache_mod_analysis::compare::compare(&mapache_mod_analysis::compare::Figures::of(s), before);
+    let n = |v: &serde_json::Value| v.as_i64().unwrap_or(0);
+    let title = match before.measured_at.as_deref().and_then(mapache_core::timestamp::parse) {
+        Some(at) => trf("Since {date}", &[("date", &mapache_core::timestamp::minutes(at))]),
+        None => tr("Since the earlier measure").to_string(),
+    };
+    let mut keep = true;
+    crate::theme::section_title(ui, title, None, |ui| {
+        if ui.small_button(icons::icon("x")).on_hover_text(tr("Stop comparing")).clicked() {
+            keep = false;
+        }
+    });
+    let mut any = false;
+    let mut line = |ui: &mut egui::Ui, what: String, parts: Vec<String>| {
+        if !parts.is_empty() {
+            any = true;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(what);
+                ui.label(crate::theme::hint(parts.join(" · ")));
+            });
+        }
+    };
+    let count = |name: &str, v: i64| (v != 0).then(|| format!("{name} {}", signed(v)));
+    let overview: Vec<String> = [count(tr("objects"), n(&d["objects"])), count(tr("with problems"), n(&d["with_problems"])), count(tr("untagged"), n(&d["untagged"]))].into_iter().flatten().collect();
+    line(ui, tr("Overview").to_string(), overview);
+    if let Some(issues) = d["issues"].as_object() {
+        for (code, v) in issues {
+            let title = s.issues.iter().find(|r| r.code == code.as_str()).map(|r| r.title.to_string()).or_else(|| mapache_mod_analysis::measure::code_title(code).map(str::to_string)).unwrap_or_else(|| code.clone());
+            line(ui, crate::i18n::tr_msg(&title), vec![signed(n(v))]);
+        }
+    }
+    for c in d["classes"].as_array().into_iter().flatten() {
+        let (pack, class) = (c["pack"].as_str().unwrap_or_default(), c["class"].as_str().unwrap_or_default());
+        let label = lines.iter().find(|l| l.pack == pack && l.class == class).map_or_else(|| class.to_string(), |l| l.label.clone());
+        let mut parts: Vec<String> = [count(tr("objects"), n(&c["objects"])), count(tr("don't fit"), n(&c["unfit"])), count(tr("incomplete"), n(&c["incomplete"]))].into_iter().flatten().collect();
+        if let Some(x) = c["completeness"].as_f64().filter(|x| x.abs() >= 0.0005) {
+            parts.push(trf("keys {change} %", &[("change", &format!("{}{:.1}", if x < 0.0 { "−" } else { "+" }, x.abs() * 100.0))]));
+        }
+        line(ui, label, parts);
+    }
+    for r in d["impassable"].as_array().into_iter().flatten() {
+        let (pack, profile) = (r["pack"].as_str().unwrap_or_default(), r["profile"].as_str().unwrap_or_default());
+        let label = s.conformance.ratings.iter().find(|x| x.pack == pack && x.profile == profile).map_or_else(|| format!("{pack} · {profile}"), |x| format!("{} · {}", x.pack_name, x.label));
+        line(ui, label, vec![format!("{} {}", tr("can't be passed"), signed(n(&r["impassable"])))]);
+    }
+    if !any {
+        ui.label(crate::theme::hint(tr("Nothing changed")));
+    }
+    keep
 }
 
 /// Coverage gaps: pick a rule, find the places, go through them.
@@ -551,11 +996,10 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
     let Some(l) = editor.layer() else { return };
     let ds = &l.ds;
     let g = &mut t.gaps;
-    crate::theme::section_title(ui, tr("Coverage gaps"), None, |_| {});
-    ui.label(crate::theme::hint(tr("Places where something is probably not mapped yet. They are to check, never issues.")));
+    crate::theme::section_title_info(ui, tr("Coverage gaps"), tr("Finds places where data is probably still missing, such as residential areas without buildings or streets without addresses. They're hints to check on imagery or on the ground, not errors."));
     let mut changed = false;
     egui::ComboBox::from_id_salt("analysis_gaps").selected_text(g.rule.name()).width(ui.available_width().min(320.0)).show_ui(ui, |ui| {
-        for r in [GapRule::EmptyResidential, GapRule::BuildingsWithoutAddress, GapRule::StreetsWithoutAddresses, GapRule::Reference] {
+        for r in [GapRule::EmptyResidential, GapRule::BuildingsWithoutAddress, GapRule::StreetsWithoutAddresses, GapRule::StreetsWithoutSidewalks, GapRule::Reference] {
             if ui.selectable_label(g.rule == r, r.name()).clicked() && g.rule != r {
                 g.rule = r;
                 g.within = r.within().unwrap_or(g.within);
@@ -620,6 +1064,7 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
             g.rule = match std::env::var("MAPACHE_ANALYSIS_GAPS").as_deref() {
                 Ok("buildings_without_address") => GapRule::BuildingsWithoutAddress,
                 Ok("streets_without_addresses") => GapRule::StreetsWithoutAddresses,
+                Ok("streets_without_sidewalks") => GapRule::StreetsWithoutSidewalks,
                 Ok("reference") => GapRule::Reference,
                 _ => GapRule::EmptyResidential,
             };
@@ -638,6 +1083,7 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
                 GapRule::EmptyResidential => H::EmptyResidential,
                 GapRule::BuildingsWithoutAddress => H::BuildingsWithoutAddress { within: g.within },
                 GapRule::StreetsWithoutAddresses => H::StreetsWithoutAddresses { within: g.within },
+                GapRule::StreetsWithoutSidewalks => H::StreetsWithoutSidewalks,
                 GapRule::Reference => H::Reference { layer: 0, query: g.query.clone(), within: g.within },
             };
             let copy = ds.copy_for_reading();
@@ -672,30 +1118,26 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
         return;
     }
     let mut go: Option<usize> = None;
+    let mut clear = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(trn("{n} place", "{n} places", found.len()));
-        if ui.add_enabled(g.at > 0, egui::Button::new(icons::icon("chevron-left")).small()).on_hover_text(tr("Previous")).clicked() {
-            go = Some(g.at - 1);
-        }
-        let r = ui.add(egui::Button::new(trf("{i} of {n}", &[("i", &(g.at + 1)), ("n", &found.len())])).small().frame(false)).on_hover_text(tr("Go to it"));
-        if r.hovered() {
-            *hover = found[g.at].prims.clone();
-        }
-        if r.clicked() {
-            go = Some(g.at);
-        }
-        if ui.add_enabled(g.at + 1 < found.len(), egui::Button::new(icons::icon("chevron-right")).small()).on_hover_text(tr("Next")).clicked() {
-            go = Some(g.at + 1);
-        }
+        go = stepper(ui, g.at, found.len(), &found[g.at].prims, hover);
         let all: Vec<Prim> = found.iter().flat_map(|c| c.prims.iter().copied()).collect();
         if !all.is_empty() {
             count(ui, tr("Select all").to_string(), tr("Select the objects of every place"), true, &all, ds, calls, hover);
         }
+        clear = ui.small_button(icons::icon("x")).on_hover_text(tr("Clear the places and their marks on the map")).clicked();
     });
+    if clear {
+        g.found = None;
+        g.at = 0;
+        t.gap_marks = None;
+        return;
+    }
     if let Some(i) = go {
         g.at = i;
         let c = &found[i];
-        calls.push(ActionCall::new("view.fit", serde_json::json!({ "points": [[c.bbox.min.lat(), c.bbox.min.lon()], [c.bbox.max.lat(), c.bbox.max.lon()]], "meters": 120 })));
+        frame(calls, c.bbox);
         match c.feature {
             Some((layer, feature)) => calls.push(ActionCall::new("reference.select", serde_json::json!({ "layer": layer, "feature": feature }))),
             None => calls.push(crate::map::select(ds, &c.prims)),
@@ -703,5 +1145,53 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
         if let Some((_, at)) = &mut t.gap_marks {
             *at = i;
         }
+    }
+}
+
+/// The objects behind the number clicked last, one by one: each framed
+/// and selected alone, so the panel says what it lacks.
+fn walk(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
+    let Some(w) = &mut t.walk else { return };
+    // Gone since (deleted, or undone).
+    w.prims.retain(|&p| ds.is_live(p));
+    if w.prims.is_empty() {
+        t.walk = None;
+        return;
+    }
+    w.at = w.at.min(w.prims.len() - 1);
+    let mut stop = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+        ui.label(crate::theme::hint(trf("One by one: {what}", &[("what", &w.title)])));
+        if let Some(i) = stepper(ui, w.at, w.prims.len(), &w.prims[w.at..=w.at], hover) {
+            w.at = i;
+            visit(ds, w.prims[i], calls);
+        }
+        stop = ui.add(egui::Button::new(icons::icon("x")).small()).on_hover_text(tr("Stop going through them")).clicked();
+    });
+    if stop {
+        t.walk = None;
+    }
+}
+
+/// One object framed and selected alone.
+fn visit(ds: &DataSet, p: Prim, calls: &mut Vec<ActionCall>) {
+    if let Some(b) = mapache_mod_ontology::spatial::bbox(ds, p) {
+        frame(calls, b);
+    }
+    calls.push(crate::map::select(ds, &[p]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_are_whole_when_they_are_else_two_decimals() {
+        let m = mapache_mod_analysis::grid::Measure::Problems;
+        assert_eq!(grid_value(&m, 0.2), "20 %");
+        assert_eq!(grid_value(&m, 0.0), "0 %");
+        assert_eq!(grid_value(&m, 2.0 / 690.0), "0.29 %");
+        assert_eq!(grid_value(&m, 1.0 / 3.0), "33.33 %");
     }
 }

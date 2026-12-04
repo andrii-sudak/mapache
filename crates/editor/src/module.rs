@@ -46,12 +46,15 @@ pub struct Row {
     /// Objects this row is about: clicking selects them.
     #[serde(skip)]
     pub prims: Vec<Prim>,
+    /// Drawn a little in, under the row before it (what it belongs to).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub indent: bool,
 }
 
 impl Row {
     /// A row without a detail.
     pub fn new(icon: &'static str, text: impl Into<String>, status: Status, prims: Vec<Prim>) -> Row {
-        Row { icon, text: text.into(), detail: String::new(), status, prims }
+        Row { icon, text: text.into(), detail: String::new(), status, prims, indent: false }
     }
 }
 
@@ -228,6 +231,8 @@ pub struct StreetSide {
     pub smoothness: Option<String>,
     /// A separately drawn sidewalk runs along this side.
     pub separate_nearby: bool,
+    /// Those sidewalks' ids ("w12").
+    pub separate: Vec<String>,
 }
 
 /// A junction's crossings (sidewalks module): its roads as arms, and for

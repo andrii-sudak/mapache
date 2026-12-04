@@ -3,7 +3,7 @@
 //! worst level of the rules that match, whether it can't be passed at
 //! all, and why. Level 0 means no rule matched the data there is, not
 //! that it is fine: a missing tag is never read as "no". Ratings make no
-//! issues; the panel, the Conformance tab and the map show them.
+//! issues; the panel, the Analysis tab and the map show them.
 
 use mapache_core::{DataSet, Prim};
 

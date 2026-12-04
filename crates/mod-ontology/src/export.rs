@@ -2,7 +2,8 @@
 //! what neither says, so other tools can use packs made or tuned in
 //! Mapache. What it writes reads back into the same pack (`import`): the
 //! two are tested together. Packs whose licence forbids derivatives
-//! aren't exported.
+//! aren't exported. A pack that extends another is written as its author
+//! wrote it: the base imported, its classes named in the base's namespace.
 
 use std::fmt::Write as _;
 
@@ -12,6 +13,11 @@ use crate::pack::{At, Constraint, Need, Pack, PropertyRef, Text, ValueType};
 /// Where exported classes live: the pack's own namespace.
 fn base(pack: &Pack) -> String {
     format!("https://w3id.org/mapache/ontologies/{}#", pack.id)
+}
+
+/// The pack's ontology IRI: its own, else one in Mapache's namespace.
+fn ontology_iri(pack: &Pack) -> String {
+    if pack.iri.is_empty() { base(pack).trim_end_matches('#').to_string() } else { pack.iri.clone() }
 }
 
 // Percent-encoded so any id or key is one IRI (`amenity/restaurant`,
@@ -52,12 +58,16 @@ pub fn no_derivatives(licence: &str) -> bool {
     licence.to_ascii_uppercase().contains("-ND")
 }
 
-/// The pack as Turtle.
-pub fn to_turtle(pack: &Pack) -> Result<String, String> {
+/// The pack as Turtle; `of`: the pack it extends, if any (its classes
+/// are named in its namespace).
+pub fn to_turtle(pack: &Pack, of: Option<&Pack>) -> Result<String, String> {
     if no_derivatives(&pack.licence) {
         return Err(format!("{} is under {}, which forbids derivatives: it can't be exported", pack.id, pack.licence));
     }
-    let class = |id: &str| format!("<{}{}>", base(pack), pct(id));
+    let class = |id: &str| match of.filter(|b| b.classes.iter().any(|c| c.id == id)) {
+        Some(b) => format!("<{}{}>", base(b), pct(id)),
+        None => format!("<{}{}>", base(pack), pct(id)),
+    };
     let mut o = String::new();
     let _ = writeln!(o, "# {} — exported by Mapache (OWL + SHACL, mapache: terms in ontologies/README.md)", pack.name.get("en").unwrap_or(&pack.id));
     for (p, ns) in [
@@ -71,8 +81,24 @@ pub fn to_turtle(pack: &Pack) -> Result<String, String> {
     ] {
         let _ = writeln!(o, "@prefix {p}: <{ns}> .");
     }
-    let _ = writeln!(o, "\n<{}> a owl:Ontology", base(pack).trim_end_matches('#'));
+    let _ = writeln!(o, "\n<{}> a owl:Ontology", ontology_iri(pack));
     let _ = write!(o, "    ; mapache:id {}", lit(&pack.id));
+    // Its base: by IRI for other tools, by id for Mapache.
+    let mut imports = pack.imports.clone();
+    if let Some(b) = of
+        && !imports.iter().any(|i| i.trim_end_matches(['#', '/']) == ontology_iri(b).trim_end_matches(['#', '/']))
+    {
+        imports.push(ontology_iri(b));
+    }
+    for i in &imports {
+        let _ = write!(o, "\n    ; owl:imports <{i}>");
+    }
+    if let Some(e) = &pack.extends {
+        let _ = write!(o, "\n    ; mapache:extends {}", lit(e));
+    }
+    for id in pack.rules.iter().filter(|r| r.off).filter_map(|r| r.id.as_ref()) {
+        let _ = write!(o, "\n    ; mapache:dropRule {}", lit(id));
+    }
     if !pack.name.is_empty() {
         let _ = write!(o, "\n    ; dcterms:title {}", texts(&pack.name));
     }
@@ -97,6 +123,9 @@ pub fn to_turtle(pack: &Pack) -> Result<String, String> {
 
     let extras = |r: &crate::pack::Rule| -> String {
         let mut s = String::new();
+        if let Some(id) = &r.id {
+            let _ = write!(s, " ; mapache:id {}", lit(id));
+        }
         if let Some(t) = &r.reason {
             let _ = write!(s, " ; mapache:reason {}", texts(t));
         }
@@ -228,7 +257,8 @@ fn constraint(c: &Constraint) -> String {
     }
     for (value, r) in &c.replace {
         let reason = if r.reason.is_empty() { String::new() } else { format!(" ; mapache:reason {}", texts(&r.reason)) };
-        let _ = write!(s, " ; mapache:replace [ mapache:value {} ; mapache:tags {}{reason} ]", lit(value), r.tags.iter().map(|t| lit(t)).collect::<Vec<_>>().join(", "));
+        let same = r.same_as.as_ref().map_or_else(String::new, |x| format!(" ; mapache:sameAs {}", lit(x)));
+        let _ = write!(s, " ; mapache:replace [ mapache:value {} ; mapache:tags {}{reason}{same} ]", lit(value), r.tags.iter().map(|t| lit(t)).collect::<Vec<_>>().join(", "));
     }
     if let Some(k) = &c.replaced_by {
         let _ = write!(s, " ; mapache:replacedBy {}", lit(k));
@@ -280,7 +310,7 @@ mod tests {
         pack.homepage = "https://example.org/walks".into();
         pack.properties.insert("common_width".into(), serde_json::from_str(r#"{"type":"number","unit":"m","min":0.5,"severity":"error","element":"domain_consistency","same_as":"x_width"}"#).unwrap());
         pack.classes[1].properties.insert("est_width".into(), PropertyRef::Shared("common_width".into()));
-        pack.classes[1].properties.insert("payment".into(), PropertyRef::Own(serde_json::from_str(r#"{"type":"list","values":["cash","cards"],"replaced_by":"payment:x","pattern":"[a-z;]+"}"#).unwrap()));
+        pack.classes[1].properties.insert("payment".into(), PropertyRef::Own(serde_json::from_str(r#"{"type":"list","values":["cash","cards"],"replaced_by":"payment:x","pattern":"[a-z;]+","replace":{"coins":{"tags":["payment:coins=yes"],"same_as":"x_coins"}}}"#).unwrap()));
         pack.classes[1].closed = true;
         pack.classes[1].same_as = Some("mismatched_geometry".into());
         pack.classes.push(serde_json::from_str(r#"{"id":"amenity/bench","match":["amenity=bench","-backrest"],"label":{"en":"Bench"}}"#).unwrap());
@@ -291,17 +321,37 @@ mod tests {
         pack.rules.push(serde_json::from_str(r#"{"near":{"class":"curb_ramp","of":"crossing","within":2.5}}"#).unwrap());
         pack.assessments = Some(serde_json::from_str(r#"{"profiles":[{"id":"wheelchair","label":"Wheelchair user"}],
           "rules":[{"id":"steep","when":["|incline|>8%"],"effects":{"wheelchair":{"level":3,"impact":{"en":"Steep \"climb\""}}}}]}"#).unwrap());
+        pack.iri = "https://example.org/walks/ontology".into();
+        pack.rules.push(serde_json::from_str(r#"{"id":"bench-near","near":{"class":"amenity/bench","of":"crossing","within":30}}"#).unwrap());
         pack.validate().unwrap();
-        let ttl = to_turtle(&pack).unwrap();
+        let ttl = to_turtle(&pack, None).unwrap();
         let (back, report) = import(&ttl, Format::Turtle, "ignored", None).unwrap();
         assert!(report.is_empty(), "{report:?}\n{ttl}");
         assert_eq!(normalized(back), normalized(pack), "\n{ttl}");
     }
 
     #[test]
+    fn an_extension_round_trips_naming_its_base() {
+        let base = Pack::parse(EXAMPLE).unwrap();
+        let ext = Pack::parse(r#"{"format":"mapache-ontology/1","id":"mine","name":"Mine","version":"1","licence":"CC0-1.0","extends":"example-pedestrian",
+          "classes":[{"id":"sidewalk","properties":{"width":{"need":"required"}}},
+                     {"id":"raised","parent":"curb_ramp","match":["kerb:height>0.03 m"]}],
+          "rules":[{"id":"bench","near":{"class":"raised","of":"crossing","within":5}},{"id":"old","off":true}]}"#).unwrap();
+        let ttl = to_turtle(&ext, Some(&base)).unwrap();
+        assert!(ttl.contains("owl:imports <https://w3id.org/mapache/ontologies/example-pedestrian>"), "{ttl}");
+        assert!(ttl.contains("<https://w3id.org/mapache/ontologies/example-pedestrian#curb_ramp>"), "the base's class in its namespace\n{ttl}");
+        let (back, report) = import(&ttl, Format::Turtle, "ignored", None).unwrap();
+        assert!(report.is_empty(), "{report:?}\n{ttl}");
+        let mut want = ext.clone();
+        want.iri = ontology_iri(&ext);
+        want.imports = vec![ontology_iri(&base)];
+        assert_eq!(normalized(back), normalized(want), "\n{ttl}");
+    }
+
+    #[test]
     fn refuses_no_derivatives() {
         let mut pack = Pack::parse(EXAMPLE).unwrap();
         pack.licence = "CC-BY-ND-4.0".into();
-        assert!(to_turtle(&pack).is_err());
+        assert!(to_turtle(&pack, None).is_err());
     }
 }

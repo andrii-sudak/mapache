@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use mapache_core::{DataSet, Prim};
 use mapache_mod_ontology::pack::Need;
+use mapache_mod_ontology::report::Report;
 use mapache_mod_ontology::Compiled;
 use mapache_validator::{Issue, Severity};
 use rayon::prelude::*;
@@ -75,6 +76,10 @@ pub struct Summary {
     pub age: Age,
     /// Distinct last editors (counted, never scored).
     pub editors: usize,
+    /// The packs' conformance on the tagged objects: per class those
+    /// that don't fit and the keys at fault, per quality element, the
+    /// ratings per profile.
+    pub conformance: Report,
 }
 
 impl Summary {
@@ -103,6 +108,11 @@ fn profile_classes(c: &Compiled) -> Vec<usize> {
         .collect()
 }
 
+/// A check's title, as Settings lists it.
+pub fn code_title(code: &str) -> Option<&'static str> {
+    mapache_validator::BUILTIN.iter().copied().chain(mapache_validator::module_catalog()).find(|(c, _)| *c == code).map(|(_, t)| t)
+}
+
 /// Measure `objects`. `issues` are the validator's on the data (the
 /// whole data's, so every object's are there); those `ignored` says the
 /// user set aside don't count.
@@ -123,6 +133,13 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
             problems.extend(touched.iter().copied());
         }
         let row = by_code.entry(i.code).or_insert_with(|| IssueRow { code: i.code, severity: i.severity, title: i.message.clone(), count: 0, objects: Vec::new() });
+        // Issues of a code that say different things ("surface missing",
+        // "width missing"): the check's own title speaks for them.
+        if row.title != i.message
+            && let Some(t) = code_title(i.code)
+        {
+            row.title = t.to_string();
+        }
         row.count += 1;
         row.severity = row.severity.min(i.severity);
         row.objects.extend(touched);
@@ -200,6 +217,8 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
         out.age.p90_days = days[(days.len() * 9 / 10).min(days.len() - 1)];
     }
     out.editors = editors.len();
+    let tagged = mapache_mod_ontology::report::tagged(ds, objects.iter().copied());
+    out.conformance = mapache_mod_ontology::report::report(ds, &tagged, packs, &mapache_mod_ontology::language());
     out
 }
 
@@ -264,6 +283,13 @@ mod tests {
         assert_eq!((s.age.median_days, s.age.unknown), (100, 1));
         assert_eq!(missing(&ds, &objs, &c, "restaurant", Some("name")).unwrap(), vec![bare]);
         assert_eq!(missing(&ds, &objs, &c, "restaurant", None).unwrap(), vec![half, bare]);
+        // Issues of a code saying different things: the check's title.
+        let f1 = mapache_validator::issue(Severity::Warning, "fixme", "Fixme: check the name", String::new(), vec![bare], None);
+        let f2 = mapache_validator::issue(Severity::Warning, "fixme", "Fixme: survey", String::new(), vec![half], None);
+        let s = summary(&ds, &objs, std::slice::from_ref(&c), std::slice::from_ref(&f1), |_| false);
+        assert_eq!(s.issues[0].title, "Fixme: check the name", "one message: itself");
+        let s = summary(&ds, &objs, std::slice::from_ref(&c), &[f1, f2], |_| false);
+        assert_eq!(s.issues[0].title, "Marked fixme");
         // Set aside by the user: not counted.
         let s = summary(&ds, &objs, &[c], &[issue], |_| true);
         assert!(s.issues.is_empty() && s.with_problems.is_empty());

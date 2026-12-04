@@ -23,30 +23,44 @@ pub enum Measure {
     /// Share of the keys profiles' objects lack: one class (`pack`,
     /// `class`), or every profile.
     Incomplete { pack: Option<String>, class: Option<String> },
+    /// Share of the objects in a pack's class that don't fit it (a
+    /// warning or an error about the class): one class, one pack's, or
+    /// every class.
+    Unfit { pack: Option<String>, class: Option<String> },
     /// Ways and relations without tags.
     Untagged,
     /// Median days since objects were last edited.
     Age,
     /// Distinct last editors (counted, never scored).
     Editors,
+    /// Share of the objects a pack's profile rates that it rates
+    /// [`HARD`] or worse, or can't pass.
+    Rating { pack: String, profile: String },
 }
 
+/// The level from which a rating counts as hard going (OSWM's
+/// "unfavorable").
+pub const HARD: u8 = 2;
+
 impl Measure {
-    pub fn parse(s: &str, pack: Option<&str>, class: Option<&str>) -> Option<Measure> {
+    /// `rating` takes `pack` and `profile`.
+    pub fn parse(s: &str, pack: Option<&str>, class: Option<&str>, profile: Option<&str>) -> Option<Measure> {
         Some(match s {
             "objects" => Measure::Objects,
             "problems" => Measure::Problems,
             "incomplete" => Measure::Incomplete { pack: pack.map(str::to_string), class: class.map(str::to_string) },
+            "unfit" => Measure::Unfit { pack: pack.map(str::to_string), class: class.map(str::to_string) },
             "untagged" => Measure::Untagged,
             "age" => Measure::Age,
             "editors" => Measure::Editors,
+            "rating" => Measure::Rating { pack: pack?.to_string(), profile: profile?.to_string() },
             _ => return None,
         })
     }
 
     /// Shares (0–1) get fixed steps; counts and ages, steps from the data.
     pub fn is_share(&self) -> bool {
-        matches!(self, Measure::Problems | Measure::Incomplete { .. })
+        matches!(self, Measure::Problems | Measure::Incomplete { .. } | Measure::Unfit { .. } | Measure::Rating { .. })
     }
 }
 
@@ -108,6 +122,16 @@ fn step(b: &[f64; 4], v: f64) -> u8 {
 type Profiles<'a> = Vec<(&'a Arc<Compiled>, usize, Vec<String>)>;
 
 fn profiles<'a>(measure: &Measure, packs: &'a [Arc<Compiled>]) -> Result<Profiles<'a>, String> {
+    if let Measure::Rating { pack, profile } = measure {
+        return match rated_by(packs, pack, profile) {
+            Some(_) => Ok(Vec::new()),
+            None => Err(format!("no enabled ontology pack {pack} rating for a profile {profile}")),
+        };
+    }
+    if let Measure::Unfit { pack, class } = measure {
+        let found = packs.iter().filter(|c| pack.as_deref().is_none_or(|p| c.id() == p)).any(|c| class.as_deref().is_none_or(|k| c.classes.iter().any(|x| x.id == k)));
+        return if found { Ok(Vec::new()) } else { Err("no enabled ontology pack with that class (turn one on)".into()) };
+    }
     let Measure::Incomplete { pack, class } = measure else { return Ok(Vec::new()) };
     let mut v = Vec::new();
     for c in packs.iter().filter(|c| pack.as_deref().is_none_or(|p| c.id() == p)) {
@@ -126,8 +150,27 @@ fn profiles<'a>(measure: &Measure, packs: &'a [Arc<Compiled>]) -> Result<Profile
 
 use mapache_core::timestamp::now;
 
+/// Whether an object is in a class of the pack (`class`: that one) and
+/// doesn't fit it: a warning or an error about the class.
+fn unfit(ds: &DataSet, p: Prim, c: &Compiled, class: Option<&str>, lang: &str) -> Option<bool> {
+    let (classes, found) = mapache_mod_ontology::checks::evaluate(c, ds, p, lang);
+    let best: Vec<usize> = classes.best.into_iter().filter(|&i| class.is_none_or(|k| c.classes[i].id == k)).collect();
+    if best.is_empty() {
+        return None;
+    }
+    Some(found.iter().any(|f| f.severity != Severity::Info && best.contains(&f.class)))
+}
+
+/// The pack and the index of its profile.
+fn rated_by<'a>(packs: &'a [Arc<Compiled>], pack: &str, profile: &str) -> Option<(&'a Arc<Compiled>, usize)> {
+    let c = packs.iter().find(|c| c.id() == pack)?;
+    let i = c.assessment.as_ref()?.profiles.iter().position(|x| x.id == profile)?;
+    Some((c, i))
+}
+
 /// One cell's value and the objects behind it (None: nothing to say).
-fn measure_cell(ds: &DataSet, objs: &[Prim], measure: &Measure, profiles: &Profiles, problems: &FxHashSet<Prim>, now: i64) -> Option<(f64, Vec<Prim>)> {
+#[allow(clippy::too_many_arguments)]
+fn measure_cell(ds: &DataSet, objs: &[Prim], measure: &Measure, profiles: &Profiles, packs: &[Arc<Compiled>], problems: &FxHashSet<Prim>, now: i64) -> Option<(f64, Vec<Prim>)> {
     if objs.is_empty() {
         return None;
     }
@@ -155,6 +198,39 @@ fn measure_cell(ds: &DataSet, objs: &[Prim], measure: &Measure, profiles: &Profi
                 return None;
             }
             (users.len() as f64, objs.to_vec())
+        }
+        Measure::Unfit { pack, class } => {
+            let lang = mapache_mod_ontology::language();
+            let (mut classified, mut bad) = (0usize, Vec::new());
+            for &p in objs {
+                let said: Vec<bool> = packs.iter().filter(|c| pack.as_deref().is_none_or(|k| c.id() == k)).filter_map(|c| unfit(ds, p, c, class.as_deref(), &lang)).collect();
+                if !said.is_empty() {
+                    classified += 1;
+                    if said.contains(&true) {
+                        bad.push(p);
+                    }
+                }
+            }
+            if classified == 0 {
+                return None;
+            }
+            (bad.len() as f64 / classified as f64, bad)
+        }
+        Measure::Rating { pack, profile } => {
+            let (c, i) = rated_by(packs, pack, profile)?;
+            let (mut rated, mut hard) = (0usize, Vec::new());
+            for &p in objs {
+                if let Some((level, impassable)) = mapache_mod_ontology::assess::level(c, ds, p, i) {
+                    rated += 1;
+                    if level >= HARD || impassable {
+                        hard.push(p);
+                    }
+                }
+            }
+            if rated == 0 {
+                return None;
+            }
+            (hard.len() as f64 / rated as f64, hard)
         }
         Measure::Incomplete { .. } => {
             let (mut lacking, mut counted) = (0usize, 0usize);
@@ -214,7 +290,7 @@ pub fn grid(ds: &DataSet, objects: &[Prim], zoom: u8, measure: Measure, packs: &
     }
     let problems = if measure == Measure::Problems { problem_set(issues, &ignored) } else { FxHashSet::default() };
     let t = now();
-    let values: FxHashMap<(u32, u32), (f64, Vec<Prim>)> = members.iter().filter_map(|(k, objs)| measure_cell(ds, objs, &measure, &profiles, &problems, t).map(|v| (*k, v))).collect();
+    let values: FxHashMap<(u32, u32), (f64, Vec<Prim>)> = members.iter().filter_map(|(k, objs)| measure_cell(ds, objs, &measure, &profiles, packs, &problems, t).map(|v| (*k, v))).collect();
     Ok(assemble(zoom, measure, &members, &values))
 }
 
@@ -302,7 +378,7 @@ impl LiveGrid {
         }
         let problems = if measure == Measure::Problems { problem_set(&issues, &ignored) } else { FxHashSet::default() };
         let t = now();
-        let values = members.iter().filter_map(|(k, objs)| measure_cell(ds, objs, &measure, &profiles, &problems, t).map(|v| (*k, v))).collect();
+        let values = members.iter().filter_map(|(k, objs)| measure_cell(ds, objs, &measure, &profiles, packs, &problems, t).map(|v| (*k, v))).collect();
         let snapshot = Arc::new(assemble(zoom, measure.clone(), &members, &values));
         Ok(LiveGrid { zoom, measure, area, prints, members, values, issues, generation: ds.generation(), snapshot, last_dirty: 0 })
     }
@@ -381,7 +457,7 @@ impl LiveGrid {
         let t = now();
         for cell in &dirty_cells {
             let objs = self.members.get(cell).map(Vec::as_slice).unwrap_or(&[]);
-            match measure_cell(ds, objs, &self.measure, &profiles, &problems, t) {
+            match measure_cell(ds, objs, &self.measure, &profiles, packs, &problems, t) {
                 Some(v) => {
                     self.values.insert(*cell, v);
                 }
@@ -413,6 +489,35 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_s_hard_going() {
+        let pack = mapache_mod_ontology::Pack::parse(r#"{"format":"mapache-ontology/1","id":"a","name":"A","classes":[],
+          "assessments":{"profiles":[{"id":"wheelchair","label":"Wheelchair"}],"rules":[
+            {"id":"steps","when":["highway=steps"],"effects":{"wheelchair":{"level":4,"impassable":true}}},
+            {"id":"rough","when":["smoothness=bad"],"effects":{"wheelchair":{"level":2}}},
+            {"id":"fine","when":["smoothness=good"],"effects":{"wheelchair":{"level":0}}}]}}"#).unwrap();
+        let packs = [Arc::new(Compiled::new(pack))];
+        let mut ds = DataSet::new();
+        let mut id = 0;
+        let mut node = |ds: &mut DataSet, tags: &[(&str, &str)]| {
+            id += 1;
+            let t = ds.make_tags(tags.iter().copied());
+            Prim::Node(ds.load_node(Meta { id, ..Default::default() }, t, LatLon::from_degrees(40.4168, -3.7038)))
+        };
+        let steps = node(&mut ds, &[("highway", "steps")]);
+        let rough = node(&mut ds, &[("highway", "footway"), ("smoothness", "bad")]);
+        node(&mut ds, &[("highway", "footway"), ("smoothness", "good")]);
+        node(&mut ds, &[("highway", "footway")]);
+        let objs = crate::measure::all(&ds);
+        let m = Measure::parse("rating", Some("a"), None, Some("wheelchair")).unwrap();
+        assert!(m.is_share());
+        let g = grid(&ds, &objs, 16, m, &packs, &[], |_| false).unwrap();
+        let c = &g.cells[0];
+        assert_eq!((c.value, c.behind.clone()), (2.0 / 3.0, vec![steps, rough]), "of the three rated; the bare footway says nothing");
+        assert!(Measure::parse("rating", Some("a"), None, None).is_none(), "needs its profile");
+        assert!(grid(&ds, &objs, 16, Measure::Rating { pack: "a".into(), profile: "blind".into() }, &packs, &[], |_| false).is_err());
+    }
+
+    #[test]
     fn cells_and_steps() {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -441,6 +546,16 @@ mod tests {
         let issue = mapache_validator::issue(Severity::Warning, "x", &String::new(), String::new(), vec![a], None);
         let g = grid(&ds, &objs, 16, Measure::Problems, &[], &[issue], |_| false).unwrap();
         assert_eq!(g.at(LatLon::from_degrees(40.4168, -3.7038)).unwrap().behind, vec![a]);
+        // A required name: the shops without one don't fit.
+        let strict = mapache_mod_ontology::Pack::parse(r#"{"format":"mapache-ontology/1","id":"s","name":"S","classes":[{"id":"shop","match":["shop"],"properties":{"name":{"need":"required"}}}]}"#).unwrap();
+        let strict = [Arc::new(Compiled::new(strict))];
+        let g = grid(&ds, &objs, 16, Measure::Unfit { pack: None, class: None }, &strict, &[], |_| false).unwrap();
+        let here = g.at(LatLon::from_degrees(40.4168, -3.7038)).unwrap();
+        assert_eq!((here.behind.clone(), here.step), (vec![b], 1), "1 of 3");
+        let g = grid(&ds, &objs, 16, Measure::Unfit { pack: None, class: None }, &packs, &[], |_| false).unwrap();
+        assert!(g.cells.iter().all(|c| c.value == 0.0), "expected keys are information: everything fits");
+        assert!(grid(&ds, &objs, 16, Measure::Unfit { pack: Some("s".into()), class: Some("bench".into()) }, &strict, &[], |_| false).is_err(), "no such class");
+        assert!(grid(&ds, &objs, 16, Measure::Unfit { pack: None, class: None }, &[], &[], |_| false).is_err(), "no pack");
         assert!(grid(&ds, &objs, 14, Measure::Objects, &[], &[], |_| false).is_err());
         assert!(grid(&ds, &objs, 16, Measure::Incomplete { pack: None, class: None }, &[], &[], |_| false).is_err(), "no profiles");
     }

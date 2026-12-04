@@ -16,7 +16,6 @@
 //!                                                            MAPACHE_QUERY_ERROR as Overpass's refusal)
 //!   MAPACHE_SCREENSHOT=/path/shot.png                        save a screenshot and quit
 //!   MAPACHE_SHOT_FRAMES=60                                   frames to wait before it
-//!   MAPACHE_CONFORMANCE=1                                    the Conformance tab checks once
 //!   MAPACHE_RATING=oswm:wheelchair                           the map coloured by a pack's profile
 //!   MAPACHE_ANALYSIS=1 MAPACHE_ANALYSIS_MAP=incomplete       the Analysis tab measures once, its grid on the map
 //!   MAPACHE_DEBUG_MENU=1                                     print each command of the macOS menu

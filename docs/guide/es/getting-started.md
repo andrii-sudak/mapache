@@ -51,8 +51,9 @@ recuperar, Mapache te las ofrece.
 También puede avisarte cuando haya una versión nueva. Viene desactivado, y
 lo activas en Ajustes > General > Actualizaciones o con **Avisarme de
 versiones nuevas**, arriba en la ventana de inicio. Entonces Mapache le
-pregunta a GitHub como mucho una vez al día, al abrirse la ventana de inicio,
-y solo envía su versión. Si hay una más nueva, verás un enlace junto a la
+pregunta a GitHub cada vez que se abre, en la ventana de inicio (y de nuevo
+6 horas después, si sigue abierto y abres esa ventana desde el menú Ayuda), y
+solo envía su versión. Si hay una más nueva, verás un enlace junto a la
 tuya.
 
 1. **Abre datos**. Con Archivo → Abrir (Ctrl+O / ⌘O) puedes abrir archivos `.osm`,

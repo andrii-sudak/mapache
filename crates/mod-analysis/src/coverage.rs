@@ -18,6 +18,9 @@ pub enum Heuristic {
     BuildingsWithoutAddress { within: f64 },
     /// Named streets with no address within `within` metres.
     StreetsWithoutAddresses { within: f64 },
+    /// Streets with a side nothing says of: no sidewalk tag for it and
+    /// no sidewalk drawn along it (as the sidewalks module reads both).
+    StreetsWithoutSidewalks,
     /// Features of a reference layer with no OSM object matching `query`
     /// within `within` metres (inside, for areas).
     Reference { layer: usize, query: String, within: f64 },
@@ -135,6 +138,25 @@ pub fn find(ds: &DataSet, objects: &[Prim], h: &Heuristic, references: &[mapache
                 }
             }
         }
+        Heuristic::StreetsWithoutSidewalks => {
+            use mapache_mod_sidewalks::tags::Presence;
+            for &p in objects {
+                let Prim::Way(w) = p else { continue };
+                if !mapache_mod_sidewalks::generate::generates(ds, w) {
+                    continue;
+                }
+                let sides = mapache_mod_sidewalks::tags::read(ds, w);
+                if sides.iter().all(|s| s.presence != Presence::Unknown) {
+                    continue;
+                }
+                let drawn = mapache_mod_sidewalks::separate_nearby(ds, w);
+                if sides.iter().zip(drawn).any(|(s, d)| s.presence == Presence::Unknown && !d)
+                    && let Some(c) = candidate(ds, p)
+                {
+                    out.push(c);
+                }
+            }
+        }
         Heuristic::Reference { layer, query, within } => {
             let r = references.get(*layer).ok_or_else(|| format!("no reference layer {layer}"))?;
             let q = mapache_core::query::Query::parse(query)?;
@@ -203,6 +225,30 @@ mod tests {
         let _ = with_point;
         assert_eq!(prims(Heuristic::StreetsWithoutAddresses { within: 100.0 }), vec![lonely], "Mayor has the address point near it");
         let _ = street;
+    }
+
+    #[test]
+    fn streets_without_sidewalks() {
+        let mut b = B(mapache_core::testkit::Builder::new());
+        let street = |b: &mut B, lat: f64, tags: &[(&str, &str)]| {
+            let mut t = vec![("highway", "residential")];
+            t.extend_from_slice(tags);
+            b.way(&[(lat, -3.0), (lat, -2.998)], false, &t)
+        };
+        let bare = street(&mut b, 40.00, &[]);
+        let _tagged = street(&mut b, 40.01, &[("sidewalk", "both")]);
+        let one_side = street(&mut b, 40.02, &[("sidewalk:left", "yes")]);
+        // Nothing tagged, a sidewalk drawn along each side (~6 m away).
+        let _drawn = street(&mut b, 40.03, &[]);
+        b.way(&[(40.030055, -3.0), (40.030055, -2.998)], false, &[("highway", "footway"), ("footway", "sidewalk")]);
+        b.way(&[(40.029945, -3.0), (40.029945, -2.998)], false, &[("highway", "footway"), ("footway", "sidewalk")]);
+        // A driveway isn't expected to have sidewalks.
+        b.way(&[(40.04, -3.0), (40.04, -2.998)], false, &[("highway", "service")]);
+        b.0.ds.finish_load();
+        let ds = &b.0.ds;
+        let objs = crate::measure::all(ds);
+        let found: Vec<Prim> = find(ds, &objs, &Heuristic::StreetsWithoutSidewalks, &[]).unwrap().into_iter().flat_map(|c| c.prims).collect();
+        assert_eq!(found, vec![bare, one_side], "the right side of the one tagged left is unsaid");
     }
 
     #[test]

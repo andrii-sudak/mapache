@@ -57,8 +57,14 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
 
     // The ontology itself.
     let mut pack = Pack { format: FORMAT.into(), id: id.to_string(), ..Default::default() };
+    // A base's rules this one drops (it extends another).
+    let mut dropped: Vec<Rule> = Vec::new();
     if let Some(o) = g.subjects(&typ, &is_a(&iri(OWL, "Ontology"))).first().map(|n| (*n).clone()) {
         let get = |ps: &[String]| -> Vec<&N> { ps.iter().flat_map(|p| g.objects(&o, p)).collect() };
+        pack.iri = o.iri().unwrap_or_default().to_string();
+        pack.extends = get(&[m("extends")]).first().and_then(|n| n.literal()).map(str::to_string);
+        pack.imports = get(&[iri(OWL, "imports")]).iter().filter_map(|n| n.iri()).map(str::to_string).collect();
+        dropped = get(&[m("dropRule")]).iter().filter_map(|n| n.literal()).map(|id| Rule { id: Some(id.to_string()), off: true, ..Default::default() }).collect();
         pack.name = text(&get(&[iri(DCT, "title"), iri(RDFS, "label"), iri(DC, "title")]));
         pack.description = text(&get(&[iri(DCT, "description"), iri(RDFS, "comment"), iri(DC, "description")]));
         pack.version = get(&[iri(OWL, "versionInfo")]).first().and_then(|n| n.text()).unwrap_or_default().to_string();
@@ -116,6 +122,10 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
             (i.clone(), if clash { i.clone() } else { percent_decode(l) })
         })
         .collect();
+    // In a pack that extends another, a class it doesn't declare is the
+    // base's, by its local name.
+    let open = pack.extends.is_some() || !pack.imports.is_empty();
+    let id_of = |i: &str| ids.get(i).cloned().or_else(|| open.then(|| percent_decode(local_name(i))));
 
     let mut classes: Vec<Class> = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
@@ -165,13 +175,13 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
             rules.push(Rule { older_than: Some(OlderThan { class: c.id.clone(), years: y }), ..Default::default() });
         }
         for d in g.objects(&n, &iri(OWL, "disjointWith")).into_iter().filter_map(N::iri) {
-            if let Some(other) = ids.get(d) {
-                rules.push(Rule { disjoint: Some([c.id.clone(), other.clone()]), ..Default::default() });
+            if let Some(other) = id_of(d) {
+                rules.push(Rule { disjoint: Some([c.id.clone(), other]), ..Default::default() });
             }
         }
         // Graph rules: each a blank node with its other class(es), or the
         // other class's IRI.
-        let class_of = |x: &N| x.iri().and_then(|i| ids.get(i)).cloned();
+        let class_of = |x: &N| x.iri().and_then(id_of);
         for nb in g.objects(&n, &m("nodesOf")) {
             let node_class = g.object(nb, &m("nodeClass")).and_then(class_of);
             let min = g.object(nb, &m("min")).and_then(N::number).unwrap_or(1.0).max(0.0) as u32;
@@ -222,7 +232,7 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
         classes.push(c);
     }
     for (_, members) in g.with_predicate(&iri(OWL, "members")) {
-        let ms: Vec<String> = g.list(members).into_iter().filter_map(N::iri).filter_map(|i| ids.get(i)).cloned().collect();
+        let ms: Vec<String> = g.list(members).into_iter().filter_map(N::iri).filter_map(id_of).collect();
         for (k, a) in ms.iter().enumerate() {
             for b in &ms[k + 1..] {
                 rules.push(Rule { disjoint: Some([a.clone(), b.clone()]), ..Default::default() });
@@ -280,19 +290,26 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
         };
         report.push(format!("{what} ×{n} not understood{why}"));
     }
+    // In a pack that extends another, a base class named only as a parent
+    // says nothing of its own: no refinement.
+    if pack.extends.is_some() || !pack.imports.is_empty() {
+        classes.retain(|c| *c != Class { id: c.id.clone(), ..Default::default() });
+    }
     pack.classes = classes;
     pack.rules = rules;
+    pack.rules.extend(dropped);
     (pack, report)
 }
 
-/// What a rule's blank node may add: reason, severity, element, the
-/// module check it duplicates.
+/// What a rule's blank node may add: its id, reason, severity, element,
+/// the module check it duplicates.
 fn extras(g: &Graph, n: &N) -> Rule {
     if !matches!(n, N::Blank(_)) {
         return Rule::default();
     }
     let reason = g.objects(n, &m("reason"));
     Rule {
+        id: g.object(n, &m("id")).and_then(N::literal).map(str::to_string),
         reason: (!reason.is_empty()).then(|| text(&reason)),
         severity: g.object(n, &m("severity")).and_then(N::text).and_then(|s| serde_json::from_value(serde_json::json!(s)).ok()),
         element: g.object(n, &m("element")).and_then(N::text).and_then(|s| serde_json::from_value(serde_json::json!(s)).ok()),
@@ -393,9 +410,10 @@ fn property(g: &Graph, ps: &N, report: &mut Vec<String>) -> Option<(String, Cons
         let value = g.object(r, &m("value")).and_then(N::literal).map(str::to_string);
         let tags: Vec<String> = g.objects(r, &m("tags")).into_iter().filter_map(N::literal).map(str::to_string).collect();
         let reason = text(&g.objects(r, &m("reason")));
+        let same_as = g.object(r, &m("sameAs")).and_then(N::literal).map(str::to_string);
         match value {
             Some(v) if !tags.is_empty() && tags.iter().all(|t| t.contains('=')) => {
-                c.replace.insert(v, Replacement { tags, reason });
+                c.replace.insert(v, Replacement { tags, reason, same_as });
             }
             _ => report.push(format!("{key}: a replacement needs mapache:value and mapache:tags (k=v)")),
         }

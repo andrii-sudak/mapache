@@ -163,7 +163,7 @@ besides the open data.
 | Get objects | `data.get` | [`ids`] |  |
 | Pending changes | `data.changes` |  |  |
 | Download missing members | `relation.download_members` | [`ids`] | network |
-| Download objects by id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`referrers`] | network |
+| Download objects by id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`levels`] [`referrers`] | network |
 | Your GPS traces | `gpx.mine` | [`account`] | network |
 | Open one of your GPS traces | `gpx.open` | `id` [`name`] [`account`] | network |
 | GPS traces in an area | `gpx.area` | `bbox` [`pages`] [`name`] | network |
@@ -240,9 +240,9 @@ besides the open data.
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
-| Analyse the data | `analysis.summary` | [`area`] [`issues`] |  |
-| Analysis grid | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`area`] |  |
-| Export the analysis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`area`] | files |
+| Analyse the data | `analysis.summary` | [`area`] [`issues`] [`compare`] | files (with `compare`) |
+| Analysis grid | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`profile`] [`area`] |  |
+| Export the analysis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`profile`] [`area`] | files |
 | Coverage gaps | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
 | Objects missing keys | `analysis.missing` | `pack` `class` [`key`] [`area`] |  |
 
@@ -250,12 +250,12 @@ besides the open data.
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
-| Ontology pack | `ontology.get` | `id` |  |
+| Ontology pack | `ontology.get` | `id` [`merged`] |  |
 | Ontology packs | `ontology.list` |  |  |
 | Ontology catalog | `ontology.catalog` | [`refresh`] | network |
 | Install an ontology pack | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | files, network |
-| Export an ontology pack | `ontology.export` | `id` [`path`] | files |
-| Remove an ontology pack | `ontology.remove` | `id` | files |
+| Export an ontology pack | `ontology.export` | `id` [`path`] [`merged`] | files |
+| Remove an ontology pack | `ontology.remove` | `id` [`force`] | files |
 | Turn an ontology pack on or off | `ontology.enable` | `id` `on` | files |
 | Make an ontology pack | `ontology.generate` | `source` | files |
 | Classify with ontologies | `ontology.classify` | [`ids`] [`pack`] |  |

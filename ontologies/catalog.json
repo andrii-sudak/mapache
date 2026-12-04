@@ -32,7 +32,7 @@
       "format": "owl-xml",
       "url": "oswm/pathways_oswm.owl",
       "mapping": "oswm/mapping.json",
-      "version": "2026-11-11.2",
+      "version": "2026-11-11.4",
       "homepage": "https://github.com/kauevestena/oswm_codebase"
     },
     {

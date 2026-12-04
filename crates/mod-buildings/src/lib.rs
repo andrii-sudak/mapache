@@ -333,7 +333,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
             mapache_validator::Severity::Warning => Status::Warning,
             mapache_validator::Severity::Info => Status::Info,
         };
-        rows.push(Row { icon: "triangle-alert", text: i.message.clone(), detail: i.detail.clone(), status, prims: i.prims.clone() });
+        rows.push(Row { icon: "triangle-alert", text: i.message.clone(), detail: i.detail.clone(), status, prims: i.prims.clone(), indent: false });
     }
 
     let mut lists = Vec::new();
@@ -371,7 +371,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
             Kind::Part => {
                 if let Some(p) = if let Prim::Way(w) = one { building_of(ds, *w) } else { None } {
                     let name = ds.tag(p, "name").map(str::to_string).unwrap_or_else(|| "its building".into());
-                    rows.insert(0, Row { icon: "building-2", text: format!("Part of {name}"), detail: summary_of(ds, p), status: Status::Ok, prims: vec![p] });
+                    rows.insert(0, Row { icon: "building-2", text: format!("Part of {name}"), detail: summary_of(ds, p), status: Status::Ok, prims: vec![p], indent: false });
                 }
             }
         }

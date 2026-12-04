@@ -381,8 +381,9 @@ struct App {
     /// what's new).
     new_version: Option<String>,
     /// The newest version out, as GitHub says (Settings > General >
-    /// Updates), and its answer on the way.
+    /// Updates), when it said so, and its answer on the way.
     latest_version: Option<String>,
+    updates_asked: Option<std::time::Instant>,
     updates_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
     /// The downloads asked for since the session started, for picking the
     /// work up again next time.
@@ -580,6 +581,7 @@ impl App {
             start: start_ui::StartWindow::new(false, 0),
             new_version: None,
             latest_version: None,
+            updates_asked: None,
             updates_rx: None,
             session_downloads: Vec::new(),
             recover: Vec::new(),
@@ -616,6 +618,8 @@ impl App {
         app.map.show_zebras = !app.settings.hide_zebras;
         app.apply_lanes_look();
         app.map.lanes_opacity = f32::from(app.settings.lanes_opacity.clamp(20, 100)) / 100.0;
+        app.outliner.analysis.heatmap_opacity = app.settings.heatmap_opacity.unwrap_or(crate::analysis_ui::HEATMAP_OPACITY).clamp(10, 90);
+        app.map.grid_opacity = f32::from(app.outliner.analysis.heatmap_opacity) / 100.0;
         app.map.drag_pans = app.settings.empty_drag == "pan";
         app.map.pad_pans = app.settings.trackpad_scroll == "pan";
         // UI checks (MAPACHE_PAD_ZOOMED=1): as if two fingers had zoomed.
@@ -1647,6 +1651,26 @@ impl App {
         }
     }
 
+    /// Packs installed from files on this computer are installed again
+    /// when their file changes (someone writing a pack sees each save),
+    /// one at a time, while nothing else is being installed.
+    fn follow_ontology_files(&mut self, ctx: &egui::Context) {
+        if !self.editor.modules().any(|(m, on)| m.id == "ontology" && on) {
+            return;
+        }
+        if self.onto_install.is_some() || mapache_mod_ontology::installing().is_some() {
+            return;
+        }
+        let s = mapache_mod_ontology::changed_sources();
+        if s.watching {
+            // A save in another program wakes nothing here.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        if let Some(params) = s.changed.into_iter().next() {
+            self.install_ontology(params);
+        }
+    }
+
     fn poll_ontology_install(&mut self) {
         let Some(rx) = &self.onto_install else { return };
         let Some(r) = rx.take() else { return };
@@ -1656,7 +1680,11 @@ impl App {
                 let id = v["id"].as_str().unwrap_or_default().to_string();
                 let n = v["classes"].as_u64().unwrap_or(0) as usize;
                 let skipped = v["report"].as_array().map_or(0, Vec::len);
-                let mut msg = i18n::trnf("{id} installed, with {n} class", "{id} installed, with {n} classes", n, &[("id", &id)]);
+                let mut msg = if v["reloaded"] == true {
+                    i18n::trnf("{id} reloaded, with {n} class", "{id} reloaded, with {n} classes", n, &[("id", &id)])
+                } else {
+                    i18n::trnf("{id} installed, with {n} class", "{id} installed, with {n} classes", n, &[("id", &id)])
+                };
                 if skipped > 0 {
                     msg = format!("{msg} · {}", i18n::trn("{n} thing its conversion didn't understand", "{n} things its conversion didn't understand", skipped));
                 }
@@ -2477,7 +2505,13 @@ impl App {
             }
             "app.about" => self.show_about = true,
             "app.licenses" => self.licenses.open = true,
-            "app.start_window" => self.start.open = true,
+            "app.start_window" => {
+                self.start.open = true;
+                if self.settings.check_updates && std::env::var_os("MAPACHE_LATEST").is_none() {
+                    let ctx = self.ctx.clone();
+                    self.ask_updates(&ctx);
+                }
+            }
             "app.user_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url())),
             "app.report_problem" => self.ctx.open_url(egui::OpenUrl::new_tab("https://github.com/oxcar/mapache/issues")),
             // As closing the window: asks about unsaved edits first.
@@ -3449,27 +3483,23 @@ impl App {
         problems
     }
 
-    /// Whether a newer version is out, for the start window: today's
-    /// answer if GitHub was asked today, else asked (in the background).
+    /// Whether a newer version is out, for the start window: the answer
+    /// got since the app opened while it holds (6 hours), else asked (in
+    /// the background).
     fn ask_updates(&mut self, ctx: &egui::Context) {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        if updates::asked_today(&self.settings.updates_checked, &today) {
-            self.latest_version = Some(self.settings.updates_latest.clone()).filter(|v| !v.is_empty());
-        } else if self.updates_rx.is_none() {
+        if !updates::fresh(self.updates_asked, std::time::Instant::now()) && self.updates_rx.is_none() {
             self.updates_rx = Some(updates::ask(ctx.clone(), BETA));
         }
     }
 
-    /// GitHub's answer, once here: kept for the day. No answer (offline):
-    /// nothing said, asked again next time.
+    /// GitHub's answer, once here. No answer (offline): nothing said,
+    /// asked again when the start window opens next.
     fn poll_updates(&mut self) {
         let Some(got) = self.updates_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
         self.updates_rx = None;
         if let Some(v) = got {
-            self.settings.updates_checked = chrono::Local::now().format("%Y-%m-%d").to_string();
-            self.settings.updates_latest = v.clone();
+            self.updates_asked = Some(std::time::Instant::now());
             self.latest_version = Some(v);
-            self.save_settings();
         }
     }
 
@@ -4085,8 +4115,7 @@ impl eframe::App for App {
                 Some("agents") => self.settings_win.show_section("automation"),
                 Some("imagery-offsets") => self.debug.offsets_pending = true,
                 Some("view") => self.outliner.tab = outliner::Tab::View,
-                Some("ontologies") => self.outliner.tab = outliner::Tab::Ontologies,
-                Some("analysis") => self.outliner.tab = outliner::Tab::Analysis,
+                Some("analysis" | "ontologies") => self.outliner.tab = outliner::Tab::Analysis,
                 Some("imagery") => self.imagery.browser.open = true,
                 Some("photos") => {
                     self.photos.add(photos::Source::Panoramax);
@@ -4152,6 +4181,7 @@ impl eframe::App for App {
         }
         self.poll_brands(&ctx);
         self.poll_ontology_install();
+        self.follow_ontology_files(&ctx);
         self.poll_wikidata_facts();
         self.map.loading = self.loading.is_some();
         self.refresh_upload(&ctx);
@@ -4503,6 +4533,14 @@ impl eframe::App for App {
                 if std::mem::take(&mut self.outliner.lanes_opacity_done) {
                     self.save_settings();
                 }
+                // The heatmap's opacity: on the map as it moves; kept once let go.
+                if std::mem::take(&mut self.outliner.analysis.heatmap_opacity_changed) {
+                    self.map.grid_opacity = f32::from(self.outliner.analysis.heatmap_opacity) / 100.0;
+                }
+                if std::mem::take(&mut self.outliner.analysis.heatmap_opacity_done) {
+                    self.settings.heatmap_opacity = Some(self.outliner.analysis.heatmap_opacity);
+                    self.save_settings();
+                }
                 if std::mem::take(&mut self.outliner.poi_changed) {
                     self.settings.poi_icons_off = !self.outliner.poi_on;
                     self.settings.poi_hidden_groups = self.outliner.poi_hidden.clone();
@@ -4520,7 +4558,8 @@ impl eframe::App for App {
         self.map.click_action = None;
         if self.show_right {
             egui::Panel::right("props").frame(theme::panel_frame(ui.style())).default_size(340.0).min_size(310.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                calls.extend(ui.scope(|ui| self.props.isolated(ui, &self.editor)).inner);
+                let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
                     // Street photos along a selected street (sidewalks module).
                     self.props.photo_layers = !self.photos.layers.is_empty();
                     self.props.photos_near = self.photos_along_selection();
@@ -4556,6 +4595,8 @@ impl eframe::App for App {
                         app_cmds.push("view.isolate");
                     }
                 });
+                // Read by the block above it next frame, to line up with it.
+                self.props.scrolls = scroll.content_size.y > scroll.inner_rect.height() + 0.5;
             });
         }
 
@@ -4780,7 +4821,8 @@ impl eframe::App for App {
         }
 
         // ---------------- showing only some objects: say which, offer all
-        if !self.editor.view.filters.only.is_empty() {
+        // (the right panel says so when shown)
+        if !self.show_right && !self.editor.view.filters.only.is_empty() {
             let only = &self.editor.view.filters.only;
             let name = match only.as_slice() {
                 [id] => self
@@ -4794,8 +4836,8 @@ impl eframe::App for App {
             egui::Area::new(egui::Id::unique("only_bar")).fixed_pos(pos).pivot(egui::Align2::CENTER_TOP).order(egui::Order::Background).show(&ctx, |ui| {
                 theme::bar_frame(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(icons::with("focus", &trf("Only {name}", &[("name", &name)])));
-                        if ui.button(tr("Show all")).clicked() {
+                        ui.label(icons::with("focus", &trf("Focus mode: {name}", &[("name", &name)])));
+                        if ui.button(tr("Focus mode off")).clicked() {
                             calls.push(ActionCall::new("filter.only", json!({})));
                         }
                     });
@@ -5151,7 +5193,7 @@ impl eframe::App for App {
         match self.object_win.ui(&ctx, &object_server, object_stage.as_deref()) {
             Some(download_object_ui::Ask::Download(run)) => {
                 let ids = run.ids_json();
-                self.run(ActionCall::new("osm.download_object", json!({ "ids": ids, "new_layer": run.new_layer, "members": run.members, "referrers": run.referrers })));
+                self.run(ActionCall::new("osm.download_object", json!({ "ids": ids, "new_layer": run.new_layer, "members": run.members, "levels": run.levels, "referrers": run.referrers })));
                 // It waits for it, unless refused (an upload going on).
                 let queued = self.loading.as_ref().is_some_and(|l| l.objects.as_ref() == Some(&ids)) || self.open_queue.iter().any(|(j, _)| matches!(j, Job::Download(d) if d.call.action == "osm.download_object" && d.call.params["ids"] == ids));
                 self.object_win.started(queued.then_some(ids));

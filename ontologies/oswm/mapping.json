@@ -10,7 +10,7 @@
       "en": "OpenSidewalkMap's pathway ontology with its data quality checks: sidewalks, crossings, kerbs and other footways",
       "es": "La ontología de caminos de OpenSidewalkMap con sus comprobaciones de calidad: aceras, cruces, bordillos y otros caminos peatonales"
     },
-    "version": "2026-11-11.2",
+    "version": "2026-11-11.4",
     "licence": "MIT",
     "attribution": "Kauê de Moraes Vestena (OpenSidewalkMap); mapping to OSM by Mapache contributors",
     "source": "https://github.com/kauevestena/oswm_codebase/blob/6f811852641f5dfab29d522535556999c683d8eb/other/onthology/pathways_oswm.owl",
@@ -1299,7 +1299,8 @@
               "reason": {
                 "en": "should use the tag crossing=uncontrolled",
                 "es": "debería usar crossing=uncontrolled"
-              }
+              },
+              "same_as": "sw_zebra"
             },
             "zebra": {
               "tags": [
@@ -1308,7 +1309,8 @@
               "reason": {
                 "en": "should use the tag crossing=uncontrolled",
                 "es": "debería usar crossing=uncontrolled"
-              }
+              },
+              "same_as": "sw_zebra"
             },
             "island": {
               "tags": [
@@ -1488,6 +1490,7 @@
   },
   "rules": [
     {
+      "id": "crossing-kerbs",
       "nodes_of": {
         "class": "Crossing",
         "node_class": "KerbAccessPoint",
@@ -1501,6 +1504,7 @@
       }
     },
     {
+      "id": "kerb-on-crossing",
       "on": {
         "class": "KerbAccessPoint",
         "way_class": "Crossing"
@@ -1511,6 +1515,7 @@
       }
     },
     {
+      "id": "sidewalk-connected",
       "connected": {
         "class": "Sidewalk",
         "to": [
@@ -1523,6 +1528,7 @@
       }
     },
     {
+      "id": "crossing-connected",
       "connected": {
         "class": "Crossing",
         "to": [
@@ -1536,6 +1542,7 @@
       }
     },
     {
+      "id": "pathway-age",
       "older_than": {
         "class": "Pathway",
         "years": 5
@@ -1546,6 +1553,7 @@
       }
     },
     {
+      "id": "kerb-age",
       "older_than": {
         "class": "KerbAccessPoint",
         "years": 5

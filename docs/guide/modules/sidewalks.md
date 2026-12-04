@@ -14,6 +14,12 @@ apart / Unknown), its surface, width and state. This writes the street's
 `sidewalk:both|left|right` tags and their `:surface`, `:width` and
 `:smoothness`.
 
+A side whose sidewalk is drawn apart lists the sidewalk ways running
+along it: click one to select it. Under each, what this module's checks
+find on it and, with the [Ontologies](ontologies.md) module on, what
+the enabled packs still expect of it (a key lacking, a sidewalk not
+joined to the crossings…).
+
 **Create sidewalk way** draws a side's sidewalk as a `footway=sidewalk`
 way, at the **Distance from street** and **Distance from buildings** you
 set; pointing at the button previews it on the map. With **With

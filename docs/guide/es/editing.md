@@ -98,7 +98,10 @@ mapa.
 - **Descargar objetos** (menú Archivo, o Capas → Añadir). Descarga objetos
   por su id, tal como los pegues: `n123, w45, r6`, `way/45` o direcciones de
   openstreetmap.org, cada uno con su tipo. Antes de descargar te muestra lo
-  que entendió, y puede traer las relaciones con sus miembros, las vías y
+  que entendió, y puede traer las relaciones con sus miembros (y, en
+  **Subniveles de las relaciones miembro**, cuántos niveles de relaciones
+  miembro llegan también con sus propios miembros, o ∞ para todos: una
+  relación de relaciones completa), las vías y
   relaciones que usan esos objetos, y ponerlos en una capa nueva. La ventana
   sigue abierta mientras llegan, con el avance y un botón **Cancelar**; si alguno no llega, te dice cuál y por qué:
   está borrado en el servidor (con su última versión y un botón
@@ -150,7 +153,12 @@ aparece bajo la barra de escala, y la herramienta se rehace al instante.
   sesión. Haz clic en una para volver atrás o adelante hasta ese punto.
   **Historial** (H) muestra todas las versiones del objeto seleccionado en
   openstreetmap.org.
-- En la cabecera de las propiedades verás la longitud, el área y el
-  perímetro, o las coordenadas.
+- En la cabecera de las propiedades verás el tipo (**Varios tipos** si
+  no coinciden), cuántos objetos hay seleccionados, la longitud, el área
+  y el perímetro, o las coordenadas. **Enfocar este objeto**, encima (o
+  Vista > Enfocar la selección), deja en el mapa solo la selección para
+  trabajar con ella. En modo enfocado, arriba del panel derecho verás
+  cuántos objetos están enfocados, con **Seleccionar todo** y **Salir del
+  enfoque**.
 
 El validador se explica en [Comprobar y subir](checking-and-uploading.md).

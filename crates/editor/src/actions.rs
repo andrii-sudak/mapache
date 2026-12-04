@@ -89,13 +89,15 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         (_, "server") => json!({ "type": "string", "description": "\"live\", \"dev\", or the web address of your account's server" }),
         (_, "relations_via") => one_of(&["api", "overpass"]),
         (_, "geometry") => one_of(&["point", "vertex", "line", "area", "relation"]),
-        (_, "measure") => one_of(&["objects", "problems", "incomplete", "untagged", "age", "editors"]),
-        (_, "heuristic") => one_of(&["empty_residential", "buildings_without_address", "streets_without_addresses", "reference"]),
+        (_, "measure") => one_of(&["objects", "problems", "incomplete", "unfit", "untagged", "age", "editors", "rating"]),
+        (_, "heuristic") => one_of(&["empty_residential", "buildings_without_address", "streets_without_addresses", "streets_without_sidewalks", "reference"]),
         ("ontology.install", "format") => one_of(&["native", "turtle", "owl-xml", "jsonschema-osw"]),
+        ("ontology.get" | "ontology.export", "merged") => t("boolean"),
         ("analysis.export", "format") => one_of(&["json", "csv", "geojson"]),
         ("osm.download_object", "members" | "referrers") => t("boolean"),
+        ("osm.download_object", "levels") => t("integer"),
         (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
-        (_, "class" | "comment" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
+        (_, "class" | "comment" | "compare" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "profile" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
         _ => return None,
     })
 }
@@ -353,7 +355,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("relation.move_members", "Move relation members", "Edit", "Move several members (e.g. a stop and its platform) together: taken out, then put back in their order at a position of the remaining list", None, &[("relation", "relation id", true), ("indices", "member positions", true), ("to", "position in the list without them", true)], true),
         spec("relation.remove_members", "Remove relation members", "Edit", "Remove the members at these positions", None, &[("relation", "relation id", true), ("indices", "member positions", true)], true),
         spec("relation.download_members", "Download missing members", "Data", "Downloads the members of the selected relations that aren't loaded yet, and the nodes of member ways, from the server the layer's data came from; for a route master, its routes come whole (members of other member relations stay as they are)", None, &[("ids", "relations; default: the selected ones", false)], true),
-        spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer; those the server has deleted or never had are said (the result lists downloaded, deleted with their last version, and missing), the others still come", None, &[("ids", "list of ids like \"w123\" (also \"way/123\" or an openstreetmap.org address)", true), ("new_layer", "download into a new layer instead", false), ("members", "relations with their members (default true)", false), ("referrers", "also the ways and relations that use them (default false)", false)], true),
+        spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer; those the server has deleted or never had are said (the result lists downloaded, deleted with their last version, and missing), the others still come", None, &[("ids", "list of ids like \"w123\" (also \"way/123\" or an openstreetmap.org address)", true), ("new_layer", "download into a new layer instead", false), ("members", "relations with their members (default true)", false), ("levels", "with members, how many levels of member relations come with their own members too (1: the children's; -1: all the way down; default 0: member relations as placeholders)", false), ("referrers", "also the ways and relations that use them (default false)", false)], true),
         spec("osm.upload_check", "Check an unsure upload", "File", "When an upload stopped not knowing whether a part reached its changeset, uploads are refused until it is checked: this reads the changeset again. Arrived: the active layer gets the ids (when it holds those objects); not there: uploads can go on; still unknown: look at it on the server, then discard", None, &[("discard", "true: forget it without checking (you looked at the changeset and know)", false), ACCOUNT], false),
         spec("gpx.mine", "Your GPS traces", "Data", "The signed-in mapper's GPS traces on the server (private ones too): id, name, description, tags, visibility, when uploaded, where they start. Needs an account signed in allowing Mapache to read GPS traces", None, &[ACCOUNT], false),
         spec("gpx.open", "Open one of your GPS traces", "Data", "Download one of the mapper's GPS traces (see gpx.mine) and open it as a reference layer", None, &[("id", "the trace's id", true), ("name", "the layer's name (default the trace's)", false), ACCOUNT], true),
@@ -1845,8 +1847,7 @@ impl Editor {
                 let path = PathBuf::from(str_param(p, "path")?);
                 let targets = self.ids_param(p, true)?;
                 let l = self.layer().ok_or("no layer")?;
-                let is_area = |ds: &mapache_core::DataSet, w: mapache_core::WayIdx| mapache_presets::geometry_of(ds, Prim::Way(w)) == mapache_presets::Geometry::Area;
-                let fc = mapache_io::geojson::features(&l.ds, &targets, &is_area);
+                let fc = crate::geojson(&l.ds, &targets);
                 let n = fc["features"].as_array().map_or(0, Vec::len);
                 if n == 0 {
                     return Err("nothing to export".into());

@@ -46,7 +46,9 @@ the way is drawn, so its cone faces that traffic, back along the way
 drag it; Shift goes by 45°) and a crosshair button: then click on the map where
 the point faces, its cone following the pointer.
 View → Wireframe switches to bare geometry and back. Zoomed out, small things
-aren't drawn; a note at the bottom left says which.
+aren't drawn; a note at the bottom left says which. Points stay where there
+are few of them around the view, so a quiet area doesn't look empty, and
+in focus mode what is in focus shows at any zoom.
 
 ![The View tab: what the map shows, icons by kind, levels and quick filters](images/map-view-tab.jpg)
 

@@ -165,14 +165,15 @@ pub struct Objects {
 
 /// Objects by id (JOSM's "Download object"): nodes, ways with their
 /// nodes, relations with their members when `members` (else members as
-/// placeholders), and when `referrers` the ways and relations that use
-/// them; a handful of requests whatever the count ([`download_missing`]).
-/// The ids the server doesn't have (deleted there, or never there) are
-/// said, not added: the others still come.
-pub fn download_objects(server: &Server, ids: &[mapache_core::OsmId], members: bool, referrers: bool) -> Result<Objects, String> {
+/// placeholders), with `levels` the members of member relations too,
+/// that many levels down ([`download_down`]), and when `referrers` the ways
+/// and relations that use them; a handful of requests whatever the count
+/// ([`download_missing`]). The ids the server doesn't have (deleted
+/// there, or never there) are said, not added: the others still come.
+pub fn download_objects(server: &Server, ids: &[mapache_core::OsmId], members: bool, levels: usize, referrers: bool) -> Result<Objects, String> {
     use mapache_core::OsmType;
     let rels: Vec<mapache_core::OsmId> = if members { ids.iter().filter(|i| i.kind == OsmType::Relation).copied().collect() } else { Vec::new() };
-    let (got, gone) = download_missing(server, ids, &rels)?;
+    let (got, gone) = if levels > 0 && !rels.is_empty() { download_down(server, ids, levels)? } else { download_missing(server, ids, &rels)? };
     // Of those asked: never there (404), or deleted there (a list
     // answers those as their last version, visible="false").
     let missing: Vec<mapache_core::OsmId> = ids.iter().copied().filter(|id| gone.contains(id)).collect();
@@ -209,6 +210,50 @@ pub fn download_missing(server: &Server, ids: &[mapache_core::OsmId], then: &[ma
         }
     }
     if !more.is_empty() {
+        let (part, g) = download_latest(server, &more)?;
+        ds.merge(&part);
+        gone.extend(g);
+    }
+    Ok((ds, gone))
+}
+
+/// At most this many objects are fetched down a relation's relations
+/// ([`download_down`]): more is an area's worth, better downloaded as one.
+/// The Download Objects window's (i) says the number.
+pub const MAX_DOWN: usize = 50_000;
+
+/// `ids` with the members of their relations, and those of member
+/// relations `levels` levels further down (1: the children's members; a
+/// superrelation whole once deep enough; `usize::MAX`, all the way down),
+/// deeper ones as placeholders. A handful of requests per level; each
+/// relation looked at once, so a loop of relations ends. Errs past
+/// [`MAX_DOWN`] objects. Returns the objects and the ids the server
+/// doesn't have.
+pub fn download_down(server: &Server, ids: &[mapache_core::OsmId], levels: usize) -> Result<(DataSet, Vec<mapache_core::OsmId>), String> {
+    use mapache_core::Prim;
+    let (mut ds, mut gone) = download_latest(server, ids)?;
+    let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    let mut fetched = 0;
+    // The asked relations' members, then one round per level below.
+    for _ in 0..=levels {
+        // The members missing from the relations loaded since last time
+        // (those still placeholders wait until they come).
+        let mut more: Vec<mapache_core::OsmId> = Vec::new();
+        let mut wanted = std::collections::HashSet::new();
+        for r in ds.relation_indices().collect::<Vec<_>>() {
+            let p = Prim::Relation(r);
+            if !ds.is_live(p) || !seen.insert(ds.osm_id(p).id) {
+                continue;
+            }
+            more.extend(ds.missing_members(r).into_iter().filter(|id| !gone.contains(id) && wanted.insert(*id)));
+        }
+        if more.is_empty() {
+            break;
+        }
+        fetched += more.len();
+        if fetched > MAX_DOWN {
+            return Err(format!("More than {n} objects down these relations: download their area instead", n = MAX_DOWN));
+        }
         let (part, g) = download_latest(server, &more)?;
         ds.merge(&part);
         gone.extend(g);
@@ -490,6 +535,45 @@ mod tests {
     }
 
     #[test]
+    fn a_superrelation_whole_down_its_relations_and_a_loop_ends() {
+        let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
+        let (server, h) = crate::upload::tests::fake_api(vec![
+            (200, xml(r#"<relation id="1" version="1"><member type="relation" ref="2" role=""/><member type="relation" ref="3" role=""/></relation>"#)),
+            // 3 has 1 among its members: a loop, looked at once.
+            (200, xml(r#"<relation id="2" version="1"><member type="way" ref="10" role=""/></relation><relation id="3" version="1"><member type="relation" ref="1" role=""/><member type="node" ref="4" role=""/></relation>"#)),
+            (200, xml(r#"<way id="10" version="1"><nd ref="1"/><nd ref="2"/></way>"#)),
+            (200, xml(r#"<node id="4" version="1" lat="0" lon="0"/><node id="1" version="1" lat="1" lon="1"/><node id="2" version="1" lat="2" lon="2"/>"#)),
+        ]);
+        let ids: Vec<mapache_core::OsmId> = vec!["r1".parse().unwrap()];
+        let got = download_objects(&server, &ids, true, 5, false).unwrap();
+        let ds = &got.ds;
+        for id in [1, 2, 3] {
+            let r = ds.find_relation(id).unwrap();
+            assert!(ds.missing_members(r).is_empty(), "r{id} came whole");
+        }
+        let urls: Vec<String> = h.join().unwrap().iter().map(|r| r.lines().next().unwrap().to_string()).collect();
+        assert_eq!(urls, ["GET /api/0.6/relations?relations=1 HTTP/1.1", "GET /api/0.6/relations?relations=2,3 HTTP/1.1", "GET /api/0.6/ways?ways=10 HTTP/1.1", "GET /api/0.6/nodes?nodes=4,1,2 HTTP/1.1"]);
+    }
+
+    #[test]
+    fn sublevels_stop_where_asked() {
+        // r1 > r2 > r3 > w10; one sublevel: r2's members (r3) come, r3's
+        // stay placeholders.
+        let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
+        let (server, h) = crate::upload::tests::fake_api(vec![
+            (200, xml(r#"<relation id="1" version="1"><member type="relation" ref="2" role=""/></relation>"#)),
+            (200, xml(r#"<relation id="2" version="1"><member type="relation" ref="3" role=""/></relation>"#)),
+            (200, xml(r#"<relation id="3" version="1"><member type="way" ref="10" role=""/></relation>"#)),
+        ]);
+        let got = download_objects(&server, &["r1".parse().unwrap()], true, 1, false).unwrap();
+        let ds = &got.ds;
+        let r = |id| ds.find_relation(id).unwrap();
+        assert!(ds.missing_members(r(1)).is_empty() && ds.missing_members(r(2)).is_empty());
+        assert_eq!(ds.missing_members(r(3)), ["w10".parse().unwrap()], "one level down only");
+        assert_eq!(h.join().unwrap().len(), 3);
+    }
+
+    #[test]
     fn objects_by_id_the_deleted_and_missing_said_not_stopping_the_rest() {
         let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
         let (server, h) = crate::upload::tests::fake_api(vec![
@@ -509,7 +593,7 @@ mod tests {
             (200, xml("")),
         ]);
         let ids: Vec<mapache_core::OsmId> = ["w10", "w11", "r5", "n3"].iter().map(|s| s.parse().unwrap()).collect();
-        let got = download_objects(&server, &ids, true, true).unwrap();
+        let got = download_objects(&server, &ids, true, 0, true).unwrap();
         assert_eq!(got.missing, ["w11".parse().unwrap()], "never there");
         assert_eq!(got.deleted, [("n3".parse().unwrap(), 2)], "deleted there, with its last version");
         let ds = &got.ds;

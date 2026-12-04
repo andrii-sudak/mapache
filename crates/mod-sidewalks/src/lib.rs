@@ -133,7 +133,21 @@ pub fn separate_nearby(ds: &DataSet, w: WayIdx) -> [bool; 2] {
 /// right) separately drawn sidewalks run beside it, as in
 /// [`separate_nearby`].
 pub(crate) fn separate_spans(ds: &DataSet, w: WayIdx) -> [Vec<(f64, f64)>; 2] {
-    alongside(ds, w, 25.0, false, &|o| ds.tag(Prim::Way(o), "footway") == Some("sidewalk"))
+    spans(alongside(ds, w, 25.0, false, &|o| ds.tag(Prim::Way(o), "footway") == Some("sidewalk")))
+}
+
+/// The sidewalks drawn apart along the road, as [`separate_nearby`]
+/// finds them: on its left, on its right.
+pub fn separate_ways(ds: &DataSet, w: WayIdx) -> [Vec<WayIdx>; 2] {
+    alongside(ds, w, 25.0, false, &|o| ds.tag(Prim::Way(o), "footway") == Some("sidewalk")).map(|v| {
+        let mut ways: Vec<WayIdx> = v.into_iter().map(|(o, ..)| o).collect();
+        ways.dedup();
+        ways
+    })
+}
+
+fn spans(v: [Vec<(WayIdx, f64, f64)>; 2]) -> [Vec<(f64, f64)>; 2] {
+    v.map(|s| s.into_iter().map(|(_, a, b)| (a, b)).collect())
 }
 
 /// Another street running alongside within 20 m (a dual carriageway's
@@ -147,7 +161,7 @@ pub fn street_alongside(ds: &DataSet, w: WayIdx) -> [bool; 2] {
 pub(crate) fn street_alongside_spans(ds: &DataSet, w: WayIdx) -> [Vec<(f64, f64)>; 2] {
     // Both ends of a piece away from the street: a side street leaving
     // the junction at a sharp angle isn't the other half.
-    alongside(ds, w, 20.0, true, &|o| cuts(ds, o))
+    spans(alongside(ds, w, 20.0, true, &|o| cuts(ds, o)))
 }
 
 /// How far along road `w` (meters from its start, measured as
@@ -180,8 +194,8 @@ fn ground_frame(b: BBox) -> mapache_core::geodesy::Flat {
 /// roughly parallel): where along it (meters from its start), on its
 /// left, on its right. With `apart`, only pieces whose both ends keep at
 /// least a meter from it.
-fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayIdx) -> bool) -> [Vec<(f64, f64)>; 2] {
-    let mut out: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
+fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayIdx) -> bool) -> [Vec<(WayIdx, f64, f64)>; 2] {
+    let mut out: [Vec<(WayIdx, f64, f64)>; 2] = [Vec::new(), Vec::new()];
     let Some(bbox) = ds.way_bbox(w) else { return out };
     let f = ground_frame(bbox);
     let at = |n: mapache_core::NodeIdx| {
@@ -237,7 +251,7 @@ fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayId
             // Left of the road's direction: positive cross product.
             let cross = rx * (mid.y - py) - ry * (mid.x - px);
             let (x, y) = (road_along(&road, a), road_along(&road, b));
-            out[if cross > 0.0 { LEFT } else { RIGHT }].push((x.min(y), x.max(y)));
+            out[if cross > 0.0 { LEFT } else { RIGHT }].push((o, x.min(y), x.max(y)));
         }
     }
     out
@@ -429,10 +443,10 @@ pub fn sidewalk_inspector(ds: &DataSet, w: WayIdx) -> Inspector {
 pub fn inspect(ds: &DataSet, w: WayIdx) -> Inspector {
     let p = Prim::Way(w);
     let sides = tags::read(ds, w);
-    let near = separate_nearby(ds, w);
+    let near = separate_ways(ds, w);
     let side = |i: usize| {
         let s = &sides[i];
-        StreetSide { presence: s.presence.as_str().into(), surface: s.surface.clone(), width: s.width.clone(), smoothness: s.smoothness.clone(), separate_nearby: near[i] }
+        StreetSide { presence: s.presence.as_str().into(), surface: s.surface.clone(), width: s.width.clone(), smoothness: s.smoothness.clone(), separate_nearby: !near[i].is_empty(), separate: near[i].iter().map(|&o| ds.osm_id(Prim::Way(o)).to_string()).collect() }
     };
     let label = mapache_core::highway::road_label(ds, w);
     let oneway = mapache_core::highway::oneway(ds, w);

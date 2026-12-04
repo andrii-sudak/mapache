@@ -20,18 +20,20 @@
 //! report (`import`); the catalog of the repository's `ontologies/`
 //! compiled in by `build.rs`, `main`'s copy preferred (`catalog`, ADR
 //! 0011; `mapache:` terms in `ontologies/README.md`); the conformance
-//! report (`report`; the app's Conformance tab is `ontology_ui.rs`); graph
+//! report (`report`; the app shows it in the Analysis tab); graph
 //! rules in `checks` (ISO 19157 elements; age, implied and unknown keys
 //! only on request); export to OWL + SHACL Turtle that reads back into the
 //! same pack (`export`); spatial rules (`spatial`); accessibility ratings
 //! that never make issues (`assess`, ADR 0012; drawn by
-//! `MapView::draw_ratings`).
+//! `MapView::draw_ratings`); packs that extend another, resolved over it
+//! when loaded (`extend`, ADR 0029).
 
 pub mod actions;
 pub mod assess;
 pub mod catalog;
 pub mod checks;
 pub mod export;
+pub mod extend;
 pub mod compile;
 pub mod generate;
 pub mod import;
@@ -107,6 +109,61 @@ pub fn install_in_background(params: Value, done: impl FnOnce(Result<Value, Stri
     Ok(())
 }
 
+/// Packs installed from files on this computer whose file (or mapping
+/// file) changed since, and whether any such pack is watched.
+#[derive(Debug, Default)]
+pub struct Sources {
+    /// `ontology.install` params that install each again (`reload`).
+    pub changed: Vec<Value>,
+    pub watching: bool,
+}
+
+/// When the sources were last looked at, and whether any was watched.
+static LOOKED: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+
+/// The packs whose files changed, looked at once a second at most (the
+/// app asks every frame). A file that can't be read (gone, renamed) is
+/// left alone: the pack stays as installed.
+pub fn changed_sources() -> Sources {
+    let now = std::time::Instant::now();
+    let Ok(mut last) = LOOKED.lock() else { return Sources::default() };
+    if let Some((t, watching)) = *last
+        && now.duration_since(t) < std::time::Duration::from_secs(1)
+    {
+        return Sources { changed: Vec::new(), watching };
+    }
+    let mut out = Sources::default();
+    if let Ok(dir) = root() {
+        for (id, m) in store::metas(&dir) {
+            if m.catalog.is_some() || !store::is_local(&m.source) {
+                continue;
+            }
+            out.watching = true;
+            let files: Vec<&str> = std::iter::once(m.source.as_str()).chain(m.mapping.as_deref()).collect();
+            let Some(at) = store::modified(&files) else { continue };
+            match m.modified {
+                // Installed before files were followed: from now on.
+                None => {
+                    let _ = store::set_meta(&dir, &id, |x| x.modified = Some(at));
+                }
+                Some(was) if was != at => {
+                    let mut p = json!({ "path": m.source, "reload": id });
+                    if let Some(f) = &m.format {
+                        p["format"] = Value::String(f.clone());
+                    }
+                    if let Some(x) = &m.mapping {
+                        p["mapping"] = Value::String(x.clone());
+                    }
+                    out.changed.push(p);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    *last = Some((now, out.watching));
+    out
+}
+
 /// Install packs here instead of the config folder (tests, scripts).
 pub fn set_root(dir: Option<PathBuf>) {
     if let Ok(mut r) = ROOT.write() {
@@ -145,6 +202,16 @@ pub struct Listed {
     pub catalog: Option<String>,
     /// What its conversion didn't understand.
     pub report: Vec<String>,
+    /// The pack it builds on (its id).
+    pub extends: Option<String>,
+    /// The extension it runs inside, while that one is on.
+    pub inside: Option<String>,
+    /// Why it isn't run (its base missing, or not fitting it).
+    pub problem: Option<String>,
+    /// Read from a file on this computer: installed again when it changes.
+    pub watched: bool,
+    /// Why its file, changed since, couldn't be installed again.
+    pub reload_error: Option<String>,
 }
 
 static LISTED: RwLock<Option<Arc<Vec<Listed>>>> = RwLock::new(None);
@@ -158,10 +225,17 @@ pub fn listed() -> Arc<Vec<Listed>> {
     let list: Vec<Listed> = match root() {
         Ok(dir) => {
             let on = store::enabled(&dir);
-            store::installed(&dir)
-                .0
+            let installed = store::installed(&dir).0;
+            let packs: Vec<Pack> = installed.iter().map(|(p, _)| p.clone()).collect();
+            let mut run = extend::running(&packs, &on);
+            installed
                 .into_iter()
                 .map(|(p, m)| Listed {
+                    watched: m.catalog.is_none() && store::is_local(&m.source),
+                    reload_error: m.reload_error,
+                    extends: run.extends.remove(&p.id),
+                    inside: run.inside.remove(&p.id),
+                    problem: run.problems.remove(&p.id),
                     name: p.name.get(&lang).unwrap_or(&p.id).to_string(),
                     version: p.version.clone(),
                     licence: p.licence.clone(),
@@ -197,8 +271,8 @@ pub fn enabled() -> Packs {
     let packs: Packs = Arc::new(match root() {
         Ok(dir) => {
             let on = store::enabled(&dir);
-            let (installed, _) = store::installed(&dir);
-            installed.into_iter().filter(|(p, _)| on.contains(&p.id)).map(|(p, _)| Arc::new(Compiled::new(p))).collect()
+            let packs: Vec<Pack> = store::installed(&dir).0.into_iter().map(|(p, _)| p).collect();
+            extend::running(&packs, &on).packs.into_iter().map(|p| Arc::new(Compiled::new(p))).collect()
         }
         Err(_) => Vec::new(),
     });
@@ -226,7 +300,32 @@ fn rating_rows(c: &Compiled, ratings: &[assess::Rating], lang: &str, rows: &mut 
             2 => Status::Warning,
             _ => Status::Error,
         };
-        rows.push(Row { icon: "accessibility", text: format!("{profile}: {level}"), detail: detail.join(" · "), status: st, prims: vec![] });
+        rows.push(Row { icon: "accessibility", text: format!("{profile}: {level}"), detail: detail.join(" · "), status: st, prims: vec![], indent: true });
+    }
+}
+
+/// Why the object isn't in a class it nearly is: the conditions it
+/// misses, and what it has instead.
+fn near_rows(c: &Compiled, ds: &DataSet, p: Prim, near: &[compile::Near], lang: &str, rows: &mut Vec<Row>) {
+    for n in near {
+        let class = &c.classes[n.class];
+        let missing: Vec<&compile::Condition> = n.failing.iter().map(|&j| &class.conditions[j]).collect();
+        let needs = missing.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
+        let detail: Vec<String> = missing
+            .iter()
+            .map(|x| {
+                let key = x.key();
+                match ds.tag(p, key) {
+                    Some(v) => {
+                        let tag = format!("{key}={v}");
+                        format!("has {tag}")
+                    }
+                    None => format!("has no {key}"),
+                }
+            })
+            .collect();
+        let name = class.name(lang);
+        rows.push(Row { icon: "circle-dashed", text: format!("Not {name}: needs {needs}"), detail: detail.join(" · "), status: Status::Info, prims: vec![], indent: true });
     }
 }
 
@@ -256,16 +355,25 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     for c in packs.iter() {
         let (classes, found) = checks::evaluate(c, ds, *p, &lang);
         let ratings = assess::rate(c, ds, *p, &lang);
+        let near = c.near(ds, *p, &classes);
         if classes.all.is_empty() && classes.wrong_geometry.is_empty() {
+            if !near.is_empty() {
+                rows.push(Row { icon: "clipboard-check", text: c.name(&lang), detail: "In none of its classes".into(), status: Status::Info, prims: vec![], indent: false });
+                near_rows(c, ds, *p, &near, &lang, &mut rows);
+            }
             rating_rows(c, &ratings, &lang, &mut rows);
             continue;
         }
         let worst = found.iter().map(|f| f.severity).min();
-        let text = if classes.best.is_empty() { c.name(&lang) } else { classes.best.iter().map(|&i| c.chain(i, &lang)).collect::<Vec<_>>().join(" · ") };
-        // The pack by name; its licence shows with it in Settings.
-        rows.push(Row { icon: "clipboard-check", text, detail: c.name(&lang), status: worst.map_or(Status::Ok, status), prims: vec![] });
+        // The pack by name (its licence shows with it in Settings), then,
+        // set in under it, each class the object is in on a line of its
+        // own (separate facts, not one condition) and what doesn't fit.
+        rows.push(Row { icon: "clipboard-check", text: c.name(&lang), detail: String::new(), status: worst.map_or(Status::Ok, status), prims: vec![], indent: false });
+        for &i in &classes.best {
+            rows.push(Row { icon: "shapes", text: c.chain(i, &lang), detail: String::new(), status: Status::Info, prims: vec![], indent: true });
+        }
         for f in &found {
-            rows.push(Row { icon: "info", text: f.message.clone(), detail: f.detail.clone(), status: status(f.severity), prims: vec![] });
+            rows.push(Row { icon: "info", text: f.message.clone(), detail: f.detail.clone(), status: status(f.severity), prims: vec![], indent: true });
             if let Some(fix) = &f.fix {
                 buttons.push(Button { label: fix.label.clone(), icon: "wand-sparkles", action: fix.action.clone(), params: fix.params.clone(), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false });
             }
@@ -288,6 +396,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
                 }
             }
         }
+        near_rows(c, ds, *p, &near, &lang, &mut rows);
         rating_rows(c, &ratings, &lang, &mut rows);
     }
     if rows.is_empty() {
@@ -339,10 +448,14 @@ impl Module for Ontology {
 mod tests {
     use super::*;
 
+    /// The packs' folder is global: one test at a time sets it.
+    static ROOT_TEST: Mutex<()> = Mutex::new(());
+
     /// A pack installed on a thread of its own: one at a time, and the
     /// result handed over when done.
     #[test]
     fn installs_in_the_background() {
+        let _one = ROOT_TEST.lock();
         let root = std::env::temp_dir().join(format!("mapache-onto-bg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -364,6 +477,101 @@ mod tests {
         }
         assert!(installing().is_none());
         assert!(listed().iter().any(|p| p.id == "example-pedestrian"));
+        set_root(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A pack installed from a file is installed again when the file
+    /// changes; a change that can't be read leaves it as it was, saying
+    /// why; a new id in the file replaces the old one.
+    #[test]
+    fn a_pack_follows_its_file() {
+        let _one = ROOT_TEST.lock();
+        let root = std::env::temp_dir().join(format!("mapache-onto-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        set_root(Some(root.join("packs")));
+        let dir = root.join("packs");
+        let file = root.join("walks.json");
+        let pack = |id: &str, classes: &str| format!(r#"{{"format":"mapache-ontology/1","id":"{id}","name":"Walks","classes":[{classes}]}}"#);
+        let bench = r#"{"id":"bench","match":["amenity=bench"]}"#;
+        let t0 = std::time::SystemTime::now();
+        // A file changed: written, and dated `s` seconds on.
+        let save = |text: &str, s: u64| {
+            std::fs::write(&file, text).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(t0 + std::time::Duration::from_secs(s)).unwrap();
+        };
+        let look = || {
+            *LOOKED.lock().unwrap() = None;
+            changed_sources()
+        };
+        save(&pack("walks", bench), 1);
+        actions::install(&json!({ "path": file })).unwrap();
+        store::set_enabled(&dir, "walks", true).unwrap();
+        reload();
+        let s = look();
+        assert!(s.watching && s.changed.is_empty(), "{s:?}");
+        assert!(listed()[0].watched);
+
+        // Saved half-written: the pack stays, and says why.
+        save("{ not yet", 2);
+        let s = look();
+        assert_eq!(s.changed.len(), 1);
+        assert_eq!(s.changed[0]["reload"], "walks");
+        let e = actions::install(&s.changed[0]).err().unwrap();
+        assert!(e.starts_with("walks couldn't be reloaded"), "{e}");
+        assert!(listed()[0].reload_error.is_some());
+        assert_eq!(enabled().len(), 1, "still checked as it was");
+        assert!(look().changed.is_empty(), "not again until it changes again");
+
+        // Saved right: installed again, the error gone.
+        save(&pack("walks", &format!(r#"{bench},{{"id":"shelter","match":["amenity=shelter"]}}"#)), 3);
+        let out = actions::install(&look().changed[0]).unwrap();
+        assert_eq!(out.value["reloaded"], true);
+        let l = listed();
+        assert_eq!((l.len(), l[0].classes, l[0].reload_error.is_none()), (1, 2, true));
+
+        // Another id in the file: it replaces the old one, on as it was.
+        save(&pack("strolls", bench), 4);
+        actions::install(&look().changed[0]).unwrap();
+        assert_eq!(listed().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["strolls"]);
+        assert_eq!(enabled()[0].id(), "strolls");
+        set_root(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An extension installed from a file brings its base from the
+    /// catalog; with both on, the base runs inside it; the base can't go
+    /// unless forced, and then the extension says why it doesn't run.
+    #[test]
+    fn an_extension_comes_with_its_base_and_runs_it() {
+        let _one = ROOT_TEST.lock();
+        let root = std::env::temp_dir().join(format!("mapache-onto-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        set_root(Some(root.join("packs")));
+        let file = root.join("mine.json");
+        std::fs::write(&file, r#"{"format":"mapache-ontology/1","id":"mine","name":"Mine","version":"1","licence":"CC0-1.0","extends":"example-pedestrian",
+          "classes":[{"id":"Sidewalk","properties":{"width":{"need":"required"}}},{"id":"Bench","match":["amenity=bench"]}]}"#).unwrap();
+        let r = actions::install(&json!({ "path": file })).unwrap();
+        assert_eq!(r.value["base"], "example-pedestrian");
+        let mine = listed().iter().find(|p| p.id == "mine").cloned().unwrap();
+        assert_eq!((mine.extends.as_deref(), mine.problem.as_deref()), (Some("example-pedestrian"), None));
+        let dir = root.join("packs");
+        store::set_enabled(&dir, "example-pedestrian", true).unwrap();
+        store::set_enabled(&dir, "mine", true).unwrap();
+        reload();
+        let on = enabled();
+        assert_eq!(on.iter().map(|c| c.id().to_string()).collect::<Vec<_>>(), ["mine"]);
+        assert!(on[0].classes.iter().any(|c| c.id == "Crossing"), "the base's classes inside");
+        assert_eq!(listed().iter().find(|p| p.id == "example-pedestrian").unwrap().inside.as_deref(), Some("mine"));
+        // A refinement of a class the base hasn't: refused at install.
+        std::fs::write(&file, r#"{"format":"mapache-ontology/1","id":"mine","name":"Mine","extends":"example-pedestrian","classes":[{"id":"Sidewalks","properties":{"width":{"need":"required"}}}]}"#).unwrap();
+        assert!(actions::install(&json!({ "path": file })).err().unwrap().contains("not in example-pedestrian"));
+        assert!(actions::remove(&json!({ "id": "example-pedestrian" })).err().unwrap().contains("extends example-pedestrian"));
+        actions::remove(&json!({ "id": "example-pedestrian", "force": true })).unwrap();
+        assert!(listed().iter().find(|p| p.id == "mine").unwrap().problem.as_deref().unwrap().contains("isn't installed"));
+        assert!(enabled().is_empty());
         set_root(None);
         let _ = std::fs::remove_dir_all(&root);
     }

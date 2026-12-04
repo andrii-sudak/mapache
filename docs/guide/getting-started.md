@@ -40,9 +40,10 @@ even then.
 
 It can also tell you when a new version is out. That is off until you turn
 it on in Settings > General > Updates, or with **Tell me about new versions**
-at the top of the start window. Then Mapache asks GitHub at most once a day,
-when the start window opens, sending nothing but its version, and a link to
-the new version shows beside yours.
+at the top of the start window. Then Mapache asks GitHub each time it opens,
+in the start window (and again 6 hours later, if it stays open and you open
+that window from the Help menu), sending nothing but its version, and a link
+to the new version shows beside yours.
 
 1. **Open data**: File → Open (Ctrl+O / ⌘O) opens `.osm`, `.osm.bz2` and `.osm.pbf`
    files, or **Download Area… (D)**: drag a rectangle on the map, Enter

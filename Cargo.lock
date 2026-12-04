@@ -2650,6 +2650,7 @@ dependencies = [
  "mapache-editor",
  "mapache-io",
  "mapache-mod-ontology",
+ "mapache-mod-sidewalks",
  "mapache-validator",
  "rayon",
  "rustc-hash 2.1.3",

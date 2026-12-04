@@ -20,6 +20,9 @@ pub struct ObjectWindow {
     new_layer: bool,
     /// Relations with their members.
     members: bool,
+    /// With members: how many levels of member relations come with their
+    /// own members too (0: none; -1: all the way down).
+    levels: i64,
     /// Also the ways and relations that use them.
     referrers: bool,
     /// The ids being downloaded, as the action has them.
@@ -32,7 +35,7 @@ pub struct ObjectWindow {
 
 impl Default for ObjectWindow {
     fn default() -> Self {
-        ObjectWindow { open: false, text: String::new(), focus: false, new_layer: false, members: true, referrers: false, waiting: None, outcome: None, press: false }
+        ObjectWindow { open: false, text: String::new(), focus: false, new_layer: false, members: true, levels: 0, referrers: false, waiting: None, outcome: None, press: false }
     }
 }
 
@@ -57,6 +60,8 @@ pub struct Run {
     pub ids: Vec<OsmId>,
     pub new_layer: bool,
     pub members: bool,
+    /// As `osm.download_object` takes it: -1, all the way down.
+    pub levels: i64,
     pub referrers: bool,
 }
 
@@ -151,6 +156,23 @@ impl ObjectWindow {
             }
             ui.add_space(space::L);
             ui.checkbox(&mut self.members, tr("Relations with their members"));
+            // Under it: further down, only with members.
+            ui.spacing_mut().indent = crate::theme::space::L;
+            ui.indent("levels", |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(self.members, |ui| {
+                        ui.label(tr("Sublevels of member relations"));
+                        // Below 0: all the way down, written ∞.
+                        let n = crate::theme::Number::new(&mut self.levels)
+                            .range(-1..=20)
+                            .formatter(|v, _| if v < 0.0 { "∞".to_string() } else { format!("{v:.0}") })
+                            .parser(|t| if matches!(t.trim(), "∞" | "-1" | "inf") { Some(-1.0) } else { t.trim().parse().ok() });
+                        ui.add(n);
+                    });
+                    // Outside the greyed part, so it reads without members too.
+                    crate::theme::info(ui, tr("How many levels deep to fetch nested members of relations:\n\n0: Direct members only (nested relations come without their members)\n\n1: Members of nested relations\n\n2: Members of the relations nested in those, and so on\n\n∞ (click the left arrow at 0): All levels\n\nClick the arrows to step by 1 (hold to repeat, or hold Shift to step by 10). You can also drag the number, or double-click to type a value. Loops are skipped automatically (each relation is fetched once). Requests exceeding 50,000 objects are blocked: download the area instead."));
+                });
+            });
             ui.checkbox(&mut self.referrers, tr("Also the ways and relations that use them"));
             ui.checkbox(&mut self.new_layer, tr("Into a new layer"));
             if let Some(o) = &self.outcome {
@@ -176,7 +198,7 @@ impl ObjectWindow {
                         let go = ui.add_enabled(ok, egui::Button::new(icons::with("cloud-download", tr("Download")))).on_hover_text(trf("{keys} in the field", &[("keys", &icons::shortcut("Cmd+Enter"))])).clicked();
                         let enter = ok && r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
                         if go || enter || (ok && std::mem::take(&mut self.press)) {
-                            ask = Some(Ask::Download(Run { ids: ids.clone(), new_layer: self.new_layer, members: self.members, referrers: self.referrers }));
+                            ask = Some(Ask::Download(Run { ids: ids.clone(), new_layer: self.new_layer, members: self.members, levels: if self.members { self.levels } else { 0 }, referrers: self.referrers }));
                         }
                     }
                     if ui.button(tr("Close")).clicked() {

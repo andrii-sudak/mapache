@@ -116,6 +116,11 @@ fn finds_a_separate_sidewalk_alongside() {
     // A sidewalk ~6 m north of an eastbound street: its left.
     let (ds, w) = ds_with(&[("highway", "residential")], Some((0.000055, &[("highway", "footway"), ("footway", "sidewalk")])));
     assert_eq!(crate::separate_nearby(&ds, w), [true, false]);
+    let [left, right] = crate::separate_ways(&ds, w);
+    assert!(left.len() == 1 && left[0] != w && right.is_empty(), "the sidewalk way, once: {left:?}");
+    let i = crate::inspect(&ds, w);
+    let sides = &i.profile.unwrap().sides;
+    assert_eq!((sides[0].separate.as_slice(), sides[1].separate.len()), (&[ds.osm_id(Prim::Way(left[0])).to_string()][..], 0));
     let (ds, w) = ds_with(&[("highway", "residential")], Some((-0.000055, &[("highway", "footway"), ("footway", "sidewalk")])));
     assert_eq!(crate::separate_nearby(&ds, w), [false, true]);
     let (ds, w) = ds_with(&[("highway", "residential")], Some((0.000055, &[("highway", "footway")])));

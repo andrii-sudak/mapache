@@ -279,6 +279,10 @@ fn key_findings(pack: &str, class_name: &str, class: usize, key: &str, prop: &Pr
         _ => {}
     }
     if let Some(r) = prop.replace.get(value) {
+        // The check named says it: the value is its to judge.
+        if duplicated(r.same_as.as_deref()) {
+            return;
+        }
         let mut m = Map::new();
         if !r.tags.iter().any(|t| t.split_once('=').is_some_and(|(k, _)| k.trim() == key)) {
             m.insert(key.to_string(), Value::Null);
@@ -320,7 +324,14 @@ fn key_findings(pack: &str, class_name: &str, class: usize, key: &str, prop: &Pr
                     (None, Some(b)) => format!("≤{}{}", b, unit),
                     (None, None) => String::new(),
                 };
-                (Severity::Warning, Element::DomainConsistency, format!("{item} ({n}{unit}) is outside {range}"), None)
+                // The value as compared only when it reads otherwise
+                // (`200 cm` is 2 m), not `60 (60)`.
+                let what = if [format!("{n}"), format!("{n}{unit}")].iter().any(|x| x == item.trim()) {
+                    format!("{item} is outside {range}")
+                } else {
+                    format!("{item} ({n}{unit}) is outside {range}")
+                };
+                (Severity::Warning, Element::DomainConsistency, what, None)
             }
             Problem::Pattern => (Severity::Warning, Element::DomainConsistency, format!("{item} isn't written as expected"), None),
         };
@@ -421,6 +432,26 @@ pub fn to_issue(f: Finding, p: Prim) -> Issue {
     issue(f.severity, f.code, &f.message, f.detail, vec![p], f.fix)
 }
 
+/// What packs find on these objects, edited or not, as issues: the
+/// analysis module counts the whole data's, where the validator's check
+/// looks only at what was edited. Checks the user left off aren't there.
+pub fn issues_of(ds: &DataSet, objects: &[Prim], packs: &[std::sync::Arc<Compiled>]) -> Vec<Issue> {
+    use rayon::prelude::*;
+    let lang = crate::language();
+    objects.par_iter().flat_map_iter(|&p| findings_of(ds, p, packs, &lang).into_iter().map(move |(_, f)| to_issue(f, p))).collect()
+}
+
+/// What each pack finds on an object (its index in `packs`), checks the
+/// user left off left out.
+pub fn findings_of(ds: &DataSet, p: Prim, packs: &[std::sync::Arc<Compiled>], lang: &str) -> Vec<(usize, Finding)> {
+    packs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| evaluate(c, ds, p, lang).1.into_iter().map(move |f| (i, f)))
+        .filter(|(_, f)| !ON_REQUEST.contains(&f.code) || mapache_validator::is_enabled(f.code))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,12 +488,41 @@ mod tests {
         let (_, found) = evaluate(&c, &b.0.ds, w, "en");
         let sev: Vec<_> = found.iter().map(|f| (f.key.clone().unwrap(), f.severity)).collect();
         assert!(sev.contains(&("surface".into(), Severity::Info)) && sev.contains(&("width".into(), Severity::Warning)), "{sev:?}");
+        // The value as compared, only when it reads otherwise.
+        let mut range = |width: &str| {
+            let w = b.way(&[("highway", "footway"), ("footway", "sidewalk"), ("surface", "asphalt"), ("width", width)]);
+            evaluate(&c, &b.0.ds, w, "en").1.into_iter().find(|f| f.key.as_deref() == Some("width")).unwrap().detail
+        };
+        for (width, says) in [("60", "width: 60 is outside 0–50 m"), ("60 m", "width: 60 m is outside 0–50 m"), ("6000 cm", "width: 6000 cm (60 m) is outside 0–50 m")] {
+            let got = range(width);
+            assert!(got.contains(says), "{got}");
+        }
 
         // A replacement: the old key goes unless the new tags set it.
         let w = b.way(&[("highway", "footway"), ("footway", "crossing"), ("crossing", "zebra")]);
         let (_, found) = evaluate(&c, &b.0.ds, w, "en");
         let r = found.iter().find(|f| f.code == "onto_replace").unwrap();
         assert_eq!(r.fix.as_ref().unwrap().params, json!({ "tags": { "crossing": "uncontrolled", "crossing:markings": "zebra" } }));
+    }
+
+    /// Tests that set the validator's module checks (global) take turns.
+    static MODULE_CHECKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_replacement_a_module_check_covers_is_skipped() {
+        let pack = r#"{"format":"mapache-ontology/1","id":"z","name":"Z","classes":[{"id":"crossing","match":["highway=footway","footway=crossing"],"properties":{"crossing":{"replace":{
+          "zebra":{"tags":["crossing=uncontrolled"],"same_as":"sw_test_zebra"},
+          "island":{"tags":["crossing:island=yes"]}}}}}]}"#;
+        let c = crate::Compiled::new(crate::Pack::parse(pack).unwrap());
+        let mut b = B::new();
+        let zebra = b.way(&[("highway", "footway"), ("footway", "crossing"), ("crossing", "zebra")]);
+        let island = b.way(&[("highway", "footway"), ("footway", "crossing"), ("crossing", "island")]);
+        let replaced = |b: &B, q| evaluate(&c, &b.0.ds, q, "en").1.iter().filter(|f| f.code == "onto_replace").count();
+        assert_eq!((replaced(&b, zebra), replaced(&b, island)), (1, 1), "no such check: the pack's");
+        let _turn = MODULE_CHECKS.lock().unwrap_or_else(|e| e.into_inner());
+        mapache_validator::set_checks(vec![], vec![("sw_test_zebra", "test")]);
+        assert_eq!((replaced(&b, zebra), replaced(&b, island)), (0, 1), "the module's check says it; the other value is still the pack's");
+        mapache_validator::set_checks(vec![], vec![]);
     }
 
     #[test]
@@ -548,6 +608,7 @@ mod tests {
         assert!(graph(sidewalk).is_empty(), "joined to the crossing (a path)");
         assert_eq!(graph(loose), ["G: sidewalk not joined to path | sidewalk ⊂ path"]);
         // A module check that says the same: this rule is skipped.
+        let _turn = MODULE_CHECKS.lock().unwrap_or_else(|e| e.into_inner());
         mapache_validator::set_checks(vec![], vec![("sw_test_kerbs", "test")]);
         assert!(graph(crossing).is_empty());
         mapache_validator::set_checks(vec![], vec![]);

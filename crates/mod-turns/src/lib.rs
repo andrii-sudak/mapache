@@ -120,7 +120,7 @@ pub fn inspect(ds: &DataSet, n: NodeIdx) -> Inspector {
             mapache_validator::Severity::Warning => Status::Warning,
             _ => Status::Info,
         };
-        rows.push(Row { icon: "triangle-alert", text: i.message.clone(), detail: i.detail.clone(), status, prims: i.prims.clone() });
+        rows.push(Row { icon: "triangle-alert", text: i.message.clone(), detail: i.detail.clone(), status, prims: i.prims.clone(), indent: false });
     }
     if a.arms.iter().all(|x| !x.enter) {
         rows.push(Row::new("info", "No road leads into this junction", Status::Info, vec![]));

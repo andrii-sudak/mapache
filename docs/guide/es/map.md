@@ -61,7 +61,9 @@ ve.
 
 Vista → Wireframe muestra solo la geometría, sin estilo, y vuelve al estilo
 normal. Cuando alejas el mapa, lo más pequeño deja de dibujarse; una nota
-abajo a la izquierda te dice qué se ocultó.
+abajo a la izquierda te dice qué se ocultó. Los puntos siguen a la vista
+donde hay pocos alrededor, para que una zona tranquila no parezca vacía, y
+en modo enfocado lo enfocado se ve a cualquier zoom.
 
 ![La pestaña Vista, lo que se muestra en el mapa, los iconos por tipo, los niveles y los filtros rápidos](images/map-view-tab.jpg)
 

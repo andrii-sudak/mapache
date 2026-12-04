@@ -22,6 +22,9 @@ enum Section {
     /// Presets, and the help taginfo and the OSM wiki give when tagging.
     Tagging,
     Modules,
+    /// A module's options, a page of its own under Modules while it is
+    /// on (one of `MODULE_PAGES`).
+    Module(&'static str),
     Validation,
     /// The servers and keys Mapache uses: OSM accounts, Overpass, imagery
     /// keys, street photos.
@@ -72,6 +75,21 @@ pub struct SettingsWindow {
     onto_confirm: Option<String>,
     onto_url: String,
     onto_accept_url: bool,
+    /// A module to scroll to in the list (`settings:modules:<id>` of one
+    /// without options of its own), once.
+    focus_module: Option<String>,
+}
+
+/// The modules with options of their own: each a page under Modules
+/// while it is on.
+const MODULE_PAGES: [&str; 3] = ["lanes", "ontology", "sidewalks"];
+
+/// The modules, alphabetical in the interface's language, those in early
+/// development last.
+fn modules_sorted(st: &State) -> Vec<(mapache_editor::module::ModuleInfo, bool)> {
+    let mut all: Vec<_> = st.editor.modules().collect();
+    all.sort_by_cached_key(|(m, _)| (m.early, mapache_core::text::fold(tr(m.name))));
+    all
 }
 
 /// What the window asks the app to do.
@@ -270,6 +288,15 @@ impl SettingsWindow {
     /// 2026.12.2 too: "interface", "keymap", "presets", "account").
     pub fn show_section(&mut self, name: &str) {
         self.show();
+        let (name, module) = name.split_once(':').map_or((name, None), |(s, m)| (s, Some(m)));
+        // A module with options opens at its page ("modules:ontology", or
+        // just "ontology"); another is scrolled to in the list.
+        if let Some(page) = MODULE_PAGES.iter().find(|p| Some(**p) == module.or(Some(name))) {
+            self.focus_module = None;
+            self.section = Some(Section::Module(page));
+            return;
+        }
+        self.focus_module = module.map(str::to_string);
         self.section = Some(match name {
             "map" => Section::Map,
             "keyboard" | "keymap" => Section::Keyboard,
@@ -365,6 +392,18 @@ impl SettingsWindow {
                                 self.capturing = None;
                             }
                         }
+                        // Under Modules, set in: those on with options of
+                        // their own.
+                        ui.spacing_mut().indent = crate::theme::space::L;
+                        ui.indent("module_pages", |ui| {
+                            for (info, _) in modules_sorted(st).into_iter().filter(|(m, on)| *on && MODULE_PAGES.contains(&m.id)) {
+                                let page = Section::Module(info.id);
+                                if crate::theme::list_row(ui, self.section == Some(page), tr(info.name), false).clicked() {
+                                    self.section = Some(page);
+                                    self.capturing = None;
+                                }
+                            }
+                        });
                     });
                     ui.add(egui::Separator::default().vertical().spacing(crate::theme::space::L));
                     ui.vertical(|ui| match self.section.unwrap_or(Section::General) {
@@ -386,7 +425,10 @@ impl SettingsWindow {
                             self.keymap(ui, keys, st, &mut out);
                         }
                         Section::Modules => {
-                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| modules(ui, st, &mut out, &mut self.onto_confirm, &mut self.onto_url, &mut self.onto_accept_url));
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| modules(ui, st, &mut out, &mut self.focus_module, &mut self.section));
+                        }
+                        Section::Module(id) => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| module_page(ui, id, st, &mut out, &mut self.onto_confirm, &mut self.onto_url, &mut self.onto_accept_url));
                         }
                         Section::Tagging => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1318,7 +1360,7 @@ fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         if ui.checkbox(&mut on, tr("Tell me in the start window when a new version is out")).changed() {
             out.push(Out::SetCheckUpdates(on));
         }
-        crate::theme::info(ui, tr("Mapache asks GitHub at most once a day, when the start window opens. It sends nothing but its version."));
+        crate::theme::info(ui, tr("Mapache asks GitHub each time it opens, in the start window, and again 6 hours later if it stays open. It sends nothing but its version."));
     });
     crate::theme::group_gap(ui);
     at_start(ui, st, out);
@@ -1425,11 +1467,8 @@ impl SettingsWindow {
     }
 }
 
-fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, accept_url: &mut bool) {
-    // In alphabetical order in the interface's language, those in early
-    // development last.
-    let mut all: Vec<_> = st.editor.modules().collect();
-    all.sort_by_cached_key(|(m, _)| (m.early, mapache_core::text::fold(tr(m.name))));
+fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, focus: &mut Option<String>, section: &mut Option<Section>) {
+    let all = modules_sorted(st);
     let on = all.iter().filter(|(_, e)| *e).count();
     // How many are on in view, what they are in the (i).
     ui.horizontal(|ui| {
@@ -1439,7 +1478,13 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
     });
     ui.add_space(crate::theme::space::M);
     for (info, enabled) in all {
-        // Each module a card of its own; its options folded until wanted.
+        // Shown on request: scrolled to.
+        if focus.as_deref() == Some(info.id) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+            *focus = None;
+        }
+        // Each module a card of its own, one line: its options are on
+        // a page of their own.
         crate::theme::toggle_card(ui, enabled).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1450,46 +1495,57 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Opti
                 }
                 // What it does, in the (i): the cards stay short.
                 crate::theme::info(ui, tr(info.description));
-                let unavailable = !st.server_earth && st.editor.module_earth_only(info.id);
-                if enabled || info.early || unavailable {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if enabled {
-                            crate::theme::pill(ui, tr("On"));
-                        }
-                        if unavailable {
-                            crate::theme::warning_pill(ui, tr("Not on this map")).on_hover_text(tr("It works with real places, and this map's aren't on Earth, so it does nothing here"));
-                        }
-                        if info.early {
-                            crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change, so check what it does before uploading."));
-                        }
-                    });
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if enabled && MODULE_PAGES.contains(&info.id) && ui.button(format!("{} {}", tr("Options"), icons::icon("chevron-right"))).clicked() {
+                        *section = Some(Section::Module(info.id));
+                    }
+                    module_pills(ui, st, &info, enabled);
+                });
             });
-            let options = match info.id {
-                "sidewalks" => Some(tr("Street widths by kind")),
-                "lanes" => Some(tr("Options")),
-                "ontology" => Some(tr("Packs and catalog")),
-                _ => None,
-            };
-            if let Some(title) = options.filter(|_| enabled)
-                && crate::theme::collapsible_with(ui, &format!("settings.module.{}", info.id), title, None, false, |ui| {
-                    if info.id == "sidewalks" {
-                        crate::theme::info(ui, tr("On streets without width or lanes tags, sidewalks go half this width plus the distance beyond the kerb from their axis."));
-                    }
-                })
-            {
-                match info.id {
-                    "sidewalks" => road_widths(ui, st, out),
-                    "lanes" => {
-                        driving_side(ui, st, out);
-                        lanes_drawing(ui, st, out);
-                    }
-                    "ontology" => ontologies(ui, out, confirm, url, accept_url),
-                    _ => {}
-                }
-            }
         });
         ui.add_space(crate::theme::space::S);
+    }
+}
+
+/// A module's state, right to left: on, not on this map, in early
+/// development.
+fn module_pills(ui: &mut egui::Ui, st: &State, info: &mapache_editor::module::ModuleInfo, enabled: bool) {
+    if enabled {
+        crate::theme::pill(ui, tr("On"));
+    }
+    if !st.server_earth && st.editor.module_earth_only(info.id) {
+        crate::theme::warning_pill(ui, tr("Not on this map")).on_hover_text(tr("It works with real places, and this map's aren't on Earth, so it does nothing here"));
+    }
+    if info.early {
+        crate::theme::warning_pill(ui, tr("Early development")).on_hover_text(tr("It works, but much is still missing and it may change, so check what it does before uploading."));
+    }
+}
+
+/// A module's page under Modules: its name and state, then its options.
+fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, accept_url: &mut bool) {
+    let Some((info, enabled)) = st.editor.modules().find(|(m, _)| m.id == id) else { return };
+    ui.horizontal(|ui| {
+        ui.label(crate::theme::strong(tr(info.name), crate::theme::size::TITLE));
+        crate::theme::info(ui, tr(info.description));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| module_pills(ui, st, &info, enabled));
+    });
+    ui.add_space(crate::theme::space::M);
+    // Turned off from the list while its page was open.
+    if !enabled {
+        ui.label(crate::theme::hint(tr("Off: turn it on in Modules to change its options.")));
+        return;
+    }
+    match id {
+        "sidewalks" => {
+            crate::theme::group_title(ui, tr("Street widths by kind"), Some(tr("On streets without width or lanes tags, sidewalks go half this width plus the distance beyond the kerb from their axis.")));
+            road_widths(ui, st, out);
+        }
+        "lanes" => {
+            driving_side(ui, st, out);
+            lanes_drawing(ui, st, out);
+        }
+        "ontology" => ontologies(ui, out, confirm, url, accept_url),
+        _ => {}
     }
 }
 
@@ -1512,8 +1568,11 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
     if packs.is_empty() {
         ui.label(crate::theme::hint(tr("No ontology packs yet. Install one from the catalog below, add a file, or make one from the OSM wiki or the presets.")));
     }
+    let name_of = |id: &str| packs.iter().find(|x| x.id == id).map_or_else(|| id.to_string(), |x| x.name.clone());
     for p in packs.iter() {
         let newer = p.catalog.as_ref().and_then(|c| cat.entry(c)).filter(|e| e.version != p.version);
+        // An installed pack that extends this one.
+        let extension = packs.iter().find(|x| x.extends.as_deref() == Some(p.id.as_str()));
         ui.horizontal(|ui| {
             let mut on = p.enabled;
             if ui.checkbox(&mut on, crate::theme::strong(&p.name, crate::theme::size::BODY)).changed() {
@@ -1523,10 +1582,17 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
             if !p.licence.is_empty() {
                 about = format!("{about} · {}", p.licence);
             }
+            if let Some(b) = &p.extends {
+                about = format!("{about} · {}", trf("extends {pack}", &[("pack", &name_of(b))]));
+            }
             ui.label(crate::theme::hint(about));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::theme::icon_button(ui, "trash-2").on_hover_text(tr("Remove this pack")).clicked() {
-                    out.push(Out::Call(ActionCall::new("ontology.remove", json!({ "id": p.id }))));
+                    if extension.is_some() {
+                        *confirm = Some(format!("remove:{}", p.id));
+                    } else {
+                        out.push(Out::Call(ActionCall::new("ontology.remove", json!({ "id": p.id }))));
+                    }
                 }
                 if !mapache_mod_ontology::export::no_derivatives(&p.licence)
                     && crate::theme::icon_button(ui, "file-output").on_hover_text(tr("Export as OWL + SHACL (Turtle)…")).clicked()
@@ -1543,6 +1609,35 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
         ui.indent(("onto_about", &p.id), |ui| {
             if !p.attribution.is_empty() {
                 ui.label(crate::theme::hint(&p.attribution));
+            }
+            if p.watched {
+                let file = std::path::Path::new(&p.source).file_name().map_or_else(|| p.source.clone(), |f| f.to_string_lossy().into_owned());
+                ui.label(crate::theme::hint(trf("From {file}, installed again each time it is saved", &[("file", &file)]))).on_hover_text(&p.source);
+            }
+            if let Some(why) = &p.reload_error {
+                let c = crate::theme::warning(ui);
+                ui.label(egui::RichText::new(trf("Its last save couldn't be read, so the pack is as it was: {why}", &[("why", why)])).color(c));
+            }
+            if let Some(e) = &p.inside {
+                ui.label(crate::theme::hint(trf("Checked inside {pack}, which extends it", &[("pack", &name_of(e))])));
+            }
+            if let Some(why) = &p.problem {
+                let c = crate::theme::warning(ui);
+                ui.label(egui::RichText::new(trf("Not checked: {why}", &[("why", why)])).color(c));
+            }
+            if let Some(e) = extension
+                && confirm.as_deref() == Some(format!("remove:{}", p.id).as_str())
+            {
+                ui.label(trf("{pack} extends it, and won't be checked without it.", &[("pack", &e.name)]));
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Remove anyway")).clicked() {
+                        out.push(Out::Call(ActionCall::new("ontology.remove", json!({ "id": p.id, "force": true }))));
+                        *confirm = None;
+                    }
+                    if ui.button(tr("Cancel")).clicked() {
+                        *confirm = None;
+                    }
+                });
             }
             if !p.report.is_empty() {
                 egui::CollapsingHeader::new(crate::theme::hint(trn("{n} thing its conversion didn't understand", "{n} things its conversion didn't understand", p.report.len())))

@@ -17,6 +17,43 @@ fn surface_label(s: &str) -> String {
 
 use crate::theme::rgb;
 
+/// The sidewalks drawn apart along the side: each to select, what this
+/// module's checks find on it, and what the enabled packs still expect
+/// of it.
+fn separate(ui: &mut egui::Ui, ids: &[String], ds: &mapache_core::DataSet, onto: bool, out: &mut Vec<ActionCall>, hover: &mut Vec<mapache_core::Prim>) {
+    for id in ids {
+        let Some(w) = id.parse().ok().and_then(|i| ds.find(i)) else { continue };
+        let expected = if onto { crate::ontology_ui::expected(ds, w) } else { Vec::new() };
+        let mut issues = Vec::new();
+        mapache_mod_sidewalks::checks::check(ds, w, &mut issues);
+        issues.retain(|i| mapache_validator::is_enabled(i.code));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+            let r = ui.small_button(icons::with("footprints", &trf("Sidewalk {id}", &[("id", id)]))).on_hover_text(tr("Select it"));
+            if r.hovered() {
+                *hover = vec![w];
+            }
+            if r.clicked() {
+                out.push(crate::map::select(ds, &[w]));
+            }
+            if onto && expected.is_empty() && issues.is_empty() {
+                ui.label(crate::theme::hint(tr("The packs expect nothing more of it")));
+            }
+        });
+        for i in &issues {
+            let (icon, color) = crate::theme::severity(ui, i.severity);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                ui.label(egui::RichText::new(icons::icon(icon)).color(color));
+                ui.label(crate::theme::hint(crate::i18n::tr_msg(&i.message)));
+            });
+        }
+        for (pack, what) in &expected {
+            ui.label(crate::theme::hint(trf("{pack} expects: {what}", &[("pack", pack), ("what", &what.join(", "))])));
+        }
+    }
+}
+
 /// Which sides are being edited: 0 left, 1 right, 2 both.
 fn pick_key(p: &StreetProfile) -> egui::Id {
     egui::Id::unique(("street_profile_side", p.way.as_str()))
@@ -25,7 +62,7 @@ fn pick_key(p: &StreetProfile) -> egui::Id {
 /// Draws the profile; returns the call to preview on the map (drawing the
 /// sidewalk apart, while the pointer is on that row or its distance
 /// changes).
-pub fn show(ui: &mut egui::Ui, p: &StreetProfile, out: &mut Vec<ActionCall>) -> Option<ActionCall> {
+pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, onto: bool, out: &mut Vec<ActionCall>, hover: &mut Vec<mapache_core::Prim>) -> Option<ActionCall> {
     let mut preview = None;
     let key = pick_key(p);
     let mut pick: usize = ui.data(|d| d.get_temp(key)).unwrap_or(2);
@@ -132,6 +169,7 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, out: &mut Vec<ActionCall>) -> 
                 width: same(&a.width, &b.width),
                 smoothness: same(&a.smoothness, &b.smoothness),
                 separate_nearby: a.separate_nearby && b.separate_nearby,
+                separate: a.separate.iter().chain(&b.separate).cloned().collect(),
             }
         }
     };
@@ -158,9 +196,11 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, out: &mut Vec<ActionCall>) -> 
                 out.push(call(side_name, "presence", Some("separate")));
             }
         });
+        separate(ui, &shown.separate, ds, onto, out, hover);
     }
     if shown.presence == "separate" {
         ui.label(crate::theme::hint(tr("Its surface, width and state go on the sidewalk's own way.")));
+        separate(ui, &shown.separate, ds, onto, out, hover);
         return preview;
     }
     if shown.presence == "no" {
