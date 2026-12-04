@@ -134,6 +134,16 @@
       "contributions": [
         "ideas"
       ]
+    },
+    {
+      "login": "pyrog",
+      "name": "Yves Pratter",
+      "avatar_url": "https://avatars.githubusercontent.com/u/2158081?v=4",
+      "profile": "https://github.com/pyrog",
+      "contributions": [
+        "ideas",
+        "bug"
+      ]
     }
   ]
 }

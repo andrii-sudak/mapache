@@ -153,22 +153,40 @@ pub fn download_along(server: &Server, lines: &[&[LatLon]], width_m: f64, progre
     Ok((ds, stats, Source::Api))
 }
 
-/// Objects by id, complete: nodes, ways with their nodes, relations with
-/// their members (GET /nodes, /way/{id}/full, /relation/{id}/full).
-pub fn download_objects(server: &Server, ids: &[mapache_core::OsmId]) -> Result<DataSet, String> {
+/// What [`download_objects`] brought: the objects, and of those asked
+/// for, the ones the server has deleted (with their last version: their
+/// history is there) and the ones it never had.
+pub struct Objects {
+    /// Without the deleted ones asked for ([`DataSet::merge_live`]).
+    pub ds: DataSet,
+    pub deleted: Vec<(mapache_core::OsmId, u32)>,
+    pub missing: Vec<mapache_core::OsmId>,
+}
+
+/// Objects by id (JOSM's "Download object"): nodes, ways with their
+/// nodes, relations with their members when `members` (else members as
+/// placeholders), and when `referrers` the ways and relations that use
+/// them; a handful of requests whatever the count ([`download_missing`]).
+/// The ids the server doesn't have (deleted there, or never there) are
+/// said, not added: the others still come.
+pub fn download_objects(server: &Server, ids: &[mapache_core::OsmId], members: bool, referrers: bool) -> Result<Objects, String> {
     use mapache_core::OsmType;
-    let api = server.api();
-    let not_there = |id: mapache_core::OsmId| format!("{id}: not on the server (or deleted there)");
+    let rels: Vec<mapache_core::OsmId> = if members { ids.iter().filter(|i| i.kind == OsmType::Relation).copied().collect() } else { Vec::new() };
+    let (got, gone) = download_missing(server, ids, &rels)?;
+    // Of those asked: never there (404), or deleted there (a list
+    // answers those as their last version, visible="false").
+    let missing: Vec<mapache_core::OsmId> = ids.iter().copied().filter(|id| gone.contains(id)).collect();
+    let deleted: Vec<(mapache_core::OsmId, u32)> = ids.iter().filter_map(|&id| got.find(id).map(|p| got.meta(p)).filter(|m| m.is_deleted()).map(|m| (id, m.version))).collect();
     let mut ds = DataSet::new();
-    let nodes: Vec<i64> = ids.iter().filter(|i| i.kind == OsmType::Node).map(|i| i.id).collect();
-    if let Some(&id) = fetch_many(&api, OsmType::Node, &nodes, &mut ds)?.first() {
-        return Err(not_there(id));
-    }
-    for &i in ids.iter().filter(|i| i.kind != OsmType::Node) {
-        ds.merge(&fetch(&format!("{api}/{}/{}/full", i.kind.name(), i.id))?.ok_or_else(|| not_there(i))?);
+    ds.merge_live(&got);
+    if referrers {
+        let found: Vec<mapache_core::OsmId> = ids.iter().copied().filter(|id| !missing.contains(id) && !deleted.iter().any(|(d, _)| d == id)).collect();
+        if !found.is_empty() {
+            ds.merge(&download_referrers(server, &found)?);
+        }
     }
     ds.server = Some(server.web.clone());
-    Ok(ds)
+    Ok(Objects { ds, deleted, missing })
 }
 
 /// The missing members of a relation, by id (see
@@ -176,11 +194,11 @@ pub fn download_objects(server: &Server, ids: &[mapache_core::OsmId]) -> Result<
 /// relations (whose own members stay placeholders, as in JOSM). A handful
 /// of requests whatever the count: the API's multi-fetch calls
 /// (/nodes?nodes=, /ways?ways=, /relations?relations=) take lists of ids.
-/// Returns the objects and how many of the ids the server doesn't have.
+/// Returns the objects and the ids the server doesn't have.
 ///
 /// `then`: relations among `ids` whose own missing members come next,
 /// once they are loaded (the routes of a route master).
-pub fn download_missing(server: &Server, ids: &[mapache_core::OsmId], then: &[mapache_core::OsmId]) -> Result<(DataSet, usize), String> {
+pub fn download_missing(server: &Server, ids: &[mapache_core::OsmId], then: &[mapache_core::OsmId]) -> Result<(DataSet, Vec<mapache_core::OsmId>), String> {
     let (mut ds, mut gone) = download_latest(server, ids)?;
     let mut more: Vec<mapache_core::OsmId> = Vec::new();
     for r in then.iter().filter_map(|id| ds.find_relation(id.id)) {
@@ -195,7 +213,7 @@ pub fn download_missing(server: &Server, ids: &[mapache_core::OsmId], then: &[ma
         ds.merge(&part);
         gone.extend(g);
     }
-    Ok((ds, gone.len()))
+    Ok((ds, gone))
 }
 
 /// At most this many members are fetched to complete relations after an
@@ -320,30 +338,32 @@ pub fn download_referrers(server: &Server, ids: &[mapache_core::OsmId]) -> Resul
 
 /// Objects of one type by id, merged into `ds`, a few hundred per request.
 /// The API answers 404 to a whole list when one id never existed; such a
-/// list is fetched again one by one, skipping the missing ones. Returns
-/// those missing.
+/// list is asked again in halves, down to the missing ids, so a few bad
+/// ids among many cost a few requests, not one per id. Returns those
+/// missing. (Deleted ones come, as their last version, deleted.)
 fn fetch_many(api: &str, kind: mapache_core::OsmType, ids: &[i64], ds: &mut DataSet) -> Result<Vec<mapache_core::OsmId>, String> {
-    let name = kind.name();
     let mut gone = Vec::new();
     for chunk in ids.chunks(200) {
-        let list: Vec<String> = chunk.iter().map(i64::to_string).collect();
-        match fetch(&format!("{api}/{name}s?{name}s={}", list.join(",")))? {
-            Some(part) => {
-                ds.merge(&part);
-            }
-            None => {
-                for id in chunk {
-                    match fetch(&format!("{api}/{name}/{id}"))? {
-                        Some(part) => {
-                            ds.merge(&part);
-                        }
-                        None => gone.push(mapache_core::OsmId { kind, id: *id }),
-                    }
-                }
-            }
-        }
+        fetch_list(api, kind, chunk, ds, &mut gone)?;
     }
     Ok(gone)
+}
+
+fn fetch_list(api: &str, kind: mapache_core::OsmType, ids: &[i64], ds: &mut DataSet, gone: &mut Vec<mapache_core::OsmId>) -> Result<(), String> {
+    let name = kind.name();
+    let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+    match fetch(&format!("{api}/{name}s?{name}s={}", list.join(",")))? {
+        Some(part) => {
+            ds.merge(&part);
+        }
+        None if ids.len() == 1 => gone.push(mapache_core::OsmId { kind, id: ids[0] }),
+        None => {
+            let (a, b) = ids.split_at(ids.len() / 2);
+            fetch_list(api, kind, a, ds, gone)?;
+            fetch_list(api, kind, b, ds, gone)?;
+        }
+    }
+    Ok(())
 }
 
 /// The objects at an API address; None when the server has none there
@@ -462,7 +482,7 @@ mod tests {
         ]);
         let r21: mapache_core::OsmId = "r21".parse().unwrap();
         let (ds, gone) = download_missing(&server, &[r21], &[r21]).unwrap();
-        assert_eq!(gone, 0);
+        assert!(gone.is_empty());
         let r = ds.find_relation(21).unwrap();
         assert!(ds.missing_members(r).is_empty(), "the route came whole");
         let urls: Vec<String> = h.join().unwrap().iter().map(|r| r.lines().next().unwrap().to_string()).collect();
@@ -470,10 +490,57 @@ mod tests {
     }
 
     #[test]
+    fn objects_by_id_the_deleted_and_missing_said_not_stopping_the_rest() {
+        let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
+        let (server, h) = crate::upload::tests::fake_api(vec![
+            // /ways?ways=10,11: 11 never existed → in halves
+            (404, String::new()),
+            (200, xml(r#"<way id="10" version="1"><nd ref="1"/></way>"#)),
+            (404, String::new()),
+            // /relations?relations=5, then its member way and nodes
+            (200, xml(r#"<relation id="5" version="1"><member type="way" ref="20" role=""/></relation>"#)),
+            // /nodes?nodes=3,1: 3 deleted there, at version 2
+            (200, xml(r#"<node id="3" version="2" visible="false"/><node id="1" version="1" lat="1" lon="1"/>"#)),
+            (200, xml(r#"<way id="20" version="1"><nd ref="2"/></way>"#)),
+            (200, xml(r#"<node id="2" version="1" lat="2" lon="2"/>"#)),
+            // The way's parents: /way/10/relations
+            (200, xml(r#"<relation id="6" version="1"><member type="way" ref="10" role=""/></relation>"#)),
+            // The relation's: /relation/5/relations
+            (200, xml("")),
+        ]);
+        let ids: Vec<mapache_core::OsmId> = ["w10", "w11", "r5", "n3"].iter().map(|s| s.parse().unwrap()).collect();
+        let got = download_objects(&server, &ids, true, true).unwrap();
+        assert_eq!(got.missing, ["w11".parse().unwrap()], "never there");
+        assert_eq!(got.deleted, [("n3".parse().unwrap(), 2)], "deleted there, with its last version");
+        let ds = &got.ds;
+        assert!(ds.find_node(3).is_none(), "a deleted one isn't added");
+        let w20 = ds.find_way(20).unwrap();
+        assert!(ds.way(w20).nodes.iter().all(|&n| ds.node(n).meta.is_live()), "the relation's members came");
+        assert!(ds.find_relation(6).is_some_and(|r| ds.relation(r).meta.is_live()), "and the way's parent");
+        let urls: Vec<String> = h.join().unwrap().iter().map(|r| r.lines().next().unwrap().to_string()).collect();
+        assert_eq!(urls[..3], ["GET /api/0.6/ways?ways=10,11 HTTP/1.1", "GET /api/0.6/ways?ways=10 HTTP/1.1", "GET /api/0.6/ways?ways=11 HTTP/1.1"]);
+        assert_eq!(urls[7..], ["GET /api/0.6/way/10/relations HTTP/1.1", "GET /api/0.6/relation/5/relations HTTP/1.1"], "parents only of those found");
+    }
+
+    #[test]
+    fn a_list_with_a_missing_id_is_asked_again_in_halves() {
+        let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
+        let nodes = |ids: &[i64]| xml(&ids.iter().map(|i| format!(r#"<node id="{i}" version="1" lat="0" lon="0"/>"#)).collect::<String>());
+        // Node 6 never existed.
+        let (server, h) = crate::upload::tests::fake_api(vec![(404, String::new()), (200, nodes(&[1, 2, 3, 4])), (404, String::new()), (404, String::new()), (200, nodes(&[5])), (404, String::new()), (200, nodes(&[7, 8]))]);
+        let ids: Vec<mapache_core::OsmId> = (1..=8).map(|i| mapache_core::OsmId { kind: mapache_core::OsmType::Node, id: i }).collect();
+        let (ds, gone) = download_latest(&server, &ids).unwrap();
+        assert_eq!(gone, ["n6".parse().unwrap()]);
+        assert!([1, 2, 3, 4, 5, 7, 8].iter().all(|&i| ds.find_node(i).is_some()));
+        let urls: Vec<String> = h.join().unwrap().iter().map(|r| r.lines().next().unwrap().trim_start_matches("GET /api/0.6/nodes?nodes=").trim_end_matches(" HTTP/1.1").to_string()).collect();
+        assert_eq!(urls, ["1,2,3,4,5,6,7,8", "1,2,3,4", "5,6,7,8", "5,6", "5", "6", "7,8"], "7 requests, not 9");
+    }
+
+    #[test]
     fn missing_members_in_few_requests() {
         let xml = |body: &str| format!(r#"<osm version="0.6">{body}</osm>"#);
         let (server, h) = crate::upload::tests::fake_api(vec![
-            // /ways?ways=10,11: 11 never existed → one by one
+            // /ways?ways=10,11: 11 never existed → in halves
             (404, String::new()),
             (200, xml(r#"<way id="10" version="2"><nd ref="1"/><nd ref="2"/></way>"#)),
             (404, String::new()),
@@ -484,7 +551,7 @@ mod tests {
         ]);
         let ids: Vec<mapache_core::OsmId> = ["w10", "w11", "r5", "n3"].iter().map(|s| s.parse().unwrap()).collect();
         let (ds, gone) = download_missing(&server, &ids, &[]).unwrap();
-        assert_eq!(gone, 1);
+        assert_eq!(gone, ["w11".parse().unwrap()]);
         let w = ds.find_way(10).unwrap();
         assert!(ds.way(w).nodes.iter().all(|&n| ds.node(n).meta.is_live()), "way nodes downloaded");
         assert!(ds.find_relation(5).is_some_and(|r| ds.relation(r).meta.is_live()));
@@ -492,8 +559,8 @@ mod tests {
         let urls: Vec<String> = h.join().unwrap().iter().map(|r| r.lines().next().unwrap().to_string()).collect();
         assert_eq!(urls, [
             "GET /api/0.6/ways?ways=10,11 HTTP/1.1",
-            "GET /api/0.6/way/10 HTTP/1.1",
-            "GET /api/0.6/way/11 HTTP/1.1",
+            "GET /api/0.6/ways?ways=10 HTTP/1.1",
+            "GET /api/0.6/ways?ways=11 HTTP/1.1",
             "GET /api/0.6/relations?relations=5 HTTP/1.1",
             "GET /api/0.6/nodes?nodes=3,1,2 HTTP/1.1",
         ]);

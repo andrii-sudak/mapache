@@ -12,6 +12,15 @@ En Capas → Añadir tienes OpenStreetMap Carto, Esri World Imagery e
 cubren el centro del mapa, empezando por los mejores. Puedes apilar varias
 capas de imágenes, cada una con su propia opacidad.
 
+- **Orden.** Pasa el puntero por una capa de imágenes y usa sus flechas
+  para subirla o bajarla. Para alternar entre imágenes (una antigua y una
+  reciente), **Rotar las capas de imágenes** en la paleta de comandos pasa
+  la de arriba debajo de las demás. Con Atajos como JOSM, es la tecla a la
+  izquierda del 1.
+- **Mapas hechos con datos de OSM** (OpenStreetMap Carto y similares).
+  Donde tienes datos descargados se ven atenuados, para que tus datos
+  destaquen sobre las mismas calles y nombres. Las fotos aéreas se ven tal
+  cual.
 - **Desfase.** Si una imagen no cuadra con los datos, haz clic en su capa
   para moverla. El botón de las personas te muestra los desfases que otros
   mapeadores midieron cerca.

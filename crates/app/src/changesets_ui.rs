@@ -114,7 +114,7 @@ impl ChangesetsWindow {
             self.ensure(editor, ctx, server, u);
             self.receive(editor, ctx, server, u);
         }
-        egui::Window::new(tr("Your changesets")).id(egui::Id::unique("changesets_window")).open(&mut open).default_width(460.0).default_height(520.0).show(ctx, |ui| {
+        crate::theme::window(ctx, tr("Your changesets"), egui::Id::unique("changesets_window")).open(&mut open).default_width(460.0).default_height(520.0).show(ctx, |ui| {
             let Some(account) = account else {
                 ui.label(RichText::new(tr("Sign in (Review & Upload) to see your changesets.")).weak());
                 return;

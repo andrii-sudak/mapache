@@ -333,7 +333,7 @@ impl SettingsWindow {
             }
         }
         let mut open = self.open;
-        egui::Window::new(tr("Settings")).id(egui::Id::unique("settings_window"))
+        crate::theme::window(ctx, tr("Settings"), egui::Id::unique("settings_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)

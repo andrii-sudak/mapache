@@ -282,6 +282,30 @@ pub fn dialog_title(ui: &mut egui::Ui, title: impl Into<String>) {
     ui.add_space(space::M);
 }
 
+/// A window of the app (a dialog, a tool's window): the first time it
+/// shows, in the middle of the app; after, where it was left (egui keeps
+/// windows' places between sessions, `App::persist_egui_memory`). Held by
+/// its middle only while egui first sizes it, then by its top left as
+/// usual, so it grows downwards when what it shows grows. Every window of
+/// the app goes through here (one maximized fills its room instead).
+pub fn window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>, id: egui::Id) -> egui::Window<'a> {
+    let w = egui::Window::new(title).id(id);
+    match egui::AreaState::load(ctx, id) {
+        // Never shown, or still being sized: by its middle.
+        None => w.pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()),
+        Some(s) if s.pivot != egui::Align2::LEFT_TOP && s.size.is_none() => w.pivot(s.pivot),
+        // Sized: the same place, held by its top left from now on.
+        Some(mut s) if s.pivot != egui::Align2::LEFT_TOP => {
+            let left_top = s.rect().min;
+            s.pivot = egui::Align2::LEFT_TOP;
+            s.set_left_top_pos(left_top);
+            ctx.memory_mut(|m| m.areas_mut().set_state(egui::LayerId::new(egui::Order::Middle, id), s));
+            w
+        }
+        Some(_) => w,
+    }
+}
+
 /// A dialog over the whole window (confirmations, questions, a running
 /// upload), in a card's frame: egui's modal takes a menu's by default,
 /// a third of the margin. Every modal of the app goes through here.

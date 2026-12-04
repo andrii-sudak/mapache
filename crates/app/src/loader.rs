@@ -187,6 +187,9 @@ pub struct Loading {
     /// A query being run (`osm.download_query`): back to its window if
     /// it fails.
     pub query: Option<String>,
+    /// The ids of objects being downloaded (`osm.download_object`): back
+    /// to the Download objects window if it asked for them.
+    pub objects: Option<serde_json::Value>,
 }
 
 fn spawn(
@@ -206,7 +209,7 @@ fn spawn(
             ctx.request_repaint();
         });
     }
-    Loading { name, progress, preparing, started: Instant::now(), kind, rx, query: None }
+    Loading { name, progress, preparing, started: Instant::now(), kind, rx, query: None, objects: None }
 }
 
 impl Loading {
@@ -247,9 +250,11 @@ impl Loading {
             _ => trf("Downloading from {server}", &[("server", &server)]),
         };
         let query = (d.call.action == "osm.download_query").then(|| d.call.params["query"].as_str().unwrap_or("").to_string());
+        let objects = (d.call.action == "osm.download_object").then(|| d.call.params["ids"].clone());
         let mapache_editor::download::Download { call, journal, work, .. } = d;
         let mut l = spawn(name, Kind::Download, ctx, move |progress, _| Ok(Done::Fetched { call, journal, fetched: work(progress)? }));
         l.query = query;
+        l.objects = objects;
         l
     }
 

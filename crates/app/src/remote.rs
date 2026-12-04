@@ -37,8 +37,11 @@ pub enum Command {
     /// `server`: the key of the server whose data the link means
     /// ([`server_of`]).
     LoadAndZoom { bbox: BBox, select: Vec<OsmId>, zoom_only: bool, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
-    /// Download these objects (from `server`, as above) and select them.
-    LoadObject { ids: Vec<OsmId>, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
+    /// Download these objects (from `server`, as above) and select them;
+    /// relations with their members unless `relation_members=false` (JOSM
+    /// asks for them; Mapache always brought them), the ways and relations
+    /// that use them with `referrers=true`.
+    LoadObject { ids: Vec<OsmId>, new_layer: bool, members: bool, referrers: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
     /// Open OSM data from a URL. `read_only` (`upload_policy=never` or
     /// `layer_locked`, as the Tasking Manager sends a task's boundary):
     /// a reference layer, named `name`. `origin`: the site that asked.
@@ -250,7 +253,7 @@ impl Command {
     pub fn with_server(self, key: &str) -> Command {
         match self {
             Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, .. } => Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, server: key.to_string() },
-            Command::LoadObject { ids, new_layer, add_tags, changeset, .. } => Command::LoadObject { ids, new_layer, add_tags, changeset, server: key.to_string() },
+            Command::LoadObject { ids, new_layer, members, referrers, add_tags, changeset, .. } => Command::LoadObject { ids, new_layer, members, referrers, add_tags, changeset, server: key.to_string() },
             other => other,
         }
     }
@@ -309,7 +312,15 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
             if ids.is_empty() {
                 return Err("missing \"objects\" (e.g. n123,w45)".into());
             }
-            Command::LoadObject { ids, new_layer: flag("new_layer"), add_tags: tags(), changeset: changeset(), server: server_of(origin) }
+            Command::LoadObject {
+                ids,
+                new_layer: flag("new_layer"),
+                members: get("relation_members") != Some("false"),
+                referrers: flag("referrers"),
+                add_tags: tags(),
+                changeset: changeset(),
+                server: server_of(origin),
+            }
         }
         "/import" => Command::Import {
             url: get("url").ok_or("missing \"url\"")?.to_string(),
@@ -347,15 +358,9 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
     Ok(Reply::Command(cmd))
 }
 
-/// "n123,w45,r6" (also "node123", "way45").
+/// "n123,w45,r6" (also "node123", "way45"; `OsmId::parse_list`).
 fn parse_ids(s: &str) -> Vec<OsmId> {
-    s.split(',')
-        .filter_map(|t| {
-            let t = t.trim().to_ascii_lowercase();
-            let t = t.replace("node", "n").replace("way", "w").replace("relation", "r");
-            t.parse().ok()
-        })
-        .collect()
+    OsmId::parse_list(s).0
 }
 
 /// "key=value|key2=value2".
@@ -441,7 +446,8 @@ mod tests {
 
     #[test]
     fn other_commands_and_errors() {
-        assert!(matches!(cmd("/load_object?objects=n1,way2,r3"), Command::LoadObject { ids, .. } if ids.len() == 3));
+        assert!(matches!(cmd("/load_object?objects=n1,way2,r3"), Command::LoadObject { ids, members: true, referrers: false, .. } if ids.len() == 3));
+        assert!(matches!(cmd("/load_object?objects=r3&relation_members=false&referrers=true"), Command::LoadObject { members: false, referrers: true, .. }));
     }
 
     /// A link from a server's own sites means its data; from any other

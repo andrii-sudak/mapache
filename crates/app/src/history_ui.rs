@@ -25,7 +25,7 @@ impl HistoryWindow {
         let site = &server.web;
         let web = mapache_io::url::object_page(site, *id);
         let site_name = site.trim_start_matches("https://");
-        egui::Window::new(trf("History of {id}", &[("id", id)])).id(egui::Id::unique("history_window")).open(&mut open).default_size([460.0, 520.0]).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, trf("History of {id}", &[("id", id)]), egui::Id::unique("history_window")).open(&mut open).default_size([460.0, 520.0]).collapsible(false).show(ctx, |ui| {
             ui.hyperlink_to(icons::with("external-link", &trf("Open on {site}", &[("site", &site_name)])), &web);
             ui.add_space(crate::theme::space::S);
             let versions = match result {

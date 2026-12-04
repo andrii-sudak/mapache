@@ -90,6 +90,7 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 item("app.download_area", tr("Download Area…"), Some("D"), Some("cloud-download")),
                 item("app.download_view", tr("Download Visible Area"), Some("Alt+D"), Some("cloud-download")),
                 item("app.query_download", tr("Download with a Query…"), None, Some("search")),
+                item("app.download_object", tr("Download Objects…"), None, Some("cloud-download")),
                 item("app.download_selected_polygon", tr("Download Inside Selected Polygon"), None, Some("cloud-download")),
                 item("app.download_along_selected", tr("Download Along Selected Line"), None, Some("route")),
                 Entry::Separator,

@@ -95,6 +95,9 @@ pub struct Outliner {
     /// The row being drawn is an imagery layer of the user's own source
     /// (its menu offers to edit it).
     row_editable: bool,
+    /// The row being drawn can move up or down its list (whether each
+    /// way has room): arrows on it.
+    row_moves: Option<(bool, bool)>,
     pub tab: Tab,
     /// Whether the map shades what isn't downloaded (set by the app).
     pub show_bounds: bool,
@@ -197,6 +200,7 @@ impl Default for Outliner {
         Outliner {
             levels: None,
             row_editable: false,
+            row_moves: None,
             tab: Tab::Layers,
             view: mapache_core::BBox::EMPTY,
             rating: None,
@@ -253,6 +257,9 @@ struct RowOut {
     edit: bool,
     /// Copy this reference layer into the data layer.
     convert: bool,
+    /// Up or down one in the list (its arrows).
+    move_up: bool,
+    move_down: bool,
 }
 
 const ROW_H: f32 = crate::theme::ROW;
@@ -277,6 +284,12 @@ fn active_filters(editor: &Editor) -> usize {
 }
 
 impl Outliner {
+    /// The imagery layers changed order (`Imagery::move_layer`, `cycle`):
+    /// the open offset controls stay with their layer.
+    pub fn imagery_reordered(&mut self, order: &[usize]) {
+        self.offset_open = self.offset_open.map(|i| imagery::moved(order, i));
+    }
+
     /// Draws the panel; returns editor actions and app command ids.
     pub fn ui(&mut self, ui: &mut egui::Ui, editor: &Editor, imagery: &mut Imagery, overlays: Overlays) -> (Vec<ActionCall>, Vec<&'static str>) {
         self.hover.clear();
@@ -668,6 +681,10 @@ impl Outliner {
                     cmds.push("app.query_download");
                     ui.close();
                 }
+                if ui.button(icons::with("cloud-download", tr("Download objects…"))).on_hover_text(tr("By their ids (w123) or their openstreetmap.org addresses")).clicked() {
+                    cmds.push("app.download_object");
+                    ui.close();
+                }
             }) {
                 let active = editor.active_index();
                 for (i, l) in editor.layers().iter().enumerate() {
@@ -795,6 +812,7 @@ impl Outliner {
             let mut delete = None;
             let mut add_custom = None;
             let mut ask_offsets = None;
+            let mut reorder = None;
             let imagery_n = imagery.layers.len();
             if section_header(ui, tr("Imagery"), tr("Add imagery"), Some(imagery_n), |ui| {
                 // Imagery of real places only where the data is of them
@@ -858,8 +876,16 @@ impl Outliner {
                     let source_id = imagery.layers[i].source.id.clone();
                     let saved = imagery.custom.iter().position(|c| imagery::Source::custom(c).id == source_id);
                     self.row_editable = saved.is_some();
+                    // Listed top first: up is a higher index.
+                    self.row_moves = Some((i + 1 < n, i > 0));
                     let o = self.row(ui, Kind::Imagery, i, "image", &name, visible, false, &tip, Some(&mut opacity));
                     self.row_editable = false;
+                    self.row_moves = None;
+                    if o.move_up {
+                        reorder = Some((i, i + 1));
+                    } else if o.move_down {
+                        reorder = Some((i, i - 1));
+                    }
                     if let (true, Some(s)) = (o.edit, saved) {
                         imagery.edit_custom(s);
                     }
@@ -874,10 +900,10 @@ impl Outliner {
                             ui.label(RichText::new(icons::icon("move")).weak()).on_hover_text(tr("Offset the imagery to line it up with GPS traces or other imagery"));
                             ui.add(crate::theme::Number::new(&mut l.offset[0]).step(0.1).speed(0.1).suffix(" m E").range(-500.0..=500.0));
                             ui.add(crate::theme::Number::new(&mut l.offset[1]).step(0.1).speed(0.1).suffix(" m N").range(-500.0..=500.0));
-                            if l.offset != [0.0, 0.0] && ui.small_button(icons::icon("rotate-ccw")).on_hover_text(tr("No offset")).clicked() {
+                            if l.offset != [0.0, 0.0] && ui.button(icons::icon("rotate-ccw")).on_hover_text(tr("No offset")).clicked() {
                                 l.offset = [0.0, 0.0];
                             }
-                            if ui.small_button(icons::icon("users")).on_hover_text(tr("Offsets others measured for this imagery near here (Imagery Offset Database)")).clicked() {
+                            if ui.button(icons::icon("users")).on_hover_text(tr("Offsets others measured for this imagery near here (Imagery Offset Database)")).clicked() {
                                 ask_offsets = Some(i);
                             }
                         });
@@ -899,6 +925,9 @@ impl Outliner {
             }
             if let Some(i) = delete {
                 imagery.layers.remove(i);
+            }
+            if let Some(order) = reorder.and_then(|(from, to)| imagery.move_layer(from, to)) {
+                self.imagery_reordered(&order);
             }
             if let Some(i) = ask_offsets {
                 imagery.ask_offsets(i, ui.ctx());
@@ -1330,6 +1359,14 @@ impl Outliner {
                 ui.add(crate::theme::Number::new(&mut pct).step(5.0).range(0.0..=100.0).suffix("%").speed(1.0))
                     .on_hover_text(tr("Opacity"));
                 *op = pct / 100.0;
+            }
+            // Up and down the list, while the pointer is on the row.
+            if let Some((up, down)) = self.row_moves.filter(|_| ui.rect_contains_pointer(rect)) {
+                let arrow = |ui: &mut egui::Ui, on: bool, icon: &str, tip: &str| {
+                    ui.add_enabled(on, egui::Button::new(RichText::new(icons::icon(icon)).size(crate::theme::size::ROW_ICON)).frame(false)).on_hover_text(tip).clicked()
+                };
+                out.move_down |= arrow(ui, down, "chevron-down", tr("Move down"));
+                out.move_up |= arrow(ui, up, "chevron-up", tr("Move up"));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let editing = matches!(&self.renaming, Some((k, i, _, _)) if *k == kind && *i == index);

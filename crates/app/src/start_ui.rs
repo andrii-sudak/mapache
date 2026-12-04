@@ -77,15 +77,10 @@ impl StartWindow {
             return out;
         }
         let mut open = true;
-        egui::Window::new(tr("Welcome to Mapache"))
-            .id(egui::Id::unique("start_window"))
+        theme::window(ctx, tr("Welcome to Mapache"), egui::Id::unique("start_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            // Centered when it opens, then where it is dragged (an anchored
-            // window can't be moved).
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
             .default_width(theme::ROW * 26.0)
             .show(ctx, |ui| {
                 ui.set_width(theme::ROW * 26.0);

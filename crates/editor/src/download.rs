@@ -39,6 +39,15 @@ pub struct Download {
     pub work: Work,
 }
 
+/// Of objects asked for by id (`osm.download_object`), those that didn't
+/// come: deleted on the server (with their last version, whose history
+/// is there) and never there.
+#[derive(Default)]
+pub struct NotThere {
+    pub deleted: Vec<(OsmId, u32)>,
+    pub missing: Vec<OsmId>,
+}
+
 /// What a download brought.
 pub enum Fetched {
     /// Data for a layer (an area, polygons, lines, a query, objects);
@@ -46,7 +55,8 @@ pub enum Fetched {
     /// Overpass instance's host); `select`: what to select once in;
     /// `query`: the query that brought it and its area, for the layer to
     /// ask again.
-    Data { ds: DataSet, name: String, new_layer: bool, server: Server, source: String, millis: u64, select: Option<Vec<OsmId>>, query: Option<(String, BBox)> },
+    /// `by_id`: of objects asked for by id, those the server doesn't have.
+    Data { ds: DataSet, name: String, new_layer: bool, server: Server, source: String, millis: u64, select: Option<Vec<OsmId>>, query: Option<(String, BBox)>, by_id: Option<NotThere> },
     /// The server's current versions (`gone`: deleted there).
     Update { ds: DataSet, gone: Vec<OsmId> },
     /// The layer's downloaded areas again.
@@ -133,6 +143,15 @@ fn ids_json(ids: &[OsmId]) -> Value {
     Value::Array(ids.iter().map(|i| json!(i.to_string())).collect())
 }
 
+/// "w1, n2, r3", the first ten and how many more.
+fn ids_text(ids: &[OsmId]) -> String {
+    let mut t = ids.iter().take(10).map(ToString::to_string).collect::<Vec<_>>().join(", ");
+    if ids.len() > 10 {
+        t.push_str(&format!(" (+{})", ids.len() - 10));
+    }
+    t
+}
+
 /// The server objects an upload of `ds` would touch: those changed or
 /// deleted, and those its new and changed ways and relations use. Each
 /// must be the server's, at the same version, before the layer is
@@ -207,7 +226,7 @@ impl Editor {
                         mapache_io::api::complete_relations(&s, &mut ds, overpass, progress)?;
                     }
                     let name = crate::download_name(&ds, &bbox);
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None, by_id: None })
                 }))
             }
             "osm.download_query" => {
@@ -235,7 +254,7 @@ impl Editor {
                         return Err("Nothing matches the query in this area".into());
                     }
                     let select = Some(matched(&ds, &query));
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(mapache_io::api::Source::Overpass, progress), millis: millis(t), select, query: Some((query, bbox)) })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(mapache_io::api::Source::Overpass, progress), millis: millis(t), select, query: Some((query, bbox)), by_id: None })
                 }))
             }
             "osm.download_polygon" | "osm.download_along" => {
@@ -267,7 +286,7 @@ impl Editor {
                     let t = Instant::now();
                     let refs: Vec<&[LatLon]> = shapes.iter().map(|l| l.as_slice()).collect();
                     let (ds, _, source) = if along { mapache_io::api::download_along(&s, &refs, width, progress)? } else { mapache_io::api::download_inside(&s, &refs, progress)? };
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None })
+                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: source_name(source, progress), millis: millis(t), select: None, query: None, by_id: None })
                 }))
             }
             "osm.update" | "osm.download_referrers" => {
@@ -328,12 +347,17 @@ impl Editor {
                     Some(_) => self.server_param(p)?,
                     None => self.data_server(),
                 };
+                let members = p.get("members").and_then(Value::as_bool).unwrap_or(true);
+                let referrers = p.get("referrers").and_then(Value::as_bool).unwrap_or(false);
                 let label = ids.iter().take(3).map(ToString::to_string).collect::<Vec<_>>().join(", ");
                 let (s, list, name) = (server.clone(), ids.clone(), label.clone());
                 plan(with(p, "server", json!(server.key())), label, ids.len(), server, Box::new(move |_| {
                     let t = Instant::now();
-                    let ds = mapache_io::api::download_objects(&s, &list)?;
-                    Ok(Fetched::Data { ds, name, new_layer, server: s, source: "OSM API".into(), millis: millis(t), select: Some(list), query: None })
+                    // Those not there are said, not an error: the others
+                    // still come, and the window lists each.
+                    let got = mapache_io::api::download_objects(&s, &list, members, referrers)?;
+                    let by_id = NotThere { deleted: got.deleted, missing: got.missing };
+                    Ok(Fetched::Data { ds: got.ds, name, new_layer, server: s, source: "OSM API".into(), millis: millis(t), select: Some(list), query: None, by_id: Some(by_id) })
                 }))
             }
             "relation.download_members" => {
@@ -342,7 +366,7 @@ impl Editor {
                 let s = server.clone();
                 plan(json!({ "ids": ids_json(&rels) }), String::new(), missing.len(), server, Box::new(move |_| {
                     let (ds, gone) = mapache_io::api::download_missing(&s, &missing, &then)?;
-                    Ok(Fetched::Members { rels, ds, gone })
+                    Ok(Fetched::Members { rels, ds, gone: gone.len() })
                 }))
             }
             _ => return Err(format!("{id} is not a download")),
@@ -352,8 +376,13 @@ impl Editor {
     /// Put what a download brought into the session (the active layer).
     pub fn apply_download(&mut self, f: Fetched) -> Applied {
         let value = match f {
-            Fetched::Data { ds, name, new_layer, server, source, millis, select, query } => {
-                let mut r = self.add_downloaded(ds, &name, new_layer, &server);
+            Fetched::Data { ds, name, new_layer, server, source, millis, select, query, by_id } => {
+                let asked = select.as_ref().map_or(0, Vec::len);
+                let not_there = |id: &OsmId| by_id.as_ref().is_some_and(|b| b.missing.contains(id) || b.deleted.iter().any(|(d, _)| d == id));
+                let came: Vec<OsmId> = select.iter().flatten().copied().filter(|id| !not_there(id)).collect();
+                // None came: the layer and the selection as they were.
+                let none_came = by_id.is_some() && came.is_empty();
+                let mut r = if none_came { json!({}) } else { self.add_downloaded(ds, &name, new_layer, &server) };
                 // The layer it went into (the active one) asks it again on update.
                 if let (Some(q), Some(l)) = (query, self.layer_mut())
                     && !l.queries.contains(&q)
@@ -363,9 +392,33 @@ impl Editor {
                 r["millis"] = json!(millis);
                 r["source"] = json!(source);
                 r["server"] = json!(server.web);
-                if let Some(ids) = select {
-                    let present: Vec<Prim> = ids.iter().filter_map(|i| self.resolve(&i.to_string()).ok()).collect();
+                if select.is_some() && !none_came {
+                    let present: Vec<Prim> = came.iter().filter_map(|i| self.resolve(&i.to_string()).ok()).collect();
                     self.set_selection(present);
+                }
+                if let Some(b) = by_id {
+                    r["downloaded"] = ids_json(&came);
+                    r["deleted"] = Value::Array(b.deleted.iter().map(|(id, v)| json!({ "id": id.to_string(), "version": v })).collect());
+                    r["missing"] = ids_json(&b.missing);
+                    // In place of the counts' message (the status shows
+                    // the last): how many came, and those that didn't.
+                    let deleted: Vec<OsmId> = b.deleted.iter().map(|(id, _)| *id).collect();
+                    let on = crate::server_label(&server.web);
+                    let rest = match (deleted.is_empty(), b.missing.is_empty()) {
+                        (false, false) => Some(format!("deleted on {on}: {}; never there: {}", ids_text(&deleted), ids_text(&b.missing))),
+                        (false, true) => Some(format!("deleted on {on}: {}", ids_text(&deleted))),
+                        (true, false) => Some(format!("never on {on}: {}", ids_text(&b.missing))),
+                        (true, true) => None,
+                    };
+                    if let Some(rest) = rest {
+                        // Each written out, for the interface to translate.
+                        let n = came.len();
+                        if n == 0 {
+                            self.emit(Event::Message(format!("Nothing downloaded; {rest}")));
+                        } else {
+                            self.emit(Event::Message(format!("Downloaded {n} of {asked} objects asked for; {rest}")));
+                        }
+                    }
                 }
                 r
             }
@@ -457,6 +510,8 @@ mod tests {
         assert!(e.plan_download("file.open", &json!({})).is_none(), "not a download");
         assert!(e.plan_download("osm.download", &json!({ "bbox": [1, 2, 3] })).unwrap().is_err(), "a bad bbox is an error");
         assert!(e.plan_download("osm.download_object", &json!({ "ids": ["w12", "nope"] })).unwrap().is_err(), "so is a bad id");
+        assert!(e.plan_download("osm.download_object", &json!({ "ids": ["way/12", "https://www.openstreetmap.org/node/3"] })).unwrap().is_ok(), "addresses are ids too");
+        assert!(e.plan_download("osm.download_object", &json!({ "ids": ["n-1"] })).unwrap().is_err(), "not a new object");
         // The journal keeps the server and the shape asked for, so a
         // replay downloads the same.
         let d = e.plan_download("osm.download_along", &json!({ "line": [[0.0, 0.0], [0.0, 0.01]], "server": "dev" })).unwrap().unwrap();
@@ -490,12 +545,41 @@ mod tests {
         let mut ds = DataSet::new();
         ds.load_node(Meta { id: 7, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 1.0));
         ds.finish_load();
-        let fetched = Fetched::Data { ds, name: "n7".into(), new_layer: false, server: Server::dev(), source: "OSM API".into(), millis: 5, select: Some(vec!["n7".parse().unwrap()]), query: None };
+        let fetched = Fetched::Data { ds, name: "n7".into(), new_layer: false, server: Server::dev(), source: "OSM API".into(), millis: 5, select: Some(vec!["n7".parse().unwrap()]), query: None, by_id: None };
         let a = e.apply_download(fetched);
         assert!(a.then.is_none());
         assert_eq!(a.value["source"], "OSM API");
         let l = e.layer().unwrap();
         assert_eq!(l.selection, [Prim::Node(l.ds.find_node(7).unwrap())]);
+    }
+
+    /// Objects by id: those deleted on the server or never there are said
+    /// (in the result, with the deleted ones' versions) and left out; when
+    /// none came, the layer and the selection stay as they were.
+    #[test]
+    fn objects_by_id_say_what_didnt_come() {
+        let mut e = Editor::new();
+        let mut ds = DataSet::new();
+        ds.load_node(Meta { id: 7, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 1.0));
+        ds.finish_load();
+        let ids: Vec<OsmId> = ["n7", "w1", "w9"].iter().map(|s| s.parse().unwrap()).collect();
+        let by_id = NotThere { deleted: vec![(ids[1], 3)], missing: vec![ids[2]] };
+        let fetched = Fetched::Data { ds, name: "n7".into(), new_layer: false, server: Server::dev(), source: "OSM API".into(), millis: 5, select: Some(ids.clone()), query: None, by_id: Some(by_id) };
+        let a = e.apply_download(fetched);
+        assert_eq!(a.value["downloaded"], json!(["n7"]));
+        assert_eq!(a.value["deleted"], json!([{ "id": "w1", "version": 3 }]));
+        assert_eq!(a.value["missing"], json!(["w9"]));
+        let l = e.layer().unwrap();
+        assert_eq!(l.selection, [Prim::Node(l.ds.find_node(7).unwrap())]);
+
+        // None of them there: nothing changes, and it isn't an error.
+        let layers = e.layers().len();
+        let by_id = NotThere { deleted: vec![(ids[1], 3)], missing: vec![ids[2]] };
+        let fetched = Fetched::Data { ds: DataSet::new(), name: "w1".into(), new_layer: true, server: Server::dev(), source: "OSM API".into(), millis: 5, select: Some(ids[1..].to_vec()), query: None, by_id: Some(by_id) };
+        let a = e.apply_download(fetched);
+        assert_eq!((a.value["downloaded"].clone(), e.layers().len()), (json!([]), layers), "no new layer for nothing");
+        let l = e.layer().unwrap();
+        assert_eq!(l.selection.len(), 1, "the selection as it was");
     }
 
     /// A query's result: what matched selected (not the way's nodes), and
@@ -519,7 +603,7 @@ mod tests {
 
         let mut e = Editor::new();
         let area = BBox::from_degrees(0.9, 0.9, 1.1, 1.1);
-        let fetched = Fetched::Data { ds, name: "q".into(), new_layer: false, server: Server::live(), source: "overpass.example.org".into(), millis: 5, select: Some(vec![cafe]), query: Some(("amenity=cafe".into(), area)) };
+        let fetched = Fetched::Data { ds, name: "q".into(), new_layer: false, server: Server::live(), source: "overpass.example.org".into(), millis: 5, select: Some(vec![cafe]), query: Some(("amenity=cafe".into(), area)), by_id: None };
         e.apply_download(fetched);
         assert_eq!(e.update_sources().unwrap(), (Vec::new(), vec![("amenity=cafe".to_string(), area)]), "no areas, but the query");
     }

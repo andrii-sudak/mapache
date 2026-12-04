@@ -46,10 +46,12 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.building_mode", name: "Draw buildings (rectangles by corner, corner and width)", shortcut: Some("B"), icon: "rectangle-horizontal" },
     AppCommand { id: "app.history", name: "History of the selected object", shortcut: Some("H"), icon: "history" },
     AppCommand { id: "app.buildings_3d", name: "3D view around the selection (or the map's middle)", shortcut: None, icon: "box" },
+    AppCommand { id: "app.download_object", name: "Download objects by id or address…", shortcut: None, icon: "cloud-download" },
     AppCommand { id: "app.query_download", name: "Download with a query (Overpass)…", shortcut: None, icon: "search" },
     AppCommand { id: "app.copy", name: "Copy objects (⌘C on the map)", shortcut: None, icon: "clipboard-copy" },
     AppCommand { id: "app.paste", name: "Paste objects at the pointer (⌘V on the map)", shortcut: None, icon: "clipboard-paste" },
     AppCommand { id: "app.paste_in_place", name: "Paste objects at their original position (⌥⌘V)", shortcut: None, icon: "clipboard-paste" },
+    AppCommand { id: "app.cycle_imagery", name: "Cycle imagery layers (the top one goes under the others)", shortcut: None, icon: "layers" },
     AppCommand { id: "app.add_panoramax", name: "Add layer: Panoramax photos", shortcut: None, icon: "camera" },
     AppCommand { id: "app.add_mapillary", name: "Add layer: Mapillary photos", shortcut: None, icon: "camera" },
     AppCommand { id: "app.add_photo_folder", name: "Add layer: your photos (folder)", shortcut: None, icon: "folder-open" },
@@ -73,6 +75,8 @@ pub enum Pick {
     App(&'static str),
     /// Center the map on this area.
     GoTo(BBox),
+    /// The Download objects window, with this text.
+    Objects(String),
 }
 
 struct Item {
@@ -89,6 +93,7 @@ enum PickKind {
     App(&'static str),
     SearchPlaces(String),
     GoTo(BBox),
+    Objects(String),
 }
 
 type PlaceResult = Result<Vec<Place>, String>;
@@ -178,25 +183,34 @@ impl Palette {
         }
         if q.is_empty() {
             // fall through: show everything
-        } else if let Ok(id) = q.parse::<OsmId>() {
-            // Loaded: go there. Not loaded: get it from the server.
-            match editor.resolve(q) {
-                Ok(_) => items.push(Item {
+        } else if let (ids, bad) = OsmId::parse_list(q)
+            && !ids.is_empty()
+            && bad.is_empty()
+        {
+            // One loaded: go there. Else get them from the server, in the
+            // Download objects window (to see them and pick its options).
+            let loaded = (ids.len() == 1).then(|| ids[0].to_string()).filter(|id| editor.resolve(id).is_ok());
+            match loaded {
+                Some(id) => items.push(Item {
                     icon: "locate".into(),
                     label: trf("Go to {id}", &[("id", &id)]),
                     detail: tr("select and center").into(),
                     shortcut: None,
                     disabled: None,
-                    pick: PickKind::Action(ActionCall::new("selection.set", json!({ "ids": [q] }))),
+                    pick: PickKind::Action(ActionCall::new("selection.set", json!({ "ids": [id] }))),
                 }),
-                Err(_) => items.push(Item {
-                    icon: "cloud-download".into(),
-                    label: trf("Download {id}", &[("id", &id)]),
-                    detail: trf("from {server}", &[("server", &tr(&editor.data_server().name))]),
-                    shortcut: None,
-                    disabled: (id.id <= 0).then(|| tr("New objects aren't on the server").to_string()),
-                    pick: PickKind::Action(ActionCall::new("osm.download_object", json!({ "ids": [id.to_string()] }))),
-                }),
+                None => {
+                    let list = ids.iter().take(3).map(ToString::to_string).collect::<Vec<_>>().join(", ");
+                    let list = if ids.len() > 3 { format!("{list}, …") } else { list };
+                    items.push(Item {
+                        icon: "cloud-download".into(),
+                        label: trf("Download {id}…", &[("id", &list)]),
+                        detail: trf("from {server}", &[("server", &tr(&editor.data_server().name))]),
+                        shortcut: None,
+                        disabled: None,
+                        pick: PickKind::Objects(q.to_string()),
+                    });
+                }
             }
         }
         // A tag query: explicit syntax, or a bare word that exists in the data
@@ -440,6 +454,10 @@ impl Palette {
                 PickKind::App(id) => {
                     self.open = false;
                     Some(Pick::App(id))
+                }
+                PickKind::Objects(t) => {
+                    self.open = false;
+                    Some(Pick::Objects(t))
                 }
             }
         });

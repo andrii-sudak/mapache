@@ -52,7 +52,7 @@ impl StyleCatalog {
         let lang = crate::i18n::current();
         let mut pick = None;
         let mut open = true;
-        egui::Window::new(icons::with("palette", tr("JOSM map styles"))).id(egui::Id::unique("style_catalog")).open(&mut open).collapsible(false).default_size([560.0, 520.0]).show(ctx, |ui| {
+        crate::theme::window(ctx, icons::with("palette", tr("JOSM map styles")), egui::Id::unique("style_catalog")).open(&mut open).collapsible(false).default_size([560.0, 520.0]).show(ctx, |ui| {
             // What these are in an (i), as in Settings.
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(icons::with("search", tr("Find a style"))).desired_width(ui.available_width() - crate::theme::ROW));

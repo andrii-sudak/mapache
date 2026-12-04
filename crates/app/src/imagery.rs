@@ -38,6 +38,10 @@ pub struct Source {
     /// photo, historicphoto, map, osmbasedmap, elevation, other…
     pub category: String,
     pub best: bool,
+    /// Drawn over other imagery (labels, boundaries on a clear
+    /// background), as the editor-layer-index marks it: cycling the
+    /// imagery leaves it where it is.
+    pub overlay: bool,
     /// Coverage; None = worldwide.
     pub bbox: Option<BBox>,
     rings: Vec<Vec<LatLon>>,
@@ -162,6 +166,7 @@ impl Source {
             attribution: attribution.into(),
             category: category.into(),
             best: false,
+            overlay: false,
             bbox: None,
             rings: Vec::new(),
             needs_key: None,
@@ -364,6 +369,8 @@ pub struct SourceEntry {
     /// The projection asked of a WMS (EPSG code), if not Web Mercator.
     #[serde(default)]
     pub crs: Option<String>,
+    #[serde(default)]
+    pub overlay: bool,
 }
 
 impl Source {
@@ -389,6 +396,7 @@ impl Source {
             category: self.category.clone(),
             headers: self.headers.clone(),
             crs: self.crs.as_ref().map(|c| c.0.clone()),
+            overlay: self.overlay,
         }
     }
 
@@ -397,6 +405,7 @@ impl Source {
     pub fn from_entry(e: &SourceEntry, keys: &std::collections::BTreeMap<String, String>) -> Result<Source, String> {
         let mut s = Source::simple(&e.id, &e.name, &e.url, e.max_zoom, &e.attribution, &e.category);
         s.min_zoom = e.min_zoom;
+        s.overlay = e.overlay;
         s.kind = match e.kind.as_str() {
             "wms" => SourceKind::Wms,
             "bing" => SourceKind::Bing,
@@ -573,6 +582,7 @@ pub fn parse_catalog(json: &str) -> Result<Vec<Source>, String> {
             attribution: p["attribution"]["text"].as_str().unwrap_or("").to_string(),
             category: p["category"].as_str().unwrap_or("other").to_string(),
             best: p["best"].as_bool().unwrap_or(false) || p["best"].as_str() == Some("True"),
+            overlay: p["overlay"].as_bool().unwrap_or(false),
             bbox,
             rings,
             needs_key,
@@ -767,6 +777,11 @@ fn run_job(agent: &ureq::Agent, job: &Job, unwanted: &Mutex<HashSet<Key>>) -> Re
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch(agent, &job.url, &job.headers, job.cache.as_deref(), job.warp.as_ref())))
         .unwrap_or_else(|_| Err("imagery: the tile could not be read".into()))
+}
+
+/// Where the layer that was at `i` is after a reorder to `order`.
+pub fn moved(order: &[usize], i: usize) -> usize {
+    order.iter().position(|&o| o == i).unwrap_or(i)
 }
 
 pub struct Imagery {
@@ -1052,6 +1067,49 @@ impl Imagery {
             return;
         }
         self.layers.insert(i.min(self.layers.len()), ImageryLayer { name: source.name.clone(), source, visible: true, opacity: 1.0, offset: [0.0, 0.0] });
+    }
+
+    /// Move the layer at `from` to `to` (0: the bottom). Returns the new
+    /// order (each position: the layer that was there before), for what
+    /// keeps a layer's index (the open offset controls).
+    pub fn move_layer(&mut self, from: usize, to: usize) -> Option<Vec<usize>> {
+        let n = self.layers.len();
+        if from >= n || to >= n || from == to {
+            return None;
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        let i = order.remove(from);
+        order.insert(to, i);
+        self.reorder(&order);
+        Some(order)
+    }
+
+    /// JOSM's "Reorder imagery layers", to flip between imagery (a newer
+    /// and an older one): the top one goes to the bottom, the others move
+    /// up one. Overlays stay where they are. Returns the new order, as
+    /// [`move_layer`](Self::move_layer).
+    pub fn cycle(&mut self) -> Option<Vec<usize>> {
+        let slots: Vec<usize> = (0..self.layers.len()).filter(|&i| !self.layers[i].source.overlay).collect();
+        if slots.len() < 2 {
+            return None;
+        }
+        let mut order: Vec<usize> = (0..self.layers.len()).collect();
+        // Bottom to top: the last slot's layer goes to the first slot.
+        for (k, &slot) in slots.iter().enumerate() {
+            order[slot] = slots[(k + slots.len() - 1) % slots.len()];
+        }
+        self.reorder(&order);
+        Some(order)
+    }
+
+    /// The layers in `order` (each position: the index of the layer that
+    /// goes there); the offsets window follows its layer.
+    fn reorder(&mut self, order: &[usize]) {
+        let mut old: Vec<Option<ImageryLayer>> = std::mem::take(&mut self.layers).into_iter().map(Some).collect();
+        self.layers = order.iter().filter_map(|&i| old[i].take()).collect();
+        if let Some(w) = &mut self.offsets {
+            w.layer = moved(order, w.layer);
+        }
     }
 
     /// Add a catalog source: with the user's key when it needs one (Bing
@@ -1374,7 +1432,7 @@ impl Imagery {
         let catalog = self.catalog(ctx).cloned();
         let mut open = true;
         let mut add = None;
-        egui::Window::new(tr("Imagery for this area")).id(egui::Id::unique("imagery_browser_window")).open(&mut open).default_size([480.0, 520.0]).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, tr("Imagery for this area"), egui::Id::unique("imagery_browser_window")).open(&mut open).default_size([480.0, 520.0]).collapsible(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.browser.search).hint_text(crate::icons::with("search", tr("Search"))).desired_width(180.0));
                 for (label, icon, _) in CATEGORIES {
@@ -1460,7 +1518,7 @@ impl Imagery {
         let mut open = true;
         let mut apply = None;
         let name = self.layers.get(w.layer).map(|l| l.name.clone()).unwrap_or_default();
-        egui::Window::new(tr("Offsets others measured")).id(egui::Id::unique("imagery_offsets")).open(&mut open).default_width(420.0).show(ctx, |ui| {
+        crate::theme::window(ctx, tr("Offsets others measured"), egui::Id::unique("imagery_offsets")).open(&mut open).default_width(420.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(crate::theme::strong(&name, crate::theme::size::SECTION));
                 crate::theme::info(ui, trf("For {name}, within 10 km of the map's middle, from the Imagery Offset Database (offsets.textual.ru, as JOSM's plugin)", &[("name", &name)]));
@@ -1522,7 +1580,7 @@ impl Imagery {
         let mut open = true;
         let mut add = None;
         let title = if self.address.editing.is_some() { tr("Edit imagery") } else { tr("Imagery from an address") };
-        egui::Window::new(title).id(egui::Id::unique("imagery_address_window")).open(&mut open).default_width(460.0).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, title, egui::Id::unique("imagery_address_window")).open(&mut open).default_width(460.0).collapsible(false).show(ctx, |ui| {
             let f = &mut self.address;
 
             egui::Grid::new("imagery_address").num_columns(2).spacing([crate::theme::space::M, crate::theme::space::S]).show(ui, |ui| {
@@ -1592,6 +1650,33 @@ mod tests {
         assert_eq!(without_blank_tiles("https://x/MapServer/tile/{z}/{y}/{x}?token=a"), "https://x/MapServer/tile/{z}/{y}/{x}?token=a&blankTile=false");
         assert_eq!(without_blank_tiles("https://x/MapServer/tile/{z}/{y}/{x}?blankTile=true"), "https://x/MapServer/tile/{z}/{y}/{x}?blankTile=true");
         assert_eq!(without_blank_tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png"), "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    }
+
+    #[test]
+    fn layers_move_and_cycle_past_the_overlays() {
+        let mut im = Imagery::new(egui::Context::default());
+        let names = |im: &Imagery| im.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>().join(" ");
+        for (name, overlay) in [("A", false), ("B", false), ("Labels", true), ("C", false)] {
+            let mut s = Source::remote(name, &format!("http://127.0.0.1:9/{name}/{{z}}/{{x}}/{{y}}.png"), false);
+            s.overlay = overlay;
+            im.add(Arc::new(s));
+        }
+        // Bottom to top. The top one goes to the bottom, the overlay stays.
+        assert_eq!(names(&im), "A B Labels C");
+        let order = im.cycle().unwrap();
+        assert_eq!(names(&im), "C A Labels B");
+        assert_eq!(moved(&order, 3), 0, "C was on top, now at the bottom");
+        im.cycle();
+        im.cycle();
+        assert_eq!(names(&im), "A B Labels C", "three cycles: back as it was");
+        // Dragged: from the top to under Labels.
+        let order = im.move_layer(3, 1).unwrap();
+        assert_eq!(names(&im), "A C B Labels");
+        assert_eq!((moved(&order, 1), moved(&order, 3)), (2, 1));
+        assert!(im.move_layer(0, 0).is_none() && im.move_layer(0, 9).is_none());
+        // A session keeps the overlay mark.
+        let e = im.layers[3].source.entry(&Default::default());
+        assert!(Source::from_entry(&e, &Default::default()).unwrap().overlay);
     }
 
     #[test]

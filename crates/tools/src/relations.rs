@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use crate::{Category, Output, Tool, ToolInfo};
 
-/// Tags that stay on a way when its area moves to a multipolygon.
-const KEEP_ON_WAY: &[&str] = &["source", "created_by", "note", "fixme", "FIXME"];
+/// Tags that stay on a way when its area moves to a multipolygon: those
+/// about the edit, not the area.
+const KEEP_ON_WAY: &[&str] = mapache_core::edit::EDIT_NOTE_KEYS;
 
 /// Each way's role in the rings they make together, by nesting: rings
 /// inside an odd number of others are inner (true), the rest outer.

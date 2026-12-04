@@ -93,6 +93,7 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         (_, "heuristic") => one_of(&["empty_residential", "buildings_without_address", "streets_without_addresses", "reference"]),
         ("ontology.install", "format") => one_of(&["native", "turtle", "owl-xml", "jsonschema-osw"]),
         ("analysis.export", "format") => one_of(&["json", "csv", "geojson"]),
+        ("osm.download_object", "members" | "referrers") => t("boolean"),
         (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
         (_, "class" | "comment" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
         _ => return None,
@@ -316,6 +317,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("edit.set_coords", "Move nodes to coordinates", "Edit", "Place nodes at exact coordinates", None, &[("coords", "object {\"n1\": [lat, lon]}", true)], true),
         spec("edit.connect_node", "Connect node", "Edit", "Move a node onto another node (merging them) or onto a way (becoming a junction of it), in one step", None, &[("node", "node id", true), ("to", "node or way id", true), ("between", "[a, b]: the way segment, for a way", false), ("lat", "latitude on the way", false), ("lon", "longitude on the way", false)], true),
         spec("edit.insert_node", "Insert node into way", "Edit", "Insert a new or existing node into a way", None, &[("way", "way id", true), ("index", "position", true), ("node", "existing node id", false), ("lat", "latitude", false), ("lon", "longitude", false)], true),
+        spec("edit.remove_node", "Remove node from way", "Edit", "Take a node out of a way: it is deleted unless another way uses it. Refused when the way would be left too short, or when the node would go and has tags of its own or is in a relation", None, &[("way", "way id", true), ("node", "node id", true)], true),
         spec("edit.extend_way", "Extend way", "Edit", "Add nodes to the start or end of a way", None, &[("way", "way id", true), ("nodes", "list of ids or [lat, lon]", true), ("at_start", "add at the start", false)], true),
         spec("draw.node", "Add point", "Draw", "Create a standalone node", None, &[("lat", "latitude", true), ("lon", "longitude", true), ("tags", "object {key: value}", false)], true),
         spec("draw.rectangle", "Add rectangle", "Draw", "A rectangular area: one side from a to b, the opposite side through c (default tags building=yes); a_node / b_node: existing nodes to use as those corners (a wall shared with a neighbour); extend: grow that building by the rectangle instead, one area (a and b side by side on its wall)", None, &[("a", "[lat, lon]", true), ("b", "[lat, lon]", true), ("c", "[lat, lon] on the opposite side", true), ("a_node", "node id for corner a", false), ("b_node", "node id for corner b", false), ("a_on", "{way, index}: put corner a into that way at that position (a neighbour's wall)", false), ("b_on", "{way, index} for corner b", false), ("extend", "way id: the building to grow (a and b on its wall)", false), ("tags", "object {key: value}", false)], true),
@@ -351,7 +353,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("relation.move_members", "Move relation members", "Edit", "Move several members (e.g. a stop and its platform) together: taken out, then put back in their order at a position of the remaining list", None, &[("relation", "relation id", true), ("indices", "member positions", true), ("to", "position in the list without them", true)], true),
         spec("relation.remove_members", "Remove relation members", "Edit", "Remove the members at these positions", None, &[("relation", "relation id", true), ("indices", "member positions", true)], true),
         spec("relation.download_members", "Download missing members", "Data", "Downloads the members of the selected relations that aren't loaded yet, and the nodes of member ways, from the server the layer's data came from; for a route master, its routes come whole (members of other member relations stay as they are)", None, &[("ids", "relations; default: the selected ones", false)], true),
-        spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer", None, &[("ids", "list of ids like \"w123\"", true), ("new_layer", "download into a new layer instead", false)], true),
+        spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer; those the server has deleted or never had are said (the result lists downloaded, deleted with their last version, and missing), the others still come", None, &[("ids", "list of ids like \"w123\" (also \"way/123\" or an openstreetmap.org address)", true), ("new_layer", "download into a new layer instead", false), ("members", "relations with their members (default true)", false), ("referrers", "also the ways and relations that use them (default false)", false)], true),
         spec("osm.upload_check", "Check an unsure upload", "File", "When an upload stopped not knowing whether a part reached its changeset, uploads are refused until it is checked: this reads the changeset again. Arrived: the active layer gets the ids (when it holds those objects); not there: uploads can go on; still unknown: look at it on the server, then discard", None, &[("discard", "true: forget it without checking (you looked at the changeset and know)", false), ACCOUNT], false),
         spec("gpx.mine", "Your GPS traces", "Data", "The signed-in mapper's GPS traces on the server (private ones too): id, name, description, tags, visibility, when uploaded, where they start. Needs an account signed in allowing Mapache to read GPS traces", None, &[ACCOUNT], false),
         spec("gpx.open", "Open one of your GPS traces", "Data", "Download one of the mapper's GPS traces (see gpx.mine) and open it as a reference layer", None, &[("id", "the trace's id", true), ("name", "the layer's name (default the trace's)", false), ACCOUNT], true),
@@ -1737,6 +1739,23 @@ impl Editor {
                 let id = l.ds.osm_id(Prim::Node(n)).to_string();
                 self.commit(cmd, Some(vec![Prim::Node(n)]));
                 Ok(json!({ "id": id }))
+            }
+            "edit.remove_node" => {
+                let Prim::Way(w) = self.resolve(str_param(p, "way")?)? else { return Err("\"way\" is not a way".into()) };
+                let Prim::Node(n) = self.resolve(str_param(p, "node")?)? else { return Err("\"node\" is not a node".into()) };
+                let l = self.layer().ok_or("no layer")?;
+                if !l.ds.way(w).nodes.contains(&n) {
+                    return Err("the node is not on that way".into());
+                }
+                let (nodes, goes) = mapache_core::edit::node_removal(&l.ds, w, n)?;
+                let mut cmd = Command::new("Remove node from way");
+                cmd.push(Edit::WayNodes { way: w, nodes });
+                if goes {
+                    cmd.push(l.ds.delete_edit(Prim::Node(n)));
+                }
+                // The way stays selected, for the next one.
+                self.commit(cmd, Some(vec![Prim::Way(w)]));
+                Ok(json!({ "deleted": goes }))
             }
             "edit.extend_way" => {
                 let Prim::Way(w) = self.resolve(str_param(p, "way")?)? else { return Err("\"way\" is not a way".into()) };
@@ -3779,6 +3798,22 @@ mod tests {
     }
 
     #[test]
+    fn a_node_removed_from_its_way_goes_and_the_way_stays_selected() {
+        let mut e = ed();
+        let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.001], [0.0, 0.002]]})).unwrap();
+        let w = r["id"].as_str().unwrap().to_string();
+        let got = e.run_id("data.get", json!({"ids": [w]})).unwrap();
+        let mid = got[0]["nodes"][1].as_str().unwrap().to_string();
+        let r = e.run_id("edit.remove_node", json!({"way": w, "node": mid})).unwrap();
+        assert_eq!(r["deleted"], true);
+        let got = e.run_id("data.get", json!({"ids": [w]})).unwrap();
+        assert_eq!(got[0]["nodes"].as_array().unwrap().len(), 2);
+        let l = e.layer().unwrap();
+        assert_eq!(l.selection, [l.ds.find(w.parse().unwrap()).unwrap()]);
+        assert!(e.run_id("edit.remove_node", json!({"way": w, "node": mid})).is_err(), "not on the way any more");
+    }
+
+    #[test]
     fn a_node_twice_in_a_row_is_dropped() {
         let mut e = ed();
         let a = e.run_id("draw.node", json!({"lat": 0.0, "lon": 0.0})).unwrap()["id"].as_str().unwrap().to_string();
@@ -3863,13 +3898,22 @@ fn new_way(ds: &mut DataSet, cmd: &mut Command, pts: &[LatLon], closed: bool) ->
 
 /// `ids` as OSM ids of objects on a server (`"w123"`; new objects have
 /// none there).
+/// The objects `"ids"` names, each as people write it (`w123`, `way/123`,
+/// an openstreetmap.org address: `OsmId::parse_list`).
 pub(crate) fn object_ids(p: &Value) -> Result<Vec<OsmId>, String> {
     let ids: Vec<OsmId> = p
         .get("ids")
         .and_then(Value::as_array)
         .ok_or("missing \"ids\"")?
         .iter()
-        .map(|v| v.as_str().and_then(|s| s.parse::<OsmId>().ok()).ok_or_else(|| format!("not an id: {v}")))
+        .map(|v| {
+            let s = v.as_str().ok_or_else(|| format!("not an id: {v}"))?;
+            match OsmId::parse_list(s) {
+                (one, bad) if one.len() == 1 && bad.is_empty() => Ok(one[0]),
+                // "n-1" is an id (a new object's), refused below.
+                _ => s.parse::<OsmId>().map_err(|_| format!("not an id: {v}")),
+            }
+        })
         .collect::<Result<_, _>>()?;
     if ids.is_empty() || ids.iter().any(|i| i.id <= 0) {
         return Err("give ids of objects on the server, like \"w123\"".into());

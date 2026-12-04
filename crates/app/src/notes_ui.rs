@@ -122,7 +122,7 @@ impl Notes {
         // A new note.
         if let Some(at) = self.new_at {
             let mut open = true;
-            egui::Window::new(tr("New note")).id(egui::Id::unique("new_note_window")).open(&mut open).default_width(360.0).collapsible(false).show(ctx, |ui| {
+            crate::theme::window(ctx, tr("New note"), egui::Id::unique("new_note_window")).open(&mut open).default_width(360.0).collapsible(false).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(trf("At {lat}, {lon} (the blue pin)", &[("lat", &format!("{:.6}", at.lat())), ("lon", &format!("{:.6}", at.lon()))])).weak());
                     if ui.small_button(icons::with("map-pin", tr("Move pin"))).on_hover_text(tr("Then click on the map where the note should go")).clicked() {
@@ -162,7 +162,7 @@ impl Notes {
             return ask;
         };
         let mut open = true;
-        egui::Window::new(trf("Note {id}", &[("id", &id)])).id(egui::Id::unique("note_window")).open(&mut open).default_size([380.0, 420.0]).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, trf("Note {id}", &[("id", &id)]), egui::Id::unique("note_window")).open(&mut open).default_size([380.0, 420.0]).collapsible(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let (text, color) = if note.open { ("open", crate::theme::error(ui)) } else { ("resolved", crate::theme::good(ui)) };
                 ui.label(RichText::new(text).color(color).strong());

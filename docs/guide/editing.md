@@ -18,7 +18,8 @@ Ctrl+\\ / ⌘\\ toggles both. The tools that fit the selection stand in a column
 at the map's top left; hovering one, there or in the radial menu, previews its
 result. The **command bar** (Ctrl+K / ⌘K) searches actions, presets, places,
 coordinates (`19.43, -99.13`), tag queries (`highway=residential name~mayor`)
-and ids (`w123`, downloaded if not loaded).
+and ids (`w123`, or an openstreetmap.org address; one not loaded opens
+**Download Objects** with it).
 
 ## Selecting and moving around
 
@@ -52,6 +53,15 @@ data, or with the layer hidden, a drag always moves the map.
 - **Drag a node** onto another to merge them, onto a way to make a junction;
   **Alt / ⌥** places it freely, **⇧** slides it along its way. Drag the dot
   mid-segment of a selected way to add a node.
+- **Improving a way's shape** (as JOSM's Improve Way Accuracy, without
+  leaving the selection): with the way selected, **Alt / ⌥ + click** on one
+  of its nodes takes it out, and **Ctrl / ⌘ + click** on one of its
+  segments adds a node there. Holding the key, the map shows what the
+  click would do. A node other ways use only leaves this way; a node with
+  tags of its own (a `source` or a `note` don't count) or in a relation
+  isn't taken out, and the map says why. Some Linux desktops keep
+  Alt + click for moving windows; there you can change it in the
+  desktop's settings.
 - **Buildings**: B, then click a corner, the next corner and the width.
 
 ## Working on an area
@@ -71,6 +81,14 @@ data, or with the layer hidden, a drag always moves the map.
   When the instance you chose is busy, Mapache sends the query to the other
   public instances; to keep your queries on the one you chose, turn off **If
   it's busy, try the other public instances** there.
+- **Download Objects** (File menu, Layers → Add): objects by their ids, as
+  you paste them: `n123, w45, r6`, `way/45` or openstreetmap.org addresses,
+  each with its type. It shows what it understood before downloading, and
+  can bring relations with their members, the ways and relations that use
+  the objects, and put them in a new layer. The window stays open while
+  they come, with how it's going and a **Cancel** button; if some don't, it says which: deleted on the server (with
+  their last version and a **History** button) or never there. The rest
+  still come, selected. Correct the list and download again, or close it.
 - **Update Data** / **Update Selection** (File menu) fetch newer versions of
   what you haven't touched; **Download Parent Ways and Relations** what uses
   the selection, before editing at the edge of the downloaded area.

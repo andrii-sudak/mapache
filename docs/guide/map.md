@@ -11,6 +11,13 @@ Layers → Add offers OpenStreetMap Carto, Esri World Imagery and **Imagery for
 this area…** (the aerial photos and maps covering the map's center, best
 first). Imagery layers stack, each with its own opacity.
 
+- **Order:** point at an imagery layer and use its up and down arrows. To
+  flip between imagery (an older and a newer one), **Cycle imagery layers**
+  in the command palette puts the top one under the others; with Shortcuts
+  like JOSM it is the key left of 1.
+- **Maps made from OSM** (OpenStreetMap Carto and the like) are dimmed
+  where you have data downloaded, so your data stands out over the same
+  streets and names; aerial photos are left as they are.
 - **Offset:** click an imagery layer to shift it when it doesn't line up; the
   people button lists offsets other mappers measured nearby.
 - **Keys:** Mapbox Satellite, Thunderforest, Bing Maps Aerial and Azure Maps

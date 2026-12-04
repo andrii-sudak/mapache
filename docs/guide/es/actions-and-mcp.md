@@ -109,6 +109,7 @@ necesita una acción además de los datos abiertos.
 | Mover nodos a coordenadas | `edit.set_coords` | `coords` |  |
 | Conectar nodo | `edit.connect_node` | `node` `to` [`between`] [`lat`] [`lon`] |  |
 | Insertar nodo en vía | `edit.insert_node` | `way` `index` [`node`] [`lat`] [`lon`] |  |
+| Quitar nodo de la vía | `edit.remove_node` | `way` `node` |  |
 | Prolongar vía | `edit.extend_way` | `way` `nodes` [`at_start`] |  |
 | Pegar etiquetas | `edit.paste_tags` | `text` [`ids`] |  |
 | Copiar | `data.copy` |  |  |
@@ -167,7 +168,7 @@ necesita una acción además de los datos abiertos.
 | Obtener objetos | `data.get` | [`ids`] |  |
 | Cambios pendientes | `data.changes` |  |  |
 | Descargar miembros que faltan | `relation.download_members` | [`ids`] | red |
-| Descargar objetos por id | `osm.download_object` | `ids` [`new_layer`] | red |
+| Descargar objetos por id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`referrers`] | red |
 | Tus trazas GPS | `gpx.mine` | [`account`] | red |
 | Abrir una de tus trazas GPS | `gpx.open` | `id` [`name`] [`account`] | red |
 | Trazas GPS de una zona | `gpx.area` | `bbox` [`pages`] [`name`] | red |

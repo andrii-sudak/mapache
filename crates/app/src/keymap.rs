@@ -77,6 +77,10 @@ const JOSM: &[(&str, Option<&str>)] = &[
     ("view.go_to", Some("Cmd+J")),
     ("data.validate", Some("Shift+V")),
     ("app.changesets", Some("Cmd+Alt+C")),
+    ("app.download_object", Some("Cmd+Shift+O")),
+    ("app.open_reference", None),
+    // The key left of 1 (`, §, ², ^ by keyboard).
+    ("app.cycle_imagery", Some("Backtick")),
 ];
 
 pub fn parse(s: &str) -> Option<KeyboardShortcut> {

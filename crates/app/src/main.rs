@@ -46,6 +46,7 @@ mod outliner;
 mod pictures;
 mod photos;
 mod query_ui;
+mod download_object_ui;
 mod remote;
 mod agent;
 
@@ -337,6 +338,7 @@ struct App {
     wikidata_facts: Option<std::sync::mpsc::Receiver<()>>,
     /// "Download with a query" window.
     query_win: query_ui::QueryWindow,
+    object_win: download_object_ui::ObjectWindow,
     replace_win: replace_ui::ReplaceWindow,
     /// Wiki cards for keys and tags.
     wiki: wiki_ui::Wiki,
@@ -558,6 +560,7 @@ impl App {
             wikidata_facts: None,
             tool_params: Default::default(),
             query_win: Default::default(),
+            object_win: Default::default(),
             replace_win: Default::default(),
             wiki: Default::default(),
             style_catalog: Default::default(),
@@ -1286,6 +1289,20 @@ impl App {
         });
     }
 
+    /// Stop what is loading. Let go right away: a request waiting on the
+    /// server can't be interrupted, so its thread finishes on its own and
+    /// its result is dropped (it would arrive on a closed channel).
+    fn cancel_loading(&mut self) {
+        let Some(l) = self.loading.take() else { return };
+        l.progress.cancel();
+        if l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting() {
+            self.object_win.failed("cancelled");
+        }
+        self.remote_after = None;
+        self.set_status(trf("Cancelled: {what}", &[("what", &l.name)]));
+        self.start_next_load();
+    }
+
     fn poll_loading(&mut self) {
         let Some(l) = &self.loading else { return };
         let Some(result) = l.poll() else { return };
@@ -1294,6 +1311,11 @@ impl App {
             && e != "cancelled"
         {
             self.query_win.show_failed(q, e);
+        }
+        // Objects the Download objects window asked for: back to it.
+        let for_window = l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting();
+        if let (true, Err(e)) = (for_window, &result) {
+            self.object_win.failed(&i18n::tr_msg(e));
         }
         self.loading = None;
         let target = self.loading_for.take();
@@ -1339,6 +1361,7 @@ impl App {
                 // updates a layer goes to the one it was asked for.
                 let applied = if data { Some(self.editor.apply_download(fetched)) } else { self.on_target(target, |ed| ed.apply_download(fetched)) };
                 self.handle_events();
+                let mut value = serde_json::Value::Null;
                 if let Some(a) = applied {
                     if journal {
                         self.editor.record(call.clone());
@@ -1346,6 +1369,10 @@ impl App {
                     if let Some(then) = a.then {
                         self.queue_job_for(Job::Download(then), target);
                     }
+                    value = a.value;
+                }
+                if for_window {
+                    self.object_win.finished(&value);
                 }
                 if !had_layer && bounds.is_some() {
                     // First data: frame the downloaded area.
@@ -1358,8 +1385,9 @@ impl App {
                 }
                 if let Some((ids, tags, frame)) = self.remote_after.take() {
                     self.remote_select(ids, tags, frame);
-                } else if call.action == "osm.download_object" {
-                    // Objects asked for by id: selected (the editor did) and framed.
+                } else if call.action == "osm.download_object" && value["downloaded"].as_array().is_none_or(|d| !d.is_empty()) {
+                    // Objects asked for by id: selected (the editor did) and
+                    // framed, if any came (the window says which didn't).
                     self.zoom_to_selection();
                 }
             }
@@ -1568,11 +1596,11 @@ impl App {
                     self.run(ActionCall::new("osm.download", json!({ "bbox": bbox.swne(), "new_layer": new_layer, "server": server })));
                 }
             }
-            C::LoadObject { ids, new_layer, add_tags, changeset, server } => {
+            C::LoadObject { ids, new_layer, members, referrers, add_tags, changeset, server } => {
                 self.review.set_hints(changeset.comment);
                 let list: Vec<String> = ids.iter().map(ToString::to_string).collect();
                 self.remote_after = Some((ids, add_tags, true));
-                self.run(ActionCall::new("osm.download_object", json!({ "ids": list, "new_layer": new_layer, "server": server })));
+                self.run(ActionCall::new("osm.download_object", json!({ "ids": list, "new_layer": new_layer, "members": members, "referrers": referrers, "server": server })));
             }
             C::Import { url, read_only: true, name, origin, .. } => {
                 let task_url = mapache_editor::tasking::TaskArea::from_url(&url, None).map(|_| url.clone());
@@ -2406,6 +2434,7 @@ impl App {
             "app.download_along_selected" => self.editor.selected_feature().is_some_and(|f| !f.lines().is_empty()),
             "view.zoom_selection" => !self.editor.selection().is_empty() || self.editor.selected_feature().is_some(),
             "app.copy" => !self.editor.selection().is_empty(),
+            "app.cycle_imagery" => self.imagery.layers.iter().filter(|l| !l.source.overlay).count() > 1,
             "app.paste" | "app.paste_in_place" => self.editor.clipboard.is_some() && self.editor.layer().is_some(),
             _ if id.starts_with("app.") || id.starts_with("view.") || id.starts_with("ui.") => true,
             _ => self.editor.check(id).is_ok(),
@@ -2414,6 +2443,13 @@ impl App {
 
     fn run_app_command(&mut self, id: &str) {
         match id {
+            "app.cycle_imagery" => {
+                if let Some(order) = self.imagery.cycle() {
+                    self.outliner.imagery_reordered(&order);
+                    let top = self.imagery.layers.iter().rev().find(|l| !l.source.overlay).map(|l| l.name.clone()).unwrap_or_default();
+                    self.set_status(trf("{name} on top", &[("name", &top)]));
+                }
+            }
             "ui.palette" => self.palette.toggle(),
             "app.download_view" => {
                 let b = self.map.view_bbox();
@@ -2606,6 +2642,7 @@ impl App {
                 }
             }
             "app.query_download" => self.query_win.show(),
+            "app.download_object" => self.object_win.show(None),
             "app.add_preset_pack" => {
                 if let Some(p) = rfd::FileDialog::new().add_filter(tr("Presets (JOSM .xml, Mapache .json)"), &["xml", "json"]).pick_file() {
                     self.run(ActionCall::new("preset.add_pack", json!({ "path": p.to_string_lossy() })));
@@ -3515,6 +3552,7 @@ impl App {
         self.history_win = Default::default();
         self.wiki = Default::default();
         self.query_win = Default::default();
+        self.object_win = Default::default();
         self.notes = Default::default();
         let token = std::mem::take(&mut self.photos.mapillary_token);
         self.photos = Default::default();
@@ -4069,6 +4107,11 @@ impl eframe::App for App {
                 Some("imagery-address") => self.imagery.address.open = true,
                 // What quitting asks with unsaved edits (make some first).
                 Some("quit") => self.quit_asking = true,
+                // MAPACHE_OBJECTS: something typed in it.
+                Some("download-objects") => {
+                    self.object_win.show(std::env::var("MAPACHE_OBJECTS").ok().as_deref());
+                    self.object_win.press = std::env::var_os("MAPACHE_OBJECTS_RUN").is_some();
+                }
                 Some("query") => {
                     self.query_win.show();
                     // MAPACHE_QUERY: something typed in it; MAPACHE_QUERY_ERROR:
@@ -4522,15 +4565,11 @@ impl eframe::App for App {
             let mut open = true;
             let mut zoom_to: Option<BBox> = None;
             let screen = ctx.content_rect();
-            let center = screen.center();
             // Tall enough for the upload buttons without scrolling.
             let size = [900.0f32.min(screen.width() - 40.0), 760.0f32.min(screen.height() - 60.0)];
-            egui::Window::new(icons::with("cloud-upload", tr("Review changes")))
-                .id(egui::Id::unique("review_window"))
+            theme::window(&ctx, icons::with("cloud-upload", tr("Review changes")), egui::Id::unique("review_window"))
                 .open(&mut open)
                 .default_size(size)
-                .default_pos(center)
-                .pivot(egui::Align2::CENTER_CENTER)
                 .collapsible(false)
                 .show(&ctx, |ui| {
                 let server = self.settings.server();
@@ -4985,6 +5024,9 @@ impl eframe::App for App {
         if let Some(l) = &self.loading {
             // Esc cancels too (not uploads: the server must answer those).
             let mut cancel = l.cancellable() && !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Escape));
+            // Objects the Download objects window asked for: it shows how
+            // they are coming, in place of the card.
+            let in_window = self.object_win.open && l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting();
             let card = |ui: &mut egui::Ui, cancel: &mut bool| {
                     ui.set_width(360.0);
                     ui.label(theme::strong(l.name.clone(), theme::size::TITLE));
@@ -5022,28 +5064,20 @@ impl eframe::App for App {
             if l.is_upload() {
                 // Modal: nothing may change while the server applies the upload.
                 theme::modal(&ctx, "uploading", |ui| card(ui, &mut cancel));
-            } else {
+            } else if !in_window {
                 egui::Area::new(egui::Id::unique("loading")).fixed_pos(self.map.rect.center()).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).show(&ctx, |ui| {
                     theme::card_frame(ui.style()).show(ui, |ui| card(ui, &mut cancel));
                 });
             }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             if cancel {
-                // Let go right away: a request waiting on the server can't
-                // be interrupted, so its thread finishes on its own and its
-                // result is dropped (it would arrive on a closed channel).
-                l.progress.cancel();
-                let what = l.name.clone();
-                self.loading = None;
-                self.remote_after = None;
-                self.set_status(trf("Cancelled: {what}", &[("what", &what)]));
-                self.start_next_load();
+                self.cancel_loading();
             }
         }
 
         // ---------------- about (macOS uses the native panel)
         if self.show_about {
-            egui::Window::new(tr("About Mapache")).id(egui::Id::unique("about_window")).collapsible(false).resizable(false).open(&mut self.show_about).show(&ctx, |ui| {
+            crate::theme::window(&ctx, tr("About Mapache"), egui::Id::unique("about_window")).collapsible(false).resizable(false).open(&mut self.show_about).show(&ctx, |ui| {
                 ui.label(theme::strong(tr("Mapache"), 18.0));
                 ui.label(trf("Version {v}", &[("v", &version_label())]));
                 ui.label(tr("An accessible desktop OpenStreetMap editor, focused on data quality and ease of use."));
@@ -5110,6 +5144,21 @@ impl eframe::App for App {
                 self.map.pending_area = None;
             }
             self.run(ActionCall::new("osm.download_query", json!({ "bbox": area.swne(), "query": run.query, "new_layer": run.new_layer })));
+        }
+        let object_server = crate::servers::label(&self.editor.data_server());
+        // How its download is coming, when it is the one loading.
+        let object_stage = self.loading.as_ref().filter(|l| l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting()).map(|l| format!("{} · {:.0} s", l.stage(), l.started.elapsed().as_secs_f32()));
+        match self.object_win.ui(&ctx, &object_server, object_stage.as_deref()) {
+            Some(download_object_ui::Ask::Download(run)) => {
+                let ids = run.ids_json();
+                self.run(ActionCall::new("osm.download_object", json!({ "ids": ids, "new_layer": run.new_layer, "members": run.members, "referrers": run.referrers })));
+                // It waits for it, unless refused (an upload going on).
+                let queued = self.loading.as_ref().is_some_and(|l| l.objects.as_ref() == Some(&ids)) || self.open_queue.iter().any(|(j, _)| matches!(j, Job::Download(d) if d.call.action == "osm.download_object" && d.call.params["ids"] == ids));
+                self.object_win.started(queued.then_some(ids));
+            }
+            Some(download_object_ui::Ask::History(id)) => self.queue_job(Job::History(id)),
+            Some(download_object_ui::Ask::Cancel) => self.cancel_loading(),
+            None => {}
         }
         // Imagery of real places only on a map of them (ADR 0027).
         self.imagery_world();
@@ -5618,6 +5667,7 @@ impl eframe::App for App {
             }
             Some(Pick::App(id)) => app_cmds.push(id),
             Some(Pick::GoTo(b)) => self.zoom_target = Some(b),
+            Some(Pick::Objects(text)) => self.object_win.show(Some(&text)),
             None => {}
         }
 

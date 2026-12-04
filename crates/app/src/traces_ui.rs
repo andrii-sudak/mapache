@@ -69,7 +69,7 @@ impl TracesWindow {
             }
         }
         let mut open = self.open;
-        egui::Window::new(tr("Your GPS traces")).id(egui::Id::unique("traces_window")).open(&mut open).default_width(520.0).default_height(460.0).show(ctx, |ui| {
+        crate::theme::window(ctx, tr("Your GPS traces"), egui::Id::unique("traces_window")).open(&mut open).default_width(520.0).default_height(460.0).show(ctx, |ui| {
             let Some(a) = account else {
                 ui.label(crate::theme::hint(tr("Sign in (Settings → Services) to see your GPS traces.")));
                 return;

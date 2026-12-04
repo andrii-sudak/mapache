@@ -102,6 +102,46 @@ impl FromStr for OsmId {
     }
 }
 
+impl OsmId {
+    /// The objects on the server some text names, as people paste them:
+    /// `n123`, `w45`, `r6` (or `node123`), `node/123`, `way 45`, and
+    /// openstreetmap.org addresses (`…/way/45`, `…/relation/6/history`),
+    /// separated by commas, semicolons, spaces or lines. The type comes
+    /// from the letter, the word or the address. Each id once, in order;
+    /// then what isn't one (a number alone: its type unknown).
+    pub fn parse_list(text: &str) -> (Vec<OsmId>, Vec<String>) {
+        let tokens: Vec<&str> = text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()).collect();
+        let positive = |s: &str| s.parse::<i64>().ok().filter(|&n| n > 0);
+        let (mut ids, mut bad) = (Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < tokens.len() {
+            let t = tokens[i].to_ascii_lowercase();
+            i += 1;
+            // A type word, its number apart ("way 45").
+            if let (Some(kind), Some(id)) = (OsmType::parse(&t), tokens.get(i).and_then(|n| positive(n))) {
+                ids.push(OsmId { kind, id });
+                i += 1;
+                continue;
+            }
+            // An address or a path: a type word, then its number.
+            let parts: Vec<&str> = t.split(['/', '?', '#']).collect();
+            let in_path = parts.windows(2).find_map(|w| Some(OsmId { kind: OsmType::parse(w[0])?, id: positive(w[1])? }));
+            // The type glued to the number ("w45", "node123").
+            let glued = || {
+                let digits = t.find(|c: char| c.is_ascii_digit())?;
+                Some(OsmId { kind: OsmType::parse(&t[..digits])?, id: positive(&t[digits..])? })
+            };
+            match in_path.or_else(glued) {
+                Some(id) => ids.push(id),
+                None => bad.push(tokens[i - 1].to_string()),
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id));
+        (ids, bad)
+    }
+}
+
 pub mod flags {
     /// Changed locally since loading (needs upload / JOSM `action="modify"`).
     pub const MODIFIED: u8 = 1;
@@ -1444,6 +1484,15 @@ impl DataSet {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn object_lists_as_people_paste_them() {
+        let (ids, bad) = super::OsmId::parse_list("n1, W2;r3 node4\nway/5 relation 6 https://www.openstreetmap.org/way/7/history https://osm.org/node/8#map=19/1/2 w2 12 x9 n-3");
+        let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+        assert_eq!(ids, ["n1", "w2", "r3", "n4", "w5", "r6", "w7", "n8"], "each once, in order");
+        assert_eq!(bad, ["12", "x9", "n-3"], "a number alone, another letter, a new object");
+        assert_eq!(super::OsmId::parse_list("  "), (vec![], vec![]));
+    }
+
     use super::*;
 
     #[test]

@@ -134,6 +134,18 @@ impl RectSnap {
     }
 }
 
+/// What a click would do on a selected way with a key held (as JOSM's
+/// Improve Way Accuracy, without its mode): ⌥/Alt over one of its nodes
+/// takes it out, ⌘/Ctrl over one of its segments adds a node there. Shown
+/// by the pointer before the click.
+enum QuickEdit {
+    /// The way's new node list and whether the node goes too, or why not
+    /// (`mapache_core::edit::node_removal`).
+    Remove { way: WayIdx, node: NodeIdx, result: Result<(Vec<NodeIdx>, bool), &'static str> },
+    /// A node at `at`, before the node at `index`.
+    Add { way: WayIdx, index: usize, at: EastNorth },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Node(NodeIdx),
@@ -371,6 +383,8 @@ pub struct MapView {
     /// or its wall), if anywhere.
     rect_nodes: Vec<Option<RectSnap>>,
     pub hover: Option<Hit>,
+    /// What a click would do with the key held ([`QuickEdit`]).
+    quick: Option<QuickEdit>,
     pub hover_ll: Option<LatLon>,
     pub rect: Rect,
     pub frame_ms: f32,
@@ -496,6 +510,7 @@ impl Default for MapView {
             keys_elsewhere: false,
             rect_nodes: Vec::new(),
             hover: None,
+            quick: None,
             hover_ll: None,
             rect: Rect::NOTHING,
             frame_ms: 0.0,
@@ -710,6 +725,63 @@ impl MapView {
         out
     }
 
+    /// What a click at `p` would do on a selected way with `keys` held
+    /// ([`QuickEdit`]); nothing without one of them, or with Shift.
+    fn quick_edit(&self, ds: &DataSet, selection: &[Prim], p: Pos2, keys: egui::Modifiers) -> Option<QuickEdit> {
+        if keys.shift || keys.alt == keys.command {
+            return None;
+        }
+        let selected = |w: WayIdx| selection.contains(&Prim::Way(w)) && ds.is_live(Prim::Way(w));
+        match self.pick(ds, p, &FxHashSet::default())? {
+            Hit::Node(n) if keys.alt => {
+                let way = ds.ways_of(n).find(|&w| selected(w))?;
+                Some(QuickEdit::Remove { way, node: n, result: mapache_core::edit::node_removal(ds, way, n) })
+            }
+            Hit::Way(way, i, at) if keys.command && selected(way) => Some(QuickEdit::Add { way, index: i + 1, at }),
+            _ => None,
+        }
+    }
+
+    /// The [`QuickEdit`] a click would make: the node to go ringed and the
+    /// line without it, or the node to come; and a word by it.
+    fn draw_quick(&self, shapes: &mut Vec<Shape>, painter: &egui::Painter, ds: &DataSet, q: &QuickEdit) {
+        let cyan = Color32::from_rgb(90, 220, 255);
+        let (at, text) = match q {
+            QuickEdit::Remove { way, node, result } => {
+                let at = self.screen(ds, *node);
+                match result {
+                    Ok((_, goes)) => {
+                        // Its neighbours joined, dashed.
+                        let nodes = &ds.way(*way).nodes;
+                        let closed = ds.way(*way).is_closed();
+                        for (i, _) in nodes.iter().enumerate().filter(|(_, x)| **x == *node) {
+                            let prev = if i > 0 { Some(nodes[i - 1]) } else if closed { nodes.get(nodes.len().wrapping_sub(2)).copied() } else { None };
+                            let next = if i + 1 < nodes.len() { Some(nodes[i + 1]) } else if closed { nodes.get(1).copied() } else { None };
+                            if let (Some(a), Some(b)) = (prev, next) {
+                                shapes.extend(Shape::dashed_line(&[self.screen(ds, a), self.screen(ds, b)], Stroke::new(1.5, cyan), 6.0, 4.0));
+                            }
+                        }
+                        shapes.push(Shape::circle_stroke(at, 8.0, Stroke::new(2.0, crate::theme::ERROR)));
+                        (at, if *goes { crate::i18n::tr("Remove node") } else { crate::i18n::tr("Take out of this way (the other ways keep the node)") }.to_string())
+                    }
+                    Err(why) => {
+                        shapes.push(Shape::circle_stroke(at, 8.0, Stroke::new(2.0, Color32::from_gray(160))));
+                        (at, crate::i18n::trf("Can't remove it: {why}", &[("why", &crate::i18n::tr_msg(why))]))
+                    }
+                }
+            }
+            QuickEdit::Add { way, index, at } => {
+                let nodes = &ds.way(*way).nodes;
+                let p = self.to_screen(*at);
+                let (a, b) = (self.screen(ds, nodes[index - 1]), self.screen(ds, nodes[*index]));
+                shapes.extend(Shape::dashed_line(&[a, p, b], Stroke::new(1.5, cyan), 6.0, 4.0));
+                shapes.push(Shape::circle_filled(p, 4.0, cyan));
+                (p, crate::i18n::tr("Add node").to_string())
+            }
+        };
+        shapes.extend(map_tag(painter, text, None, |size| at + Vec2::new(12.0, -size.y - 8.0)));
+    }
+
     pub fn shows_vertices(&self) -> bool {
         self.scale < VERTEX_SCALE
     }
@@ -880,10 +952,12 @@ impl MapView {
         painter.rect_filled(self.rect, 0.0, c32(self.look.style.palette.background));
         let ppp = ui.ctx().pixels_per_point();
         // Maps drawn from OSM itself (OpenStreetMap Carto…) show the same
-        // streets, buildings and names as the data: veiled where the data
-        // is, so nothing shows twice; still there around it.
+        // streets, buildings and names as the data: dimmed where the data
+        // is, so the data stands out over them; still readable there (fully
+        // covered, the downloaded area looked like a black hole, #36), and
+        // as they are around it.
         let veil = editor.layer().filter(|l| l.visible).map(|l| self.area_cells(&l.ds, true)).unwrap_or_default();
-        let veil_color = c32(self.look.style.palette.background).gamma_multiply(0.96);
+        let veil_color = c32(self.look.style.palette.background).gamma_multiply(0.6);
         imagery.paint_all(&painter, self.rect, self.scale, ppp, |p| self.to_world(p), |e| self.to_screen(e), |painter, source| {
             if source.category == "osmbasedmap" {
                 for r in &veil {
@@ -1178,6 +1252,11 @@ impl MapView {
             _ => FxHashSet::default(),
         };
         self.hover = pointer.and_then(|p| self.pick(ds, p, &skip));
+        let keys = ui.input(|i| i.modifiers) | modifiers_hook();
+        self.quick = match (&self.gesture, pointer) {
+            (Gesture::Idle, Some(p)) if self.drawing.is_none() && self.rect_mode.is_none() => self.quick_edit(ds, &l.selection, p, keys),
+            _ => None,
+        };
         self.hover_ll = pointer.map(|p| LatLon::from_en(self.to_world(p)));
 
         // Cursor tells what the gesture will do.
@@ -1509,28 +1588,25 @@ impl MapView {
                     if !shift && self.marker_click(p) {
                         return;
                     }
-                    let data_hit = self.pick(ds, p, &FxHashSet::default());
-                    // ⌘/Ctrl + click on a node of a selected way: take it out
-                    // (JOSM's Improve Way Accuracy), the way staying selected
-                    // when it keeps enough nodes.
-                    let command = ui.input(|i| i.modifiers.command);
-                    if let (true, false, Some(Hit::Node(n))) = (command, shift, data_hit) {
-                        let owner = l.selection.iter().find_map(|&q| match q {
-                            Prim::Way(w) if ds.way(w).nodes.contains(&n) => Some(w),
-                            _ => None,
-                        });
-                        if let Some(w) = owner {
-                            let way = ds.way(w);
-                            let left = way.nodes.iter().filter(|&&x| x != n).count();
-                            if left >= if way.is_closed() { 4 } else { 2 } {
-                                let (nid, wid) = (ds.osm_id(Prim::Node(n)).to_string(), ds.osm_id(Prim::Way(w)).to_string());
-                                out.push(ActionCall::new("selection.set", json!({ "ids": [nid] })));
-                                out.push(ActionCall::new("tool.delete", Value::Null));
+                    // ⌥/Alt or ⌘/Ctrl on a selected way: what the pointer
+                    // showed (refused: it said why, nothing happens).
+                    if let Some(q) = &self.quick {
+                        match q {
+                            QuickEdit::Remove { way, node, result: Ok(_) } => {
+                                let (wid, nid) = (ds.osm_id(Prim::Way(*way)).to_string(), ds.osm_id(Prim::Node(*node)).to_string());
+                                out.push(ActionCall::new("edit.remove_node", json!({ "way": wid, "node": nid })));
+                            }
+                            QuickEdit::Remove { .. } => {}
+                            QuickEdit::Add { way, index, at } => {
+                                let (wid, ll) = (ds.osm_id(Prim::Way(*way)).to_string(), LatLon::from_en(*at));
+                                out.push(ActionCall::new("edit.insert_node", json!({ "way": wid, "index": index, "lat": ll.lat(), "lon": ll.lon() })));
+                                // The way stays selected, for the next one.
                                 out.push(ActionCall::new("selection.set", json!({ "ids": [wid] })));
-                                return;
                             }
                         }
+                        return;
                     }
+                    let data_hit = self.pick(ds, p, &FxHashSet::default());
                     match data_hit {
                         Some(h) if shift => out.push(ActionCall::new("selection.toggle", json!({ "ids": [ds.osm_id(h.prim()).to_string()] }))),
                         Some(h) => out.push(select(ds, &[h.prim()])),
@@ -3686,6 +3762,10 @@ impl MapView {
                 self.outline(&mut shapes, ds, h.prim(), c32(self.look.style.palette.hover), 2.0);
             }
         }
+        // ⌥/Alt or ⌘/Ctrl held on a selected way: what a click would do.
+        if let Some(q) = &self.quick {
+            self.draw_quick(&mut shapes, painter, ds, q);
+        }
         // Move ghost.
         if let Gesture::Move { nodes, delta, partners, .. } = &self.gesture {
             let moved: FxHashMap<NodeIdx, EastNorth> = nodes
@@ -4357,6 +4437,17 @@ pub fn photo_color(source: &str) -> Color32 {
 
 /// Test hook: MAPACHE_POINTER=lat,lon, the pointer there on the map while
 /// the real one is elsewhere (what it points at, for screenshots).
+/// Keys held as if pressed (`MAPACHE_MODIFIERS`: `alt` or `command`, UI
+/// checks of what a click would do).
+fn modifiers_hook() -> egui::Modifiers {
+    static KEYS: std::sync::OnceLock<egui::Modifiers> = std::sync::OnceLock::new();
+    *KEYS.get_or_init(|| match std::env::var("MAPACHE_MODIFIERS").as_deref() {
+        Ok("alt") => egui::Modifiers::ALT,
+        Ok("command") => egui::Modifiers::COMMAND,
+        _ => egui::Modifiers::NONE,
+    })
+}
+
 fn pointer_hook() -> Option<LatLon> {
     static AT: std::sync::OnceLock<Option<LatLon>> = std::sync::OnceLock::new();
     *AT.get_or_init(|| {

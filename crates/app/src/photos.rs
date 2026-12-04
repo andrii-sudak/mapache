@@ -760,7 +760,7 @@ impl Photos {
         let mut retry = false;
         let mut open = true;
         let title = if p.source == "Local" { std::path::Path::new(&p.page).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default() } else { trf("{source} photo", &[("source", &p.source)]) };
-        egui::Window::new(title).id(egui::Id::unique("photo_window")).open(&mut open).default_size([560.0, 420.0]).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, title, egui::Id::unique("photo_window")).open(&mut open).default_size([560.0, 420.0]).collapsible(false).show(ctx, |ui| {
             match self.pictures.get(&p.image) {
                 Some(Ok(tex)) => {
                     let w = ui.available_width();

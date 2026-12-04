@@ -104,6 +104,7 @@ besides the open data.
 | Move nodes to coordinates | `edit.set_coords` | `coords` |  |
 | Connect node | `edit.connect_node` | `node` `to` [`between`] [`lat`] [`lon`] |  |
 | Insert node into way | `edit.insert_node` | `way` `index` [`node`] [`lat`] [`lon`] |  |
+| Remove node from way | `edit.remove_node` | `way` `node` |  |
 | Extend way | `edit.extend_way` | `way` `nodes` [`at_start`] |  |
 | Paste tags | `edit.paste_tags` | `text` [`ids`] |  |
 | Copy | `data.copy` |  |  |
@@ -162,7 +163,7 @@ besides the open data.
 | Get objects | `data.get` | [`ids`] |  |
 | Pending changes | `data.changes` |  |  |
 | Download missing members | `relation.download_members` | [`ids`] | network |
-| Download objects by id | `osm.download_object` | `ids` [`new_layer`] | network |
+| Download objects by id | `osm.download_object` | `ids` [`new_layer`] [`members`] [`referrers`] | network |
 | Your GPS traces | `gpx.mine` | [`account`] | network |
 | Open one of your GPS traces | `gpx.open` | `id` [`name`] [`account`] | network |
 | GPS traces in an area | `gpx.area` | `bbox` [`pages`] [`name`] | network |

@@ -22,8 +22,9 @@ verdad (comparten nodos) y no solo se tocan.
   menú radial) ves una vista previa del resultado.
 - **Paleta de comandos** (Ctrl+K / ⌘K). Busca acciones, preajustes, lugares,
   coordenadas (`19.43, -99.13`), consultas de etiquetas
-  (`highway=residential name~mayor`) e identificadores (`w123`; si el objeto
-  no está cargado, lo descarga).
+  (`highway=residential name~mayor`) e identificadores (`w123`, o una
+  dirección de openstreetmap.org; si no está cargado, se abre **Descargar
+  objetos** con él).
 
 ## Seleccionar y moverse por el mapa
 
@@ -62,6 +63,15 @@ mapa.
   unirlo a ella. Con **Alt / ⌥** lo colocas donde quieras, sin engancharse; con
   **⇧** se desliza a lo largo de su vía. En una vía seleccionada, arrastra
   el punto central de un tramo para añadir un nodo ahí.
+- **Mejorar la forma de una vía** (como Improve Way Accuracy de JOSM, sin
+  salir de la selección): con la vía seleccionada, **Alt / ⌥ + clic** sobre
+  uno de sus nodos lo quita, y **Ctrl / ⌘ + clic** sobre uno de sus tramos
+  añade un nodo ahí. Mientras mantienes la tecla, el mapa te muestra qué
+  hará el clic. Si otras vías usan el nodo, solo sale de esta; si tiene
+  etiquetas propias (un `source` o un `note` no cuentan) o está en una
+  relación, no se quita y el mapa te dice por qué. Algunos escritorios de
+  Linux usan Alt + clic para mover ventanas; ahí puedes cambiarlo en los
+  ajustes del escritorio.
 - **Edificios**. Pulsa B y haz clic en una esquina, en la siguiente y luego
   donde acaba el ancho.
 
@@ -85,6 +95,15 @@ mapa.
   está saturada, Mapache manda la consulta a las demás instancias públicas;
   para que tus consultas vayan solo a la tuya, desmarca ahí **Si está
   saturada, probar las demás instancias públicas**.
+- **Descargar objetos** (menú Archivo, o Capas → Añadir). Descarga objetos
+  por su id, tal como los pegues: `n123, w45, r6`, `way/45` o direcciones de
+  openstreetmap.org, cada uno con su tipo. Antes de descargar te muestra lo
+  que entendió, y puede traer las relaciones con sus miembros, las vías y
+  relaciones que usan esos objetos, y ponerlos en una capa nueva. La ventana
+  sigue abierta mientras llegan, con el avance y un botón **Cancelar**; si alguno no llega, te dice cuál y por qué:
+  está borrado en el servidor (con su última versión y un botón
+  **Historial**) o nunca existió. Los demás se descargan igual y quedan
+  seleccionados. Puedes corregir la lista y volver a descargar, o cerrarla.
 - **Actualizar datos** / **Actualizar selección** (menú Archivo) traen la
   versión más reciente de lo que no has tocado. **Descargar vías y relaciones
   que lo usan** trae lo que usa la selección; conviene hacerlo antes de

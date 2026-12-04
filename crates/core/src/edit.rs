@@ -46,6 +46,29 @@ pub fn remove_nodes_from_way(nodes: &[NodeIdx], removed: &dyn Fn(NodeIdx) -> boo
     Some(v)
 }
 
+/// Tags about the edit, not the object (where it came from, a note, a
+/// fixme): an object with only these says nothing of its own (JOSM's
+/// "uninteresting" tags).
+pub const EDIT_NOTE_KEYS: &[&str] = &["source", "created_by", "note", "fixme", "FIXME"];
+
+/// Taking node `n` out of way `w` (Alt+click on a node of a selected way,
+/// as JOSM's Improve Way Accuracy): the way's new node list, and whether
+/// the node goes too (no other way uses it) or only leaves this way.
+/// Refused, with why, when the way would be left too short, or when the
+/// node would go and something would go with it: tags of its own, or a
+/// place in a relation.
+pub fn node_removal(ds: &DataSet, w: WayIdx, n: NodeIdx) -> Result<(Vec<NodeIdx>, bool), &'static str> {
+    let nodes = remove_nodes_from_way(&ds.way(w).nodes, &|x| x == n).ok_or("the way would be left with too few nodes")?;
+    let goes = !ds.ways_of(n).any(|o| o != w);
+    if goes && ds.tag_pairs(Prim::Node(n)).any(|(k, _)| !EDIT_NOTE_KEYS.contains(&k)) {
+        return Err("it has tags of its own");
+    }
+    if goes && !ds.relations_of(Prim::Node(n)).is_empty() {
+        return Err("it is in a relation");
+    }
+    Ok((nodes, goes))
+}
+
 impl Edit {
     /// The object it changes.
     pub fn prim(&self) -> Prim {
@@ -363,6 +386,24 @@ mod tests {
     use super::*;
     use crate::dataset::{Meta, OsmId, OsmType};
     use crate::geo::BBox;
+
+    #[test]
+    fn a_node_leaves_its_way_and_goes_unless_something_goes_with_it() {
+        let mut b = crate::testkit::Builder::new();
+        let [a, m, c, d] = [b.point(0.0, 0.0), b.point(0.0, 0.001), b.point(0.0, 0.002), b.point(0.001, 0.001)];
+        let crossing = b.node(0.0, 0.0015, &[("highway", "crossing")]);
+        let noted = b.node(0.0, 0.0017, &[("source", "survey"), ("fixme", "check")]);
+        let w = b.way(&[a, m, crossing, noted, c], &[("highway", "residential")]);
+        let other = b.way(&[m, d], &[("highway", "service")]);
+        let short = b.way(&[a, d], &[]);
+        let ds = b.done();
+        let (nodes, goes) = node_removal(&ds, w, m).unwrap();
+        assert_eq!((nodes, goes), (vec![a, crossing, noted, c], false), "shared: only out of this way");
+        assert_eq!(node_removal(&ds, w, noted).map(|(_, g)| g), Ok(true), "notes about the edit don't hold it");
+        assert_eq!(node_removal(&ds, w, crossing), Err("it has tags of its own"));
+        assert_eq!(node_removal(&ds, short, a), Err("the way would be left with too few nodes"));
+        assert!(node_removal(&ds, other, d).is_err());
+    }
 
     fn sample() -> (DataSet, NodeIdx, NodeIdx, WayIdx) {
         let mut ds = DataSet::new();

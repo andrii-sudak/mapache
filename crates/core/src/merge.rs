@@ -2,7 +2,8 @@
 //! into the active layer"), so an area can be grown piece by piece.
 //!
 //! Rules, per primitive (matched by OSM id):
-//! - not present locally → added;
+//! - not present locally → added (with [`DataSet::merge_live`], not if
+//!   the server has it deleted);
 //! - present only as an incomplete placeholder → filled in;
 //! - present and unmodified locally → replaced if the server version is
 //!   newer;
@@ -29,8 +30,9 @@ enum Action {
     Keep,
 }
 
-fn decide(local: Option<&Meta>, incoming: &Meta, stats: &mut MergeStats) -> Action {
+fn decide(local: Option<&Meta>, incoming: &Meta, add_deleted: bool, stats: &mut MergeStats) -> Action {
     match local {
+        None if !add_deleted && incoming.is_deleted() => Action::Keep,
         None => {
             stats.added += 1;
             Action::Add
@@ -77,6 +79,17 @@ impl Reindex {
 impl DataSet {
     /// Merge `other` (typically a fresh download) into `self`.
     pub fn merge(&mut self, other: &DataSet) -> MergeStats {
+        self.merge_with(other, true)
+    }
+
+    /// As [`merge`](Self::merge), but objects deleted on the server
+    /// (`visible="false"`) that `self` lacks are left out: asked for by
+    /// id, they are said, not added (a copy here is still marked deleted).
+    pub fn merge_live(&mut self, other: &DataSet) -> MergeStats {
+        self.merge_with(other, false)
+    }
+
+    fn merge_with(&mut self, other: &DataSet, add_deleted: bool) -> MergeStats {
         let mut stats = MergeStats::default();
         let user = |ds: &mut DataSet, m: &Meta| {
             let mut m = *m;
@@ -101,7 +114,7 @@ impl DataSet {
                 continue;
             }
             let local = self.find_node(n.meta.id);
-            match decide(local.map(|l| self.node(l).meta.get()).as_ref(), &n.meta.get(), &mut stats) {
+            match decide(local.map(|l| self.node(l).meta.get()).as_ref(), &n.meta.get(), add_deleted, &mut stats) {
                 Action::Keep => {}
                 Action::Add | Action::Replace => {
                     if let Some(l) = local.filter(|_| ix.incremental) {
@@ -121,7 +134,7 @@ impl DataSet {
                 continue;
             }
             let local = self.find_way(w.meta.id);
-            match decide(local.map(|l| self.way(l).meta.get()).as_ref(), &w.meta.get(), &mut stats) {
+            match decide(local.map(|l| self.way(l).meta.get()).as_ref(), &w.meta.get(), add_deleted, &mut stats) {
                 Action::Keep => {}
                 Action::Add | Action::Replace => {
                     if let Some(l) = local.filter(|_| ix.incremental) {
@@ -141,7 +154,7 @@ impl DataSet {
                 continue;
             }
             let local = self.find_relation(r.meta.id);
-            match decide(local.map(|l| self.relation(l).meta.get()).as_ref(), &r.meta.get(), &mut stats) {
+            match decide(local.map(|l| self.relation(l).meta.get()).as_ref(), &r.meta.get(), add_deleted, &mut stats) {
                 Action::Keep => {}
                 Action::Add | Action::Replace => {
                     if let Some(l) = local.filter(|_| ix.incremental) {
@@ -635,6 +648,25 @@ mod tests {
         assert_eq!(local.coord(n3).lat(), 30.0, "local edit kept");
         assert!(local.find_node(4).is_some());
         assert!(!local.meta(Prim::Node(local.find_node(4).unwrap())).is_modified());
+    }
+
+    #[test]
+    fn merge_live_leaves_out_what_the_server_deleted_unless_here() {
+        // The server: node 1 deleted (version 3), node 2 deleted, node 4 live.
+        let mut server = DataSet::new();
+        for (id, version, flags) in [(1, 3, flags::DELETED), (2, 2, flags::DELETED), (4, 1, 0)] {
+            server.load_node(Meta { id, version, flags, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 0.0));
+        }
+        server.finish_load();
+        let mut fresh = DataSet::new();
+        assert_eq!(fresh.merge_live(&server).added, 1);
+        assert!(fresh.find_node(1).is_none() && fresh.find_node(2).is_none(), "the deleted ones not added");
+        assert!(fresh.find_node(4).is_some());
+        // A copy here, older: marked deleted, as merge does.
+        let mut local = node_ds(&[(2, 1, 1.0)]);
+        local.merge_live(&server);
+        assert!(local.meta(Prim::Node(local.find_node(2).unwrap())).is_deleted());
+        assert!(local.find_node(1).is_none());
     }
 
     #[test]
