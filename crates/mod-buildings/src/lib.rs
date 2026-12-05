@@ -253,11 +253,7 @@ pub fn parts_of(ds: &DataSet, b: Prim) -> Vec<WayIdx> {
     found
 }
 
-/// A part below ground (layer < 0, location=underground): drawn only
-/// when asked.
-pub fn underground(ds: &DataSet, p: Prim) -> bool {
-    ds.layer(p).is_some_and(|l| l < 0) || ds.tag(p, "location") == Some("underground")
-}
+pub use mapache_core::building::underground;
 
 // ---- the panel
 

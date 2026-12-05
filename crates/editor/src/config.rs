@@ -21,7 +21,8 @@ pub struct Settings {
     pub map_style: String,
     #[serde(default)]
     pub filters: Vec<SavedFilter>,
-    /// Interface theme: "dark" (default) or "light".
+    /// Interface theme: "dark" (default), "light" or "system" (the
+    /// computer's, changing when it does).
     #[serde(default)]
     pub ui_theme: String,
     /// The interface's accent (selection, what is on), `#rrggbb`; empty:
@@ -110,6 +111,9 @@ pub struct Settings {
     /// Don't draw which way selected ways go.
     #[serde(default)]
     pub hide_way_direction: bool,
+    /// Don't mark the square corners of a selected closed way.
+    #[serde(default)]
+    pub hide_right_angles: bool,
     /// Don't mark one-way streets with arrows.
     #[serde(default)]
     pub hide_oneway_arrows: bool,

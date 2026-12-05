@@ -34,7 +34,23 @@ pub struct UploadResult {
 }
 
 impl DataSet {
+    /// What an upload would send, in its order. Worked out once per
+    /// generation (see `changes_cache`); a copy of it.
     pub fn changes(&self) -> Changes {
+        self.with_changes(Changes::clone)
+    }
+
+    /// `f` on what an upload would send, worked out first when the data
+    /// changed since.
+    pub(crate) fn with_changes<R>(&self, f: impl FnOnce(&Changes) -> R) -> R {
+        let mut cache = self.changes_cache.lock().unwrap_or_else(|e| e.into_inner());
+        match &*cache {
+            Some((g, c)) if *g == self.generation => f(c),
+            _ => f(&cache.insert((self.generation, self.work_out_changes())).1),
+        }
+    }
+
+    fn work_out_changes(&self) -> Changes {
         let mut c = Changes::default();
         let all = self
             .node_indices()
@@ -44,21 +60,16 @@ impl DataSet {
         let mut new_rels = Vec::new();
         for p in all {
             let m = self.meta(p);
-            if m.is_incomplete() {
+            if !m.is_to_upload() {
                 continue;
             }
-            match (m.is_new(), m.is_deleted(), m.is_modified()) {
-                (true, false, _) => match p {
+            match (m.is_new(), m.is_deleted()) {
+                (true, _) => match p {
                     Prim::Relation(r) => new_rels.push(r),
                     _ => c.created.push(p),
                 },
-                (true, true, _) => {} // created and deleted locally: never existed
-                // Deleted here and not uploaded yet (already-deleted server
-                // objects carry no MODIFIED flag).
-                (false, true, true) => c.deleted.push(p),
-                (false, true, false) => {}
-                (false, false, true) => c.modified.push(p),
-                (false, false, false) => {}
+                (false, true) => c.deleted.push(p),
+                (false, false) => c.modified.push(p),
             }
         }
         c.created.extend(self.children_first(new_rels).into_iter().map(Prim::Relation));
@@ -183,6 +194,35 @@ impl DataSet {
 mod tests {
     use super::*;
     use crate::{Edit, LatLon, Meta, Tags};
+
+    /// Asked again at the same generation: the same answer, worked out
+    /// once; after an edit, the new one. A trial's edits, undone, leave
+    /// nothing behind, though a later edit takes their generation again.
+    #[test]
+    fn changes_follow_edits_and_trials() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 3, ..Default::default() };
+        let a = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node(m(2), Tags::default(), LatLon::from_degrees(0.0, 0.001));
+        ds.finish_load();
+        assert!(ds.changes().is_empty() && !ds.has_changes_to_upload());
+        let undo = ds.apply_all(vec![Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, 0.0005) }]);
+        assert_eq!(ds.changes().modified, vec![Prim::Node(a)]);
+        assert!(ds.has_changes_to_upload());
+        ds.apply_all(undo);
+        assert!(!ds.has_changes_to_upload(), "undone: nothing to upload");
+        let kept = ds.changes_cache.lock().unwrap().as_ref().map(|c| c.0);
+        assert_eq!(kept, Some(ds.generation()), "what it found is kept, not searched again next time");
+        // A trial: b moved, seen, undone.
+        let t = ds.trial_start();
+        let undo = ds.apply_all(vec![Edit::Coord { node: b, coord: LatLon::from_degrees(0.0, 0.002) }]);
+        assert!(ds.changes().modified.contains(&Prim::Node(b)));
+        ds.apply_all(undo);
+        ds.trial_end(t);
+        // A real edit of a: its generation is the trial's.
+        ds.apply_all(vec![Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, 0.0007) }]);
+        assert!(!ds.changes().modified.contains(&Prim::Node(b)), "nothing of the trial: {:?}", ds.changes());
+    }
 
     #[test]
     fn changes_are_ordered_and_upload_results_apply() {

@@ -638,12 +638,16 @@ pub struct Area3d {
     pub below: bool,
     /// Far from the eye: small things can be left out, shapes simplified.
     pub far: bool,
+    /// Laid on the ground's elevation afterwards: what follows the ground
+    /// all along (a wall) has points where its surface bends
+    /// (`mapache_mod_view3d::terrain::along_ground`).
+    pub relief: bool,
 }
 
 impl Area3d {
     /// One square reaching `half` metres each way around `center`.
     pub fn around(center: mapache_core::LatLon, half: f64, below: bool) -> Area3d {
-        Area3d { origin: center, min: [-half, -half], max: [half, half], below, far: false }
+        Area3d { origin: center, min: [-half, -half], max: [half, half], below, far: false, relief: false }
     }
 
     /// Does this point (metres from the origin) belong here? Half-open,
@@ -736,6 +740,10 @@ pub struct Mesh3d {
     /// Rigid objects that sit on uneven ground together (a building's
     /// parts, by the building): (object, its group).
     pub seat_with: Vec<(Prim, Prim)>,
+    /// A group's footprint (its building's outline, metres from the
+    /// origin): it sits on the lowest ground under these points, the same
+    /// in every tile holding some of its parts.
+    pub feet: Vec<(Prim, Vec<[f32; 2]>)>,
     /// A normal at each corner of each triangle (as `tris`), for light
     /// that changes smoothly across them (the ground's slopes); empty:
     /// each face lit by its own.

@@ -3,9 +3,11 @@
 //! (`text`: comments, blocks, selector lists, declarations, quotes),
 //! selectors and their conditions (`select`: `Selector`, `Cond`, `Link`,
 //! `Kind`, `parse_selector`), and whether an object matches one
-//! (`matching`: `Selector::matches`, `Cond::holds`). What a block *does*
-//! (draw, warn, fix) stays with its reader.
+//! (`matching`: `Selector::matches`, `Cond::holds`), and expressions
+//! (`eval`: a style's `eval(…)`, a rule's `fixAdd: concat(…)`). What a
+//! block *does* (draw, warn, fix) stays with its reader.
 
+pub mod eval;
 pub mod matching;
 pub mod select;
 pub mod text;

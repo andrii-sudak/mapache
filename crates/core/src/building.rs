@@ -41,6 +41,17 @@ pub fn height(ds: &DataSet, p: Prim) -> Option<f64> {
     ds.tag(p, "height").and_then(metres).map(|m| m.min(TALLEST)).or_else(|| estimate(ds.tag(p, "building:levels"), ds.tag(p, "roof:levels"), ds.tag(p, "roof:height")))
 }
 
+/// Below the ground (`layer` < 0, `location=underground`): a car park,
+/// a part that is a cellar. Drawn only when what is below ground is.
+pub fn underground(ds: &DataSet, p: Prim) -> bool {
+    ds.layer(p).is_some_and(|l| l < 0) || ds.tag(p, "location") == Some("underground")
+}
+
+/// How far under the ground what is below ground stops (m): at the
+/// ground it would be level with whatever lies there, and the two would
+/// flicker in turns.
+pub const UNDER_GAP: f64 = 0.1;
+
 /// Where `p` starts above the ground (m): `min_height`, else its
 /// `building:min_level` × 3 m, else 0.
 pub fn base(ds: &DataSet, p: Prim) -> f64 {

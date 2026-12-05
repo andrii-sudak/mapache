@@ -954,7 +954,7 @@ mod relation_tests {
         ds.finish_load();
         let origin = LatLon::from_degrees(0.0, 0.0);
         let tile = |x0: f64, x1: f64| {
-            let area = Area3d { origin, min: [x0, -100.0], max: [x1, 100.0], below: false, far: false };
+            let area = Area3d { origin, min: [x0, -100.0], max: [x1, 100.0], below: false, far: false, relief: false };
             model::snapshot_in(&ds, &area.bbox(30.0)).mesh(&area, 100)
         };
         let whole = tile(-100.0, 100.0);
@@ -964,6 +964,34 @@ mod relation_tests {
         assert_eq!(w.tris.len() + e.tris.len(), whole.tris.len());
         // Without a height or levels: a guess.
         assert!(whole.tris.iter().any(|t| t.guessed) && whole.tris.iter().any(|t| !t.guessed));
+    }
+
+    #[test]
+    fn a_building_s_parts_in_two_tiles_have_its_whole_footprint() {
+        use mapache_editor::module::Area3d;
+        let mut ds = DataSet::new();
+        let mut id = 0;
+        // A building across x = 0, a part on each side.
+        let b = boxed(&mut ds, &mut id, 0.0, -0.0003, 0.0006, 0.0001, &[("building", "yes")]);
+        let west = boxed(&mut ds, &mut id, 0.0, -0.0003, 0.0003, 0.0001, &[("building:part", "yes"), ("height", "9")]);
+        let east = boxed(&mut ds, &mut id, 0.0, 0.00001, 0.00029, 0.0001, &[("building:part", "yes"), ("height", "20")]);
+        ds.finish_load();
+        let origin = LatLon::from_degrees(0.0, 0.0);
+        let tile = |x0: f64, x1: f64| {
+            let area = Area3d { origin, min: [x0, -100.0], max: [x1, 100.0], below: false, far: false, relief: false };
+            model::snapshot_in(&ds, &area.bbox(30.0)).mesh(&area, 100)
+        };
+        let (w, e) = (tile(-100.0, 0.0), tile(0.0, 100.0));
+        assert!(w.tris.iter().any(|t| t.prim == Prim::Way(west)) && e.tris.iter().any(|t| t.prim == Prim::Way(east)));
+        for (m, part) in [(&w, west), (&e, east)] {
+            assert!(m.seat_with.contains(&(Prim::Way(part), Prim::Way(b))));
+            let feet = m.feet.iter().find(|f| f.0 == Prim::Way(b)).map(|f| &f.1).expect("the building's footprint");
+            // From its west end to its east end (about ±33 m), in both tiles.
+            let xs = feet.iter().map(|q| q[0]);
+            let (lo, hi) = (xs.clone().fold(f32::MAX, f32::min), xs.fold(f32::MIN, f32::max));
+            assert!((lo + 33.4).abs() < 0.5 && (hi - 33.4).abs() < 0.5, "{lo} {hi}");
+        }
+        assert_eq!(w.feet, e.feet);
     }
 
     #[test]

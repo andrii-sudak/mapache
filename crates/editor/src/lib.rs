@@ -143,6 +143,13 @@ impl Layer {
     pub fn is_dirty(&self) -> bool {
         self.saved_at != Some(self.history.len_done())
     }
+    /// Edits that closing would lose: not saved since, and not on the
+    /// server either (something still to upload). What closing a layer,
+    /// quitting and a new session ask about. A new layer with nothing
+    /// drawn, or one whose edits are all uploaded, has none.
+    pub fn has_unsaved_edits(&self) -> bool {
+        self.is_dirty() && self.ds.has_changes_to_upload()
+    }
     /// Treat the current state as unsaved (e.g. recovered from an
     /// autosave).
     pub fn mark_unsaved(&mut self) {
@@ -169,6 +176,10 @@ pub enum Event {
     SelectionChanged,
     /// Something the user should read (status bar / toast).
     Message(String),
+    /// An action that failed, and why: what [`Editor::run`] returned,
+    /// for callers that don't show the error themselves. The app shows
+    /// it as a warning.
+    Error(String),
     /// A module's action asks the app to show something (`ActionOutput::show`):
     /// the action's id and what it returned.
     Show(String, serde_json::Value),
@@ -443,6 +454,8 @@ impl Editor {
         // `use_server` again then).
         mapache_io::geocode::set_endpoint(settings.server().nominatim());
         mapache_io::osm_auth::set_in_use(&settings.server());
+        // A rule's `inside("FR")` only on a map of real places (ADR 0027).
+        mapache_mapcss::matching::set_real_places(mapache_io::osm_auth::on_earth);
         Editor {
             preview_allocs: None,
             acting: None,

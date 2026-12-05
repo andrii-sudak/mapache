@@ -167,7 +167,7 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     for (conn, client) in &st.connected {
         ui.horizontal(|ui| {
             ui.label(icons::with("bot", client));
-            if ui.small_button(tr("Disconnect")).on_hover_text(tr("Stop this AI agent: its edits stay, and can be undone")).clicked() {
+            if ui.small_button(tr("Disconnect")).on_hover_text(tr("Stop this AI agent (its edits stay, and can be undone)")).clicked() {
                 out.push(Out::Disconnect(*conn));
             }
         });
@@ -176,7 +176,7 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_gap(ui);
     if crate::theme::collapsible_with(ui, "settings.agents.activity", tr("Recent activity"), Some(st.activity.len()), false, |_| {}) {
         if st.activity.is_empty() {
-            ui.label(crate::theme::hint(tr("Nothing yet: what agents do shows here.")));
+            ui.label(crate::theme::hint(tr("Nothing yet. What agents do shows here.")));
         } else {
             egui::ScrollArea::vertical().id_salt("agent_activity").max_height(180.0).show(ui, |ui| {
                 for a in &st.activity {

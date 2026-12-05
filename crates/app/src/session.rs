@@ -57,6 +57,10 @@ pub struct View3dState {
     pub pitch: f32,
     pub dist: f32,
     pub target: [f32; 3],
+    /// How high above the ground the target is (none in sessions kept
+    /// before it).
+    #[serde(default)]
+    pub lift: Option<f32>,
     /// shaded, color or wireframe.
     pub mode: String,
     /// What is below ground shown.

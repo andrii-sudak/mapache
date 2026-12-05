@@ -1,10 +1,18 @@
-//! MapCSS `eval(…)` expressions, as JOSM's styles use them: `tag(k)`,
-//! `prop(k)`, `concat(…)`, `cond(c, a, b)`, `any(…)`, `has_tag_key(k)`,
-//! `max`, `min`, `num`, `str`, `upper`, `lower`, `replace`, `length`,
-//! `equal`, `tr(…)`; numbers, strings, `+ - * / %`, comparisons,
-//! `&& || !` and `c ? a : b`. Unknown functions give nothing.
-
-use crate::mapcss::Props;
+//! MapCSS expressions, as JOSM's styles (`eval(…)`), validator rules
+//! (`fixAdd: concat(…)`) and conditions (`[count(split("|", tag(x))) > 2]`)
+//! use them: `tag(k)`, `prop(k)`, `concat(…)`, `cond(c, a, b)`, `any(…)`,
+//! `has_tag_key(k)`, `number_of_tags()`, `max`, `min`, `mod`, `num`,
+//! `round`, `str`, `upper`, `lower`, `trim`, `replace`, `length`,
+//! `equal`, `tr(…)`, `regexp_match(re, s)` with `get(list, i)`,
+//! `split(sep, s)`, `count`, `uniq_list`, `join_list`, `tag_regex(re)`,
+//! `siunit_length`, `URL_decode`; numbers, strings, `+ - * / %`,
+//! comparisons (`=` is `==`), `&& || !` and `c ? a : b`. A function of
+//! the object's place (`waylength()`, `parent_tag(k)`…) is asked of the
+//! caller ([`Ctx::obj`]); one nobody knows gives nothing.
+//!
+//! As in JOSM, a function given nothing (a missing tag) gives nothing,
+//! save `any`, `coalesce`, `concat`, `cond`, `tr`, `max`, `min`; and so
+//! does a comparison, which a condition takes as false.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -22,6 +30,9 @@ pub enum Val {
     Num(f64),
     Str(String),
     Bool(bool),
+    /// What `regexp_match` gives (the whole match, then each group),
+    /// `split`, `tag_regex`, a parent's values or objects (their ids).
+    List(Vec<String>),
     Null,
 }
 
@@ -35,6 +46,7 @@ impl Val {
             Val::Num(n) => format!("{n}"),
             Val::Str(s) => s.clone(),
             Val::Bool(b) => b.to_string(),
+            Val::List(l) => l.join(";"),
             Val::Null => String::new(),
         }
     }
@@ -43,26 +55,100 @@ impl Val {
             Val::Num(n) => Some(*n),
             Val::Str(s) => s.trim().parse().ok(),
             Val::Bool(b) => Some(*b as u8 as f64),
-            Val::Null => None,
+            Val::List(_) | Val::Null => None,
         }
     }
-    fn truthy(&self) -> bool {
+    /// As a condition takes it: true, a number not 0, a text not empty
+    /// nor `false`, `no`, `0`; a list not empty.
+    pub fn truthy(&self) -> bool {
         match self {
             Val::Bool(b) => *b,
             Val::Num(n) => *n != 0.0,
             Val::Str(s) => !s.is_empty() && !matches!(s.as_str(), "false" | "no" | "0"),
+            Val::List(l) => !l.is_empty(),
             Val::Null => false,
         }
     }
 }
 
-/// What an expression can read: the object's tags and the properties
-/// cascaded so far.
+/// What an expression can read: the object's tags, a style's
+/// properties cascaded so far (`prop(k)`, `prop(k, "default")` for the
+/// default subpart's), none in validator rules; and the functions of the
+/// object's place in the map (`waylength()`, `parent_tag(k)`…), which
+/// `obj` answers given the name and the values given it, or `None`.
 pub struct Ctx<'a> {
     pub tags: &'a [(&'a str, &'a str)],
-    pub props: &'a Props,
-    /// The default subpart's, for `prop(k, default)` in another subpart.
-    pub base: Option<&'a Props>,
+    pub prop: &'a dyn Fn(&str, &str) -> Val,
+    pub obj: &'a dyn Fn(&str, &[Val]) -> Option<Val>,
+}
+
+impl<'a> Ctx<'a> {
+    /// Only the tags: no style properties, no map around.
+    pub fn of_tags(tags: &'a [(&'a str, &'a str)]) -> Self {
+        Ctx { tags, prop: &no_prop, obj: &no_obj }
+    }
+}
+
+/// No style properties.
+pub fn no_prop(_: &str, _: &str) -> Val {
+    Val::Null
+}
+
+/// No map around the object.
+pub fn no_obj(_: &str, _: &[Val]) -> Option<Val> {
+    None
+}
+
+/// The functions [`eval`] knows by itself.
+pub const FUNCTIONS: &[&str] = &[
+    "tag", "prop", "has_tag_key", "number_of_tags", "concat", "cond", "any", "coalesce", "max", "min", "mod", "num", "to_float", "to_double", "to_int", "round", "str", "tr", "upper", "lower", "trim", "URL_decode", "regexp_match", "get", "split", "count", "uniq_list", "join_list", "tag_regex", "siunit_length", "eval", "println", "replace", "length", "equal", "not", "boolean",
+];
+
+/// Those that give something when given nothing (JOSM's
+/// `@NullableArguments`, and its own `cond`, `max`, `min`).
+const NULLABLE: &[&str] = &["any", "coalesce", "concat", "cond", "tr", "println", "max", "min", "parent_osm_primitives"];
+
+impl Expr {
+    /// The same expression, its string literals changed by `f` (a rule's
+    /// `{0.key}` filled in for the object at hand).
+    pub fn map_strings(&self, f: &dyn Fn(&str) -> String) -> Expr {
+        let m = |e: &Expr| Box::new(e.map_strings(f));
+        match self {
+            Expr::Str(s) => Expr::Str(f(s)),
+            Expr::Num(n) => Expr::Num(*n),
+            Expr::Call(n, args) => Expr::Call(n.clone(), args.iter().map(|a| a.map_strings(f)).collect()),
+            Expr::Bin(op, a, b) => Expr::Bin(op.clone(), m(a), m(b)),
+            Expr::Not(x) => Expr::Not(m(x)),
+            Expr::Neg(x) => Expr::Neg(m(x)),
+            Expr::If(c, a, b) => Expr::If(m(c), m(a), m(b)),
+        }
+    }
+
+    /// The names of the functions it calls, inner ones too.
+    pub fn calls(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        self.each_call(&mut out);
+        out
+    }
+    fn each_call<'e>(&'e self, out: &mut Vec<&'e str>) {
+        match self {
+            Expr::Num(_) | Expr::Str(_) => {}
+            Expr::Call(n, args) => {
+                out.push(n.as_str());
+                args.iter().for_each(|a| a.each_call(out));
+            }
+            Expr::Bin(_, a, b) => {
+                a.each_call(out);
+                b.each_call(out);
+            }
+            Expr::Not(x) | Expr::Neg(x) => x.each_call(out),
+            Expr::If(c, a, b) => {
+                c.each_call(out);
+                a.each_call(out);
+                b.each_call(out);
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ parsing
@@ -112,6 +198,10 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
             if ["==", "!=", "<=", ">=", "&&", "||"].contains(&two.as_str()) {
                 out.push(Tok::Op(two));
                 i += 2;
+            } else if ch == '=' {
+                // `[mod(tag(lanes), 2) = 0]`: the same as `==`.
+                out.push(Tok::Op("==".into()));
+                i += 1;
             } else if "+-*/%<>!?:(),".contains(ch) {
                 out.push(Tok::Op(ch.to_string()));
                 i += 1;
@@ -224,25 +314,6 @@ pub fn parse(s: &str) -> Result<Expr, String> {
 
 // ----------------------------------------------------------------- evaluating
 
-fn prop(props: &Props, k: &str) -> Val {
-    let color = |c: Option<crate::style::Rgba>| c.map_or(Val::Null, |c| Val::Str(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])));
-    let num = |v: Option<f32>| v.map_or(Val::Null, |n| Val::Num(n as f64));
-    match k {
-        "width" => num(props.width),
-        "color" => color(props.color),
-        "opacity" => num(props.opacity),
-        "fill-color" => color(props.fill),
-        "fill-opacity" => num(props.fill_opacity),
-        "casing-width" => num(props.casing_width),
-        "casing-color" => color(props.casing_color),
-        "symbol-size" => num(props.symbol_size),
-        "font-size" => num(props.font_size),
-        "z-index" => num(props.z_raw),
-        "icon-image" => props.icon.clone().map_or(Val::Null, Val::Str),
-        _ => Val::Null,
-    }
-}
-
 pub fn eval(e: &Expr, cx: &Ctx) -> Val {
     let tag = |k: &str| cx.tags.iter().find(|(tk, _)| *tk == k).map(|(_, v)| v.to_string());
     match e {
@@ -262,6 +333,8 @@ pub fn eval(e: &Expr, cx: &Ctx) -> Val {
             match op.as_str() {
                 "&&" => Val::Bool(x.truthy() && y.truthy()),
                 "||" => Val::Bool(x.truthy() || y.truthy()),
+                // A comparison with nothing is nothing (false in a condition).
+                "==" | "!=" | "<" | ">" | "<=" | ">=" if x.is_null() || y.is_null() => Val::Null,
                 "==" => Val::Bool(match (x.num(), y.num()) {
                     (Some(p), Some(q)) => p == q,
                     _ => x.to_text() == y.to_text(),
@@ -290,14 +363,19 @@ pub fn eval(e: &Expr, cx: &Ctx) -> Val {
         }
         Expr::Call(f, args) => {
             let v: Vec<Val> = args.iter().map(|a| eval(a, cx)).collect();
+            if v.iter().any(Val::is_null) && !NULLABLE.contains(&f.as_str()) {
+                return Val::Null;
+            }
             let s = |i: usize| v.get(i).map(Val::to_text).unwrap_or_default();
+            let list = |i: usize| match v.get(i) {
+                Some(Val::List(l)) => Some(l),
+                _ => None,
+            };
             match f.as_str() {
                 "tag" => tag(&s(0)).map_or(Val::Null, Val::Str),
-                "prop" => match (s(1).as_str(), cx.base) {
-                    ("default", Some(base)) => prop(base, &s(0)),
-                    _ => prop(cx.props, &s(0)),
-                },
+                "prop" => (cx.prop)(&s(0), &s(1)),
                 "has_tag_key" => Val::Bool(tag(&s(0)).is_some()),
+                "number_of_tags" => Val::Num(cx.tags.len() as f64),
                 "concat" => Val::Str(v.iter().map(Val::to_text).collect()),
                 "cond" => {
                     if v.first().is_some_and(Val::truthy) {
@@ -309,8 +387,13 @@ pub fn eval(e: &Expr, cx: &Ctx) -> Val {
                 "any" | "coalesce" => v.into_iter().find(|x| !x.is_null()).unwrap_or(Val::Null),
                 "max" => v.iter().filter_map(Val::num).reduce(f64::max).map_or(Val::Null, Val::Num),
                 "min" => v.iter().filter_map(Val::num).reduce(f64::min).map_or(Val::Null, Val::Num),
+                "mod" => match (v.first().and_then(Val::num), v.get(1).and_then(Val::num)) {
+                    (Some(a), Some(b)) if b != 0.0 => Val::Num(a % b),
+                    _ => Val::Null,
+                },
                 "num" | "to_float" | "to_double" => v.first().and_then(Val::num).map_or(Val::Null, Val::Num),
                 "to_int" => v.first().and_then(Val::num).map_or(Val::Null, |n| Val::Num(n.trunc())),
+                "round" => v.first().and_then(Val::num).map_or(Val::Null, |n| Val::Num(n.round())),
                 "str" | "tr" => {
                     // tr("{0} m", x): placeholders filled in.
                     let mut t = s(0);
@@ -321,12 +404,46 @@ pub fn eval(e: &Expr, cx: &Ctx) -> Val {
                 }
                 "upper" => Val::Str(s(0).to_uppercase()),
                 "lower" => Val::Str(s(0).to_lowercase()),
+                "trim" => Val::Str(s(0).trim().to_string()),
+                "URL_decode" => Val::Str(mapache_core::text::percent_decode(&s(0), true)),
+                // The whole match and each group, or nothing.
+                "regexp_match" => match regex::Regex::new(&s(0)).ok().and_then(|re| re.captures(&s(1)).map(|c| c.iter().map(|g| g.map_or(String::new(), |g| g.as_str().to_string())).collect())) {
+                    Some(l) => Val::List(l),
+                    None => Val::Null,
+                },
+                "get" => match (list(0), v.get(1).and_then(Val::num)) {
+                    (Some(l), Some(i)) if i.round() >= 0.0 => l.get(i.round() as usize).cloned().map_or(Val::Null, Val::Str),
+                    _ => Val::Null,
+                },
+                "split" => Val::List(s(1).split(&s(0)).map(str::to_string).collect()),
+                "count" => list(0).map_or(Val::Null, |l| Val::Num(l.len() as f64)),
+                "uniq_list" => list(0).map_or(Val::Null, |l| {
+                    let mut out: Vec<String> = Vec::new();
+                    for x in l {
+                        if !out.contains(x) {
+                            out.push(x.clone());
+                        }
+                    }
+                    Val::List(out)
+                }),
+                "join_list" => list(1).map_or(Val::Null, |l| Val::Str(l.join(&s(0)))),
+                // The values of the keys some part of which matches; flags
+                // as `"i"`.
+                "tag_regex" => match regex::Regex::new(&format!("{}{}", if s(1).is_empty() { String::new() } else { format!("(?{})", s(1)) }, s(0))) {
+                    Ok(re) => Val::List(cx.tags.iter().filter(|(k, _)| re.is_match(k)).map(|(_, v)| v.to_string()).collect()),
+                    Err(_) => Val::Null,
+                },
+                // A length in metres, or nothing.
+                "siunit_length" => mapache_core::measure::metres_any_unit(&s(0)).map_or(Val::Null, Val::Num),
+                "eval" => v.first().cloned().unwrap_or(Val::Null),
+                // A debugging aid in JOSM: its value as it is.
+                "println" => v.first().cloned().unwrap_or(Val::Null),
                 "replace" => Val::Str(s(0).replace(&s(1), &s(2))),
                 "length" => Val::Num(s(0).chars().count() as f64),
                 "equal" => Val::Bool(s(0) == s(1)),
                 "not" => Val::Bool(!v.first().is_some_and(Val::truthy)),
                 "boolean" => Val::Bool(v.first().is_some_and(Val::truthy)),
-                _ => Val::Null,
+                _ => (cx.obj)(f, &v).unwrap_or(Val::Null),
             }
         }
     }
@@ -337,8 +454,8 @@ mod tests {
     use super::*;
 
     fn run(src: &str, tags: &[(&str, &str)]) -> String {
-        let props = Props { width: Some(2.0), ..Default::default() };
-        eval(&parse(src).unwrap(), &Ctx { tags, props: &props, base: None }).to_text()
+        let prop = |k: &str, _: &str| if k == "width" { Val::Num(2.0) } else { Val::Null };
+        eval(&parse(src).unwrap(), &Ctx { tags, prop: &prop, obj: &no_obj }).to_text()
     }
 
     #[test]
@@ -351,5 +468,42 @@ mod tests {
         assert_eq!(run("any(tag(missing), tag(ref))", &t), "12");
         assert_eq!(run(r#"tr("{0} lanes", tag(lanes))"#, &t), "3 lanes");
         assert!(parse("concat(").is_err());
+    }
+
+    #[test]
+    fn what_validator_rules_use() {
+        let t = [("wikipedia", "en:wiki/New_York%20City"), ("ele", "123.456"), ("height", "2,5")];
+        let w = r#"regexp_match("(?i)^([-a-z]+:)wiki/(.*)$", tag("wikipedia"))"#;
+        assert_eq!(run(&format!("concat(get({w}, 1), trim(replace(URL_decode(get({w}, 2)), \"_\", \" \")))"), &t), "en:New York City");
+        assert_eq!(run(r#"get(regexp_match("^x(.)$", tag("ele")), 1)"#, &t), "");
+        assert_eq!(run(r#"concat("ele=", round(tag("ele") * 100) / 100)"#, &t), "ele=123.46");
+        assert_eq!(run(r#"concat("height", "=", replace(tag("height"), ",", "."))"#, &t), "height=2.5");
+        assert_eq!(run(r#"println(upper("a"))"#, &t), "A");
+        assert_eq!(run(r#"URL_decode("caf%C3%A9+au%2")"#, &t), "café au%2");
+        // String literals filled in (a rule's `{0.key}`).
+        let e = parse(r#"tag("{0.key}")"#).unwrap().map_strings(&|s| s.replace("{0.key}", "height"));
+        assert_eq!(eval(&e, &Ctx::of_tags(&t)).to_text(), "2,5");
+    }
+
+    #[test]
+    fn what_rule_conditions_use() {
+        let t = [("lanes", "3"), ("turn:lanes", "left|through|right"), ("vending", "drinks;food;drinks"), ("placement:forward", "transition"), ("placement:backward", "transition"), ("maxspeed", "30 mph"), ("height", "12'6\""), ("roof:height", "0 m")];
+        let yes = |src: &str| eval(&parse(src).unwrap(), &Ctx::of_tags(&t)) == Val::Bool(true);
+        assert!(yes(r#"tag(lanes) = eval(count(split("|", tag("turn:lanes"))))"#));
+        assert!(yes(r#"mod(tag(lanes), 2) = 1"#));
+        assert!(yes(r#"count(uniq_list(split(";", tag("vending")))) == 2"#));
+        assert!(yes(r#"join_list("", uniq_list(tag_regex("^placement:.*$"))) == transition"#));
+        assert!(yes(r#"get(split(" ", tag(maxspeed)), 0) > 20"#));
+        assert!(yes(r#"number_of_tags() = 8"#));
+        assert!(yes(r#"siunit_length(tag(height)) < 3.82 && siunit_length(tag("roof:height")) == 0"#));
+        // A missing tag: nothing, so neither = nor != holds.
+        assert!(!yes(r#"tag(lanes) != eval(count(split("|", tag("change:lanes"))))"#));
+        assert!(!yes(r#"tag(lanes) == eval(count(split("|", tag("change:lanes"))))"#));
+        assert!(!yes(r#"tag("voltage:secondary") < tag("voltage:primary")"#));
+        assert!(yes(r#"any(tag(layer), "0") = "0""#));
+        // The map around is asked for.
+        let obj = |f: &str, a: &[Val]| (f == "parent_tag" && a == [Val::Str("amenity".into())]).then(|| Val::Str("school".into()));
+        assert_eq!(eval(&parse(r#"parent_tag("amenity")"#).unwrap(), &Ctx { tags: &t, prop: &no_prop, obj: &obj }).to_text(), "school");
+        assert_eq!(parse(r#"count(parent_tags(x)) == 0 || tag(a)"#).unwrap().calls(), ["count", "parent_tags", "tag"]);
     }
 }

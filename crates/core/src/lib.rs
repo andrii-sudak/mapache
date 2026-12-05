@@ -12,6 +12,7 @@
 //! with sizes, `Flat` for many points; no metres-a-degree constants,
 //! `geo::ground_scale` only for tolerances and drawing).
 
+pub mod borders;
 pub mod building;
 pub mod changes;
 pub mod colour;

@@ -372,7 +372,7 @@ impl ReviewPanel {
                     });
                 }
                 None if !acc.can_sign_in => {
-                    ui.label(crate::theme::hint(tr("This build can't sign in to this server: it was built without an app registration there.")));
+                    ui.label(crate::theme::hint(tr("This build can't sign in to this server, as it was built without an app registration there.")));
                 }
                 None => {
                     ui.horizontal(|ui| {
@@ -418,7 +418,7 @@ impl ReviewPanel {
             ui.add_space(crate::theme::space::S);
         }
         if c + m + d == 0 {
-            let empty = if self.only_selection { tr("Nothing to upload: the selected objects have no changes.") } else { tr("Nothing to upload: this layer has no changes.") };
+            let empty = if self.only_selection { tr("The selected objects have no changes to upload.") } else { tr("This layer has no changes to upload.") };
             ui.label(RichText::new(empty).weak());
             return out;
         }
@@ -575,7 +575,7 @@ impl ReviewPanel {
                                 out.push(Out::Call(ActionCall::new("osm.upload_check", json!({}))));
                             }
                             ui.hyperlink_to(trf("Changeset {id} on the server", &[("id", &u.changeset)]), mapache_io::url::changeset_page(&u.server, u.changeset));
-                            if ui.small_button(tr("I looked: upload anyway")).on_hover_text(tr("Only once you know from the server, because if the part did arrive, uploading again creates its new objects twice")).clicked() {
+                            if ui.small_button(tr("I looked, upload anyway")).on_hover_text(tr("Only once you know from the server, because if the part did arrive, uploading again creates its new objects twice")).clicked() {
                                 out.push(Out::Call(ActionCall::new("osm.upload_check", json!({ "discard": true }))));
                             }
                         });
@@ -751,7 +751,7 @@ pub fn change_rows(ui: &mut egui::Ui, l: &mapache_editor::Layer, web: &str, item
             let color = kind_color(item.kind);
             p.rect_filled(egui::Rect::from_min_size(rect.left_top() + Vec2::new(2.0, 6.0), Vec2::new(3.0, 18.0)), 1.5, color);
             let icon = icons::prim(&l.ds, item.prim);
-            p.text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, icons::icon(icon), egui::FontId::proportional(13.0), ui.visuals().weak_text_color());
+            p.text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, icons::icon(icon), egui::FontId::proportional(crate::theme::size::ROW_ICON), ui.visuals().weak_text_color());
             let mut title = item.label.clone();
             if let Some(n) = &item.name {
                 title = format!("{title} · {n}");

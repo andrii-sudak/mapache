@@ -187,7 +187,12 @@ fn word_value(v: &str) -> bool {
 
 impl TagHints {
     fn disk(&mut self) -> &mut Disk {
-        self.disk.get_or_insert_with(|| crate::cache::load(CACHE))
+        self.disk.get_or_insert_with(|| {
+            let mut d: Disk = crate::cache::load(CACHE);
+            crate::cache::drop_stale(&mut d.values);
+            crate::cache::drop_stale(&mut d.outdated);
+            d
+        })
     }
 
     fn save(&mut self) {

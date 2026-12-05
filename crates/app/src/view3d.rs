@@ -59,6 +59,9 @@ const IN_FLIGHT: usize = 6;
 const COPY_BUDGET_MS: f64 = 6.0;
 /// Tiles kept made besides those shown (the farthest forgotten first).
 const KEEP: usize = 200;
+/// How long a closed view keeps its tiles and elevation in memory: opened
+/// again meanwhile, it shows them at once; later, it makes them again.
+const KEPT_CLOSED: std::time::Duration = std::time::Duration::from_secs(60);
 /// Beyond this (m) from the origin, the view starts again from a new one.
 const ORIGIN_REACH: f32 = 20_000.0;
 /// Names shown over places: at most so many, so near (m).
@@ -247,17 +250,25 @@ pub struct View3d {
     pitch: f32,
     dist: f32,
     target: [f32; 3],
-    /// Where it was opened (metres from the origin): `view3d.camera`'s
-    /// target is measured from there.
-    opened: [f32; 2],
+    /// The ground's height the target's is measured over (0 with no
+    /// elevation): when the ground under it changes, the target moves by
+    /// as much, keeping its height above it.
+    ground_h: f32,
+    /// Where it was opened: `view3d.camera`'s target is measured from
+    /// there (a place, not metres: the origin may move on since).
+    opened: LatLon,
     /// Walking: where the eye is, and how far up or down it looks.
     walk: bool,
+    /// Walking with the pointer on the view (last frame): W A S D are its
+    /// (`takes_key`).
+    walk_hovered: bool,
     eye: [f32; 3],
     look: f32,
     /// The GPU drawing; each tile's geometry and what it was coloured for.
     gpu: Option<crate::view3d_gpu::Gpu>,
     gpu_tiles: FxHashMap<TileId, u64>,
-    back_key: Option<(bool, u64)>,
+    /// What the backdrop was made of (its colours, middle and size).
+    back_key: Option<u64>,
     /// What F framed, while its height is still being measured (see
     /// [`View3d::look_at`]).
     framing: Option<Framing>,
@@ -279,6 +290,8 @@ pub struct View3d {
     pub reach: u32,
     /// Shown in the last frame (to tell a reopening).
     was_open: bool,
+    /// Closed since then (`KEPT_CLOSED`).
+    closed_since: Option<Instant>,
     /// In a window of its own (another screen or desktop, full screen)
     /// rather than inside the main one (settings.json `view3d_window`).
     pub separate: bool,
@@ -299,6 +312,9 @@ pub struct View3d {
     /// The map's imagery on the ground (instead of the Ground and Water
     /// layers), and what the GPU's ground was made from.
     imagery: bool,
+    /// Laid this frame: asked for, an imagery layer shown on the map, and
+    /// a GPU to draw it (what `drawn` goes by).
+    imagery_laid: bool,
     ground_key: Option<u64>,
     /// The ground's elevation (AWS Terrain Tiles): asked for, the loader,
     /// the elevation at the origin (heights are measured from it) and the
@@ -332,8 +348,10 @@ impl Default for View3d {
             pitch: 0.55,
             dist: 350.0,
             target: [0.0; 3],
-            opened: [0.0; 2],
+            ground_h: 0.0,
+            opened: LatLon::default(),
             walk: false,
+            walk_hovered: false,
             eye: [0.0, 0.0, EYE],
             look: 0.0,
             gpu: None,
@@ -351,8 +369,10 @@ impl Default for View3d {
             reach: REACH,
             // Test hook: MAPACHE_3D_IMAGERY=1.
             imagery: std::env::var("MAPACHE_3D_IMAGERY").is_ok_and(|v| !v.is_empty()),
+            imagery_laid: false,
             ground_key: None,
             was_open: false,
+            closed_since: None,
             separate: false,
             maximized: false,
             room: egui::Rect::NOTHING,
@@ -415,9 +435,9 @@ impl View3d {
         self.place_origin(at);
         let o = self.origin.expect("an origin");
         let t = local(o, at);
-        self.opened = t;
-        self.target = [t[0], t[1], 0.0];
-        self.eye = [t[0], t[1], EYE];
+        self.opened = at;
+        self.place_target(t, 0.0);
+        self.eye = [t[0], t[1], self.ground_h + EYE];
         (self.yaw, self.pitch, self.dist) = (0.6, 0.55, 350.0);
         // Test hook: MAPACHE_3D_CAMERA=yaw,pitch,dist (radians, meters).
         if let Ok(v) = std::env::var("MAPACHE_3D_CAMERA") {
@@ -451,8 +471,32 @@ impl View3d {
         }
     }
 
+    /// Closed: what it made and loaded is let go once it has been closed
+    /// `KEPT_CLOSED`; the time left until then, if any.
+    fn closed(&mut self, now: Instant) -> Option<std::time::Duration> {
+        let since = *self.closed_since.get_or_insert(now);
+        let left = KEPT_CLOSED.saturating_sub(now - since);
+        if !left.is_zero() {
+            return Some(left);
+        }
+        if !self.tiles.is_empty() || !self.jobs.is_empty() {
+            self.forget();
+        }
+        if let Some(t) = self.terrain.as_mut() {
+            t.release();
+        }
+        None
+    }
+
     fn layer_on(&self, id: &str) -> bool {
         self.layers.get(id).copied().unwrap_or(true)
+    }
+
+    /// A layer's meshes drawn as they are, and so pointed at: on, and not
+    /// the terrain (its surface is drawn apart) nor the areas the imagery
+    /// lies in place of.
+    fn drawn(&self, id: &str) -> bool {
+        self.layer_on(id) && id != "terrain" && !(self.imagery_laid && matches!(id, "ground" | "water"))
     }
 
     /// Turn a layer on or off.
@@ -480,11 +524,11 @@ impl View3d {
             return;
         }
         if on {
-            self.eye = [self.target[0], self.target[1], EYE];
+            self.eye = [self.target[0], self.target[1], self.ground_at([self.target[0], self.target[1]]) + EYE];
             self.look = 0.0;
         } else {
             let (s, c) = self.yaw.sin_cos();
-            self.target = [self.eye[0] - s * 25.0, self.eye[1] + c * 25.0, 0.0];
+            self.place_target([self.eye[0] - s * 25.0, self.eye[1] + c * 25.0], 0.0);
             (self.pitch, self.dist) = (0.5, 80.0);
         }
         self.walk = on;
@@ -503,9 +547,11 @@ impl View3d {
                 self.yaw = f("yaw").unwrap_or(self.yaw);
                 self.pitch = f("pitch").unwrap_or(self.pitch);
                 self.dist = f("dist").unwrap_or(self.dist);
-                if let Some(t) = v["target"].as_array().filter(|t| t.len() == 3) {
+                if let Some((t, o)) = v["target"].as_array().filter(|t| t.len() == 3).zip(self.origin) {
                     let t = [0, 1, 2].map(|i| t[i].as_f64().unwrap_or(0.0) as f32);
-                    self.target = [self.opened[0] + t[0], self.opened[1] + t[1], t[2]];
+                    let at = local(o, self.opened);
+                    self.target = [at[0] + t[0], at[1] + t[1], t[2]];
+                    self.ground_h = self.ground_at([self.target[0], self.target[1]]);
                 }
             }
             "view3d.layers" => {
@@ -579,7 +625,9 @@ impl View3d {
         f.tiles = self.shown_key();
         let (z0, z1) = f.heights(self.shown.iter().filter_map(|id| self.tiles.get(id))).unwrap_or((0.0, 10.0));
         let size = (f.hi[0] - f.lo[0]).hypot(f.hi[1] - f.lo[1]).hypot(z1 - z0);
+        // (The tiles' heights stand on the ground already.)
         self.target = [(f.lo[0] + f.hi[0]) / 2.0, (f.lo[1] + f.hi[1]) / 2.0, (z0 + z1) / 2.0];
+        self.ground_h = self.ground_at([self.target[0], self.target[1]]);
         self.dist = (size * 2.2).clamp(30.0, 2000.0);
         f.set = Some((self.target, self.dist));
     }
@@ -614,14 +662,18 @@ impl View3d {
         let o = self.origin.filter(|_| self.open)?;
         let at = place(o, self.focus());
         let target = [0.0, 0.0, self.target[2]];
-        Some(crate::session::View3dState { center: (at.lat(), at.lon()), yaw: self.yaw, pitch: self.pitch, dist: self.dist, target, mode: self.mode.name().into(), below: self.below, layers: self.layers.clone(), follow: self.follow, guessed: self.guessed, walk: self.walk, look: self.look, imagery: self.imagery, terrain: self.relief, terrain_source: self.terrain_source.name().into(), no_select: !self.select })
+        let lift = Some(self.target[2] - self.ground_h);
+        Some(crate::session::View3dState { lift, center: (at.lat(), at.lon()), yaw: self.yaw, pitch: self.pitch, dist: self.dist, target, mode: self.mode.name().into(), below: self.below, layers: self.layers.clone(), follow: self.follow, guessed: self.guessed, walk: self.walk, look: self.look, imagery: self.imagery, terrain: self.relief, terrain_source: self.terrain_source.name().into(), no_select: !self.select })
     }
 
     /// Open again as a session kept it.
     pub fn restore(&mut self, s: &crate::session::View3dState) {
         self.show_at(LatLon::from_degrees(s.center.0, s.center.1));
         (self.yaw, self.pitch, self.dist) = (s.yaw, s.pitch, s.dist);
-        self.target[2] = s.target[2];
+        // Sessions kept before it had the height above the ground only
+        // without elevation (with it the target was on the ground).
+        let lift = s.lift.unwrap_or(if s.terrain { 0.0 } else { s.target[2] });
+        self.target[2] = self.ground_h + lift;
         self.mode = Mode::parse(&s.mode).unwrap_or_default();
         self.below = s.below;
         self.layers = s.layers.clone();
@@ -654,6 +706,8 @@ impl View3d {
     /// the tiles under it on the ground again; the camera kept over it.
     fn follow_terrain(&mut self, ctx: &egui::Context) {
         if !self.relief_on() {
+            // Back on the flat ground.
+            self.settle(0.0);
             return;
         }
         let Some(o) = self.origin else { return };
@@ -669,7 +723,10 @@ impl View3d {
             t.set_source(self.terrain_source);
             self.datum = None;
         }
-        t.want(&b);
+        // The origin's ground too while its height isn't known: it is
+        // what heights are measured from (the view may be far from it).
+        let boxes = [b, BBox::point(o)];
+        t.want(&boxes[..if self.datum.is_none() { 2 } else { 1 }]);
         t.receive();
         let (s, version, late) = (t.sampler(), t.version, std::mem::take(&mut t.late));
         if self.datum.is_none()
@@ -681,22 +738,37 @@ impl View3d {
         }
         if version != self.terrain_seen {
             self.terrain_seen = version;
-            for (id, tile) in self.tiles.iter_mut() {
-                let (min, max) = square(*id);
-                let b = Area3d { origin: o, min, max, below: false, far: false }.bbox(30.0);
-                if (!tile.grounded && s.covers(&b)) || late.iter().any(|l| l.intersects(&b)) {
-                    tile.stale = true;
-                }
-            }
+            self.reground(o, &s, &late);
         }
         if let Some(g) = self.ground() {
-            let h = g.height(f[0], f[1]);
-            if self.walk {
-                self.eye[2] = h + EYE;
-            } else {
-                self.target[2] = h;
+            self.settle(g.height(f[0], f[1]));
+        }
+    }
+
+    /// The ground under the camera is at `h` now: the eye at eye height on
+    /// it, or the target as high above it as it was (a framing kept).
+    fn settle(&mut self, h: f32) {
+        if self.walk {
+            self.eye[2] = h + EYE;
+        } else if h != self.ground_h {
+            let was = (self.target, self.dist);
+            self.target[2] += h - self.ground_h;
+            if let Some(f) = self.framing.as_mut().filter(|f| f.set == Some(was)) {
+                f.set = Some((self.target, self.dist));
             }
         }
+        self.ground_h = h;
+    }
+
+    /// The ground's height here (0 with no elevation, or none known yet).
+    fn ground_at(&self, p: [f32; 2]) -> f32 {
+        self.ground().map_or(0.0, |g| g.height(p[0], p[1]))
+    }
+
+    /// The target at `p`, `lift` above the ground there.
+    fn place_target(&mut self, p: [f32; 2], lift: f32) {
+        self.ground_h = self.ground_at(p);
+        self.target = [p[0], p[1], self.ground_h + lift];
     }
 
     /// The meshes of the tiles shown, of the layers on.
@@ -764,16 +836,22 @@ impl View3d {
         for &p in &prims {
             let mut one = BBox::EMPTY;
             add(p, &mut one);
-            // A node: the ways through it; anything: the relations holding
-            // it (a building's parts), with their members.
+            // A node: the ways through it; it and those: the relations
+            // holding them that shapes are drawn from (an area's rings, a
+            // building's parts), with their members. Not a bus route or a
+            // boundary: nothing here is drawn from them, and they reach far.
+            let mut holders = vec![p];
             if let Prim::Node(n) = p {
                 for w in ds.ways_of(n) {
                     add(Prim::Way(w), &mut one);
+                    holders.push(Prim::Way(w));
                 }
             }
-            for &r in ds.relations_of(p) {
-                for m in &ds.relation(r).members {
-                    add(m.prim, &mut one);
+            for h in holders {
+                for &r in ds.relations_of(h).iter().filter(|&&r| shapes(ds, r)) {
+                    for m in &ds.relation(r).members {
+                        add(m.prim, &mut one);
+                    }
                 }
             }
             if let Prim::Relation(r) = p {
@@ -812,6 +890,28 @@ impl View3d {
                 t.stale = true;
             }
             for j in self.jobs.iter_mut().filter(|j| j.id == id) {
+                j.outdated = true;
+            }
+        }
+    }
+
+    /// Elevation came: the tiles it lays on the ground made again — those
+    /// made flat where it now covers, and any under heights that came
+    /// late — and those being made too (with the heights there were when
+    /// they started).
+    fn reground(&mut self, o: LatLon, s: &crate::terrain::Sampler, late: &[BBox]) {
+        let changed = |id: TileId, grounded: bool| {
+            let (min, max) = square(id);
+            let b = Area3d { origin: o, min, max, below: false, far: false, relief: false }.bbox(30.0);
+            (!grounded && s.covers(&b)) || late.iter().any(|l| l.intersects(&b))
+        };
+        for (id, tile) in self.tiles.iter_mut() {
+            if changed(*id, tile.grounded) {
+                tile.stale = true;
+            }
+        }
+        for j in self.jobs.iter_mut() {
+            if changed(j.id, j.grounded) {
                 j.outdated = true;
             }
         }
@@ -870,10 +970,10 @@ impl View3d {
                 break;
             }
             let (min, max) = square(id);
-            let area = Area3d { origin: o, min, max, below: self.below, far: level > 0 };
+            let ground = self.ground();
+            let area = Area3d { origin: o, min, max, below: self.below, far: level > 0, relief: ground.is_some() };
             let left_out = |l: &str| (level > 0 && SMALL.contains(&l)) || (level > 1 && DISTANT_OUT.contains(&l));
             let jobs = editor.mesh_jobs(&area, |l| self.layer_on(l) && !left_out(l));
-            let ground = self.ground();
             let grounded = ground.as_ref().is_some_and(|g| g.sampler.covers(&area.bbox(30.0)));
             let step = crate::terrain::step_for(level);
             let (tx, rx) = std::sync::mpsc::channel();
@@ -944,8 +1044,12 @@ impl View3d {
                 self.ground_key = None;
             }
             self.was_open = false;
+            if let Some(left) = self.closed(Instant::now()) {
+                ctx.request_repaint_after(left);
+            }
             return out;
         }
+        self.closed_since = None;
         // No data open: shown all the same, over an empty layer of its own
         // (the ground, and the terrain and imagery when on), as an area
         // with nothing downloaded is.
@@ -1016,7 +1120,7 @@ impl View3d {
             let max = self.maximized && self.room.is_positive();
             // Its own title bar: maximize beside close, as the system's.
             // Maximized, it fills its room (not placed as windows are).
-            let w = if max { egui::Window::new(tr("3D view")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::window(ctx, tr("3D view"), id) }.title_bar(false).collapsible(false);
+            let w = if max { egui::Window::new(tr("3D view")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::plain_window(ctx, tr("3D view"), id) }.title_bar(false).collapsible(false);
             let w = if max { w.fixed_rect(self.room) } else { w.default_size([1000.0, 640.0]) };
             w.show(ctx, |ui| {
                 crate::theme::window_bar(ui, &crate::icons::with("box", tr("3D view")), &mut self.maximized, &mut open);
@@ -1181,15 +1285,24 @@ impl View3d {
         ui.data_mut(|d| d.insert_temp(egui::Id::unique("view3d_bar_right"), w));
     }
 
+    /// Walking with the pointer on it: W A S D (alone or with Shift)
+    /// move the eye, so the app's shortcuts on them (D downloads, Shift+D
+    /// duplicates) wait; with ⌘ or Alt they are the app's.
+    pub fn takes_key(&self, k: &egui::KeyboardShortcut) -> bool {
+        self.open && self.walk && self.walk_hovered && matches!(k.logical_key, egui::Key::W | egui::Key::A | egui::Key::S | egui::Key::D) && !k.modifiers.command && !k.modifiers.alt
+    }
+
     fn camera(&mut self, ui: &egui::Ui, resp: &egui::Response) {
         let d = resp.drag_delta();
+        self.walk_hovered = self.walk && resp.hovered();
         if self.walk {
             if resp.dragged() {
                 // Look where the pointer goes.
                 self.yaw -= d.x * 0.004;
                 self.look = (self.look + d.y * 0.004).clamp(-1.3, 1.3);
             }
-            if resp.hovered() {
+            // Not while typing in a field (the keys are its letters).
+            if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() {
                 let (dt, fast, keys) = ui.input(|i| {
                     let k = |key| i.key_down(key);
                     (i.stable_dt.min(0.1), i.modifiers.shift, [k(egui::Key::W), k(egui::Key::S), k(egui::Key::A), k(egui::Key::D)])
@@ -1300,7 +1413,7 @@ impl View3d {
 
     /// A tile's vertices: what lies flat by order, what stands, lines.
     fn tile_geometry(&self, t: &Tile, selection: &[Prim], ink: Color32, floor_ink: Color32, ground_colour: Color32) -> Geometry {
-        let v = |pos: [f32; 3], c: Color32| Vert { pos, color: rgba(c) };
+        let v = Vert::new;
         // The ground's surface: its colour, lit by its slope.
         let light = norm(LIGHT);
         let ground: Vec<Vert> = t
@@ -1320,8 +1433,7 @@ impl View3d {
         let mut lines = Vec::new();
         let mut lit = Vec::new();
         // With the imagery on the ground: not the areas that would cover it.
-        let covers = |l: &str| (self.imagery && matches!(l, "ground" | "water")) || l == "terrain";
-        for m in t.meshes.iter().filter(|m| self.layer_on(m.layer) && !covers(m.layer)) {
+        for m in t.meshes.iter().filter(|m| self.drawn(m.layer)) {
             if self.mode != Mode::Wireframe {
                 let vs = m.tris.iter().enumerate().flat_map(|(k, t)| match m.normals.get(k) {
                     Some(ns) => [0, 1, 2].map(|i| v(t.p[i], self.color_lit(t, m.layer, selection, SELECTED, ns[i]))),
@@ -1362,6 +1474,7 @@ impl View3d {
     /// under the pointer.
     #[allow(clippy::too_many_arguments)]
     fn paint(&mut self, ui: &egui::Ui, rect: egui::Rect, selection: &[Prim], pointer: Option<Pos2>, rs: Option<&egui_wgpu::RenderState>, ds: &mapache_core::DataSet, imagery: &mut crate::imagery::Imagery) -> Option<Prim> {
+        self.imagery_laid = self.imagery && imagery.has_visible() && rs.is_some();
         let painter = ui.painter_at(rect);
         let dark = ui.visuals().dark_mode;
         let sky = if dark { Color32::from_rgb(0x1c, 0x20, 0x26) } else { Color32::from_rgb(0xdc, 0xe6, 0xf0) };
@@ -1403,10 +1516,11 @@ impl View3d {
         match rs {
             Some(rs) => {
                 let gpu = self.gpu.get_or_insert_with(|| crate::view3d_gpu::Gpu::new(&rs.device));
-                // The backdrop again when the theme or the place changed.
-                let back_key = (dark, ((cx as i64) << 32) ^ (cy as i64 & 0xffff_ffff) ^ ((grey as i64) << 62) ^ ((self.reach as i64) << 40));
-                if self.back_key != Some((back_key.0, back_key.1 as u64)) {
-                    let v = |pos: [f32; 3], c: Color32| Vert { pos, color: rgba(c) };
+                // The backdrop again when what it is made of changed: its
+                // colours (theme, mode), where it is, how far it reaches.
+                let back_key = crate::cache::hash_of(&(ground, grid, cx.to_bits(), cy.to_bits(), g.to_bits()));
+                if self.back_key != Some(back_key) {
+                    let v = Vert::new;
                     let back = [[-g, -g], [g, -g], [g, g], [-g, -g], [g, g], [-g, g]].map(|p| v([cx + p[0], cy + p[1], 0.0], ground));
                     let n = (2.0 * g / 50.0) as i32;
                     let mut lines = Vec::new();
@@ -1415,11 +1529,11 @@ impl View3d {
                         lines.extend([v([cx + k, cy - g, 0.0], grid), v([cx + k, cy + g, 0.0], grid), v([cx - g, cy + k, 0.0], grid), v([cx + g, cy + k, 0.0], grid)]);
                     }
                     gpu.set_back(&rs.device, &back, &lines);
-                    self.back_key = Some((back_key.0, back_key.1 as u64));
+                    self.back_key = Some(back_key);
                 }
                 // Each shown tile's geometry again when it was made anew or
                 // what colours it changed (selection, pointing, mode…).
-                let look = crate::cache::hash_of(&(dark, self.mode, self.guessed, self.imagery, self.layers.iter().collect::<Vec<_>>()));
+                let look = crate::cache::hash_of(&(dark, self.mode, self.guessed, self.imagery_laid, self.layers.iter().collect::<Vec<_>>()));
                 let mut updates = Vec::new();
                 for id in &self.shown {
                     let Some(t) = self.tiles.get(id) else { continue };
@@ -1436,20 +1550,8 @@ impl View3d {
                         updates.push((*id, key, self.tile_geometry(t, selection, ink, floor_ink, terrain_colour)));
                     }
                 }
-                let pieces = if self.imagery && imagery.has_visible() { self.ground_pieces(imagery) } else { Vec::new() };
-                // The imagery on the ground: made again when its tiles changed.
-                // (The tiles' versions: their levels say the grid under it.)
-                let key = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    for (id, r, uv) in &pieces {
-                        id.hash(&mut h);
-                        bytemuck::cast_slice::<f32, u8>(r).hash(&mut h);
-                        bytemuck::cast_slice::<[f32; 2], u8>(uv).hash(&mut h);
-                    }
-                    (self.datum.map(f32::to_bits), relief, self.versions).hash(&mut h);
-                    h.finish()
-                };
+                let pieces = if self.imagery_laid { self.ground_pieces(imagery) } else { Vec::new() };
+                let key = self.imagery_key(&pieces, relief);
                 let new_ground = (self.ground_key != Some(key)).then(|| self.ground_verts(&pieces));
                 let gpu = self.gpu.as_mut().expect("a GPU");
                 for (id, key, (surface, flat, tris, lines, lit)) in updates {
@@ -1459,8 +1561,12 @@ impl View3d {
                 let ppp = ui.ctx().pixels_per_point();
                 let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
                 if let Some(quads) = new_ground {
-                    gpu.set_ground(rs, &quads);
-                    self.ground_key = Some(key);
+                    // A texture egui hasn't uploaded yet: tried again soon.
+                    if gpu.set_ground(rs, &quads) {
+                        self.ground_key = Some(key);
+                    } else {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    }
                 }
                 let id = gpu.render(rs, size, cam.mvp(), rgba(sky), &self.shown, relief);
                 painter.image(id, rect, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -1495,7 +1601,7 @@ impl View3d {
         let ray = norm([0, 1, 2].map(|i| cam.f[i] + cam.right[i] * (p.x - c.x) / cam.focal - cam.up[i] * (p.y - c.y) / cam.focal));
         let mut best: Option<(bool, f32, Prim)> = None;
         for t in self.shown.iter().filter_map(|id| self.tiles.get(id)).filter(|t| meets_box(cam.eye, ray, t.lo, t.hi)) {
-            for m in t.meshes.iter().filter(|m| self.layer_on(m.layer) && m.layer != "terrain") {
+            for m in t.meshes.iter().filter(|m| self.drawn(m.layer)) {
                 for tr in &m.tris {
                     if tr.under && !self.below {
                         continue;
@@ -1549,6 +1655,33 @@ impl View3d {
     /// The imagery's triangles. On uneven ground each piece is cut along
     /// the surface's grid of the tile under it and laid just over it, as
     /// flat things are (never under the surface).
+    /// What the imagery laid on the ground depends on: its pieces, the
+    /// heights (the datum, the elevation loaded), and the detail of the
+    /// view's tiles under it (their grids' spacing) — not the tiles being
+    /// made again, else it would be made anew with each one.
+    fn imagery_key(&self, pieces: &[GroundPiece], relief: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (id, r, uv) in pieces {
+            id.hash(&mut h);
+            bytemuck::cast_slice::<f32, u8>(r).hash(&mut h);
+            bytemuck::cast_slice::<[f32; 2], u8>(uv).hash(&mut h);
+        }
+        (self.datum.map(f32::to_bits), relief).hash(&mut h);
+        if relief {
+            self.terrain_seen.hash(&mut h);
+            for [x0, y0, x1, y1] in pieces.iter().map(|p| p.1) {
+                let (a, b) = (tile_of([x0 as f64, y0 as f64]), tile_of([x1 as f64, y1 as f64]));
+                for i in a.0.min(b.0)..=a.0.max(b.0) {
+                    for j in a.1.min(b.1)..=a.1.max(b.1) {
+                        self.tiles.get(&(i, j)).map(|t| t.level).hash(&mut h);
+                    }
+                }
+            }
+        }
+        h.finish()
+    }
+
     fn ground_verts(&self, pieces: &[GroundPiece]) -> Vec<(egui::TextureId, Vec<crate::view3d_gpu::TexVert>)> {
         use crate::view3d_gpu::TexVert;
         let ground = self.ground();
@@ -1851,6 +1984,12 @@ pub(crate) fn pointed_name(ds: &mapache_core::DataSet, p: Prim) -> String {
     building.and_then(|b| ds.tag(b, "name")).map_or_else(|| ds.label(p), str::to_string)
 }
 
+/// A relation the 3D view's shapes are drawn from: an area (its rings),
+/// or a building (its outline and parts).
+fn shapes(ds: &mapache_core::DataSet, r: mapache_core::RelIdx) -> bool {
+    mapache_core::multipolygon::is_multipolygon(ds, r) || ds.tag(Prim::Relation(r), "type") == Some("building")
+}
+
 fn with_parts(ds: &mapache_core::DataSet, prims: &[Prim]) -> Vec<Prim> {
     let mut out = prims.to_vec();
     for &p in prims {
@@ -1864,6 +2003,156 @@ fn with_parts(ds: &mapache_core::DataSet, prims: &[Prim]) -> Vec<Prim> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imagery_is_laid_again_only_when_the_ground_under_it_changes() {
+        let mut v = View3d::default();
+        let tile = |level: u8, version: u64| Tile::new(Vec::new(), level, false, version, true);
+        v.tiles.insert((0, 0), tile(0, 1));
+        v.tiles.insert((5, 5), tile(0, 2));
+        // One image over the first tile.
+        let pieces: Vec<GroundPiece> = vec![(egui::TextureId::Managed(7), [10.0, 10.0, 150.0, 150.0], [[0.0, 0.0], [1.0, 1.0]])];
+        let key = v.imagery_key(&pieces, true);
+        // Tiles made again with the same detail: the same ground.
+        v.tiles.insert((0, 0), tile(0, 3));
+        v.tiles.insert((5, 5), tile(2, 4));
+        assert_eq!(v.imagery_key(&pieces, true), key);
+        // Coarser under the image, or other heights: laid again.
+        v.tiles.insert((0, 0), tile(1, 5));
+        assert_ne!(v.imagery_key(&pieces, true), key);
+        let key = v.imagery_key(&pieces, true);
+        v.terrain_seen += 1;
+        assert_ne!(v.imagery_key(&pieces, true), key);
+    }
+
+    #[test]
+    fn what_the_imagery_lies_in_place_of_is_neither_drawn_nor_pointed_at() {
+        let mut v = View3d::default();
+        assert!(v.drawn("ground") && v.drawn("water") && v.drawn("roads") && !v.drawn("terrain"));
+        // Asked for, but no imagery shown on the map (or no GPU): the
+        // areas stay.
+        v.imagery = true;
+        assert!(v.drawn("ground") && v.drawn("water"));
+        v.imagery_laid = true;
+        assert!(!v.drawn("ground") && !v.drawn("water") && v.drawn("roads"));
+        v.set_layer("roads", false);
+        assert!(!v.drawn("roads"));
+    }
+
+    #[test]
+    fn the_camera_s_target_is_measured_from_where_it_opened_after_the_origin_moved() {
+        let mut v = View3d::default();
+        let at = LatLon::from_degrees(40.0, -3.0);
+        v.show_at(at);
+        // Far away (over 20 km): another origin.
+        v.place_origin(LatLon::from_degrees(40.3, -3.0));
+        let o = v.origin.unwrap();
+        assert_ne!(o, at);
+        v.apply("view3d.camera", &json!({ "target": [10.0, 20.0, 5.0] }), at);
+        let want = local(o, at);
+        assert!((v.target[0] - (want[0] + 10.0)).abs() < 0.01 && (v.target[1] - (want[1] + 20.0)).abs() < 0.01, "{:?} {want:?}", v.target);
+        assert_eq!(v.target[2], 5.0);
+    }
+
+    #[test]
+    fn walking_takes_w_a_s_d_from_the_app_s_shortcuts() {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let mut v = View3d::default();
+        v.show_at(LatLon::from_degrees(40.0, -3.0));
+        let (d, shift_d, cmd_s, f) = (KeyboardShortcut::new(Modifiers::NONE, Key::D), KeyboardShortcut::new(Modifiers::SHIFT, Key::D), KeyboardShortcut::new(Modifiers::COMMAND, Key::S), KeyboardShortcut::new(Modifiers::NONE, Key::F));
+        // Looking around: none.
+        v.walk_hovered = true;
+        assert!(!v.takes_key(&d));
+        // Walking, the pointer on it: D and Shift+D, not ⌘S nor F.
+        v.set_walk(true);
+        assert!(v.takes_key(&d) && v.takes_key(&shift_d));
+        assert!(!v.takes_key(&cmd_s) && !v.takes_key(&f));
+        // The pointer elsewhere, or the window closed: the app's.
+        v.walk_hovered = false;
+        assert!(!v.takes_key(&d));
+        v.walk_hovered = true;
+        v.open = false;
+        assert!(!v.takes_key(&d));
+    }
+
+    #[test]
+    fn the_camera_keeps_its_height_above_the_ground() {
+        let mut v = View3d::default();
+        v.show_at(LatLon::from_degrees(40.0, -3.0));
+        // Framed at a tower's middle, 75 m up, with no elevation yet.
+        v.target[2] = 75.0;
+        v.framing = Some(Framing { lo: [0.0; 2], hi: [1.0; 2], sel: Default::default(), set: Some((v.target, v.dist)), tiles: 0, since: Instant::now() });
+        // The ground there comes, 600 m up: as high above it.
+        v.settle(600.0);
+        assert_eq!(v.target[2], 675.0);
+        assert!(v.framing.as_ref().is_some_and(|f| f.set == Some((v.target, v.dist))), "the framing kept");
+        v.settle(600.0);
+        assert_eq!(v.target[2], 675.0, "not raised again");
+        // Elevation off: down on the flat ground, as high above it.
+        v.settle(0.0);
+        assert_eq!(v.target[2], 75.0);
+        // Walking: the eye at eye height on the ground.
+        v.set_walk(true);
+        v.settle(600.0);
+        assert_eq!(v.eye[2], 600.0 + EYE);
+        v.settle(0.0);
+        assert_eq!(v.eye[2], EYE);
+    }
+
+    #[test]
+    fn a_session_kept_with_elevation_before_lift_looks_from_the_ground() {
+        let mut v = View3d::default();
+        v.show_at(LatLon::from_degrees(40.0, -3.0));
+        let mut s = v.state().unwrap();
+        // Kept by an earlier version with elevation on: the target was on
+        // the ground then (660 m), the height above it unknown.
+        (s.lift, s.terrain, s.target) = (None, true, [0.0, 0.0, 660.0]);
+        v.restore(&s);
+        assert_eq!(v.target[2], 0.0);
+        // Without elevation, the height kept was above the flat ground.
+        (s.terrain, s.target) = (false, [0.0, 0.0, 30.0]);
+        v.restore(&s);
+        assert_eq!(v.target[2], 30.0);
+        // Now: the height above the ground.
+        s.lift = Some(12.0);
+        v.restore(&s);
+        assert_eq!(v.target[2], 12.0);
+    }
+
+    #[test]
+    fn a_vertex_is_its_place_and_its_colour_s_bytes() {
+        // 16 bytes (28 with the colour in floats); the shader reads 0–1.
+        assert_eq!(std::mem::size_of::<Vert>(), 16);
+        assert_eq!(Vert::new([1.0, 2.0, 3.0], Color32::from_rgb(10, 200, 255)).color, [10, 200, 255, 255]);
+    }
+
+    #[test]
+    fn a_closed_view_lets_its_tiles_go_after_a_while() {
+        let mut v = View3d::default();
+        v.tiles.insert((0, 0), Tile::new(Vec::new(), 0, false, 1, false));
+        v.jobs = vec![TileJob { id: (1, 0), level: 0, grounded: false, outdated: false, rx: std::sync::mpsc::channel().1 }];
+        let t0 = Instant::now();
+        // Just closed: kept, to show at once if opened again.
+        assert_eq!(v.closed(t0), Some(KEPT_CLOSED));
+        assert_eq!(v.closed(t0 + KEPT_CLOSED / 2), Some(KEPT_CLOSED / 2));
+        assert_eq!((v.tiles.len(), v.jobs.len()), (1, 1));
+        // Closed long enough: let go.
+        assert_eq!(v.closed(t0 + KEPT_CLOSED), None);
+        assert!(v.tiles.is_empty() && v.jobs.is_empty());
+    }
+
+    #[test]
+    fn heights_coming_while_a_tile_is_made_make_it_again() {
+        let mut v = View3d::default();
+        let o = LatLon::from_degrees(40.0, -3.0);
+        let job = |id: TileId| TileJob { id, level: 0, grounded: true, outdated: false, rx: std::sync::mpsc::channel().1 };
+        v.jobs = vec![job((0, 0)), job((40, 40))];
+        // Heights come late over the first one only.
+        let late = BBox::around([place(o, [10.0, 10.0]), place(o, [20.0, 20.0])]);
+        v.reground(o, &crate::terrain::Sampler::default(), &[late]);
+        assert!(v.jobs[0].outdated, "the tile being made where heights came");
+        assert!(!v.jobs[1].outdated, "a tile far from them");
+    }
 
     #[test]
     fn following_the_map_looks_at_its_middle() {
@@ -1950,6 +2239,52 @@ mod tests {
         l.history.undo(&mut l.ds);
         v.follow_data(&l);
         assert_eq!(stale(&v), [(0, 0)]);
+    }
+
+    #[test]
+    fn an_edit_makes_again_far_tiles_only_through_relations_shapes_come_from() {
+        use mapache_core::{Command, DataSet, Edit, Member, Meta};
+        let o = LatLon::from_degrees(40.0, -3.0);
+        // A way here and one 600 m east, both in a relation of `kind`;
+        // the near one retagged, or a node of it moved.
+        let stale_after_edit = |kind: &str, retag: bool| -> Vec<TileId> {
+            let mut ds = DataSet::new();
+            let m = |id| Meta { id, version: 1, ..Default::default() };
+            let pts = [[50.0, 50.0], [60.0, 50.0], [650.0, 50.0], [660.0, 50.0]];
+            let n: Vec<_> = pts.iter().enumerate().map(|(i, p)| ds.load_node(m(i as i64 + 1), Default::default(), place(o, *p))).collect();
+            let near = ds.load_way(m(10), Default::default(), vec![n[0], n[1]]);
+            let far = ds.load_way(m(11), Default::default(), vec![n[2], n[3]]);
+            let role = ds.intern("outer");
+            let t = ds.make_tags([("type", kind)]);
+            ds.load_relation(m(20), t, vec![Member { prim: Prim::Way(near), role }, Member { prim: Prim::Way(far), role }]);
+            ds.finish_load();
+            let mut l = mapache_editor::Layer::new("t", ds, None);
+            let mut v = View3d::default();
+            v.show_at(o);
+            v.follow_data(&l);
+            for id in [(0, 0), (3, 0)] {
+                v.tiles.insert(id, Tile::new(Vec::new(), 0, false, 0, false));
+            }
+            let mut c = Command::new("Edit");
+            if retag {
+                let tags = l.ds.make_tags([("highway", "residential")]);
+                c.push(Edit::Tags { prim: Prim::Way(near), tags });
+            } else {
+                c.push(Edit::Coord { node: n[0], coord: place(o, [55.0, 60.0]) });
+            }
+            l.history.commit(&mut l.ds, c);
+            v.follow_data(&l);
+            let mut s: Vec<TileId> = v.tiles.iter().filter(|t| t.1.stale).map(|t| *t.0).collect();
+            s.sort();
+            s
+        };
+        for retag in [true, false] {
+            // A bus route through it: nothing far is drawn from it.
+            assert_eq!(stale_after_edit("route", retag), [(0, 0)], "{retag}");
+            // An area's ring, a building's part: the whole of it.
+            assert_eq!(stale_after_edit("multipolygon", retag), [(0, 0), (3, 0)], "{retag}");
+            assert_eq!(stale_after_edit("building", retag), [(0, 0), (3, 0)], "{retag}");
+        }
     }
 
     #[test]

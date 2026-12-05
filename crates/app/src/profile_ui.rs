@@ -261,7 +261,7 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
         ui.end_row();
     });
     if pick == 2 && shown.presence == "mixed" {
-        ui.label(crate::theme::hint(trf("The sides differ: changes here apply to {both}.", &[("both", &tr("both"))])));
+        ui.label(crate::theme::hint(trf("The sides differ, so changes here apply to {both}.", &[("both", &tr("both"))])));
     }
     // Draw it as its own way, at a distance from the street's axis
     // (previewed on the map while pointing at these controls).
@@ -447,7 +447,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
         ui.add_space(crate::theme::space::XS);
         let go = ui
             .add_sized([ui.available_width(), crate::theme::ROW + crate::theme::space::S], egui::Button::new(icons::with("pen-line", tr("Create sidewalk ways"))))
-            .on_hover_text(tr("All in one step: undo takes it all back"));
+            .on_hover_text(tr("All in one step, so undo takes it all back"));
         hot |= go.hovered();
         (go.clicked(), hot)
     });

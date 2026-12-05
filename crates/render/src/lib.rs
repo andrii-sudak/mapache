@@ -5,7 +5,6 @@
 //! draws every visible line and point with two instanced draw calls per
 //! chunk and layer. Panning and zooming only update a small uniform.
 
-pub mod eval;
 pub mod gpu;
 pub mod lanes;
 pub mod scene;

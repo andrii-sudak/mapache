@@ -64,6 +64,10 @@ pub struct Props {
     moved: Option<(Prim, usize, usize, std::time::Instant)>,
     /// "Add to relation" search and role.
     add_rel: Option<(String, String)>,
+    /// The relations that search finds, per (layer, data, language,
+    /// text): each relation's name and kind is worked out to match it, too
+    /// much to do every frame with thousands.
+    rel_found: Option<RelFound>,
     /// The History button was pressed (the app fetches it).
     pub wants_history: bool,
     /// "Show only this" was pressed (the app runs view.isolate).
@@ -1203,7 +1207,7 @@ impl Props {
         let aim = |ui: &mut egui::Ui, me: &mut Self| {
             let on = me.aiming.as_ref().is_some_and(|a| a.0 == key);
             let b = egui::Button::selectable(on, RichText::new(icons::icon("crosshair")).size(crate::theme::size::ICON)).min_size(egui::vec2(side, side));
-            if ui.add(b).on_hover_text(tr("Point it at the map: click where it faces")).clicked() {
+            if ui.add(b).on_hover_text(tr("Point it on the map (click where it faces)")).clicked() {
                 me.aiming = if on { None } else { Some((key.to_string(), editor.selection().to_vec())) };
             }
         };
@@ -1742,10 +1746,8 @@ impl Props {
                     near.dedup();
                     let mut list: Vec<mapache_core::RelIdx> = near;
                     if !ql.is_empty() {
-                        list.extend(ds.relation_indices().filter(|&r| ds.is_live(Prim::Relation(r))));
-                        list.sort_unstable();
-                        list.dedup();
-                        list.retain(|&r| ql.finds(&relation_label(editor, ds, r)));
+                        // Every relation that matches (the nearby ones among them).
+                        list = relations_found(&mut self.rel_found, editor, l, q).to_vec();
                     }
                     list.retain(|r| !sel.contains(&Prim::Relation(*r)));
                     ui.scope(|ui| {
@@ -1771,6 +1773,22 @@ impl Props {
         out
     }
 }
+
+/// The layer's relations whose label has `q` in it, kept in `found` until
+/// the text, the data or the language changes.
+fn relations_found<'a>(found: &'a mut Option<RelFound>, editor: &Editor, l: &mapache_editor::Layer, q: &str) -> &'a [mapache_core::RelIdx] {
+    let ds = &l.ds;
+    let key = (l.uid, ds.generation(), crate::i18n::current(), q.to_string());
+    if found.as_ref().is_none_or(|c| c.0 != key) {
+        let ql = crate::i18n::Search::new(q);
+        let list = ds.relation_indices().filter(|&r| ds.is_live(Prim::Relation(r)) && ql.finds(&relation_label(editor, ds, r))).collect();
+        *found = Some((key, list));
+    }
+    found.as_ref().map_or(&[], |c| &c.1)
+}
+
+/// What `relations_found` found: for (layer, data, language, text).
+type RelFound = ((u64, u64, &'static str, String), Vec<mapache_core::RelIdx>);
 
 /// "Bus 42 · route" style label for a relation.
 /// What kind of relation it is, for people: its preset, else its type,
@@ -2493,7 +2511,7 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
                             ui.label(RichText::new("+").color(weak));
                         }
                         Drag => {
-                            ui.label(RichText::new(icons::icon("move")).size(14.0).color(weak)).on_hover_text(tr("Drag"));
+                            ui.label(RichText::new(icons::icon("move")).size(crate::theme::size::ROW_ICON).color(weak)).on_hover_text(tr("Drag"));
                         }
                         Fingers => {
                             fingers(ui).on_hover_text(tr("Two fingers on a trackpad"));
@@ -2551,6 +2569,36 @@ mod tests {
         other.swap(0, 1);
         assert_ne!(SelKey::of(7, &sel), SelKey::of(7, &other));
         assert_ne!(SelKey::of(7, &sel), SelKey::of(7, &sel[..499]));
+    }
+
+    /// The search of "add to relation": what matches, worked out again
+    /// only when the text or the data changes.
+    #[test]
+    fn relations_are_found_once_per_text_and_data() {
+        use mapache_core::{Edit, LatLon, Member, Meta, Tags};
+        let mut ds = DataSet::new();
+        let n = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0));
+        let role = ds.intern("");
+        let rels: Vec<_> = ["Línea 1", "Línea 2", "Ronda"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let t = ds.make_tags([("type", "route"), ("route", "bus"), ("name", name)]);
+                ds.load_relation(Meta { id: i as i64 + 10, version: 1, ..Default::default() }, t, vec![Member { prim: Prim::Node(n), role }])
+            })
+            .collect();
+        ds.finish_load();
+        let mut l = mapache_editor::Layer::new("data", ds, None);
+        let editor = Editor::new();
+        let mut found = None;
+        assert_eq!(relations_found(&mut found, &editor, &l, "linea"), &rels[..2], "without accents too");
+        let first = found.as_ref().unwrap().1.as_ptr();
+        relations_found(&mut found, &editor, &l, "linea");
+        assert_eq!(found.as_ref().unwrap().1.as_ptr(), first, "the same text and data: not searched again");
+        assert_eq!(relations_found(&mut found, &editor, &l, "ronda"), &rels[2..]);
+        let t = l.ds.make_tags([("type", "route"), ("route", "bus"), ("name", "Línea 3")]);
+        l.ds.apply_all(vec![Edit::Tags { prim: Prim::Relation(rels[2]), tags: t }]);
+        assert_eq!(relations_found(&mut found, &editor, &l, "linea"), &rels[..], "an edit: searched again");
     }
 }
 

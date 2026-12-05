@@ -37,6 +37,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "ui.toggle_right", name: "Show/hide the right panel", shortcut: Some("Cmd+Alt+B"), icon: "panel-right" },
     AppCommand { id: "ui.toggle_download_bounds", name: "Show/hide shading where data isn't downloaded", shortcut: None, icon: "square-dashed" },
     AppCommand { id: "ui.toggle_way_direction", name: "Direction of selected ways: show/hide", shortcut: None, icon: "move-right" },
+    AppCommand { id: "ui.toggle_right_angles", name: "Right angles of the selected way: show/hide", shortcut: None, icon: "square-dashed-bottom" },
     AppCommand { id: "ui.toggle_oneway_arrows", name: "Show/hide one-way arrows", shortcut: None, icon: "triangle" },
     AppCommand { id: "ui.toggle_new_highlight", name: "Highlight new objects: on/off", shortcut: None, icon: "sparkles" },
     AppCommand { id: "ui.toggle_lanes", name: "Roads with their lanes: show/hide", shortcut: Some("V"), icon: "road" },
@@ -352,7 +353,7 @@ impl Palette {
         let mut follow = up || down;
         let mut picked: Option<usize> = None;
         let mut hovered_tool = None;
-        let modal = egui::Modal::new(egui::Id::unique("palette")).show(ctx, |ui| {
+        let modal = crate::theme::modal(ctx, "palette", |ui| {
             ui.set_width(560.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.query)

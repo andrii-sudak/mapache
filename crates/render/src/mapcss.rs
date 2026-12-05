@@ -14,7 +14,8 @@
 //! `parent > child` with `[role=…]` / `[index=…]` (−1 the last) on the
 //! link, subparts `::name`; conditions `[k]`, `[!k]`, `[k=v]`, `[k!=v]`,
 //! `[k^=v]`, `[k$=v]`, `[k*=v]`, `[k=~/re/]`, `[k!~/re/]`, `[/re/]` (a key
-//! matches), `[k>n]` (and `<`, `>=`, `<=`), `[k?]`, `[k?!]`,
+//! matches), `[/k/ =~ /v/]`, `[k=*other]` and `[k!=*other]` (another
+//! tag's value), `[k>n]` (and `<`, `>=`, `<=`), `[k?]`, `[k?!]`,
 //! `[setting("name")]`; classes `.name` / `!.name` (from `set name;`); zoom
 //! ranges `|z12-`, `|z-16`, `|z14-17`; pseudo-classes `:closed`, `:new`,
 //! `:tagged`, `:untagged`, `:modified`, `:connection`, `:unconnected`.
@@ -162,7 +163,7 @@ struct Rule {
     /// Classes `set` by the rule.
     sets: Vec<String>,
     /// Properties given by `eval(…)`, worked out per object.
-    dynamic: Vec<(String, crate::eval::Expr)>,
+    dynamic: Vec<(String, mapache_mapcss::eval::Expr)>,
 }
 
 /// An option a style offers (`setting::name { type: boolean; label: …;
@@ -424,7 +425,28 @@ fn eval_tag(v: &str) -> Option<String> {
     Some(unquote(k))
 }
 
-fn parse_props(body: &str, props: &mut Props, sets: &mut Vec<String>, extra: &mut FxHashMap<String, String>, dynamic: &mut Vec<(String, crate::eval::Expr)>) {
+/// A property cascaded so far, as `prop(k)` reads it in an expression.
+fn style_prop(props: &Props, k: &str) -> mapache_mapcss::eval::Val {
+    use mapache_mapcss::eval::Val;
+    let color = |c: Option<crate::style::Rgba>| c.map_or(Val::Null, |c| Val::Str(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])));
+    let num = |v: Option<f32>| v.map_or(Val::Null, |n| Val::Num(n as f64));
+    match k {
+        "width" => num(props.width),
+        "color" => color(props.color),
+        "opacity" => num(props.opacity),
+        "fill-color" => color(props.fill),
+        "fill-opacity" => num(props.fill_opacity),
+        "casing-width" => num(props.casing_width),
+        "casing-color" => color(props.casing_color),
+        "symbol-size" => num(props.symbol_size),
+        "font-size" => num(props.font_size),
+        "z-index" => num(props.z_raw),
+        "icon-image" => props.icon.clone().map_or(Val::Null, Val::Str),
+        _ => Val::Null,
+    }
+}
+
+fn parse_props(body: &str, props: &mut Props, sets: &mut Vec<String>, extra: &mut FxHashMap<String, String>, dynamic: &mut Vec<(String, mapache_mapcss::eval::Expr)>) {
     for (name, raw) in declarations(body) {
         if name == "set" {
             sets.extend(raw.split(',').map(|c| c.trim().trim_start_matches('.').to_string()).filter(|c| !c.is_empty()));
@@ -439,7 +461,7 @@ fn parse_props(body: &str, props: &mut Props, sets: &mut Vec<String>, extra: &mu
                     continue;
                 }
             }
-            if let Ok(expr) = crate::eval::parse(e) {
+            if let Ok(expr) = mapache_mapcss::eval::parse(e) {
                 dynamic.push((name, expr));
             }
         } else {
@@ -773,7 +795,13 @@ impl Style {
             if hit {
                 out.apply(&r.props);
                 for (name, e) in &r.dynamic {
-                    let v = crate::eval::eval(e, &crate::eval::Ctx { tags, props: &out, base });
+                    // `prop(k)`: as cascaded so far; `prop(k, "default")`: the default subpart's.
+                    let prop = |k: &str, sub: &str| match (sub, base) {
+                        ("default", Some(base)) => style_prop(base, k),
+                        _ => style_prop(&out, k),
+                    };
+                    let obj = |f: &str, args: &[mapache_mapcss::eval::Val]| mapache_mapcss::matching::place_value(ds, p, None, f, args);
+                    let v = mapache_mapcss::eval::eval(e, &mapache_mapcss::eval::Ctx { tags, prop: &prop, obj: &obj });
                     if name == "text" {
                         out.text = Some(TextSrc::Literal(v.to_text())).filter(|t| !matches!(t, TextSrc::Literal(s) if s.is_empty()));
                     } else if !v.is_null() {

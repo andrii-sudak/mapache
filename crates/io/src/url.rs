@@ -28,35 +28,12 @@ fn encode_with(s: &str, plus: bool) -> String {
 /// `%XX` back to bytes (an IRI, a path); `+` stays. A `%` without two hex
 /// digits after it stays as it is; bytes that aren't UTF-8 become `�`.
 pub fn decode(s: &str) -> String {
-    decode_with(s, false)
+    mapache_core::text::percent_decode(s, false)
 }
 
 /// As [`decode`], with `+` as a space (a query string, a form).
 pub fn decode_form(s: &str) -> String {
-    decode_with(s, true)
-}
-
-fn decode_with(s: &str, plus: bool) -> String {
-    let b = s.as_bytes();
-    let hex = |c: u8| (c as char).to_digit(16);
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
-                (Some(h), Some(l)) => {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                    continue;
-                }
-                _ => out.push(b'%'),
-            },
-            b'+' if plus => out.push(b' '),
-            c => out.push(c),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    mapache_core::text::percent_decode(s, true)
 }
 
 /// A user's page on an OSM site (`web`: "https://www.openstreetmap.org",

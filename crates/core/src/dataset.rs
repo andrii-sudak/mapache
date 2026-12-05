@@ -191,6 +191,12 @@ impl Meta {
     pub fn is_live(&self) -> bool {
         self.flags & (flags::DELETED | flags::INCOMPLETE) == 0
     }
+    /// Goes in an upload ([`DataSet::changes`]): new and still there, or
+    /// a server object changed or deleted here. Not one created and
+    /// deleted locally, nor one the server already had deleted.
+    pub fn is_to_upload(&self) -> bool {
+        !self.is_incomplete() && if self.is_new() { !self.is_deleted() } else { self.is_modified() }
+    }
 }
 
 /// How `Meta` is kept in each object, in 24 bytes instead of 32: the
@@ -542,6 +548,15 @@ pub struct DataSet {
     /// forgotten as deleted on the server). Redo steps recorded before
     /// were computed against the old content: `History` drops them.
     pub(crate) outside_history: u64,
+    /// What [`Self::changes`] found, at the generation it found it: once
+    /// per edit however many ask (the validator, the upload buttons, the
+    /// panels, autosave). [`Self::trial_end`] empties it, as it takes the
+    /// generation back to one a later edit will have again.
+    pub(crate) changes_cache: std::sync::Mutex<Option<(u64, crate::Changes)>>,
+    /// Each relation's box (its live member ways'), at the generation it
+    /// was measured: see [`Self::relations_around`]. Emptied as
+    /// `changes_cache` is.
+    relation_boxes: std::sync::Mutex<Option<(u64, std::sync::Arc<Vec<BBox>>)>>,
 }
 
 /// A way's segment found near a point ([`DataSet::nearest_segment`]):
@@ -648,6 +663,8 @@ impl DataSet {
             changed: self.changed.clone(),
             generation: self.generation,
             outside_history: self.outside_history,
+            changes_cache: Default::default(),
+            relation_boxes: Default::default(),
         }
     }
 
@@ -953,6 +970,42 @@ impl DataSet {
         self.index.way_bbox(w)
     }
 
+    /// The live relations whose live member ways' box meets `b` (a lake
+    /// whose rings are all far around it too). The boxes are measured
+    /// once per generation, however many boxes are asked about.
+    pub fn relations_around(&self, b: &BBox) -> Vec<RelIdx> {
+        let boxes = {
+            let mut cache = self.relation_boxes.lock().unwrap_or_else(|e| e.into_inner());
+            match cache.as_ref() {
+                Some((g, boxes)) if *g == self.generation => boxes.clone(),
+                _ => {
+                    let boxes = std::sync::Arc::new(self.relation_indices().map(|r| self.member_ways_box(r)).collect::<Vec<_>>());
+                    *cache = Some((self.generation, boxes.clone()));
+                    boxes
+                }
+            }
+        };
+        boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, rb)| !rb.is_empty() && rb.intersects(b))
+            .map(|(i, _)| RelIdx(i as u32))
+            .filter(|&r| self.is_live(Prim::Relation(r)))
+            .collect()
+    }
+
+    fn member_ways_box(&self, r: RelIdx) -> BBox {
+        let mut b = BBox::EMPTY;
+        for m in &self.relation(r).members {
+            if let Prim::Way(w) = m.prim
+                && let Some(wb) = self.way_bbox(w).filter(|_| self.is_live(m.prim))
+            {
+                b.union(&wb);
+            }
+        }
+        b
+    }
+
     /// The box of some objects: live nodes (not placeholders of nodes not
     /// downloaded, which sit at 0°, 0°), ways' nodes, relations' members
     /// three levels down. Empty when none has a place.
@@ -997,9 +1050,7 @@ impl DataSet {
 
     /// Live nodes inside `b`.
     pub fn nodes_in(&self, b: &BBox) -> Vec<NodeIdx> {
-        let mut v = Vec::new();
-        self.index.nodes_near(b, &mut v);
-        v.retain(|&n| b.contains(self.coord(n)));
+        let mut v = self.points_in(b);
         for w in self.ways_in(b) {
             for &n in &self.ways[w.0 as usize].nodes {
                 if !self.node_in_index(n) && self.nodes[n.0 as usize].meta.is_live() && b.contains(self.coord(n)) {
@@ -1009,6 +1060,16 @@ impl DataSet {
         }
         v.sort_unstable();
         v.dedup();
+        v
+    }
+
+    /// The live nodes inside `b` that are points: tagged, or in no way.
+    /// From the spatial index alone, so without walking the nodes of the
+    /// ways around (`nodes_in`), which in a city are most of them.
+    pub fn points_in(&self, b: &BBox) -> Vec<NodeIdx> {
+        let mut v = Vec::new();
+        self.index.nodes_near(b, &mut v);
+        v.retain(|&n| b.contains(self.coord(n)));
         v
     }
 
@@ -1058,7 +1119,7 @@ impl DataSet {
         }
         let inside = |p| crate::geo::ring_contains(ring, p);
         let mut out: Vec<Prim> = self.ways_in(&b).into_iter().filter(|&w| self.way(w).nodes.iter().all(|&n| inside(self.coord(n)))).map(Prim::Way).collect();
-        out.extend(self.nodes_in(&b).into_iter().filter(|&n| (self.is_standalone(n) || !self.node(n).tags.is_empty()) && inside(self.coord(n))).map(Prim::Node));
+        out.extend(self.points_in(&b).into_iter().filter(|&n| inside(self.coord(n))).map(Prim::Node));
         out
     }
 
@@ -1236,17 +1297,20 @@ impl DataSet {
     pub fn trial_end(&mut self, t: Trial) {
         self.generation = t.generation;
         self.changed = t.changed;
+        *self.changes_cache.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.relation_boxes.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
     }
     /// Primitives changed since the last call (for incremental rendering).
     pub fn take_changes(&mut self) -> FxHashSet<Prim> {
         std::mem::take(&mut self.changed)
     }
 
+    /// Whether [`Self::changes`] would list anything, without copying it.
+    /// Worked out whole once per generation, not searched each time: the
+    /// quit dialog asks every frame, and with nothing to upload a search
+    /// went through every object.
     pub fn has_changes_to_upload(&self) -> bool {
-        let dirty = |m: &Meta| m.is_modified() && !(m.is_new() && m.is_deleted());
-        self.nodes.iter().any(|n| dirty(&n.meta.get()))
-            || self.ways.iter().any(|w| dirty(&w.meta.get()))
-            || self.relations.iter().any(|r| dirty(&r.meta.get()))
+        self.with_changes(|c| !c.is_empty())
     }
 
     // ---------- loading (used by readers) ----------

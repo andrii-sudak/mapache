@@ -479,7 +479,7 @@ impl App {
         // On macOS the system menu bar owns the Cmd shortcuts.
         #[cfg(target_os = "macos")]
         let native_menu = menus::native::NativeMenu::install(&menus, ctx.clone());
-        theme::set_light(&ctx, settings.ui_theme == "light");
+        theme::set_theme(&ctx, &settings.ui_theme);
         // The highlight is black for now (a color chosen before is kept in
         // the settings, unused).
         theme::set_colors(&ctx, None, theme::parse_hex(&settings.link_color));
@@ -611,6 +611,7 @@ impl App {
         app.settings.apply_view(&mut app.editor.view);
         app.map.show_bounds = !app.settings.hide_download_bounds;
         app.map.show_direction = !app.settings.hide_way_direction;
+        app.map.show_right_angles = !app.settings.hide_right_angles;
         app.map.show_oneway = !app.settings.hide_oneway_arrows;
         app.map.color_sidewalks = app.settings.color_sidewalks;
         app.outliner.rating = app.settings.accessibility_layer.as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string()));
@@ -875,7 +876,7 @@ impl App {
         let Some(uid) = target else { return };
         if let Some((api, objs)) = self.editor.with_layer(uid, |ed| ed.conflict_query()).flatten() {
             if objs.is_empty() {
-                self.set_status(tr("Nothing to check: no edits to existing objects").into());
+                self.set_status(tr("Nothing to check, as no existing object was edited").into());
             } else {
                 self.queue_job_for(Job::Conflicts(api, objs), target);
             }
@@ -949,6 +950,18 @@ impl App {
                 }
                 self.reset_app_session();
                 call.params = json!({ "force": true });
+            }
+            // A layer with unsaved edits: ask first, however the close
+            // came (the Outliner's trash, the menu, Cmd+W, the palette).
+            // The dialog's yes comes back with "force", kept out of the
+            // journal.
+            "layer.close" => {
+                let force = call.params.as_object_mut().and_then(|p| p.remove("force")).and_then(|v| v.as_bool()).unwrap_or(false);
+                let i = call.params.get("index").and_then(Value::as_u64).map(|i| i as usize).or(self.editor.active_index());
+                if let Some(i) = i.filter(|&i| !force && self.editor.layers().get(i).is_some_and(|l| l.has_unsaved_edits())) {
+                    self.outliner.ask_close(i);
+                    return;
+                }
             }
             // Downloads: planned by the editor (params checked, what the
             // selection gives made explicit), fetched on the loader
@@ -1084,7 +1097,7 @@ impl App {
             }
             // The app's own commands (from a panel, a script, the debug
             // hooks): no parameters.
-            id if id.starts_with("app.") || id.starts_with("ui.") || (id.starts_with("view.") && !self.editor.actions().iter().any(|a| a.id == id)) => {
+            id if id.starts_with("app.") || id.starts_with("ui.") || (id.starts_with("view.") && self.editor.action(id).is_none()) => {
                 let id = id.to_string();
                 self.run_app_command(&id);
                 return;
@@ -1447,7 +1460,7 @@ impl App {
                 // unsure part is noted: uploads stop until checked).
                 let done = self.on_target(target, |ed| {
                     let o = ed.upload_done(total, sent, &server);
-                    (o, ed.layer().is_some_and(|l| !l.is_dirty()))
+                    (o, ed.layer().is_some_and(|l| !l.ds.has_changes_to_upload()))
                 });
                 if let Some((outcome, clean)) = done {
                     // Autosave keeps what's still pending; nothing is after a
@@ -1757,7 +1770,7 @@ impl App {
             };
             match found.and_then(|s| self.imagery.add_catalog(&s, ctx).map(|_| s)) {
                 Ok(s) => self.set_status(trf("Imagery added: {name}", &[("name", &s.name)])),
-                Err(e) => self.set_status(e),
+                Err(e) => self.warn(e),
             }
         }
     }
@@ -1829,7 +1842,7 @@ impl App {
 
     /// An action's name as menus show it (its id when it has none).
     fn action_label(&self, id: &str) -> String {
-        self.editor.actions().into_iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string())
+        self.editor.action(id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string())
     }
 
     /// What AI agents may do besides the open data (Settings > Automation).
@@ -2319,6 +2332,7 @@ impl App {
             "ui.toggle_right" => self.show_right,
             "ui.toggle_download_bounds" => self.map.show_bounds,
             "ui.toggle_way_direction" => self.map.show_direction,
+            "ui.toggle_right_angles" => self.map.show_right_angles,
             "ui.toggle_oneway_arrows" => self.map.show_oneway,
             "ui.toggle_new_highlight" => !self.settings.hide_new_highlight,
             "ui.toggle_wireframe" => self.editor.view.style == "wireframe",
@@ -2378,8 +2392,10 @@ impl App {
     }
 
     /// A problem in the status bar ("⚠ …", translated).
+    /// A problem in the status bar, with ⚠ (once, if it had one).
     fn warn(&mut self, e: impl std::fmt::Display) {
-        self.set_status(format!("⚠ {e}"));
+        let e = e.to_string();
+        self.set_status(if e.starts_with('⚠') { e } else { format!("⚠ {e}") });
     }
 
     /// What to do in the map's mode going on: the app's (drawing,
@@ -2636,6 +2652,11 @@ impl App {
                 self.settings.hide_way_direction = !self.map.show_direction;
                 self.save_settings();
             }
+            "ui.toggle_right_angles" => {
+                self.map.show_right_angles = !self.map.show_right_angles;
+                self.settings.hide_right_angles = !self.map.show_right_angles;
+                self.save_settings();
+            }
             "ui.toggle_oneway_arrows" => {
                 self.map.show_oneway = !self.map.show_oneway;
                 self.settings.hide_oneway_arrows = !self.map.show_oneway;
@@ -2816,6 +2837,14 @@ impl App {
         {
             self.imagery.add(src);
         }
+    }
+
+    /// Let go of what was kept for layers now closed (shown or not, the
+    /// panels keep it).
+    fn forget_closed_layers(&mut self) {
+        let live: Vec<u64> = self.editor.layers().iter().map(|l| l.uid).collect();
+        self.imagery_used.retain(|uid, _| live.contains(uid));
+        self.outliner.forget_closed(&live);
     }
 
     /// An edit (the active layer's history moved): the imagery shown now
@@ -3058,6 +3087,9 @@ impl App {
                 self.set_status(tr("Download cancelled").into());
                 return;
             }
+            if self.map.stop_zooming_area() {
+                return;
+            }
             if self.editor.reference_selection().is_some() && self.editor.selection().is_empty() {
                 self.run(ActionCall::new("reference.clear", Value::Null));
                 return;
@@ -3092,8 +3124,10 @@ impl App {
             }
             return;
         }
+        // Walking in the 3D view: W A S D move its eye, not the map's
+        // shortcuts on them (D downloads, Shift+D duplicates).
         let pressed: Option<String> = ctx.input_mut(|i| {
-            self.keymap.iter().find(|(k, _)| i.consume_shortcut(k)).map(|(_, id)| id.clone())
+            self.keymap.iter().filter(|(k, _)| !self.view3d.takes_key(k)).find(|(k, _)| i.consume_shortcut(k)).map(|(_, id)| id.clone())
         });
         if let Some(id) = pressed {
             self.dispatch(&id);
@@ -3177,7 +3211,7 @@ impl App {
 impl App {
     /// Layers whose edits would be lost: unsaved, with OSM changes.
     fn unsaved_layers(&self) -> Vec<String> {
-        self.editor.layers().iter().filter(|l| l.is_dirty() && !l.ds.changes().is_empty()).map(|l| l.name.clone()).collect()
+        self.editor.layers().iter().filter(|l| l.has_unsaved_edits()).map(|l| l.name.clone()).collect()
     }
 
     /// Street photos within 20 m of the one selected street, in order
@@ -3659,7 +3693,7 @@ impl App {
                 self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), &self.settings.keymap_preset);
                 self.apply_keys();
             }
-            Err(e) => self.set_status(e),
+            Err(e) => self.warn(e),
         }
     }
 
@@ -3897,7 +3931,7 @@ impl App {
     /// Whether saving the unsaved layers asks where for some (they have
     /// no .osm of their own to save into).
     fn saving_asks_where(&self) -> bool {
-        self.editor.layers().iter().any(|l| l.is_dirty() && !l.ds.changes().is_empty() && !l.path.as_ref().is_some_and(|p| mapache_io::is_osm_xml(p)))
+        self.editor.layers().iter().any(|l| l.has_unsaved_edits() && !l.path.as_ref().is_some_and(|p| mapache_io::is_osm_xml(p)))
     }
 
     /// Save each layer with unsaved edits to its .osm, asking where for
@@ -3905,7 +3939,7 @@ impl App {
     /// (a dialog cancelled or a write that failed stops it).
     fn save_unsaved(&mut self) -> bool {
         let active = self.editor.active_index();
-        let todo: Vec<usize> = self.editor.layers().iter().enumerate().filter(|(_, l)| l.is_dirty() && !l.ds.changes().is_empty()).map(|(i, _)| i).collect();
+        let todo: Vec<usize> = self.editor.layers().iter().enumerate().filter(|(_, l)| l.has_unsaved_edits()).map(|(i, _)| i).collect();
         let mut all = true;
         for i in todo {
             self.run(ActionCall::new("layer.activate", json!({ "index": i })));
@@ -3925,7 +3959,7 @@ impl App {
             if path.exists() {
                 self.remember_file(&path);
             }
-            if self.editor.layer().is_some_and(|l| l.is_dirty()) {
+            if self.editor.layer().is_some_and(|l| l.has_unsaved_edits()) {
                 all = false;
                 break;
             }
@@ -4404,7 +4438,7 @@ impl eframe::App for App {
                     // AI agents connected, each with a way to cut it off.
                     let mut cut = None;
                     for (conn, client) in self.agents.as_ref().map(agent::Agents::connected).unwrap_or_default() {
-                        if ui.small_button(tr("Disconnect")).on_hover_text(tr("Stop this AI agent: its edits stay, and can be undone")).clicked() {
+                        if ui.small_button(tr("Disconnect")).on_hover_text(tr("Stop this AI agent (its edits stay, and can be undone)")).clicked() {
                             cut = Some(conn);
                         }
                         ui.label(RichText::new(icons::with("bot", &trf("{client} connected", &[("client", &client)]))).color(ui.visuals().strong_text_color()));
@@ -4503,6 +4537,7 @@ impl eframe::App for App {
             egui::Panel::left("left").frame(theme::panel_frame(ui.style())).default_size(260.0).min_size(220.0).show(ui, |ui| {
                 self.outliner.show_bounds = self.map.show_bounds;
                 self.outliner.show_direction = self.map.show_direction;
+                self.outliner.show_right_angles = self.map.show_right_angles;
                 self.outliner.show_oneway = self.map.show_oneway;
                 self.outliner.highlight_new = !self.settings.hide_new_highlight;
                 self.outliner.color_sidewalks = self.map.color_sidewalks;
@@ -4552,6 +4587,8 @@ impl eframe::App for App {
                 }
             });
         }
+        self.outliner.confirm_dialog(ui.ctx(), &self.editor, &mut calls);
+        self.forget_closed_layers();
         // Module marks show while their panel does.
         self.map.marks.clear();
         self.map.highlight.clear();
@@ -5358,7 +5395,7 @@ impl eframe::App for App {
                     if let Some(s) = list.iter().find(|s| s.id == id).cloned() {
                         self.debug.imagery_added = true;
                         if let Err(e) = self.imagery.add_catalog(&s, &ctx) {
-                            self.set_status(e);
+                            self.warn(e);
                         }
                     }
                 }
@@ -5376,7 +5413,7 @@ impl eframe::App for App {
                 style_stats: &self.style_stats,
                 style_options: &self.style_options,
                 main_style_options: &self.settings.style_options,
-                light_ui: self.settings.ui_theme == "light",
+                ui_theme: &self.settings.ui_theme,
                 accent: theme::parse_hex(&self.settings.accent_color),
                 link: theme::parse_hex(&self.settings.link_color),
                 accounts: mapache_io::osm_auth::Server::known()
@@ -5471,9 +5508,9 @@ impl eframe::App for App {
                         theme::set_colors(&ctx, None, c);
                         self.save_settings();
                     }
-                    settings_ui::Out::LightUi(light) => {
-                        self.settings.ui_theme = if light { "light".into() } else { "dark".into() };
-                        theme::set_light(&ctx, light);
+                    settings_ui::Out::SetTheme(t) => {
+                        self.settings.ui_theme = t.into();
+                        theme::set_theme(&ctx, t);
                         self.save_settings();
                     }
                     settings_ui::Out::SetServer(key) if self.changes_mode(&key) => {
@@ -5833,6 +5870,13 @@ impl App {
         for e in self.editor.take_events() {
             match e {
                 Event::Message(m) => self.set_status(m),
+                // Shown already where the caller had more to say about it
+                // (App::run, a macro's step): not overwritten.
+                Event::Error(e) => {
+                    if !self.status.0.contains(&i18n::tr_msg(&e)) {
+                        self.warn(e);
+                    }
+                }
                 Event::Show(action, v) if action.starts_with("view3d.") => {
                     let here = self.view3d_place();
                     self.view3d.apply(&action, &v, here);

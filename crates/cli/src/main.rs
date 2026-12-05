@@ -343,10 +343,15 @@ fn run(ed: &mut Editor, call: &ActionCall, caller: Option<(&Grants, &str)>) -> R
             eprintln!("{e}");
         }
     }
-    match caller {
+    let r = match caller {
         Some((g, agent)) => ed.run_as(call, g, agent),
         None => ed.run(call),
-    }
+    };
+    // What the editor tells a window (data changed, messages, what a
+    // module shows): nothing here shows it, so let it go, or a long
+    // session keeps every one.
+    ed.take_events();
+    r
 }
 
 fn run_calls(calls: Result<Vec<ActionCall>, String>) -> Result<(), String> {
@@ -390,4 +395,22 @@ fn editor() -> Editor {
     mapache_editor::wikidata_facts::install();
     ed.load_user_presets();
     ed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing reads the editor's events here: each action's go with it,
+    /// so a long session doesn't pile them up.
+    #[test]
+    fn events_dont_pile_up() {
+        let mut ed = Editor::new();
+        for _ in 0..3 {
+            run(&mut ed, &ActionCall::new("file.new", serde_json::json!({})), None).unwrap();
+            assert!(ed.take_events().is_empty());
+        }
+        assert!(run(&mut ed, &ActionCall::new("edit.undo", serde_json::json!({})), None).is_err());
+        assert!(ed.take_events().is_empty(), "nor what failed");
+    }
 }

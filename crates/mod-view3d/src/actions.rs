@@ -194,18 +194,18 @@ fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
         for j in -n..n {
             let min = [(i as f64 * tile).max(-reach), (j as f64 * tile).max(-reach)];
             let max = [((i + 1) as f64 * tile).min(reach), ((j + 1) as f64 * tile).min(reach)];
-            let area = mapache_editor::module::Area3d { origin, min, max, below, far: false };
+            let area = mapache_editor::module::Area3d { origin, min, max, below, far: false, relief: terrain.is_some() };
             jobs.extend(source(&area, &|l| layers.as_ref().is_none_or(|ls| ls.iter().any(|x| x == l))));
         }
     }
-    let mut meshes: Vec<mapache_editor::module::Mesh3d> = std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
-    });
+    // On as many threads as there are cores (not one each: hundreds at
+    // the longest reach); a job that fails leaves its layer out.
+    use rayon::prelude::*;
+    let mut meshes: Vec<mapache_editor::module::Mesh3d> = jobs.into_par_iter().filter_map(|j| std::panic::catch_unwind(std::panic::AssertUnwindSafe(j)).ok()).flatten().collect();
     // On the ground's elevation: its surface too (coarser the bigger).
     if let Some(source) = terrain {
         use crate::terrain::{apply, load, surface, Ground};
-        let whole = mapache_editor::module::Area3d { origin, min: [-reach, -reach], max: [reach, reach], below, far: false };
+        let whole = mapache_editor::module::Area3d { origin, min: [-reach, -reach], max: [reach, reach], below, far: false, relief: true };
         // Buildings and roads owned inside may reach out of the square.
         let sampler = load(&whole.bbox(200.0), source)?;
         let datum = sampler.elevation(origin).ok_or("elevation: none where the export is")?;

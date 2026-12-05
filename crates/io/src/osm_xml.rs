@@ -527,6 +527,17 @@ mod tests {
     }
 
     #[test]
+    fn a_new_object_without_action_is_to_upload() {
+        // JOSM writes no action on some new objects: they are edits all
+        // the same, for the changes listed and for whether to upload.
+        let (ds, _) = read(r#"<osm version='0.6'><node id='-1' lat='1' lon='2'/></osm>"#.as_bytes()).unwrap();
+        assert_eq!(ds.changes().created.len(), 1);
+        assert!(ds.has_changes_to_upload());
+        let (ds, _) = read(r#"<osm version='0.6'><node id='3' lat='1' lon='2' version='2'/></osm>"#.as_bytes()).unwrap();
+        assert!(ds.changes().is_empty() && !ds.has_changes_to_upload());
+    }
+
+    #[test]
     fn objects_gone_from_the_server_are_not_saved_as_deletions() {
         let xml = r#"<osm version='0.6'><node id='3' lat='1' lon='2' version='2'/><node id='4' lat='1' lon='2' version='2' action='delete'/></osm>"#;
         let (mut ds, _) = read(xml.as_bytes()).unwrap();

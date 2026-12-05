@@ -127,13 +127,13 @@ impl ReplaceWindow {
                     ui.label(RichText::new(icons::with("triangle-alert", &tr_msg(e))).color(crate::theme::error(ui)));
                 }
                 _ => {
-                    ui.label(crate::theme::hint(tr("Type what to find: what would change shows here.")));
+                    ui.label(crate::theme::hint(tr("Type what to find, and what would change shows here.")));
                 }
             }
             ui.add_space(crate::theme::space::M);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ready, egui::Button::new(icons::with("replace", tr("Replace")))).on_hover_text(tr("All at once: one undo takes it back")).clicked() {
+                    if ui.add_enabled(ready, egui::Button::new(icons::with("replace", tr("Replace")))).on_hover_text(tr("All at once, so one undo takes it back")).clicked() {
                         out = Some(ActionCall::new("tag.replace", self.params()));
                     }
                     if ui.button(tr("Close")).clicked() {

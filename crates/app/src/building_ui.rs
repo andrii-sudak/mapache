@@ -351,7 +351,7 @@ fn direction(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set
         r.on_hover_text(crate::i18n::trf("Where the roof's main slope faces. Click or drag ({shift} for small steps)", &[("shift", &crate::icons::shortcut("Shift"))]));
         text(ui, f, "roof:direction", 46.0, Some("—"), out, set);
         if current.is_some() {
-            if crate::theme::icon_button(ui, "x").on_hover_text(tr("Remove the direction: the ridge along the long side")).clicked() {
+            if crate::theme::icon_button(ui, "x").on_hover_text(tr("Remove the direction (the ridge goes along the long side)")).clicked() {
                 out.push(set("roof:direction", None));
             }
         }

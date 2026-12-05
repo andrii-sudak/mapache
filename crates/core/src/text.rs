@@ -97,6 +97,32 @@ pub fn trnf(one: &str, other: &str, n: usize, args: &[(&str, &dyn std::fmt::Disp
     out
 }
 
+/// `%XX` back to bytes, and with `plus` `+` as a space (a query string, a
+/// form); a `%` without two hex digits after it stays, bytes that aren't
+/// UTF-8 become `�` (`io::url::decode`, a MapCSS `URL_decode`).
+pub fn percent_decode(s: &str, plus: bool) -> String {
+    let b = s.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.push((h * 16 + l) as u8);
+                    i += 3;
+                    continue;
+                }
+                _ => out.push(b'%'),
+            },
+            b'+' if plus => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -102,7 +102,7 @@ pub struct Index {
     by_name: FxHashMap<String, Vec<u32>>,
     by_category: FxHashMap<(String, String), Vec<u32>>,
     by_id: FxHashMap<String, u32>,
-    borders: Borders,
+    borders: &'static Borders,
     regions: FxHashMap<String, Area>,
 }
 
@@ -114,7 +114,7 @@ pub fn simplify(s: &str) -> String {
 }
 
 impl Index {
-    pub fn parse(nsi: &str, regions: &str, borders: Borders) -> Result<Index, String> {
+    pub fn parse(nsi: &str, regions: &str, borders: &'static Borders) -> Result<Index, String> {
         let v: Value = serde_json::from_str(nsi).map_err(|e| format!("name suggestion index: {e}"))?;
         let version = v["_meta"]["version"].as_str().unwrap_or("").to_string();
         let tags = mapache_core::json::string_pairs;
@@ -174,7 +174,7 @@ impl Index {
     }
 
     pub fn here(&self, at: LatLon) -> Here<'_> {
-        Here::new(at, &self.borders, &self.regions)
+        Here::new(at, self.borders, &self.regions)
     }
 
     /// The entries a place's names say it is (its `name` or `brand` a

@@ -14,6 +14,7 @@ rustc-hash.workspace = true
 mapache-io.workspace = true
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
+rayon = "1.12"
 
 [dev-dependencies]
 mapache-presets.workspace = true

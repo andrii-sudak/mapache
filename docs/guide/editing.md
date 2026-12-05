@@ -12,8 +12,8 @@ touching.
 
 The **left panel** (Ctrl+B / ⌘B) has tabs for Layers, View, Issues, Changes and
 History. In **Layers**, data, reference and imagery layers share one list: eye
-to show or hide, double-click to rename, trash to delete, right-click for
-more. The **right panel** (Ctrl+Alt+B / ⌥⌘B) shows the selection's properties;
+to show or hide, double-click to rename, X to close (the file stays),
+right-click for more. The **right panel** (Ctrl+Alt+B / ⌥⌘B) shows the selection's properties;
 Ctrl+\\ / ⌘\\ toggles both. The tools that fit the selection stand in a column
 at the map's top left; hovering one, there or in the radial menu, previews its
 result. The **command bar** (Ctrl+K / ⌘K) searches actions, presets, places,

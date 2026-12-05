@@ -107,6 +107,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("degenerate_way", "Way with < 2 nodes"),
     ("unclosed_area", "Unclosed area"),
     ("unknown_highway", "Unknown highway value"),
+    ("decimal_comma", "Decimal comma in a measurement"),
     ("almost_junction", "Road ends near another"),
     ("disconnected_way", "Road not connected"),
     ("duplicate_nodes", "Duplicate nodes"),
@@ -360,6 +361,7 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
             tag_checks(ds, p, &mut out, &off);
             geometry_check(ds, p, &mut out);
             highway_value_check(ds, p, &mut out);
+            decimal_comma_check(ds, p, &mut out);
             if let Some(wiki) = &wiki {
                 wiki_geometry_check(ds, p, wiki, &mut out);
             }
@@ -410,6 +412,14 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
     }
     lap("deleted references");
     issues.retain(|i| !off.codes.contains(i.code));
+    // A rule file's issue whose fix a check of Mapache's (built in, or a
+    // module's) already makes on the same objects: only Mapache's, so it
+    // isn't said twice (JOSM's decimal comma and `decimal_comma`).
+    let tags_set = |i: &Issue| i.fix.as_ref().filter(|f| f.action == "edit.set_tags" && f.params.get("ids").is_none()).and_then(|f| f.params.get("tags")?.as_object().cloned());
+    let ours: Vec<(Vec<Prim>, serde_json::Map<String, Value>)> = issues.iter().filter(|i| i.code != "rule").filter_map(|i| Some((i.prims.clone(), tags_set(i)?))).collect();
+    if !ours.is_empty() {
+        issues.retain(|i| i.code != "rule" || !tags_set(i).is_some_and(|t| ours.iter().any(|(p, o)| *p == i.prims && t.iter().all(|(k, v)| o.get(k) == Some(v)))));
+    }
     // A check that looks at related objects (a part's building) can find
     // the same issue from each of them: once.
     let mut seen = FxHashSet::default();
@@ -602,6 +612,33 @@ fn highway_value_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
         Some(m) => issue(Severity::Warning, "unknown_highway", "Unknown highway value", format!("highway={v}, did you mean highway={m}?"), vec![p], set_tags_fix(json!({ "highway": m }), "Use the suggested value")),
         None => issue(Severity::Warning, "unknown_highway", "Unknown highway value", format!("highway={v} isn't a value the presets know"), vec![p], None),
     });
+}
+
+/// Measurements read as numbers (lengths, weights, the elevation).
+const MEASURES: &[&str] = &["height", "min_height", "roof:height", "maxheight", "maxlength", "width", "maxwidth", "distance", "ele", "maxweight", "maxaxleload"];
+
+/// A measurement written with a decimal comma (`2,5`, `5,5 m`, `12,5'`)
+/// as it reads with a point; None otherwise. One or two figures after the
+/// comma only: `12,000` is likely thousands.
+fn with_point(v: &str) -> Option<String> {
+    let (whole, rest) = v.split_once(',')?;
+    let figures = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let after = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let unit = &rest[after..];
+    let fits = figures(whole.strip_prefix('-').unwrap_or(whole)) && (1..=2).contains(&after) && !unit.contains(',') && !unit.starts_with('.');
+    fits.then(|| format!("{whole}.{rest}"))
+}
+
+/// Measurements written with a decimal comma: most software reads none
+/// of them (OSM's decimal mark is the point).
+fn decimal_comma_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
+    let found: Vec<(&str, &str, String)> = MEASURES.iter().filter_map(|&k| ds.tag(p, k).and_then(|v| with_point(v).map(|f| (k, v, f)))).collect();
+    if found.is_empty() {
+        return;
+    }
+    let detail = found.iter().map(|(k, v, f)| format!("{k}={v} → {k}={f}")).collect::<Vec<_>>().join(", ");
+    let changes: serde_json::Map<String, Value> = found.into_iter().map(|(k, _, f)| (k.to_string(), Value::String(f))).collect();
+    issues.push(issue(Severity::Warning, "decimal_comma", "Decimal comma in a measurement", detail, vec![p], set_tags_fix(changes, "Use a decimal point")));
 }
 
 /// The tags describe something usually mapped with another geometry.
@@ -1335,6 +1372,47 @@ mod tests {
         let flags = ds.meta(Prim::Way(w)).flags | mapache_core::flags::MODIFIED;
         ds.apply_all(vec![mapache_core::Edit::Flags { prim: Prim::Way(w), flags }]);
         assert!(codes(&ds).contains(&"almost_junction"), "layer=0 and no layer are the same level");
+    }
+
+    #[test]
+    fn a_rule_making_a_built_in_fix_is_said_once() {
+        let mut b = B::new();
+        let x = b.node(0.0, 0.0, &[("height", "2,5"), ("width", "0,3")]);
+        let mut ds = b.ds;
+        ds.finish_load();
+        let rules = r#"*[height=~/,/] { throwWarning: "comma"; fixAdd: concat("height=", replace(tag("height"), ",", ".")); }
+*[width=~/,/] { throwWarning: "other"; fixAdd: "width=1"; }"#;
+        set_rule_sets(vec![std::sync::Arc::new(mapcss::RuleSet::parse("dedup-test", rules))]);
+        let found = |ds: &DataSet| validate(ds, Scope::All).into_iter().filter(|i| i.prims == [Prim::Node(x)]).map(|i| (i.code, i.message)).collect::<Vec<_>>();
+        let issues = found(&ds);
+        set_rule_sets(Vec::new());
+        // The rule's height=2.5 is in decimal_comma's fix; width=1 isn't.
+        assert!(issues.contains(&("decimal_comma", "Decimal comma in a measurement".into())), "{issues:?}");
+        assert!(!issues.contains(&("rule", "comma".into())), "{issues:?}");
+        assert!(issues.contains(&("rule", "other".into())), "{issues:?}");
+    }
+
+    #[test]
+    fn measurements_with_a_decimal_comma() {
+        for (v, point) in [("2,5", Some("2.5")), ("5,5 m", Some("5.5 m")), ("12,5'", Some("12.5'")), ("-1,25", Some("-1.25")), ("3,5 t", Some("3.5 t")), ("2,5m", Some("2.5m"))] {
+            assert_eq!(with_point(v).as_deref(), point, "{v}");
+        }
+        // Thousands, lists, words, a point already: left alone.
+        for v in ["12,000", "3,50,5", "2.5", "4", "a,5", ",5", "2,", "2,5.0"] {
+            assert_eq!(with_point(v), None, "{v}");
+        }
+        let mut b = B::new();
+        let x = b.node(0.0, 0.0, &[("barrier", "wall"), ("height", "2,5"), ("width", "0,3 m"), ("name", "1,5")]);
+        let y = b.node(0.0, 0.001, &[("barrier", "wall"), ("height", "2.5")]);
+        let mut ds = b.ds;
+        ds.finish_load();
+        let issues: Vec<Issue> = validate(&ds, Scope::All).into_iter().filter(|i| i.code == "decimal_comma").collect();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].prims, [Prim::Node(x)]);
+        assert_eq!(issues[0].detail, "height=2,5 → height=2.5, width=0,3 m → width=0.3 m");
+        let tags = &issues[0].fix.as_ref().unwrap().params["tags"];
+        assert_eq!((tags["height"].as_str(), tags["width"].as_str(), tags.get("name")), (Some("2.5"), Some("0.3 m"), None));
+        assert!(!issues.iter().any(|i| i.prims == [Prim::Node(y)]));
     }
 
     #[test]

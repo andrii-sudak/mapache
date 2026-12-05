@@ -103,6 +103,7 @@ pub struct Outliner {
     pub show_bounds: bool,
     /// Whether selected ways show their direction (set by the app).
     pub show_direction: bool,
+    pub show_right_angles: bool,
     pub show_oneway: bool,
     /// Whether ways not uploaded yet are marked (set by the app).
     pub highlight_new: bool,
@@ -174,6 +175,10 @@ pub struct Outliner {
 struct RelTree {
     generation: u64,
     lang: &'static str,
+    /// How many relations: all a folded list needs, so only that is
+    /// worked out until it unfolds (the rows then).
+    count: usize,
+    built: bool,
     rows: Vec<RelRow>,
     /// Per row, its member relations (rows), in member order.
     children: Vec<Vec<usize>>,
@@ -206,6 +211,7 @@ impl Default for Outliner {
             analysis: Default::default(),
             show_bounds: true,
             show_direction: true,
+            show_right_angles: true,
             show_oneway: true,
             highlight_new: true,
             color_sidewalks: false,
@@ -263,6 +269,14 @@ struct RowOut {
 const ROW_H: f32 = crate::theme::ROW;
 
 impl Outliner {
+    /// Let go of what closed layers left: their relations as listed (a
+    /// big layer's are many) and which were unfolded.
+    pub fn forget_closed(&mut self, live: &[u64]) {
+        self.rels_cache.retain(|uid, _| live.contains(uid));
+        self.rels_open.retain(|uid| live.contains(uid));
+        self.rels_unfolded.retain(|(uid, _)| live.contains(uid));
+    }
+
     /// The changes the tab lists.
     fn change_count(&mut self, editor: &Editor, ctx: &egui::Context) -> usize {
         let Some(l) = editor.layer() else { return 0 };
@@ -286,6 +300,12 @@ impl Outliner {
     /// the open offset controls stay with their layer.
     pub fn imagery_reordered(&mut self, order: &[usize]) {
         self.offset_open = self.offset_open.map(|i| imagery::moved(order, i));
+    }
+
+    /// Asks before closing data layer `i`, which has unsaved edits; the
+    /// yes closes it.
+    pub fn ask_close(&mut self, i: usize) {
+        self.confirm_delete = Some(i);
     }
 
     /// Draws the panel; returns editor actions and app command ids.
@@ -370,7 +390,6 @@ impl Outliner {
                 Tab::Analysis => crate::analysis_ui::tab(ui, &mut self.analysis, editor, self.view, &mut calls, &mut self.hover),
             });
         });
-        self.confirm_dialog(ui.ctx(), editor, &mut calls);
         (calls, cmds)
     }
 
@@ -378,8 +397,8 @@ impl Outliner {
     /// object by kind (created, modified, deleted), a click frames it.
     fn changes_tab(&mut self, ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
         crate::theme::panel_title(ui, tr("Changes to upload"), |ui| {
-            let dirty = editor.layer().is_some_and(|l| l.is_dirty());
-            if crate::theme::icon_button_if(ui, dirty, "cloud-upload").on_hover_text(tr("Review & upload…")).clicked() {
+            let any = self.change_count(editor, ui.ctx()) > 0;
+            if crate::theme::icon_button_if(ui, any, "cloud-upload").on_hover_text(tr("Review & upload…")).clicked() {
                 cmds.push("app.review");
             }
         });
@@ -398,7 +417,7 @@ impl Outliner {
         }
         let (c, m, d) = review.counts;
         if c + m + d == 0 {
-            ui.label(RichText::new(tr("Nothing to upload: this layer has no changes.")).weak());
+            ui.label(RichText::new(tr("This layer has no changes to upload.")).weak());
             return;
         }
         crate::review::kind_filters(ui, review.listed(), filter);
@@ -446,6 +465,14 @@ impl Outliner {
             .changed()
         {
             cmds.push("ui.toggle_way_direction");
+        }
+        let mut right = self.show_right_angles;
+        if ui
+            .checkbox(&mut right, tr("Show right angles of the selected way"))
+            .on_hover_text(tr("On a selected closed way (a building, an area), a square marks each corner of exactly 90°, as Orthogonalize leaves them."))
+            .changed()
+        {
+            cmds.push("ui.toggle_right_angles");
         }
         let mut oneway = self.show_oneway;
         if ui
@@ -619,7 +646,7 @@ impl Outliner {
                     let w = ui.available_width().max(10.0);
                     let text = if f.invert { trf("not {query}", &[("query", &f.text)]) } else { f.text.clone() };
                     let color = if f.enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
-                    let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::monospace(11.5), color);
+                    let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::monospace(crate::theme::size::SMALL), color);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(w);
                     let galley = ui.fonts_mut(|fo| fo.layout_job(job));
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
@@ -706,12 +733,9 @@ impl Outliner {
                     if r.merge {
                         calls.push(ActionCall::new("layer.merge", json!({ "from": i })));
                     }
+                    // Unsaved edits: the app asks first (`ask_close`).
                     if r.delete {
-                        if l.is_dirty() {
-                            self.confirm_delete = Some(i);
-                        } else {
-                            calls.push(ActionCall::new("layer.close", json!({ "index": i })));
-                        }
+                        calls.push(ActionCall::new("layer.close", json!({ "index": i })));
                     }
                     self.relations(ui, editor, i, active == Some(i), calls, cmds);
                 }
@@ -1102,8 +1126,13 @@ impl Outliner {
         let l = &editor.layers()[index];
         let ds = &l.ds;
         let lang = crate::i18n::current();
-        let fresh = self.rels_cache.get(&l.uid).is_some_and(|c| c.generation == ds.generation() && c.lang == lang);
-        if !fresh {
+        let open = self.rels_open.contains(&l.uid);
+        let fresh = self.rels_cache.get(&l.uid).is_some_and(|c| c.generation == ds.generation() && c.lang == lang && (c.built || !open));
+        if !fresh && !open {
+            let count = ds.relation_indices().filter(|&r| ds.is_live(mapache_core::Prim::Relation(r))).count();
+            let tree = RelTree { generation: ds.generation(), lang, count, built: false, rows: Vec::new(), children: Vec::new(), roots: Vec::new() };
+            self.rels_cache.insert(l.uid, tree);
+        } else if !fresh {
             let mut rows: Vec<RelRow> = ds
                 .relation_indices()
                 .filter(|&r| ds.is_live(mapache_core::Prim::Relation(r)))
@@ -1144,15 +1173,14 @@ impl Outliner {
             }
             roots.extend((0..rows.len()).filter(|&i| !seen[i]));
             roots.sort_unstable();
-            self.rels_cache.insert(l.uid, RelTree { generation: ds.generation(), lang, rows, children, roots });
+            self.rels_cache.insert(l.uid, RelTree { generation: ds.generation(), lang, count: rows.len(), built: true, rows, children, roots });
         }
         let tree = &self.rels_cache[&l.uid];
         let rows = &tree.rows;
-        if rows.is_empty() {
+        if tree.count == 0 {
             return;
         }
         // The sublayer row: unfold to list them.
-        let open = self.rels_open.contains(&l.uid);
         let (rect, resp) = crate::theme::row(ui, ROW_H, false);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(crate::theme::space::S, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 6.0;
@@ -1162,7 +1190,7 @@ impl Outliner {
         plain(&mut child, RichText::new(icons::icon(if open { "chevron-down" } else { "chevron-right" })).weak().size(crate::theme::size::ROW_ICON));
         plain(&mut child, RichText::new(icons::icon("network")).weak());
         plain(&mut child, RichText::new(tr("Relations")));
-        plain(&mut child, crate::theme::hint(rows.len().to_string()));
+        plain(&mut child, crate::theme::hint(tree.count.to_string()));
         if resp.on_hover_text(tr("This layer's relations")).clicked() {
             if open {
                 self.rels_open.remove(&l.uid);
@@ -1339,8 +1367,8 @@ impl Outliner {
         // Controls on the right get their space first; the name takes the rest.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let del = ui
-                .add(egui::Button::new(RichText::new(icons::icon("trash-2")).size(crate::theme::size::ROW_ICON)).frame(false))
-                .on_hover_text(tr("Delete"));
+                .add(egui::Button::new(RichText::new(icons::icon("x")).size(crate::theme::size::ROW_ICON)).frame(false))
+                .on_hover_text(tr("Close"));
             out.delete |= del.clicked();
             // Reference layers: frame them on the map.
             if kind == Kind::Reference {
@@ -1421,7 +1449,7 @@ impl Outliner {
                 ui.close();
             }
             ui.separator();
-            if ui.button(icons::with("trash-2", tr("Delete"))).clicked() {
+            if ui.button(icons::with("x", tr("Close"))).clicked() {
                 out.delete = true;
                 ui.close();
             }
@@ -1429,18 +1457,20 @@ impl Outliner {
         out
     }
 
-    fn confirm_dialog(&mut self, ctx: &egui::Context, editor: &Editor, calls: &mut Vec<ActionCall>) {
+    /// The dialog [`Self::ask_close`] opened, drawn whether the panel
+    /// shows or not (Cmd+W with it hidden asks too).
+    pub fn confirm_dialog(&mut self, ctx: &egui::Context, editor: &Editor, calls: &mut Vec<ActionCall>) {
         let Some(i) = self.confirm_delete else { return };
         let Some(layer) = editor.layers().get(i) else {
             self.confirm_delete = None;
             return;
         };
-        let title = trf("Delete “{name}”?", &[("name", &layer.name)]);
-        match crate::theme::confirm(ctx, "delete_layer", &title, &icons::with("trash-2", tr("Delete")), true, |ui| {
+        let title = trf("Close “{name}”?", &[("name", &layer.name)]);
+        match crate::theme::confirm(ctx, "close_layer", &title, &icons::with("x", tr("Close")), true, |ui| {
             ui.label(tr("It has unsaved changes that will be lost."));
         }) {
             Some(true) => {
-                calls.push(ActionCall::new("layer.close", json!({ "index": i })));
+                calls.push(ActionCall::new("layer.close", json!({ "index": i, "force": true })));
                 self.confirm_delete = None;
             }
             Some(false) => self.confirm_delete = None,
@@ -1601,16 +1631,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
             let issue = &issues[idx];
             let on = !issue.prims.is_empty() && issue.prims.iter().all(|p| selected.contains(p));
             let ids: Vec<String> = l.ds.id_strings(issue.prims.iter().copied());
-            let (rect, resp) = crate::theme::row_sized(ui, Vec2::new(ui.available_width(), 38.0), on, true);
-            let painter = ui.painter_at(rect);
-            let (sev_icon, color) = crate::theme::severity(ui, issue.severity);
-            painter.text(
-                rect.left_center() + Vec2::new(6.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                icons::icon(sev_icon),
-                egui::FontId::proportional(14.0),
-                color,
-            );
             // The Fix button as wide as its word needs (in any language),
             // and before it the ignore button (not for errors).
             // A choice to make says so on the button ("Choose a type…").
@@ -1624,12 +1644,29 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
             };
             let can_ignore = issue.severity != Severity::Error;
             let ignore_w = if can_ignore { crate::theme::ROW } else { 0.0 };
+            // Beside the text when that leaves it room; else (a long
+            // button, a narrow panel) the row grows: the message with the
+            // ignore button, then the objects with the Fix button (or the
+            // button alone, with no room for them: they show on pointing).
+            let room = ui.available_width() - 28.0 - 4.0;
+            let beside = issue.fix.is_none() || room - fix_w - ignore_w >= 100.0;
+            let (rect, resp) = crate::theme::row_sized(ui, Vec2::new(ui.available_width(), if beside { 38.0 } else { 48.0 }), on, true);
+            let painter = ui.painter_at(rect);
+            let (sev_icon, color) = crate::theme::severity(ui, issue.severity);
+            let first_y = rect.top() + 3.0;
+            painter.text(
+                if beside { rect.left_center() } else { egui::pos2(rect.left(), first_y + 10.0) } + Vec2::new(6.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                icons::icon(sev_icon),
+                egui::FontId::proportional(crate::theme::size::ROW_ICON),
+                color,
+            );
             let text_x = rect.left() + 28.0;
-            let text_w = rect.width() - 28.0 - fix_w - ignore_w - 4.0;
+            let (msg_w, what_w) = if beside { (room - fix_w - ignore_w, room - fix_w - ignore_w) } else { (room - ignore_w, room - fix_w) };
             let text_color = ui.visuals().text_color();
-            let line = |text: String, font: egui::FontId, color: Color32| {
+            let line = |text: String, font: egui::FontId, color: Color32, width: f32| {
                 let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width);
                 ui.fonts_mut(|f| f.layout_job(job))
             };
             // Under its pack's head, without the pack's name again; under
@@ -1641,15 +1678,21 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                 Some(Group::Kind) => (ids.join(", "), Some(detail.clone())),
                 None => (message, None),
             };
-            let msg = line(message, egui::FontId::proportional(12.5), text_color);
+            let msg = line(message, egui::FontId::proportional(crate::theme::size::BODY), text_color, msg_w);
             let msg_h = msg.size().y;
-            painter.galley(egui::pos2(text_x, rect.top() + 3.0), msg, text_color);
+            painter.galley(egui::pos2(text_x, first_y), msg, text_color);
             let what = what.unwrap_or_else(|| if issue.detail.is_empty() { ids.join(", ") } else { format!("{} · {detail}", ids.join(", ")) });
-            let what = line(what, egui::FontId::proportional(11.0), ui.visuals().weak_text_color());
-            painter.galley(egui::pos2(text_x, rect.top() + 4.0 + msg_h), what, text_color);
+            let what = line(what, egui::FontId::proportional(crate::theme::size::SMALL), ui.visuals().weak_text_color(), what_w);
+            // Under the message; in a grown row, level with the Fix button.
+            let fix_mid = if beside { rect.center().y } else { rect.bottom() - 14.0 };
+            let what_y = if beside { first_y + 1.0 + msg_h } else { fix_mid - what.size().y / 2.0 };
+            if what_w >= 40.0 {
+                painter.galley(egui::pos2(text_x, what_y), what, text_color);
+            }
             let mut fixed = false;
             if can_ignore {
-                let b = egui::Rect::from_min_size(egui::pos2(rect.right() - fix_w - ignore_w, rect.center().y - 11.0), Vec2::new(ignore_w - 2.0, 22.0));
+                let at = if beside { egui::pos2(rect.right() - fix_w - ignore_w, rect.center().y - 11.0) } else { egui::pos2(rect.right() - ignore_w, first_y + msg_h / 2.0 - 11.0) };
+                let b = egui::Rect::from_min_size(at, Vec2::new(ignore_w - 2.0, 22.0));
                 let r = ui.put(b, egui::Button::new(RichText::new(icons::icon("eye-off")).weak()).frame(false)).on_hover_text(tr("Ignore this one (right-click for every one like it)"));
                 if r.clicked() {
                     calls.push(ActionCall::new("issue.ignore", json!({ "index": idx })));
@@ -1661,7 +1704,7 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                 }
             }
             if let Some(fix) = &issue.fix {
-                let b = egui::Rect::from_min_size(egui::pos2(rect.right() - fix_w, rect.center().y - 11.0), Vec2::new(fix_w - 4.0, 22.0));
+                let b = egui::Rect::from_min_size(egui::pos2(rect.right() - fix_w, fix_mid - 11.0), Vec2::new(fix_w - 4.0, 22.0));
                 let r = ui.put(b, egui::Button::new(fix_text)).on_hover_text(tr(&fix.label));
                 if r.clicked() {
                     calls.push(ActionCall::new("issue.fix", json!({ "index": idx })));
@@ -1699,3 +1742,23 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
     });
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A closed layer's relations, as listed and unfolded, go with it.
+    #[test]
+    fn a_closed_layers_relations_are_let_go() {
+        let mut o = Outliner::default();
+        for uid in [1, 2] {
+            o.rels_cache.insert(uid, RelTree { generation: 0, lang: "en", count: 0, built: false, rows: Vec::new(), children: Vec::new(), roots: Vec::new() });
+            o.rels_open.insert(uid);
+            o.rels_unfolded.insert((uid, mapache_core::RelIdx(0)));
+        }
+        o.forget_closed(&[2]);
+        assert_eq!(o.rels_cache.keys().copied().collect::<Vec<_>>(), [2]);
+        assert_eq!(o.rels_open.iter().copied().collect::<Vec<_>>(), [2]);
+        assert_eq!(o.rels_unfolded.iter().map(|k| k.0).collect::<Vec<_>>(), [2]);
+    }
+}

@@ -227,7 +227,7 @@ pub struct Perpendicular;
 fn perpendicular_pair(ds: &DataSet, sel: &[Prim]) -> Result<(WayIdx, WayIdx), String> {
     let ws = ways(sel);
     if ws.len() != 2 || sel.len() != 2 {
-        return Err("Select two ways: the first stays, the second turns".into());
+        return Err("Select two ways. The first stays, the second turns".into());
     }
     let (a, b) = (ws[0], ws[1]);
     if ds.way(a).nodes.len() < 2 || ds.way(b).nodes.len() < 2 {

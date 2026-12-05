@@ -150,7 +150,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "run_tool",
         title: "Use an editing tool",
-        description: "Run a tool of the toolbox on objects (selected first when `ids` is given): split_way, combine_ways, merge_nodes, orthogonalize, simplify_way, reverse_way, delete, create_multipolygon, join_areas… list_actions with category \"Tools\" lists them and their params.",
+        description: "Run a tool of the toolbox on objects (selected first when `ids` is given): split_way, combine_ways, merge_nodes, orthogonalize, simplify_way, reverse_way, delete, create_multipolygon, join_areas… list_actions with search \"tool.\" lists them and their params.",
         read_only: false,
         input: || json!({ "type": "object", "properties": {
             "tool": { "type": "string", "description": "the tool's id, without the tool. prefix" },
@@ -175,12 +175,12 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "analyse",
         title: "Measure data quality",
-        description: "The analysis module (if on): `summary` (objects, issues by code, completeness per ontology class, untagged, age, editors) or `coverage` (places where something is probably not mapped yet: heuristic empty_residential, buildings_without_address, streets_without_addresses, or reference with layer and query). `area`: \"all\", \"selection\", [min_lat, min_lon, max_lat, max_lon] or {\"inside\": id}.",
+        description: "The analysis module (if on): `summary` (objects, issues by code, completeness per ontology class, untagged, age, editors) or `coverage` (places where something is probably not mapped yet: heuristic empty_residential, buildings_without_address, streets_without_addresses, streets_without_sidewalks, or reference with layer and query). `area`: \"all\", \"selection\", [min_lat, min_lon, max_lat, max_lon] or {\"inside\": id}.",
         read_only: true,
         input: || json!({ "type": "object", "properties": {
             "kind": { "type": "string", "enum": ["summary", "coverage"] },
             "area": {},
-            "heuristic": { "type": "string", "enum": ["empty_residential", "buildings_without_address", "streets_without_addresses", "reference"] },
+            "heuristic": { "type": "string", "enum": ["empty_residential", "buildings_without_address", "streets_without_addresses", "streets_without_sidewalks", "reference"] },
             "within": { "type": "number", "description": "metres" },
             "layer": { "type": "integer", "description": "reference layer index" },
             "query": { "type": "string", "description": "for reference: the OSM objects that answer a feature" },
@@ -203,7 +203,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_actions",
         title: "List every action",
-        description: "Every action Mapache has (what menus, keys and scripts run), with its params and what it reaches (files, network). Filter by category (Edit, Data, Tools, Presets, Layers…) or words. Run one with run_action.",
+        description: "Every action Mapache has (what menus, keys and scripts run), with its params and what it reaches (files, network). Filter by category (Edit, Data, Geometry, Topology, Panels, Layers, Presets…) or words (search \"tool.\" lists the editing tools). Run one with run_action.",
         read_only: true,
         input: || json!({ "type": "object", "properties": {
             "category": { "type": "string" },

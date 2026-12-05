@@ -29,7 +29,8 @@ enum Msg {
 
 pub struct Wiki {
     entries: HashMap<String, State>,
-    images: HashMap<String, Option<Result<TextureHandle, String>>>,
+    /// Pictures of the cards (None while on the way): the 16 seen last.
+    images: crate::cache::Recent<String, Option<Result<TextureHandle, String>>, 16>,
     /// The card shown: key and value.
     open: Option<(String, Option<String>)>,
     /// The cards left by following a tag on one, newest last (Back).
@@ -42,7 +43,7 @@ pub struct Wiki {
 impl Default for Wiki {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Wiki { entries: HashMap::new(), images: HashMap::new(), open: None, back: Vec::new(), disk: None, tx, rx }
+        Wiki { entries: HashMap::new(), images: Default::default(), open: None, back: Vec::new(), disk: None, tx, rx }
     }
 }
 
@@ -187,7 +188,9 @@ impl Wiki {
         // From disk, when fresh.
         let disk = self.disk.get_or_insert_with(|| {
             crate::cache::drop_earlier(CACHE);
-            crate::cache::load(CACHE)
+            let mut disk = crate::cache::load(CACHE);
+            crate::cache::drop_stale(&mut disk);
+            disk
         });
         if let Some((at, w)) = disk.get(&k) {
             if crate::cache::fresh(*at) {
@@ -201,7 +204,8 @@ impl Wiki {
     }
 
     fn fetch_image(&mut self, ctx: &egui::Context, url: &str) {
-        if self.images.contains_key(url) {
+        if self.images.contains(url) {
+            self.images.touch(url);
             return;
         }
         self.images.insert(url.to_string(), None);
@@ -356,7 +360,7 @@ fn status_meaning(s: &str) -> String {
 }
 
 /// The card's left column: status, what replaces it, description, image.
-fn about(ui: &mut egui::Ui, w: &TagWiki, images: &HashMap<String, Option<Result<TextureHandle, String>>>, go: &mut Option<(String, Option<String>)>, want_image: &mut Option<String>) {
+fn about(ui: &mut egui::Ui, w: &TagWiki, images: &crate::cache::Recent<String, Option<Result<TextureHandle, String>>, 16>, go: &mut Option<(String, Option<String>)>, want_image: &mut Option<String>) {
     if let Some(s) = &w.status {
         let color = match s.as_str() {
             "approved" | "de facto" | "in use" => crate::theme::good(ui),

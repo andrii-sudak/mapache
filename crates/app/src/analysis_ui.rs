@@ -198,12 +198,14 @@ fn to_check(l: &ClassLine) -> bool {
 }
 
 /// One class in the Classes section: its objects, how complete they are,
-/// those that don't fit or lack keys, and the keys at fault.
-fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, picked: &mut Option<Walk>) {
-    ui.horizontal(|ui| {
+/// those that don't fit or lack keys, and the keys at fault. Its first
+/// row goes to `rows` (for [`crate::theme::indent_marked`]).
+fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, picked: &mut Option<Walk>, rows: &mut Vec<egui::Rect>) {
+    let first = ui.horizontal(|ui| {
         ui.add(egui::Label::new(&l.label).truncate());
         number(ui, trn("{n} object", "{n} objects", l.objects.len()), tr("Select them"), false, &l.objects, ds, calls, hover, &l.label, picked);
     });
+    rows.push(first.response.rect);
     if let Some((_, share)) = &l.incomplete {
         // The share written in it; filled grey, as the accent may be as
         // dark as the track.
@@ -256,24 +258,57 @@ fn number_shown(ui: &mut egui::Ui, shown: egui::WidgetText, text: String, tip: &
     }
 }
 
-/// Previous, "i of n" (going to it again) and next: where to go, if
-/// asked. Hovering the middle shows `current` on the map.
-fn stepper(ui: &mut egui::Ui, at: usize, n: usize, current: &[Prim], hover: &mut Vec<Prim>) -> Option<usize> {
-    let mut go = None;
-    if ui.add_enabled(at > 0, egui::Button::new(icons::icon("chevron-left")).small()).on_hover_text(tr("Previous")).clicked() {
-        go = Some(at - 1);
-    }
-    let r = ui.add(egui::Button::new(trf("{i} of {n}", &[("i", &(at + 1)), ("n", &n)])).small().frame(false)).on_hover_text(tr("Go to it"));
-    if r.hovered() {
-        *hover = current.to_vec();
-    }
-    if r.clicked() {
-        go = Some(at);
-    }
-    if ui.add_enabled(at + 1 < n, egui::Button::new(icons::icon("chevron-right")).small()).on_hover_text(tr("Next")).clicked() {
-        go = Some(at + 1);
-    }
-    go
+/// What the card of [`walk_card`] was asked: go to one, or stop.
+#[derive(Default)]
+struct Stepped {
+    go: Option<usize>,
+    stop: bool,
+}
+
+/// A card to go through things one by one (the objects behind a number,
+/// the places a search found): what they are, and the cross to stop, on
+/// top; how far along between previous and next (pointing at it lights
+/// the one at hand up on the map, clicking frames it again; the right
+/// panel says what it is); then `more`, if any (given `hover` to light up
+/// what it points at).
+#[allow(clippy::too_many_arguments)]
+fn walk_card(ui: &mut egui::Ui, title: &str, stop_tip: &str, at: usize, n: usize, current: &[Prim], hover: &mut Vec<Prim>, more: Option<impl FnOnce(&mut egui::Ui, &mut Vec<Prim>)>) -> Stepped {
+    let mut out = Stepped::default();
+    ui.add_space(crate::theme::space::S);
+    crate::theme::block_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = crate::theme::space::S;
+        // What is on the right first, so what is left between takes only
+        // the room that remains (the panel doesn't widen).
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            out.stop = crate::theme::icon_button(ui, "x").on_hover_text(stop_tip).clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                ui.add(egui::Label::new(RichText::new(title).strong()).wrap());
+            });
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(at > 0, egui::Button::new(icons::icon("chevron-left"))).on_hover_text(tr("Previous")).clicked() {
+                out.go = Some(at - 1);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add_enabled(at + 1 < n, egui::Button::new(icons::icon("chevron-right"))).on_hover_text(tr("Next")).clicked() {
+                    out.go = Some(at + 1);
+                }
+                let middle = egui::Button::new(trf("{i} of {n}", &[("i", &(at + 1)), ("n", &n)])).frame(false).wrap_mode(egui::TextWrapMode::Truncate);
+                let r = ui.add_sized(egui::vec2(ui.available_width(), crate::theme::ROW), middle).on_hover_text(tr("Go to it"));
+                if r.hovered() {
+                    *hover = current.to_vec();
+                }
+                if r.clicked() {
+                    out.go = Some(at);
+                }
+            });
+        });
+        if let Some(more) = more {
+            ui.horizontal(|ui| more(ui, hover));
+        }
+    });
+    out
 }
 
 /// The view framing a box, a little room around it.
@@ -712,7 +747,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         }
     }
     if t.result.is_none() {
-        gaps(ui, t, editor, view, calls, hover);
+        gaps(ui, t, editor, view, false, calls, hover);
         return;
     }
     // Export, Compare and the heatmap, filling the row.
@@ -782,7 +817,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 }
             }
         });
-        if ui.add(egui::Button::new(centred(&labels[1])).min_size(size(1)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tr("Compare with an earlier JSON export of the same area: what changed since")).clicked()
+        if ui.add(egui::Button::new(centred(&labels[1])).min_size(size(1)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text(tr("Compare with an earlier JSON export of the same area, to see what changed since")).clicked()
             && let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file()
         {
             let got = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| mapache_mod_analysis::compare::Figures::read(&text));
@@ -817,29 +852,51 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
     // Room between the controls that stay and what slides under them.
     ui.add_space(crate::theme::space::M);
     crate::theme::scroll(ui, |ui| {
+        // The sections, a line between each and the next.
+        let compared = t.before.is_some();
         if let Some(before) = &t.before
             && !changes(ui, s, before, &t.lines)
         {
             t.before = None;
         }
         // Overview.
-        crate::theme::section_title(ui, tr("Overview"), None, |_| {});
+        if compared {
+            crate::theme::section_after_rule(ui, tr("Overview"), None, |_| {});
+        } else {
+            crate::theme::section_title(ui, tr("Overview"), None, |_| {});
+        }
+        // The objects, and under them what is said of them; the details
+        // behind a ⋯, under their line.
         ui.label(trn("{n} object", "{n} objects", s.objects));
-        ui.horizontal_wrapped(|ui| {
-            number(ui, trnf("{n} with problems", "{n} with problems", s.with_problems.len(), &[]), tr("Select them"), true, &s.with_problems, ds, calls, hover, "", &mut picked);
-            ui.label(crate::theme::hint(trf("{rate} % have an error or warning", &[("rate", &format!("{:.1}", s.issue_rate()))])));
+        ui.spacing_mut().indent = crate::theme::space::L;
+        ui.indent("analysis.overview", |ui| {
+            let open = ui
+                .horizontal(|ui| {
+                    number(ui, trnf("{n} with problems", "{n} with problems", s.with_problems.len(), &[]), tr("Select them"), true, &s.with_problems, ds, calls, hover, "", &mut picked);
+                    crate::theme::more(ui, "analysis.more.problems")
+                })
+                .inner;
+            if open {
+                crate::theme::more_text(ui, trf("{rate} % have an error or warning", &[("rate", &format!("{:.1}", s.issue_rate()))]));
+            }
+            if !s.untagged.is_empty() {
+                number(ui, trn("{n} untagged way or relation", "{n} untagged ways and relations", s.untagged.len()), tr("Select them"), true, &s.untagged, ds, calls, hover, "", &mut picked);
+            }
+            let aged = s.objects > s.age.unknown;
+            let open = ui
+                .horizontal(|ui| {
+                    ui.label(trn("{n} person edited it last", "{n} people edited it last", s.editors));
+                    aged && crate::theme::more(ui, "analysis.more.editors")
+                })
+                .inner;
+            if open {
+                crate::theme::more_text(ui, trf("Last edited: half within {median}, 90 % within {p90}", &[("median", &span(s.age.median_days)), ("p90", &span(s.age.p90_days))]));
+            }
         });
-        if !s.untagged.is_empty() {
-            number(ui, trn("{n} untagged way or relation", "{n} untagged ways and relations", s.untagged.len()), tr("Select them"), true, &s.untagged, ds, calls, hover, "", &mut picked);
-        }
-        if s.objects > s.age.unknown {
-            ui.label(crate::theme::hint(trf("Last edited: half within {median}, 90 % within {p90}", &[("median", &span(s.age.median_days)), ("p90", &span(s.age.p90_days))])));
-        }
-        ui.label(crate::theme::hint(trn("{n} person edited it last", "{n} people edited it last", s.editors)));
 
         // Issues by code.
         if !s.issues.is_empty() {
-            crate::theme::section_title(ui, tr("Issues"), Some(s.issues.iter().map(|r| r.count).sum()), |_| {});
+            crate::theme::section_after_rule(ui, tr("Issues"), Some(s.issues.iter().map(|r| r.count).sum()), |_| {});
             for r in &s.issues {
                 ui.horizontal(|ui| {
                     let (icon, color) = crate::theme::severity(ui, r.severity);
@@ -852,7 +909,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
 
         // Per class: conformance and completeness.
         if !t.lines.is_empty() {
-            crate::theme::section_title_info(ui, tr("Classes"), tr("Per ontology class: its objects, those that don't fit the pack (a warning or an error), those without every key they should carry, and the keys at fault."));
+            crate::theme::section_info_after_rule(ui, tr("Classes"), tr("Per ontology class: its objects, those that don't fit the pack (a warning or an error), those without every key they should carry, and the keys at fault."));
             // Per pack, folding: the classes with something to do, and
             // those with nothing folded in one line (a generated pack has
             // thousands).
@@ -868,24 +925,26 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 if !open {
                     continue;
                 }
-                for l in todo {
-                    class_line(ui, l, ds, calls, hover, &mut picked);
-                }
-                if !fine.is_empty() {
-                    ui.spacing_mut().indent = crate::theme::space::L;
-                    ui.indent(("analysis.fine", &first.pack), |ui| {
-                        if crate::theme::collapsible_with(ui, &format!("analysis.classes.{}.fine", first.pack), trn("{n} class with nothing to check", "{n} classes with nothing to check", fine.len()), None, false, |_| {}) {
+                // The pack's classes under it, indented; those with
+                // nothing to check one step further, under their fold.
+                ui.spacing_mut().indent = crate::theme::space::L;
+                crate::theme::indent_marked(ui, ("analysis.pack", &first.pack), |ui, rows| {
+                    for l in todo {
+                        class_line(ui, l, ds, calls, hover, &mut picked, rows);
+                    }
+                    if !fine.is_empty() && crate::theme::collapsible_with(ui, &format!("analysis.classes.{}.fine", first.pack), trn("{n} class with nothing to check", "{n} classes with nothing to check", fine.len()), None, false, |_| {}) {
+                        crate::theme::indent_marked(ui, ("analysis.fine", &first.pack), |ui, rows| {
                             for l in fine {
-                                class_line(ui, l, ds, calls, hover, &mut picked);
+                                class_line(ui, l, ds, calls, hover, &mut picked, rows);
                             }
-                        }
-                    });
-                }
+                        });
+                    }
+                });
             }
         }
         let c = &s.conformance;
         if !c.elements.is_empty() {
-            crate::theme::section_title(ui, tr("Quality elements (ISO 19157)"), None, |_| {});
+            crate::theme::section_after_rule(ui, tr("Quality elements (ISO 19157)"), None, |_| {});
             for e in &c.elements {
                 ui.horizontal(|ui| {
                     ui.label(element_label(e.element));
@@ -895,7 +954,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         }
         // Ratings: per pack's profile, objects per level.
         if c.ratings.iter().any(|x| !x.levels.is_empty()) {
-            crate::theme::section_title_info(ui, tr("Accessibility"), tr("How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine."));
+            crate::theme::section_info_after_rule(ui, tr("Accessibility"), tr("How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine."));
         }
         let lang = mapache_mod_ontology::language();
         for row in &c.ratings {
@@ -924,7 +983,7 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 }
             });
         }
-        gaps(ui, t, editor, view, calls, hover);
+        gaps(ui, t, editor, view, true, calls, hover);
     });
     if picked.is_some() {
         t.walk = picked;
@@ -991,12 +1050,18 @@ fn changes(ui: &mut egui::Ui, s: &mapache_mod_analysis::Summary, before: &mapach
     keep
 }
 
-/// Coverage gaps: pick a rule, find the places, go through them.
-fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
+/// Coverage gaps: pick a rule, find the places, go through them. After
+/// the measures (`after`), a line above it.
+fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, after: bool, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
     let Some(l) = editor.layer() else { return };
     let ds = &l.ds;
     let g = &mut t.gaps;
-    crate::theme::section_title_info(ui, tr("Coverage gaps"), tr("Finds places where data is probably still missing, such as residential areas without buildings or streets without addresses. They're hints to check on imagery or on the ground, not errors."));
+    let about = tr("Finds places where data is probably still missing, such as residential areas without buildings or streets without addresses. They're hints to check on imagery or on the ground, not errors.");
+    if after {
+        crate::theme::section_info_after_rule(ui, tr("Coverage gaps"), about);
+    } else {
+        crate::theme::section_title_info(ui, tr("Coverage gaps"), about);
+    }
     let mut changed = false;
     egui::ComboBox::from_id_salt("analysis_gaps").selected_text(g.rule.name()).width(ui.available_width().min(320.0)).show_ui(ui, |ui| {
         for r in [GapRule::EmptyResidential, GapRule::BuildingsWithoutAddress, GapRule::StreetsWithoutAddresses, GapRule::StreetsWithoutSidewalks, GapRule::Reference] {
@@ -1106,7 +1171,7 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
             ui.spinner();
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         } else if stale {
-            ui.label(crate::theme::hint(tr("The data changed: find again")));
+            ui.label(crate::theme::hint(tr("The data changed, so find again")));
         }
     });
     if let Some(e) = &g.error {
@@ -1117,17 +1182,12 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, cal
         ui.label(crate::theme::hint(tr("None found.")));
         return;
     }
-    let mut go: Option<usize> = None;
-    let mut clear = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(trn("{n} place", "{n} places", found.len()));
-        go = stepper(ui, g.at, found.len(), &found[g.at].prims, hover);
-        let all: Vec<Prim> = found.iter().flat_map(|c| c.prims.iter().copied()).collect();
-        if !all.is_empty() {
-            count(ui, tr("Select all").to_string(), tr("Select the objects of every place"), true, &all, ds, calls, hover);
-        }
-        clear = ui.small_button(icons::icon("x")).on_hover_text(tr("Clear the places and their marks on the map")).clicked();
-    });
+    let all: Vec<Prim> = found.iter().flat_map(|c| c.prims.iter().copied()).collect();
+    let title = trn("{n} place", "{n} places", found.len());
+    let stepped = walk_card(ui, &title, tr("Clear the places and their marks on the map"), g.at, found.len(), &found[g.at].prims, hover, (!all.is_empty()).then_some(|ui: &mut egui::Ui, hover: &mut Vec<Prim>| {
+        count(ui, tr("Select all").to_string(), tr("Select the objects of every place"), true, &all, ds, calls, hover);
+    }));
+    let (go, clear) = (stepped.go, stepped.stop);
     if clear {
         g.found = None;
         g.at = 0;
@@ -1159,17 +1219,12 @@ fn walk(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, calls: &mut Vec<Ac
         return;
     }
     w.at = w.at.min(w.prims.len() - 1);
-    let mut stop = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-        ui.label(crate::theme::hint(trf("One by one: {what}", &[("what", &w.title)])));
-        if let Some(i) = stepper(ui, w.at, w.prims.len(), &w.prims[w.at..=w.at], hover) {
-            w.at = i;
-            visit(ds, w.prims[i], calls);
-        }
-        stop = ui.add(egui::Button::new(icons::icon("x")).small()).on_hover_text(tr("Stop going through them")).clicked();
-    });
-    if stop {
+    let stepped = walk_card(ui, &w.title, tr("Stop going through them"), w.at, w.prims.len(), &w.prims[w.at..=w.at], hover, None::<fn(&mut egui::Ui, &mut Vec<Prim>)>);
+    if let Some(i) = stepped.go {
+        w.at = i;
+        visit(ds, w.prims[i], calls);
+    }
+    if stepped.stop {
         t.walk = None;
     }
 }

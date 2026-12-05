@@ -108,7 +108,8 @@ pub enum Out {
     SetDragPans(bool),
     /// Settings > Keyboard and mouse > Mouse and trackpad: two fingers move the map.
     SetPadPans(bool),
-    LightUi(bool),
+    /// The interface theme: "dark", "light" or "system".
+    SetTheme(&'static str),
     /// The accent color (None: the default).
     SetAccent(Option<Color32>),
     /// Links' color (None: the theme's).
@@ -227,7 +228,8 @@ pub struct State<'a> {
     pub style_options: &'a rustc_hash::FxHashMap<String, Vec<mapache_render::mapcss::StyleSetting>>,
     /// The user's options for map styles from files, by path.
     pub main_style_options: &'a std::collections::BTreeMap<String, std::collections::BTreeMap<String, bool>>,
-    pub light_ui: bool,
+    /// The interface theme chosen: "dark", "light" or "system".
+    pub ui_theme: &'a str,
     /// Colors chosen in the settings (None: the defaults).
     pub accent: Option<Color32>,
     pub link: Option<Color32>,
@@ -1104,7 +1106,7 @@ impl SettingsWindow {
                 }
                 let label = if a.users.is_empty() { tr("Sign in…") } else { tr("Add an account…") };
                 if !a.can_sign_in {
-                    ui.label(crate::theme::hint(tr("This build can't sign in to this server: it was built without an app registration there.")));
+                    ui.label(crate::theme::hint(tr("This build can't sign in to this server, as it was built without an app registration there.")));
                     return;
                 }
                 if ui.button(icons::with("log-in", label)).on_hover_text(tr("Opens the server's sign-in page in your browser")).clicked() {
@@ -1267,7 +1269,7 @@ fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         resp.on_hover_text(crate::theme::to_hex(c)).clicked()
     };
     let accent = st.accent.unwrap_or(crate::theme::ACCENT);
-    let link = st.link.unwrap_or_else(|| crate::theme::default_link(st.light_ui));
+    let link = st.link.unwrap_or_else(|| crate::theme::default_link(!ui.visuals().dark_mode));
     egui::Grid::new("ui_colors").num_columns(2).spacing([crate::theme::space::L, crate::theme::space::S]).show(ui, |ui| {
         // The highlight is black for now: its choice hidden.
         if SHOW_ACCENT {
@@ -1317,11 +1319,14 @@ const TRANSLATING_URL: &str = "https://github.com/oxcar/mapache/blob/main/CONTRI
 fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Theme"), Some(tr("The map has its own style (Map section).")));
     ui.horizontal(|ui| {
-        if ui.add(egui::Button::selectable(!st.light_ui, icons::with("moon", tr("Dark")))).clicked() {
-            out.push(Out::LightUi(false));
-        }
-        if ui.add(egui::Button::selectable(st.light_ui, icons::with("sun", tr("Light")))).clicked() {
-            out.push(Out::LightUi(true));
+        // System: as the computer is set, changing when it does.
+        for (id, icon, label) in [("dark", "moon", tr("Dark")), ("light", "sun", tr("Light")), ("system", "sun-moon", tr("System"))] {
+            let on = crate::theme::theme_preference(st.ui_theme) == crate::theme::theme_preference(id);
+            let b = ui.add(egui::Button::selectable(on, icons::with(icon, label)));
+            let b = if id == "system" { b.on_hover_text(tr("Dark or light as the computer is set, changing when it does")) } else { b };
+            if b.clicked() {
+                out.push(Out::SetTheme(id));
+            }
         }
     });
     ui.add_space(crate::theme::space::M);
@@ -1532,7 +1537,7 @@ fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>, conf
     ui.add_space(crate::theme::space::M);
     // Turned off from the list while its page was open.
     if !enabled {
-        ui.label(crate::theme::hint(tr("Off: turn it on in Modules to change its options.")));
+        ui.label(crate::theme::hint(tr("It's off. Turn it on in Modules to change its options.")));
         return;
     }
     match id {

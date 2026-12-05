@@ -252,7 +252,7 @@ pub fn download_down(server: &Server, ids: &[mapache_core::OsmId], levels: usize
         }
         fetched += more.len();
         if fetched > MAX_DOWN {
-            return Err(format!("More than {n} objects down these relations: download their area instead", n = MAX_DOWN));
+            return Err(format!("More than {n} objects down these relations. Download their area instead", n = MAX_DOWN));
         }
         let (part, g) = download_latest(server, &more)?;
         ds.merge(&part);

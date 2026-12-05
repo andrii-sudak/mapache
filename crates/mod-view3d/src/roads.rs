@@ -86,7 +86,7 @@ pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
     for p in s.areas(ds, |p| is_road_area(ds, p)) {
         let polys = geom::polygons(ds, p, &s.frame);
         m.objects += polys.first().map_or(0, |(o, _)| s.owns(o));
-        let (tris, _) = s.fill(&polys);
+        let tris = s.fill(&polys);
         m.tris.extend(tris.iter().map(|t| crate::tri(t, 0.0, colour, p)));
     }
     let mut ways: Vec<(u8, Prim)> = ds
@@ -99,11 +99,15 @@ pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
         .filter_map(|p| Some((class(ds.tag(p, "highway")?)?.2, p)))
         .collect();
     ways.sort_by_key(|(rank, p)| (*rank, *p));
-    // Where roads meet: round there.
+    // Where roads meet: round there. (Each way once at a node: a closed
+    // one, a roundabout, meets only itself where it closes.)
     let mut ends: FxHashMap<NodeIdx, u8> = FxHashMap::default();
     for &(_, p) in &ways {
         let Prim::Way(w) = p else { continue };
-        for &n in &ds.way(w).nodes {
+        let mut nodes = ds.way(w).nodes.clone();
+        nodes.sort();
+        nodes.dedup();
+        for n in nodes {
             *ends.entry(n).or_default() += 1;
         }
     }
@@ -201,6 +205,22 @@ mod tests {
         let m = &roads(&ds, &scope(true))[1];
         assert!(!m.flat && m.tris.iter().any(|t| t.prim == tunnel && t.under));
         assert!(m.tris.iter().filter(|t| t.prim == tunnel).flat_map(|t| t.p).all(|q| q[2] <= 0.0));
+    }
+
+    #[test]
+    fn a_roundabout_meets_only_other_roads_round() {
+        let mut ds = DataSet::new();
+        // A square ring (as a roundabout) and a road meeting it at a corner.
+        let c = [(0.0, 0.0), (0.0, 0.0002), (0.0002, 0.0002), (0.0002, 0.0)].map(|(la, lo)| node(&mut ds, la, lo, &[]));
+        let ring = way(&mut ds, &[c[0], c[1], c[2], c[3], c[0]], &[("highway", "residential"), ("junction", "roundabout")]);
+        let far = node(&mut ds, 0.0006, 0.0002, &[]);
+        let _road = way(&mut ds, &[c[2], far], &[("highway", "residential")]);
+        ds.finish_load();
+        let m = &roads(&ds, &scope(false))[0];
+        let n = m.tris.iter().filter(|t| t.prim == ring).count();
+        // Four sides, three bends filled outside, a whole round joint
+        // where the road meets it; not one where it closes on itself.
+        assert_eq!(n, 4 * 2 + 3 * 3 + 12);
     }
 
     #[test]

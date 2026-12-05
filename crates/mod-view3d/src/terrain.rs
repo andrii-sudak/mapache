@@ -114,9 +114,10 @@ fn bilinear([a, b, c, d]: [f32; 4], fx: f32, fy: f32) -> f32 {
 }
 
 /// An ESRI ASCII grid (as the IGN's service answers, perhaps inside a
-/// multipart answer): its header (`ncols`, `nrows`, `xllcorner`,
-/// `yllcorner`, `cellsize` or `dx`/`dy`, maybe `nodata_value`), then its
-/// rows from the north.
+/// multipart answer): its header (`ncols`, `nrows`, `xllcorner` and
+/// `yllcorner`, or `xllcenter` and `yllcenter`, `cellsize` or `dx`/`dy`,
+/// maybe `nodata_value`), then its rows from the north. Kept by its
+/// south-west corner (a centre given: half a cell from it).
 fn parse_asc(text: &str) -> Result<Grid, String> {
     let start = text.find("ncols").ok_or("elevation (IGN): not an ASCII grid")?;
     let mut words = text[start..].split_whitespace().peekable();
@@ -130,8 +131,10 @@ fn parse_asc(text: &str) -> Result<Grid, String> {
         match key.as_str() {
             "ncols" => cols = v as usize,
             "nrows" => rows = v as usize,
-            "xllcorner" | "xllcenter" => west = Some(v),
-            "yllcorner" | "yllcenter" => south = Some(v),
+            "xllcorner" => west = Some((v, false)),
+            "yllcorner" => south = Some((v, false)),
+            "xllcenter" => west = Some((v, true)),
+            "yllcenter" => south = Some((v, true)),
             "cellsize" => (dx, dy) = (Some(v), Some(v)),
             "dx" => dx = Some(v),
             "dy" => dy = Some(v),
@@ -140,6 +143,8 @@ fn parse_asc(text: &str) -> Result<Grid, String> {
         }
     }
     let (Some(west), Some(south), Some(dx), Some(dy)) = (west, south, dx, dy) else { return Err("elevation (IGN): a grid without its place".into()) };
+    let corner = |(v, centre): (f64, bool), d: f64| if centre { v - d / 2.0 } else { v };
+    let (west, south) = (corner(west, dx), corner(south, dy));
     if cols < 2 || rows < 2 {
         return Err("elevation (IGN): a grid too small".into());
     }
@@ -157,6 +162,13 @@ pub type Key = (u32, u32);
 
 /// One tile's heights (m), row by row from the north-west.
 pub struct Dem(Vec<f32>);
+
+impl Dem {
+    /// A tile at one height all over.
+    pub fn level(h: f32) -> Dem {
+        Dem(vec![h; SIZE * SIZE])
+    }
+}
 
 /// Elevation read from the tiles loaded (a snapshot: cheap to clone, to
 /// use on other threads).
@@ -444,36 +456,47 @@ impl<'a> Lattice<'a> {
 
 type P2 = [f64; 2];
 
-/// Cut convex polygons along a line (`f` is 0 on it): the pieces on each
-/// side, each still convex and turning as it did.
-fn split_by(polys: Vec<Vec<P2>>, f: impl Fn(P2) -> f64) -> Vec<Vec<P2>> {
-    let mut out = Vec::with_capacity(polys.len() + 2);
-    for poly in polys {
-        let vals: Vec<f64> = poly.iter().map(|&p| f(p)).collect();
-        if vals.iter().all(|v| *v >= -1e-9) || vals.iter().all(|v| *v <= 1e-9) {
-            out.push(poly);
+/// A convex polygon cut along the lines where `f` is a multiple of
+/// `every`, swept from the lowest: each line cuts only what is left
+/// beyond the last (not every piece made so far). The pieces each still
+/// convex and turning as the polygon did; slivers dropped.
+fn sweep(poly: Vec<P2>, f: &dyn Fn(P2) -> f64, every: f64, out: &mut Vec<Vec<P2>>) {
+    let (lo, hi) = poly.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &p| (lo.min(f(p)), hi.max(f(p))));
+    let mut rest = poly;
+    for k in ((lo / every).ceil() as i64)..=((hi / every).floor() as i64) {
+        let at = k as f64 * every;
+        let g = |p: P2| f(p) - at;
+        // Only a line through it (not along a side, nor at a corner).
+        if rest.iter().all(|&p| g(p) >= -1e-9) || rest.iter().all(|&p| g(p) <= 1e-9) {
             continue;
         }
-        let (neg, pos) = (mapache_core::plane::clip_half(&poly, &f), mapache_core::plane::clip_half(&poly, |p| -f(p)));
-        out.extend([neg, pos].into_iter().filter(|q| q.len() >= 3 && signed_area(q).abs() > 1e-9));
+        let below = mapache_core::plane::clip_half(&rest, g);
+        rest = mapache_core::plane::clip_half(&rest, |p| -g(p));
+        if below.len() >= 3 && signed_area(&below).abs() > 1e-9 {
+            out.push(below);
+        }
     }
-    out
+    if rest.len() >= 3 && signed_area(&rest).abs() > 1e-9 {
+        out.push(rest);
+    }
 }
 
 /// A convex polygon cut along lines of `every` metres: east–west and
 /// north–south ones, and, with `diagonals`, the grid cells' diagonals —
-/// so each piece lies on one of the surface's triangles.
+/// so each piece lies on one of the surface's triangles. In strips, then
+/// cells, then each cell by the diagonal through it.
 pub fn cut(poly: Vec<P2>, every: f64, diagonals: bool) -> Vec<Vec<P2>> {
-    let lo = |f: &dyn Fn(P2) -> f64| poly.iter().map(|&p| f(p)).fold(f64::MAX, f64::min) / every;
-    let hi = |f: &dyn Fn(P2) -> f64| poly.iter().map(|&p| f(p)).fold(f64::MIN, f64::max) / every;
-    let mut pieces = vec![poly.clone()];
-    let fams: Vec<Box<dyn Fn(P2) -> f64>> = if diagonals { vec![Box::new(|p: P2| p[0]), Box::new(|p: P2| p[1]), Box::new(|p: P2| p[0] - p[1])] } else { vec![Box::new(|p: P2| p[0]), Box::new(|p: P2| p[1])] };
-    for f in &fams {
-        let (a, b) = (lo(f.as_ref()).ceil() as i64, hi(f.as_ref()).floor() as i64);
-        for line in a..=b {
-            let at = line as f64 * every;
-            pieces = split_by(pieces, |p| f(p) - at);
-        }
+    let (mut strips, mut cells) = (Vec::new(), Vec::new());
+    sweep(poly, &|p| p[0], every, &mut strips);
+    for strip in strips {
+        sweep(strip, &|p| p[1], every, &mut cells);
+    }
+    if !diagonals {
+        return cells;
+    }
+    let mut pieces = Vec::with_capacity(cells.len() * 2);
+    for cell in cells {
+        sweep(cell, &|p| p[0] - p[1], every, &mut pieces);
     }
     pieces
 }
@@ -498,6 +521,27 @@ fn cut_line(a: P2, b: P2, every: f64) -> Vec<P2> {
     ts.sort_by(f64::total_cmp);
     ts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
     ts.into_iter().map(|t| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]).collect()
+}
+
+/// A line with a point wherever it crosses the ground's grid lines (the
+/// finest grid's: every coarser one's lines are among them), its heights
+/// in between as along it: laid on the ground, it follows the surface
+/// all along rather than going straight between its own points.
+pub fn along_ground(line: &[[f64; 3]]) -> Vec<[f64; 3]> {
+    let every = step_for(0);
+    let mut out: Vec<[f64; 3]> = Vec::with_capacity(line.len());
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        for q in cut_line([a[0], a[1]], [b[0], b[1]], every) {
+            let t = if d > 0.0 { (q[0] - a[0]).hypot(q[1] - a[1]) / d } else { 0.0 };
+            out.push([q[0], q[1], a[2] + (b[2] - a[2]) * t]);
+        }
+        // The next segment starts at this one's end.
+        out.pop();
+    }
+    out.extend(line.last());
+    out
 }
 
 /// Lay a tile's meshes on the ground, whose surface is drawn with
@@ -596,6 +640,13 @@ pub fn apply(meshes: &mut [Mesh3d], g: &Ground, step: f64) {
                     let h = lat.height(q[0] as f64, q[1] as f64);
                     let e = seat.entry(key(t.prim)).or_insert(f32::MAX);
                     *e = e.min(h);
+                }
+            }
+            // A group with its footprint: under it, whichever of its parts
+            // this tile holds.
+            for (k, feet) in &m.feet {
+                if let Some(h) = feet.iter().map(|q| lat.height(q[0] as f64, q[1] as f64)).reduce(f32::min) {
+                    seat.insert(*k, h);
                 }
             }
             let up = |p: Prim| seat.get(&key(p)).copied().filter(|h| h.is_finite() && *h < f32::MAX).unwrap_or(0.0);
@@ -741,6 +792,11 @@ mod tests {
         assert!((g.at(LatLon::from_degrees(40.001, -2.999)).unwrap() - 655.0).abs() < 0.5);
         // Next to the 0: nothing from the IGN.
         assert!(g.at(LatLon::from_degrees(40.0005, -2.9975)).is_none());
+        // The same grid placed by its south-west point's centre: the same
+        // heights at the same places.
+        let by_centre = parse_asc(&text.replace("xllcorner -3.0\nyllcorner 40.0", "xllcenter -2.9995\nyllcenter 40.0005")).unwrap();
+        assert!((by_centre.west + 3.0).abs() < 1e-12 && (by_centre.south - 40.0).abs() < 1e-12);
+        assert!((by_centre.at(LatLon::from_degrees(40.0015, -2.9995)).unwrap() - 700.0).abs() < 0.5);
         // A sampler with the IGN as source: its value; a gap: the tiles'
         // (none loaded here: nothing); a cell not come: wait.
         let mut cells = FxHashMap::default();
@@ -807,6 +863,48 @@ mod tests {
     }
 
     #[test]
+    fn a_line_along_the_ground_follows_it_between_its_points() {
+        // A hill: up 10 m and down again over 100 m eastwards.
+        let g = ground_by(|x| 10.0 * (std::f64::consts::PI * x / 100.0).sin().max(0.0));
+        let mut lat = Lattice::new(&g, step_for(0));
+        let line = along_ground(&[[3.0, 2.0, 1.5], [97.0, 13.0, 1.5]]);
+        assert_eq!((line[0], line[line.len() - 1]), ([3.0, 2.0, 1.5], [97.0, 13.0, 1.5]));
+        // Between each two points the drawn ground is straight: a wall's
+        // foot laid on it touches it all along.
+        for w in line.windows(2) {
+            let mid = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
+            let (ha, hb, hm) = (lat.height(w[0][0], w[0][1]), lat.height(w[1][0], w[1][1]), lat.height(mid[0], mid[1]));
+            assert!((hm - (ha + hb) / 2.0).abs() < 1e-3, "{w:?}: {hm} {ha} {hb}");
+            assert_eq!(w[0][2], 1.5);
+        }
+        // Without those points, its middle would float well off the hill.
+        let mut straight = Lattice::new(&g, step_for(0));
+        let (ha, hb, hm) = (straight.height(3.0, 2.0), straight.height(97.0, 13.0), straight.height(50.0, 7.5));
+        assert!(hm - (ha + hb) / 2.0 > 5.0, "{hm} {ha} {hb}");
+    }
+
+    #[test]
+    fn a_building_s_parts_in_two_tiles_sit_together() {
+        let g = slope();
+        let part = |p: [[f32; 3]; 3], way: u32| Tri3d { p, color: [0; 3], prim: Prim::Way(mapache_core::WayIdx(way)), face: Face3d::Wall, under: false, guessed: false };
+        // Each tile holds one part of building 9, whose outline runs from
+        // -5 to 85 m on the slope: both on the ground under its low end.
+        let tile = |t: Tri3d| {
+            let mut m = Mesh3d { layer: "buildings", rigid: true, ..Default::default() };
+            m.seat_with = vec![(t.prim, Prim::Way(mapache_core::WayIdx(9)))];
+            m.feet = vec![(Prim::Way(mapache_core::WayIdx(9)), vec![[-5.0, -5.0], [85.0, -5.0], [85.0, 5.0], [-5.0, 5.0]])];
+            m.tris.push(t);
+            let mut meshes = vec![m];
+            apply(&mut meshes, &g, 10.0);
+            meshes[0].tris[0].p[0][2]
+        };
+        let low = tile(part([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 0.0, 10.0]], 1));
+        let high = tile(part([[60.0, 0.0, 0.0], [80.0, 0.0, 0.0], [80.0, 0.0, 14.0]], 2));
+        assert!((low - high).abs() < 1e-3, "{low} {high}");
+        assert!((low - g.height(-5.0, 0.0)).abs() < 0.2, "{low} {}", g.height(-5.0, 0.0));
+    }
+
+    #[test]
     fn an_object_without_height_lies_on_the_slope() {
         let g = slope();
         let w = |p: [[f32; 3]; 3]| Tri3d { p, color: [0; 3], prim: Prim::Way(mapache_core::WayIdx(7)), face: Face3d::Roof, under: false, guessed: true };
@@ -852,7 +950,7 @@ mod tests {
         // normal there, leaning as the slope does; flat things laid on it
         // carry the same normals.
         let g = ground_by(|x| (40.0 - (x - 150.0).abs() * 0.4).max(0.0));
-        let area = Area3d { origin: g.origin, min: [0.0, 0.0], max: [200.0, 200.0], below: false, far: false };
+        let area = Area3d { origin: g.origin, min: [0.0, 0.0], max: [200.0, 200.0], below: false, far: false, relief: false };
         let s = surface(&area, &g, 10.0);
         assert_eq!(s.normals.len(), s.tris.len());
         let mut at: std::collections::HashMap<(i32, i32), [f32; 3]> = std::collections::HashMap::new();
@@ -876,7 +974,7 @@ mod tests {
     #[test]
     fn a_tile_s_ground_is_a_grid_facing_up() {
         let g = slope();
-        let area = Area3d { origin: g.origin, min: [0.0, 0.0], max: [200.0, 200.0], below: false, far: false };
+        let area = Area3d { origin: g.origin, min: [0.0, 0.0], max: [200.0, 200.0], below: false, far: false, relief: false };
         let s = surface(&area, &g, 10.0);
         // The grid, and skirts round its 80 border segments (4 triangles each).
         assert_eq!(s.tris.len(), 20 * 20 * 2 + 80 * 4);
@@ -884,6 +982,32 @@ mod tests {
             let (a, b, c) = (t.p[0], t.p[1], t.p[2]);
             let n = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             assert!(n > 0.0);
+        }
+    }
+
+    #[test]
+    fn cut_pieces_cover_the_polygon_each_on_one_of_the_ground_s_triangles() {
+        let tri = vec![[3.0, 2.0], [197.0, 11.0], [90.0, 193.0]];
+        let whole = signed_area(&tri);
+        for diagonals in [false, true] {
+            let pieces = cut(tri.clone(), 10.0, diagonals);
+            let sum: f64 = pieces.iter().map(|p| signed_area(p)).sum();
+            assert!((sum - whole).abs() < 1e-6, "{sum} {whole}");
+            for p in &pieces {
+                // Turning as the polygon does.
+                assert!(signed_area(p) > 0.0);
+                // In one cell, and with diagonals on one side of its own.
+                let c = p.iter().fold([0.0, 0.0], |s, q| [s[0] + q[0] / p.len() as f64, s[1] + q[1] / p.len() as f64]);
+                let (i, j) = ((c[0] / 10.0).floor(), (c[1] / 10.0).floor());
+                let d = (c[0] - c[1]) / 10.0 - (i - j);
+                for q in p {
+                    assert!(q[0] >= i * 10.0 - 1e-9 && q[0] <= (i + 1.0) * 10.0 + 1e-9 && q[1] >= j * 10.0 - 1e-9 && q[1] <= (j + 1.0) * 10.0 + 1e-9, "{p:?}");
+                    if diagonals {
+                        let dq = (q[0] - q[1]) / 10.0 - (i - j);
+                        assert!(dq * d >= -1e-9, "{p:?} crosses its cell's diagonal");
+                    }
+                }
+            }
         }
     }
 }

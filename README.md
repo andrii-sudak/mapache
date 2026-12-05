@@ -36,8 +36,9 @@ make good data that follows the community's practices.
 - **A modern, fast editor.** Native (it runs directly on your
   computer, not in a browser) and GPU-accelerated, so the map stays smooth
   as you pan and zoom.
-- **Dark or light, in English or Spanish.** Pick the theme you like and use
-  the whole interface in your language.
+- **Dark or light, in English or Spanish.** Pick the theme you like, or
+  let it follow your computer's, and use the whole interface in your
+  language.
 
   ![The light theme](docs/images/light.webp)
 
@@ -145,9 +146,14 @@ translations 🌐 and documentation 📖.
       <td align="center" valign="top" width="16.67%"><a href="https://github.com/wangi"><img src="https://avatars.githubusercontent.com/u/1731109?v=4?s=80" width="80px;" alt="Lee Kindness"/><br /><sub><b>Lee Kindness</b></sub></a><br /><a href="#ideas-wangi" title="Ideas, Planning, & Feedback">💡</a></td>
       <td align="center" valign="top" width="16.67%"><a href="https://github.com/Horizon206"><img src="https://avatars.githubusercontent.com/u/34448964?v=4?s=80" width="80px;" alt="Horizon"/><br /><sub><b>Horizon</b></sub></a><br /><a href="https://github.com/oxcar/mapache/issues?q=author%3AHorizon206" title="Bug reports">🪲</a></td>
       <td align="center" valign="top" width="16.67%"><a href="https://github.com/SlavenDj"><img src="https://avatars.githubusercontent.com/u/53652906?v=4?s=80" width="80px;" alt="SlavenDj"/><br /><sub><b>SlavenDj</b></sub></a><br /><a href="#ideas-SlavenDj" title="Ideas, Planning, & Feedback">💡</a></td>
-      <td align="center" valign="top" width="16.67%"><a href="https://github.com/Zkir"><img src="https://avatars.githubusercontent.com/u/874906?v=4?s=80" width="80px;" alt="Kirill B. aka Zkir"/><br /><sub><b>Kirill B. aka Zkir</b></sub></a><br /><a href="#ideas-Zkir" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/Zkir"><img src="https://avatars.githubusercontent.com/u/874906?v=4?s=80" width="80px;" alt="Kirill B. aka Zkir"/><br /><sub><b>Kirill B. aka Zkir</b></sub></a><br /><a href="#ideas-Zkir" title="Ideas, Planning, & Feedback">💡</a> <a href="https://github.com/oxcar/mapache/issues?q=author%3AZkir" title="Bug reports">🪲</a></td>
       <td align="center" valign="top" width="16.67%"><a href="https://github.com/arpadgabor"><img src="https://avatars.githubusercontent.com/u/9270494?v=4?s=80" width="80px;" alt="Arpad Gabor"/><br /><sub><b>Arpad Gabor</b></sub></a><br /><a href="#ideas-arpadgabor" title="Ideas, Planning, & Feedback">💡</a></td>
       <td align="center" valign="top" width="16.67%"><a href="https://github.com/pyrog"><img src="https://avatars.githubusercontent.com/u/2158081?v=4?s=80" width="80px;" alt="Yves Pratter"/><br /><sub><b>Yves Pratter</b></sub></a><br /><a href="#ideas-pyrog" title="Ideas, Planning, & Feedback">💡</a> <a href="https://github.com/oxcar/mapache/issues?q=author%3Apyrog" title="Bug reports">🪲</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/mistenman"><img src="https://avatars.githubusercontent.com/u/22960424?v=4?s=80" width="80px;" alt="Mikael S."/><br /><sub><b>Mikael S.</b></sub></a><br /><a href="#ideas-mistenman" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/mellangr"><img src="https://avatars.githubusercontent.com/u/20912330?v=4?s=80" width="80px;" alt="mellangr"/><br /><sub><b>mellangr</b></sub></a><br /><a href="#ideas-mellangr" title="Ideas, Planning, & Feedback">💡</a></td>
+      <td align="center" valign="top" width="16.67%"><a href="https://github.com/patricks"><img src="https://avatars.githubusercontent.com/u/132167?v=4?s=80" width="80px;" alt="Patrick"/><br /><sub><b>Patrick</b></sub></a><br /><a href="#ideas-patricks" title="Ideas, Planning, & Feedback">💡</a></td>
     </tr>
   </tbody>
 </table>

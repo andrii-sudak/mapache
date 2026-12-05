@@ -83,10 +83,8 @@ pub struct Photos {
     /// Pictures by URL: loaded (or why not), and the ones on the way.
     /// Each loads on its own, so opening another photo never waits for
     /// (or gets stuck behind) the previous one.
-    pictures: std::collections::HashMap<String, Result<TextureHandle, String>>,
-    /// Loaded pictures, most recently looked at first: the oldest goes
-    /// when there are too many.
-    recent: std::collections::VecDeque<String>,
+    /// The 16 looked at last are kept.
+    pictures: crate::cache::Recent<String, Result<TextureHandle, String>, 16>,
     loading: std::collections::HashSet<String>,
     picture_chan: Option<(std::sync::mpsc::Sender<(String, Result<egui::ColorImage, String>)>, Receiver<(String, Result<egui::ColorImage, String>)>)>,
     /// Photo folders being read, each with whether to announce it.
@@ -333,8 +331,9 @@ const MLY_ZOOM: u8 = 14;
 pub const MLY_SCALE: f64 = 2.5;
 const MLY_MAX_TILES: usize = 9;
 
-/// Decoded Mapillary tiles, kept for the session: (x, y) → photos.
-pub type TileCache = std::sync::Arc<std::sync::Mutex<rustc_hash::FxHashMap<(u32, u32), Vec<Photo>>>>;
+/// Decoded Mapillary tiles: (x, y) → photos. The 64 used last are kept
+/// (a city's has thousands of photos; 9 make a view).
+pub type TileCache = std::sync::Arc<std::sync::Mutex<crate::cache::Recent<(u32, u32), Vec<Photo>, 64>>>;
 
 /// The z14 tiles covering `b`, those nearest its center first.
 fn mapillary_tiles(b: BBox) -> Vec<(u32, u32)> {
@@ -416,7 +415,10 @@ fn fetch_streaming(b: BBox, panoramax: bool, mapillary: Option<(String, TileCach
     }
     if let Some((token, cache)) = mapillary {
         for (x, y) in mapillary_tiles(b) {
-            let cached = cache.lock().ok().and_then(|c| c.get(&(x, y)).cloned());
+            let cached = cache.lock().ok().and_then(|mut c| {
+                c.touch(&(x, y));
+                c.get(&(x, y)).cloned()
+            });
             match cached {
                 Some(p) => send(&tx, Msg::Part(p.into_iter().filter(|p| b.contains(p.at)).collect())),
                 None => {
@@ -719,21 +721,11 @@ impl Photos {
             self.loading.remove(&url);
             let tex = r.map(|img| ctx.load_texture(format!("photo-{url}"), img, egui::TextureOptions::LINEAR));
             // Counted with the rest (it may have come in after another was opened).
-            if !self.recent.contains(&url) {
-                self.recent.push_front(url.clone());
-            }
             self.pictures.insert(url, tex);
         }
         // This one is the latest seen; past the limit the oldest go.
-        const KEEP: usize = 16;
-        self.recent.retain(|u| *u != p.image);
-        self.recent.push_front(p.image.clone());
-        while self.recent.len() > KEEP {
-            if let Some(old) = self.recent.pop_back() {
-                self.pictures.remove(&old);
-            }
-        }
-        if !self.pictures.contains_key(&p.image) && self.loading.insert(p.image.clone()) {
+        self.pictures.touch(&p.image);
+        if !self.pictures.contains(&p.image) && self.loading.insert(p.image.clone()) {
             let url = p.image.clone();
             let token = self.mapillary_token.clone();
             let max_side = crate::pictures::max_side(ctx);

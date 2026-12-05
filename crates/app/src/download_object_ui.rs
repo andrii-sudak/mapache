@@ -170,7 +170,7 @@ impl ObjectWindow {
                         ui.add(n);
                     });
                     // Outside the greyed part, so it reads without members too.
-                    crate::theme::info(ui, tr("How many levels deep to fetch nested members of relations:\n\n0: Direct members only (nested relations come without their members)\n\n1: Members of nested relations\n\n2: Members of the relations nested in those, and so on\n\n∞ (click the left arrow at 0): All levels\n\nClick the arrows to step by 1 (hold to repeat, or hold Shift to step by 10). You can also drag the number, or double-click to type a value. Loops are skipped automatically (each relation is fetched once). Requests exceeding 50,000 objects are blocked: download the area instead."));
+                    crate::theme::info(ui, tr("How many levels deep to fetch nested members of relations:\n\n0: Direct members only (nested relations come without their members)\n\n1: Members of nested relations\n\n2: Members of the relations nested in those, and so on\n\n∞ (click the left arrow at 0): All levels\n\nClick the arrows to step by 1 (hold to repeat, or hold Shift to step by 10). You can also drag the number, or double-click to type a value. Loops are skipped automatically (each relation is fetched once). Requests exceeding 50,000 objects are blocked, so download the area instead."));
                 });
             });
             ui.checkbox(&mut self.referrers, tr("Also the ways and relations that use them"));

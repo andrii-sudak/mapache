@@ -1476,7 +1476,7 @@ impl Imagery {
                     ui.horizontal(|ui| {
                         ui.set_min_height(26.0);
                         let keyed = s.needs_key.as_ref().is_none_or(|p| self.keys.get(p).is_some_and(|k| !k.trim().is_empty()));
-                        let tip = if keyed { tr("Add as a background layer") } else { tr("Needs a key of yours: Settings → Services") };
+                        let tip = if keyed { tr("Add as a background layer") } else { tr("Needs a key of yours, in Settings → Services") };
                         if ui.button(crate::icons::icon(if keyed { "plus" } else { "key-round" })).on_hover_text(tip).clicked() {
                             add = Some((*s).clone());
                         }

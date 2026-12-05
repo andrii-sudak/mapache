@@ -104,16 +104,19 @@ pub struct PoiView {
     pub version: u64,
 }
 
+/// A point's icon (whether a rule of the user's decided it) and group.
+pub type PoiLook = ((Option<u16>, bool), u8);
+
 /// The icon and group of points, worked out as they come into view and
 /// kept until the data or the rules change.
 #[derive(Default)]
 pub struct PoiCache {
     key: (u64, u64, u64),
-    map: FxHashMap<NodeIdx, (Option<u16>, u8)>,
+    map: FxHashMap<NodeIdx, PoiLook>,
 }
 
 impl PoiCache {
-    pub fn get(&mut self, key: (u64, u64, u64), n: NodeIdx, f: impl FnOnce() -> (Option<u16>, u8)) -> (Option<u16>, u8) {
+    pub fn get(&mut self, key: (u64, u64, u64), n: NodeIdx, f: impl FnOnce() -> PoiLook) -> PoiLook {
         if self.key != key {
             self.key = key;
             self.map.clear();
@@ -122,13 +125,14 @@ impl PoiCache {
     }
 }
 
-/// The icon a point gets: a user rule's, else its preset's.
-pub fn icon_for(ds: &DataSet, p: Prim, view: &PoiView, presets: &mapache_presets::PresetIndex, atlas: &Atlas) -> Option<u16> {
+/// The icon a point gets: a user rule's (true: a rule decided, even on
+/// none), else its preset's.
+pub fn icon_for(ds: &DataSet, p: Prim, view: &PoiView, presets: &mapache_presets::PresetIndex, atlas: &Atlas) -> (Option<u16>, bool) {
     for (q, icon) in &view.rules {
         if q.matches(ds, p) {
-            return atlas.find(icon);
+            return (atlas.find(icon), true);
         }
     }
-    let r = presets.match_prim(ds, p)?;
-    presets.get(r).icon.as_deref().and_then(|i| atlas.find(i))
+    let icon = presets.match_prim(ds, p).and_then(|r| presets.get(r).icon.as_deref().and_then(|i| atlas.find(i)));
+    (icon, false)
 }

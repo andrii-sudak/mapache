@@ -16,7 +16,7 @@ pub enum Entry {
 }
 
 /// Menu items that switch something on and off.
-pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_download_bounds", "ui.toggle_way_direction", "ui.toggle_oneway_arrows", "ui.toggle_new_highlight", "ui.toggle_wireframe"];
+pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_download_bounds", "ui.toggle_way_direction", "ui.toggle_right_angles", "ui.toggle_oneway_arrows", "ui.toggle_new_highlight", "ui.toggle_wireframe"];
 
 pub struct Menu {
     pub title: &'static str,
@@ -53,12 +53,20 @@ fn title_case(name: &str) -> String {
 /// Menus show the configured shortcuts (see `keymap`); the shortcut
 /// written next to each item is only documentation of its default.
 pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
-    let item = |id: &str, label: &str, _default: Option<&str>, icon: Option<&str>| Entry::Item {
-        id: id.into(),
-        label: label.into(),
-        shortcut: keys.menu_accelerator(id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(id) }),
-        icon: icon.map(Into::into),
-        toggle: TOGGLES.contains(&id),
+    // The shortcut shown beside an item, and its label: with the key the
+    // keymap gives it written after it when the menu can't show that key
+    // (macOS menus bind only Cmd ones; Cmd+E shown for F).
+    let shown = |id: &str, label: &str| -> (Option<String>, String) {
+        let shortcut = keys.menu_accelerator(id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(id) });
+        let label = match keys.get(id) {
+            Some(k) if shortcut.as_ref() != Some(&k) => format!("{label}  ({})", crate::icons::shortcut(&k)),
+            _ => label.to_string(),
+        };
+        (shortcut, label)
+    };
+    let item = |id: &str, label: &str, _default: Option<&str>, icon: Option<&str>| {
+        let (shortcut, label) = shown(id, label);
+        Entry::Item { id: id.into(), label, shortcut, icon: icon.map(Into::into), toggle: TOGGLES.contains(&id) }
     };
     // Tools in sections, each under a header.
     let mut tools = Vec::new();
@@ -69,13 +77,8 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
         tools.push(Entry::Header(tr(title).to_uppercase()));
         for i in list {
             let id = format!("tool.{}", i.id);
-            tools.push(Entry::Item {
-                shortcut: keys.menu_accelerator(&id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(&id) }),
-                id,
-                label: menu_case(i.name),
-                icon: Some(i.icon.into()),
-                toggle: false,
-            });
+            let (shortcut, label) = shown(&id, &menu_case(i.name));
+            tools.push(Entry::Item { id, label, shortcut, icon: Some(i.icon.into()), toggle: false });
         }
     }
     vec![
@@ -136,13 +139,14 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
             entries: vec![
                 item("ui.palette", tr("Command Palette…"), Some("Cmd+K"), Some("command")),
                 Entry::Separator,
-                item("view.zoom_data", tr("Zoom to All Data  (Home)"), Some("Cmd+0"), Some("maximize")),
-                item("view.zoom_selection", tr("Zoom to Selection  (F)"), Some("Cmd+E"), Some("scan")),
-                item("view.zoom_area", tr("Zoom to an Area…  (Z)"), None, Some("zoom-in")),
+                item("view.zoom_data", tr("Zoom to All Data"), Some("Cmd+0"), Some("maximize")),
+                item("view.zoom_selection", tr("Zoom to Selection"), Some("Cmd+E"), Some("scan")),
+                item("view.zoom_area", tr("Zoom to an Area…"), None, Some("zoom-in")),
                 item("view.isolate", tr("Focus on the Selection"), None, Some("focus")),
                 Entry::Separator,
                 item("ui.toggle_download_bounds", tr("Shade Areas Not Downloaded"), None, Some("square-dashed")),
                 item("ui.toggle_way_direction", tr("Direction of Selected Ways"), None, Some("move-right")),
+                item("ui.toggle_right_angles", tr("Right Angles of the Selected Way"), None, Some("square-dashed-bottom")),
                 item("ui.toggle_oneway_arrows", tr("One-Way Arrows"), None, Some("triangle")),
                 item("ui.toggle_new_highlight", tr("Highlight New Objects"), None, Some("sparkles")),
                 item("ui.toggle_wireframe", tr("Wireframe"), None, Some("scan")),
@@ -451,6 +455,35 @@ pub mod native {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// A key the menu can't show beside an item goes after its label, as
+    /// the keymap has it now, never written twice.
+    #[test]
+    fn a_key_the_menu_cant_show_follows_the_keymap() {
+        let _turn = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let ed = Editor::new();
+        let mut keys = crate::keymap::Keymap::new(&ed, BTreeMap::new(), "mapache");
+        let label = |keys: &crate::keymap::Keymap, id: &str| {
+            spec(&ed, keys).into_iter().flat_map(|m| m.entries).find_map(|e| match e {
+                Entry::Item { id: i, label, shortcut, .. } if i == id => Some((label, shortcut)),
+                _ => None,
+            })
+        };
+        let (l, s) = label(&keys, "view.zoom_selection").unwrap();
+        assert_eq!((l.as_str(), s.as_deref()), (format!("{}  (F)", tr("Zoom to Selection")).as_str(), Some("Cmd+E")), "Cmd+E shown, F written");
+        keys.set("view.zoom_selection", Some("Shift+Q".into()));
+        let (l, s) = label(&keys, "view.zoom_selection").unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!((l, s), (format!("{}  ({})", tr("Zoom to Selection"), crate::icons::shortcut("Shift+Q")), None), "no Cmd: written, the new key");
+        } else {
+            assert_eq!((l.as_str(), s.as_deref()), (tr("Zoom to Selection"), Some("Shift+Q")), "shown beside it: not written");
+        }
+        for e in spec(&ed, &keys).into_iter().flat_map(|m| m.entries) {
+            if let Entry::Item { label, shortcut: Some(s), .. } = e {
+                assert!(!label.ends_with(&format!("({})", crate::icons::shortcut(&s))), "{label}: shown twice");
+            }
+        }
+    }
 
     /// The 3D view (top bar, palette) only with a module that draws in 3D:
     /// 3D view or Buildings, either one.

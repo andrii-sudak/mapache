@@ -13,8 +13,8 @@ verdad (comparten nodos) y no solo se tocan.
 - **Panel izquierdo** (Ctrl+B / ⌘B). Pestañas de Capas, Vista, Problemas, Cambios por
   subir e Historial. En **Capas**, las capas de datos, de referencia y de
   imágenes están en una misma lista. El ojo las muestra u oculta, con doble
-  clic les cambias el nombre, la papelera las borra y el clic derecho ofrece
-  más opciones.
+  clic les cambias el nombre, la X las cierra (el archivo no se borra) y el
+  clic derecho ofrece más opciones.
 - **Panel derecho** (Ctrl+Alt+B / ⌥⌘B). Las propiedades de lo que tengas
   seleccionado. Ctrl+\\ / ⌘\\ muestra u oculta los dos paneles.
 - **Herramientas**. Las que sirven para la selección aparecen en una columna

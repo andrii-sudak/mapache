@@ -48,7 +48,7 @@ pub fn places(ds: &DataSet, s: &Scope) -> Mesh3d {
             continue;
         }
         m.objects += 1;
-        let h = roof_under(ds, s, ds.coord(n)).map_or(PIN, |top| (top + OVER_ROOF).max(PIN));
+        let h = roof_under(ds, ds.coord(n)).map_or(PIN, |top| (top + OVER_ROOF).max(PIN));
         // A thin post, and a head (a small diamond) on top.
         let post: Vec<V3> = vec![[at[0] - 0.06, at[1], h], [at[0] + 0.06, at[1], h]];
         let (lid, sides) = lines::slab(&post, 0.12, h, false, &|_| true);
@@ -62,7 +62,7 @@ pub fn places(ds: &DataSet, s: &Scope) -> Mesh3d {
 
 /// The top of the building a point is in (a way, or a multipolygon one of
 /// the ways there belongs to), if any.
-fn roof_under(ds: &DataSet, _s: &Scope, c: mapache_core::LatLon) -> Option<f64> {
+fn roof_under(ds: &DataSet, c: mapache_core::LatLon) -> Option<f64> {
     let near = mapache_core::BBox::from_degrees(c.lat(), c.lon(), c.lat(), c.lon());
     let ways = ds.ways_in(&near);
     let mps = ways.iter().flat_map(|&w| ds.relations_of(Prim::Way(w)).iter().copied()).filter(|&r| mapache_core::multipolygon::is_multipolygon(ds, r)).map(Prim::Relation);

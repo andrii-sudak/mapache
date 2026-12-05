@@ -87,7 +87,7 @@ necesita una acción además de los datos abiertos.
 | Deseleccionar elemento de referencia | `reference.clear` |  |  |
 | Activar capa | `layer.activate` | `index` |  |
 | Fusionar capas | `layer.merge` | `from` [`into`] |  |
-| Eliminar capa | `layer.close` | [`index`] |  |
+| Cerrar capa | `layer.close` | [`index`] |  |
 | Renombrar capa | `layer.rename` | [`index`] `name` |  |
 | Mostrar u ocultar capa | `layer.set_visible` | [`index`] [`visible`] |  |
 | Renombrar capa de referencia | `reference.rename` | `index` `name` |  |

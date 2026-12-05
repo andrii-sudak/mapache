@@ -25,6 +25,7 @@ impl Excerpt {
     pub fn new(ds: &DataSet, bb: &BBox, keep: impl Fn(&DataSet, Prim) -> bool) -> Excerpt {
         let mut ways: Vec<WayIdx> = Vec::new();
         let mut rels: Vec<RelIdx> = Vec::new();
+        let mut seen: rustc_hash::FxHashSet<RelIdx> = Default::default();
         let wanted_rel = |r: RelIdx| ds.is_live(Prim::Relation(r)) && keep(ds, Prim::Relation(r));
         for w in ds.ways_in(bb) {
             let p = Prim::Way(w);
@@ -35,26 +36,16 @@ impl Excerpt {
                 ways.push(w);
             }
             for &r in ds.relations_of(p) {
-                if !rels.contains(&r) && wanted_rel(r) {
+                if !seen.contains(&r) && wanted_rel(r) {
+                    seen.insert(r);
                     rels.push(r);
                 }
             }
         }
         // Relations around `bb` without a member in it.
-        for r in ds.relation_indices() {
-            let p = Prim::Relation(r);
-            if rels.contains(&r) || !wanted_rel(r) {
-                continue;
-            }
-            let mut b = BBox::EMPTY;
-            for m in &ds.relation(r).members {
-                if let Prim::Way(w) = m.prim
-                    && let Some(wb) = ds.way_bbox(w).filter(|_| ds.is_live(m.prim))
-                {
-                    b.union(&wb);
-                }
-            }
-            if !b.is_empty() && b.intersects(bb) && ds.is_live(p) {
+        for r in ds.relations_around(bb) {
+            if !seen.contains(&r) && wanted_rel(r) {
+                seen.insert(r);
                 rels.push(r);
             }
         }
@@ -72,7 +63,10 @@ impl Excerpt {
             for m in &ds.relation(rels[i]).members {
                 match m.prim {
                     Prim::Way(w) if ds.is_live(m.prim) => ways.push(w),
-                    Prim::Relation(r) if !rels.contains(&r) && wanted_rel(r) => rels.push(r),
+                    Prim::Relation(r) if !seen.contains(&r) && wanted_rel(r) => {
+                        seen.insert(r);
+                        rels.push(r);
+                    }
                     _ => {}
                 }
             }
@@ -201,5 +195,33 @@ mod tests {
         assert_eq!(trees, [Prim::Node(tree)]);
         let rels: Vec<Prim> = e.ds.relations_of(Prim::Way(e.ds.ways_in(&bb).into_iter().find(|&w| e.original(Prim::Way(w)) == Prim::Way(outer)).unwrap())).iter().map(|&r| e.original(Prim::Relation(r))).collect();
         assert_eq!(rels, [Prim::Relation(mp)]);
+    }
+
+    #[test]
+    fn relations_around_follow_edits_and_trials() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        let node = |ds: &mut DataSet, id: i64, lon: f64| ds.load_node(m(id), Default::default(), LatLon::from_degrees(0.0, lon));
+        let (a, b, c) = (node(&mut ds, 1, 0.010), node(&mut ds, 2, 0.011), node(&mut ds, 3, 0.012));
+        let role = ds.intern("outer");
+        let w = ds.load_way(m(10), Default::default(), vec![a, b, c]);
+        let t = ds.make_tags([("type", "multipolygon")]);
+        let r = ds.load_relation(m(20), t, vec![Member { prim: Prim::Way(w), role }]);
+        ds.finish_load();
+        let here = BBox::from_degrees(-0.001, -0.001, 0.001, 0.001);
+        assert!(ds.relations_around(&here).is_empty());
+        // Its ring stretched to the box: found there now.
+        ds.apply_all(vec![crate::Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, -0.002) }]);
+        assert_eq!(ds.relations_around(&here), [r]);
+        // A trial taking it away and back, then another edit at the
+        // trial's generation: measured again.
+        let t = ds.trial_start();
+        let undo = ds.apply_all(vec![crate::Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, 0.010) }]);
+        assert!(ds.relations_around(&here).is_empty());
+        ds.apply_all(undo);
+        ds.trial_end(t);
+        // (The ring still reaches the box: what the trial saw is gone.)
+        ds.apply_all(vec![crate::Edit::Coord { node: c, coord: LatLon::from_degrees(0.0, 0.013) }]);
+        assert_eq!(ds.relations_around(&here), [r]);
     }
 }

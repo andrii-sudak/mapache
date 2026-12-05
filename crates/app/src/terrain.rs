@@ -8,7 +8,13 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 
 pub use mapache_mod_view3d::terrain::*;
-use rustc_hash::FxHashMap;
+use mapache_core::BBox;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// How far around what the view asks for the pieces loaded are kept
+/// (degrees, about 2 km): going back and forth along its edge doesn't load
+/// them again and again.
+const KEEP: f64 = 0.02;
 
 /// Short credit shown with the view, and the dataset's full list.
 pub const CREDIT: &str = "Elevation: Terrain Tiles (AWS Open Data) · SRTM, GMTED2010, 3DEP: U.S. Geological Survey · EU-DEM: Copernicus · and others";
@@ -54,7 +60,7 @@ pub struct Terrain {
     pub last_error: Option<String>,
     /// Where IGN cells came after failing (the Terrain Tiles were used
     /// there meanwhile): taken by the view, which lays those tiles again.
-    pub late: Vec<mapache_core::BBox>,
+    pub late: Vec<BBox>,
 }
 
 impl Terrain {
@@ -93,20 +99,53 @@ impl Terrain {
         }
     }
 
-    /// Ask for the tiles under a box (those not loaded nor on their way).
-    pub fn want(&mut self, b: &mapache_core::BBox) {
+    /// Ask for the pieces under these boxes (those not loaded nor on their
+    /// way), and let go of those loaded farther than `KEEP` from all of
+    /// them: what the view needs stays, and the rest doesn't grow as it
+    /// goes on (one that is needed again comes back from the disk cache).
+    pub fn want(&mut self, boxes: &[BBox]) {
         let now = std::time::Instant::now();
-        for k in tiles_of(b) {
-            if !self.tiles.contains_key(&k) {
-                self.ask(Piece::Tile(k), now);
-            }
-        }
-        if self.source == Source::Ign {
-            for c in cells_of(b) {
-                if !self.cells.get(&c).is_some_and(Option::is_some) {
-                    self.ask(Piece::Cell(c), now);
+        for b in boxes {
+            for k in tiles_of(b) {
+                if !self.tiles.contains_key(&k) {
+                    self.ask(Piece::Tile(k), now);
                 }
             }
+            if self.source == Source::Ign {
+                for c in cells_of(b) {
+                    if !self.cells.get(&c).is_some_and(Option::is_some) {
+                        self.ask(Piece::Cell(c), now);
+                    }
+                }
+            }
+        }
+        self.let_go(boxes, now);
+    }
+
+    /// Let go of every piece loaded (the view closed).
+    pub fn release(&mut self) {
+        self.let_go(&[], std::time::Instant::now());
+    }
+
+    /// Let go of the pieces loaded farther than `KEEP` from all of these
+    /// boxes, and of their failures.
+    fn let_go(&mut self, boxes: &[BBox], now: std::time::Instant) {
+        let near: Vec<BBox> = boxes.iter().map(|b| BBox::from_degrees(b.min.lat() - KEEP, b.min.lon() - KEEP, b.max.lat() + KEEP, b.max.lon() + KEEP)).collect();
+        let tiles: FxHashSet<Key> = near.iter().flat_map(tiles_of).collect();
+        let cells: FxHashSet<Cell> = near.iter().flat_map(cells_of).collect();
+        let had = self.tiles.len() + self.cells.len();
+        self.tiles.retain(|k, _| tiles.contains(k));
+        self.cells.retain(|c, _| cells.contains(c));
+        // A failure is forgotten with its time, or with its piece let go.
+        self.failed.retain(|k, t| {
+            now < *t
+                && match k {
+                    Piece::Tile(k) => tiles.contains(k),
+                    Piece::Cell(c) => cells.contains(c),
+                }
+        });
+        if self.tiles.len() + self.cells.len() < had {
+            self.refresh();
         }
     }
 
@@ -128,7 +167,7 @@ impl Terrain {
                         // there is to be laid again.
                         if self.cells.insert(c, Some(Arc::new(g))).is_some() {
                             let (s, w) = (c.0 as f64 * 0.01, c.1 as f64 * 0.01);
-                            self.late.push(mapache_core::BBox::from_degrees(s, w, s + 0.01, w + 0.01));
+                            self.late.push(BBox::from_degrees(s, w, s + 0.01, w + 0.01));
                         }
                     }
                     any = true;
@@ -161,3 +200,35 @@ impl Terrain {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mapache_core::LatLon;
+
+    #[test]
+    fn pieces_far_from_the_view_are_let_go() {
+        let mut t = Terrain::new(eframe::egui::Context::default());
+        let (here, far) = (LatLon::from_degrees(40.0, -3.0), LatLon::from_degrees(40.5, -3.0));
+        let view = BBox::from_degrees(39.99, -3.01, 40.01, -2.99);
+        for p in [here, far] {
+            for k in tiles_of(&BBox::point(p)) {
+                t.tiles.insert(k, Arc::new(Dem::level(600.0)));
+            }
+            t.cells.insert(cell_of(p), None);
+        }
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        t.failed.insert(Piece::Cell(cell_of(here)), later);
+        t.failed.insert(Piece::Cell(cell_of(far)), later);
+        t.refresh();
+        assert!(t.sampler().elevation(far).is_some());
+        t.let_go(&[view], std::time::Instant::now());
+        // What the view needs stays, and the sampler has let go too.
+        assert!(tiles_of(&view).iter().all(|k| t.tiles.contains_key(k)));
+        assert!(t.cells.contains_key(&cell_of(here)) && !t.cells.contains_key(&cell_of(far)));
+        assert!(t.failed.contains_key(&Piece::Cell(cell_of(here))) && !t.failed.contains_key(&Piece::Cell(cell_of(far))));
+        assert_eq!(t.sampler().elevation(here), Some(600.0));
+        assert_eq!(t.sampler().elevation(far), None);
+        // Only what is near: a few tiles, not every one ever loaded.
+        assert!(t.tiles.keys().all(|k| tiles_of(&BBox::from_degrees(39.97, -3.03, 40.03, -2.97)).contains(k)));
+    }
+}

@@ -96,20 +96,18 @@ impl Scope {
             .filter(move |&p| ds.is_live(p) && want(p))
     }
 
-    /// Polygons cut to the tile, as triangles, and how much ground they
-    /// cover there (m²).
-    pub fn fill(&self, polys: &[geom::Polygon]) -> (Vec<[geom::V2; 3]>, f64) {
-        let (mut tris, mut size) = (Vec::new(), 0.0);
+    /// Polygons cut to the tile, as triangles.
+    pub fn fill(&self, polys: &[geom::Polygon]) -> Vec<[geom::V2; 3]> {
+        let mut tris = Vec::new();
         for (outer, holes) in polys {
             let outer = self.clip(outer);
             if outer.len() < 3 {
                 continue;
             }
             let holes: Vec<Vec<geom::V2>> = holes.iter().map(|h| self.clip(h)).filter(|h| h.len() >= 3).collect();
-            size += geom::signed_area(&outer).abs();
             tris.extend(geom::triangulate(&outer, &holes));
         }
-        (tris, size)
+        tris
     }
 
     /// A way's line in metres from the centre.
@@ -254,7 +252,7 @@ pub(crate) mod tests {
         let _tree = node(&mut ds, 0.0, 0.0, &[("natural", "tree")]);
         ds.finish_load();
         let origin = LatLon::from_degrees(0.0, 0.0);
-        let at = |x: f64, half: f64| Area3d { origin, min: [x - half, -half], max: [x + half, half], below: false, far: false };
+        let at = |x: f64, half: f64| Area3d { origin, min: [x - half, -half], max: [x + half, half], below: false, far: false, relief: false };
         let layers = ["ground", "roads", "barriers", "trees"];
         let count = |areas: &[Area3d]| {
             let meshes: Vec<Mesh3d> = areas.iter().flat_map(|a| build(&ds, a, &layers)).collect();
@@ -270,5 +268,29 @@ pub(crate) mod tests {
         }
         assert!(halves.0 >= whole.0);
         let _ = road;
+    }
+
+    #[test]
+    fn overlapping_areas_lie_the_same_way_in_every_tile() {
+        let mut ds = DataSet::new();
+        // Farmland and a wood overlapping across the line between two
+        // tiles: the farmland is the bigger one, but the right tile holds
+        // more of the wood.
+        let deg = |m: f64| m / 111_320.0;
+        let mut rect = |x0: f64, x1: f64, tags: &[(&str, &str)]| {
+            let c = [(x0, -50.0), (x1, -50.0), (x1, 50.0), (x0, 50.0)].map(|(x, y)| node(&mut ds, deg(y), deg(x), &[]));
+            way(&mut ds, &[c[0], c[1], c[2], c[3], c[0]], tags)
+        };
+        let farm = rect(-500.0, 100.0, &[("landuse", "farmland")]);
+        let wood = rect(-50.0, 300.0, &[("natural", "wood")]);
+        ds.finish_load();
+        let origin = LatLon::from_degrees(0.0, 0.0);
+        for x in [-200.0, 200.0] {
+            let area = Area3d { origin, min: [x - 200.0, -200.0], max: [x + 200.0, 200.0], below: false, far: false, relief: false };
+            let m = build(&ds, &area, &["ground"]).into_iter().find(|m| m.layer == "ground").unwrap();
+            let last_farm = m.tris.iter().rposition(|t| t.prim == farm).unwrap();
+            let first_wood = m.tris.iter().position(|t| t.prim == wood).unwrap();
+            assert!(last_farm < first_wood, "the wood over the farmland in the tile at {x}");
+        }
     }
 }

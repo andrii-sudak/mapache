@@ -14,9 +14,11 @@ pub fn local(f: &Flat, p: LatLon) -> V2 {
 }
 
 
-/// A length as tagged (`12`, `12 m`, `40'`, `12'6"`), more than 0.
+/// A length as tagged (`12`, `12 m`, `40'`, `12'6"`), more than 0; a
+/// decimal comma read as a point (`2,5`), as a road's width is
+/// (`highway::width_tag`).
 pub fn metres(v: &str) -> Option<f64> {
-    mapache_core::measure::metres(v).filter(|x| *x > 0.0)
+    mapache_core::measure::metres(&v.replace(',', ".")).filter(|x| *x > 0.0)
 }
 
 pub use mapache_core::plane::{ring_contains, signed_area};
@@ -62,8 +64,9 @@ pub fn triangulate(outer: &[V2], holes: &[Vec<V2>]) -> Vec<[V2; 3]> {
     mapache_core::plane::triangles(&rings)
 }
 
-/// A ribbon `width` wide along a line: a quad per segment and a round
-/// joint where it bends (or where `round` says, as at junctions), so
+/// A ribbon `width` wide along a line: a quad per segment and, where it
+/// bends, the outside of the bend filled round (a closed line's first
+/// point too); a whole round joint where `round` says (at junctions), so
 /// pieces meet without gaps. Triangles face up (counter-clockwise from
 /// above). Only the segments whose middle is `inside` and the joints
 /// `inside` are made (a tile draws its share of a line).
@@ -86,21 +89,54 @@ pub fn ribbon(line: &[V2], width: f64, round: &dyn Fn(usize) -> bool, inside: &d
         out.push([ar, br, bl]);
         out.push([ar, bl, al]);
     }
+    let n = line.len();
+    let closed = n >= 4 && line[0] == line[n - 1];
     for (i, &p) in line.iter().enumerate() {
-        if !inside(p) {
+        // A closed line's last point is its first.
+        if !inside(p) || (closed && i == n - 1) {
             continue;
         }
-        let bends = i > 0 && i + 1 < line.len() && {
-            let (a, b) = (line[i - 1], line[i + 1]);
-            let (u, v) = ([p[0] - a[0], p[1] - a[1]], [b[0] - p[0], b[1] - p[1]]);
-            let cos = (u[0] * v[0] + u[1] * v[1]) / (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-9);
-            cos < 0.996
-        };
-        if bends || round(i) {
+        if round(i) {
             out.extend(disc(p, h, 12));
+            continue;
+        }
+        let before = if i > 0 { Some(line[i - 1]) } else if closed { Some(line[n - 2]) } else { None };
+        let after = if i + 1 < n { Some(line[i + 1]) } else { None };
+        if let (Some(a), Some(b)) = (before, after) {
+            out.extend(bend(a, p, b, h));
         }
     }
     out
+}
+
+/// The outside of a ribbon's bend at `p` (from `a`, on to `b`), `h` from
+/// the line: a fan from one segment's side to the next's, a triangle
+/// every 30° or less. Nothing where it goes straight on (under 5°).
+fn bend(a: V2, p: V2, b: V2, h: f64) -> Vec<[V2; 3]> {
+    let (u, v) = ([p[0] - a[0], p[1] - a[1]], [b[0] - p[0], b[1] - p[1]]);
+    let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+    if lu < 1e-6 || lv < 1e-6 {
+        return Vec::new();
+    }
+    let turn = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]);
+    if turn.abs() < 0.09 {
+        return Vec::new();
+    }
+    // Turning left: the outside is on the right, and the other way.
+    let side = if turn > 0.0 { -1.0 } else { 1.0 };
+    let start = [-u[1] / lu * h * side, u[0] / lu * h * side];
+    let k = (turn.abs() / (std::f64::consts::TAU / 12.0)).ceil().max(1.0) as usize;
+    let at = |j: usize| {
+        let (sn, cs) = (turn * j as f64 / k as f64).sin_cos();
+        [p[0] + start[0] * cs - start[1] * sn, p[1] + start[0] * sn + start[1] * cs]
+    };
+    (0..k)
+        .map(|j| {
+            let (q, r) = (at(j), at(j + 1));
+            // Counter-clockwise from above.
+            if signed_area(&[p, q, r]) >= 0.0 { [p, q, r] } else { [p, r, q] }
+        })
+        .collect()
 }
 
 /// A disc of `n` sides, counter-clockwise from above.
@@ -147,9 +183,18 @@ mod tests {
         assert_eq!(straight.len(), 2);
         assert!((area(&straight) - 40.0).abs() < 1e-6);
         let bent = ribbon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], 4.0, &|_| false, &|_| true);
-        // Two quads and a joint at the bend.
-        assert_eq!(bent.len(), 4 + 12);
+        // Two quads and the outside of the bend: 90° in three.
+        assert_eq!(bent.len(), 4 + 3);
         assert!(bent.iter().all(|t| signed_area(t) > 0.0));
+        // The outside of the bend filled, close to round.
+        let covers = |ts: &[[V2; 3]], p: V2| ts.iter().any(|t| ring_contains(t, p));
+        assert!(covers(&bent, [11.2, -1.2]) && !covers(&bent, [11.9, -1.9]));
+        // A closed line (a roundabout): its first point is a bend too,
+        // filled once.
+        let ring = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
+        let closed = ribbon(&ring, 4.0, &|_| false, &|_| true);
+        assert_eq!(closed.len(), 4 * 2 + 4 * 3);
+        assert!(covers(&closed, [-1.2, -1.2]));
         // Elsewhere: nothing; half a line: its half.
         let near = |p: V2| p[0] < 100.0;
         assert!(ribbon(&[[500.0, 0.0], [600.0, 0.0]], 4.0, &|_| true, &near).is_empty());
@@ -161,6 +206,8 @@ mod tests {
         assert_eq!(metres("12"), Some(12.0));
         assert_eq!(metres("7.5 m"), Some(7.5));
         assert_eq!(metres("wide"), None);
+        // A decimal comma, as roads' widths take it.
+        assert_eq!(metres("2,5"), Some(2.5));
         assert_eq!(metres("0"), None);
         assert!(metres("40'").is_some_and(|m| (m - 12.192).abs() < 1e-9), "feet, as the buildings module reads them");
     }

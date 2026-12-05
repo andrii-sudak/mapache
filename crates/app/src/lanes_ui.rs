@@ -409,7 +409,7 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     } else if p.tagged {
         ui.label(crate::theme::hint(tr("Click a lane to give it its arrows.")));
     } else {
-        ui.label(crate::theme::hint(tr("Not mapped yet: add its lanes with +.")));
+        ui.label(crate::theme::hint(tr("Not mapped yet. Add its lanes with +.")));
     }
     if p.left_hand {
         ui.label(crate::theme::hint(tr("Traffic drives on the left here.")));
@@ -1105,7 +1105,7 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     ui.label(RichText::new(trf("Coming in on {road}", &[("road", &a.label)])).strong());
     match lane {
         Some(LaneId::N(k)) => ui.label(trf("Lane {n} picked. Click the lanes it goes on to.", &[("n", &k)])),
-        Some(LaneId::Bw) => ui.label(tr("The centre lane picked: click the lanes it goes on to.")),
+        Some(LaneId::Bw) => ui.label(tr("The centre lane is picked. Click the lanes it goes on to.")),
         None => ui.label(crate::theme::hint(tr("Click one of its lanes to connect it."))),
     };
     let mut any = false;

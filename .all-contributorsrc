@@ -123,7 +123,8 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/874906?v=4",
       "profile": "https://github.com/Zkir",
       "contributions": [
-        "ideas"
+        "ideas",
+        "bug"
       ]
     },
     {
@@ -143,6 +144,33 @@
       "contributions": [
         "ideas",
         "bug"
+      ]
+    },
+    {
+      "login": "mistenman",
+      "name": "Mikael S.",
+      "avatar_url": "https://avatars.githubusercontent.com/u/22960424?v=4",
+      "profile": "https://github.com/mistenman",
+      "contributions": [
+        "ideas"
+      ]
+    },
+    {
+      "login": "mellangr",
+      "name": "mellangr",
+      "avatar_url": "https://avatars.githubusercontent.com/u/20912330?v=4",
+      "profile": "https://github.com/mellangr",
+      "contributions": [
+        "ideas"
+      ]
+    },
+    {
+      "login": "patricks",
+      "name": "Patrick",
+      "avatar_url": "https://avatars.githubusercontent.com/u/132167?v=4",
+      "profile": "https://github.com/patricks",
+      "contributions": [
+        "ideas"
       ]
     }
   ]

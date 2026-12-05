@@ -15,7 +15,8 @@ pub type V3 = [f64; 3];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Level {
     Ground,
-    /// Raised this high; `guessed`: without a `layer`, one step.
+    /// Raised this high; `guessed`: one step, without a `layer` above 0
+    /// to say it.
     Bridge { height: f64, guessed: bool },
     /// This deep.
     Tunnel { depth: f64 },
@@ -26,8 +27,8 @@ use mapache_core::filter::{is_bridge, is_underground as is_tunnel};
 pub fn level(ds: &DataSet, p: Prim) -> Level {
     let l = ds.layer(p);
     if is_bridge(ds, p) {
-        let steps = l.filter(|&l| l > 0).unwrap_or(1);
-        Level::Bridge { height: steps as f64 * STEP, guessed: l.is_none() }
+        let tagged = l.filter(|&l| l > 0);
+        Level::Bridge { height: tagged.unwrap_or(1) as f64 * STEP, guessed: tagged.is_none() }
     } else if is_tunnel(ds, p) {
         Level::Tunnel { depth: l.filter(|&l| l < 0).map_or(1, |l| -l) as f64 * STEP }
     } else {
@@ -74,31 +75,59 @@ pub fn profile(ds: &DataSet, w: WayIdx, line: &[V2], z: f64, bridge: bool) -> Ve
         .collect()
 }
 
+/// How far a corner's edge may go out from the line, in half widths: a
+/// line turning almost back on itself (a corner under about 30°) is cut
+/// short there (a small notch rather than a long spike).
+const MITRE_LIMIT: f64 = 4.0;
+
 /// A slab along a line: its top `width` wide at the line's height, its
-/// sides `thick` deep, a bottom if asked and the ends closed; only the
-/// segments whose middle is `inside`. The top's triangles are returned
-/// apart from the sides'.
+/// sides `thick` deep (none if it is 0: a strip lying flat), a bottom if
+/// asked and the ends closed; only the segments whose middle is `inside`.
+/// Where the line bends, its pieces meet on the bend's middle line (no gap
+/// on the outside, no overlap inside), the same whichever tile draws each. The top's triangles are
+/// returned apart from the sides'.
 pub fn slab(line: &[V3], width: f64, thick: f64, bottom: bool, inside: &dyn Fn(V2) -> bool) -> (Vec<[V3; 3]>, Vec<[V3; 3]>) {
+    use mapache_core::plane::{left_of, len, unit};
     let h = width / 2.0;
     let (mut top, mut sides) = (Vec::new(), Vec::new());
     let down = |p: V3| [p[0], p[1], p[2] - thick];
+    // Each segment's direction (none: too short), and each point's way
+    // out to the left: across its segments' middle, longer as it bends.
+    let dirs: Vec<Option<V2>> = line.windows(2).map(|w| unit([w[1][0] - w[0][0], w[1][1] - w[0][1]])).collect();
+    let before = |i: usize| dirs[..i].iter().rev().find_map(|d| *d);
+    let after = |i: usize| dirs[i.min(dirs.len())..].iter().find_map(|d| *d);
+    let lefts: Vec<V2> = (0..line.len())
+        .map(|i| match (before(i), after(i)) {
+            (Some(a), Some(b)) => {
+                let (la, lb) = (left_of(a), left_of(b));
+                let Some(m) = unit([la[0] + lb[0], la[1] + lb[1]]) else { return lb };
+                let k = 1.0 / (m[0] * lb[0] + m[1] * lb[1]).max(1.0 / MITRE_LIMIT);
+                [m[0] * k, m[1] * k]
+            }
+            (Some(d), None) | (None, Some(d)) => left_of(d),
+            (None, None) => [0.0, 1.0],
+        })
+        .collect();
     for i in 0..line.len().saturating_sub(1) {
         let (a, b) = (line[i], line[i + 1]);
         let d = [b[0] - a[0], b[1] - a[1]];
-        if mapache_core::plane::len(d) < 1e-6 || !inside([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]) {
+        if len(d) < 1e-6 || !inside([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]) {
             continue;
         }
-        let u = mapache_core::plane::unit(d).unwrap_or([1.0, 0.0]);
-        let [lx, ly] = mapache_core::plane::left_of(u);
+        let u = unit(d).unwrap_or([1.0, 0.0]);
+        let [lx, ly] = left_of(u);
         let left = [lx, ly, 0.0];
-        let off = |p: V3, k: f64| [p[0] + left[0] * h * k, p[1] + left[1] * h * k, p[2]];
-        let (al, ar, bl, br) = (off(a, 1.0), off(a, -1.0), off(b, 1.0), off(b, -1.0));
+        let off = |p: V3, l: V2, k: f64| [p[0] + l[0] * h * k, p[1] + l[1] * h * k, p[2]];
+        let (al, ar, bl, br) = (off(a, lefts[i], 1.0), off(a, lefts[i], -1.0), off(b, lefts[i + 1], 1.0), off(b, lefts[i + 1], -1.0));
         quad(&mut top, [ar, br, bl, al], [0.0, 0.0, 1.0]);
-        quad(&mut sides, [al, bl, down(bl), down(al)], left);
-        quad(&mut sides, [ar, br, down(br), down(ar)], [-left[0], -left[1], 0.0]);
         if bottom {
             quad(&mut sides, [down(ar), down(br), down(bl), down(al)], [0.0, 0.0, -1.0]);
         }
+        if thick <= 0.0 {
+            continue;
+        }
+        quad(&mut sides, [al, bl, down(bl), down(al)], left);
+        quad(&mut sides, [ar, br, down(br), down(ar)], [-left[0], -left[1], 0.0]);
         let dir = [u[0], u[1], 0.0];
         if i == 0 {
             quad(&mut sides, [al, ar, down(ar), down(al)], [-dir[0], -dir[1], 0.0]);
@@ -143,6 +172,9 @@ mod tests {
         let passage = way(&mut ds, &[a, b], &[("highway", "footway"), ("tunnel", "building_passage")]);
         assert_eq!(level(&ds, bridge), Level::Bridge { height: STEP, guessed: true });
         assert_eq!(level(&ds, high), Level::Bridge { height: 2.0 * STEP, guessed: false });
+        // A layer that says no height (0, below): one step, guessed.
+        let flat = way(&mut ds, &[a, b], &[("highway", "primary"), ("bridge", "yes"), ("layer", "0")]);
+        assert_eq!(level(&ds, flat), Level::Bridge { height: STEP, guessed: true });
         assert_eq!(level(&ds, tunnel), Level::Tunnel { depth: 2.0 * STEP });
         assert_eq!(level(&ds, passage), Level::Ground);
     }
@@ -166,10 +198,31 @@ mod tests {
     }
 
     #[test]
+    fn a_slab_s_pieces_meet_at_a_bend() {
+        // A deck 4 m wide turning left by 90° at (10, 0).
+        let line = [[0.0, 0.0, 5.0], [10.0, 0.0, 5.0], [10.0, 10.0, 5.0]];
+        let (top, _) = slab(&line, 4.0, 1.0, true, &|_| true);
+        let covers = |p: V2| top.iter().filter(|t| mapache_core::plane::ring_contains(&t.map(|q| [q[0], q[1]]), p)).count();
+        // The outer corner filled, the inner one not covered twice.
+        assert_eq!(covers([11.5, -1.5]), 1);
+        assert_eq!(covers([9.0, 1.0]), 1);
+        // Split between two tiles at x = 5: the same corner.
+        let (west, _) = slab(&line, 4.0, 1.0, true, &|q| q[0] < 5.0);
+        let (east, _) = slab(&line, 4.0, 1.0, true, &|q| q[0] >= 5.0);
+        assert_eq!([west, east].concat(), top);
+        // Turning back on itself: not past the limit.
+        let (sharp, _) = slab(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.5, 0.0]], 4.0, 1.0, false, &|_| true);
+        assert!(sharp.iter().flatten().all(|q| q[0] <= 10.0 + 2.0 * MITRE_LIMIT + 1e-9), "{sharp:?}");
+    }
+
+    #[test]
     fn slabs_face_out() {
         // A box 10 m long, 4 wide, 1 deep: every face looks away from its middle.
         let (top, sides) = slab(&[[0.0, 0.0, 5.0], [10.0, 0.0, 5.0]], 4.0, 1.0, true, &|_| true);
         assert_eq!((top.len(), sides.len()), (2, 10));
+        // Flat: a top alone, no sides of no height.
+        let (flat, none) = slab(&[[0.0, 0.0, 5.0], [10.0, 0.0, 5.0]], 4.0, 0.0, false, &|_| true);
+        assert_eq!((flat.len(), none.len()), (2, 0));
         let mid = [5.0, 0.0, 4.5];
         for t in top.iter().chain(&sides) {
             let n = mapache_core::space::normal(t);

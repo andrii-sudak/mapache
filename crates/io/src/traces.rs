@@ -42,8 +42,8 @@ pub const PAGE: usize = 5000;
 /// The largest area `trackpoints` serves, in square degrees.
 pub const MAX_AREA: f64 = 0.25;
 
-const SIGN_IN: (u16, &str) = (401, "the server refused: sign in again, allowing Mapache to read your GPS traces");
-const FORBIDDEN: (u16, &str) = (403, "the server refused: sign in again, allowing Mapache to read your GPS traces");
+const SIGN_IN: (u16, &str) = (401, "the server refused, so sign in again, allowing Mapache to read your GPS traces");
+const FORBIDDEN: (u16, &str) = (403, "the server refused, so sign in again, allowing Mapache to read your GPS traces");
 
 fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64, known: &[(u16, &str)]) -> Result<String, String> {
     crate::http::ok_body(r, limit, "GPS traces", known)

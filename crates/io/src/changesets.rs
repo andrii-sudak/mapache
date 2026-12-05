@@ -128,7 +128,7 @@ fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, known: &[(u1
     crate::http::ok_body(r, 10 << 20, "changesets", known)
 }
 
-const SIGN_IN: (u16, &str) = (401, "the server refused: sign in again");
+const SIGN_IN: (u16, &str) = (401, "the server refused, so sign in again");
 const NO_CHANGESET: (u16, &str) = (404, "no such changeset on this server");
 
 /// A mapper's latest changesets (open ones too), newest first. Blocks.
@@ -149,7 +149,7 @@ pub fn discussion(server: &Server, id: u64) -> Result<(Changeset, Vec<Comment>),
 /// Close an open changeset of the token's owner. Blocks.
 pub fn close(server: &Server, token: &str, id: u64) -> Result<(), String> {
     let r = crate::http::status_agent().put(&format!("{}/changeset/{id}/close", server.api())).header("Authorization", &format!("Bearer {token}")).send_empty();
-    answer(r, &[SIGN_IN, (403, "the server refused: sign in again"), NO_CHANGESET, (409, "only an open changeset of yours can be closed")]).map(|_| ())
+    answer(r, &[SIGN_IN, (403, "the server refused, so sign in again"), NO_CHANGESET, (409, "only an open changeset of yours can be closed")]).map(|_| ())
 }
 
 /// Add a comment to a changeset's discussion. Blocks.

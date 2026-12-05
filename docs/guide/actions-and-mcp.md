@@ -82,7 +82,7 @@ besides the open data.
 | Deselect reference feature | `reference.clear` |  |  |
 | Activate layer | `layer.activate` | `index` |  |
 | Merge layers | `layer.merge` | `from` [`into`] |  |
-| Delete layer | `layer.close` | [`index`] |  |
+| Close layer | `layer.close` | [`index`] |  |
 | Rename layer | `layer.rename` | [`index`] `name` |  |
 | Show or hide layer | `layer.set_visible` | [`index`] [`visible`] |  |
 | Rename reference layer | `reference.rename` | `index` `name` |  |

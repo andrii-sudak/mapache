@@ -450,7 +450,7 @@ impl ShapesWindow {
         let max = self.maximized && self.room.is_positive();
         // Its own title bar: maximize beside close, as the system's.
         // Maximized, it fills its room (not placed as windows are).
-        let w = if max { egui::Window::new(tr("Precision shapes")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::window(ctx, tr("Precision shapes"), id) }.title_bar(false);
+        let w = if max { egui::Window::new(tr("Precision shapes")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::plain_window(ctx, tr("Precision shapes"), id) }.title_bar(false);
         let w = if max { w.fixed_rect(self.room) } else { w.default_size([980.0, 640.0]).resizable(true) };
         let was = self.maximized;
         let shown = w.show(ctx, |ui| {
@@ -1258,7 +1258,7 @@ impl ShapesWindow {
             if r.on_hover_text(crate::i18n::trf("One step on the map, undone with {undo} there. It moves, adds or takes out nodes and keeps tags", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
                 out.push(ActionCall::new("tool.shape_apply", json!({ "design": self.design, "at": [at.lat(), at.lon()], "rotation": rotation })));
             }
-            if ui.button(icons::with("file-plus", tr("Make it a new design"))).on_hover_text(tr("Forget where it came from: placing it makes new areas")).clicked() {
+            if ui.button(icons::with("file-plus", tr("Make it a new design"))).on_hover_text(tr("Forget where it came from (placing it makes new areas)")).clicked() {
                 self.frame = None;
                 for s in &mut self.design.shapes {
                     s.source = None;

@@ -5,6 +5,7 @@
 
 use regex::Regex;
 
+use crate::eval::{self, Expr};
 use crate::text::unquote;
 
 /// The objects a selector is about. `Area` is a closed way or a
@@ -33,6 +34,10 @@ pub enum Cond {
     Lacks(String),
     Eq(String, String),
     Ne(String, String),
+    /// `[a=*b]`: a and b are both there, with the same value.
+    EqTag(String, String),
+    /// `[a!=*b]`: not so.
+    NeTag(String, String),
     Prefix(String, String),
     Suffix(String, String),
     Contains(String, String),
@@ -62,10 +67,20 @@ pub enum Cond {
     Const(bool),
     /// `[/re/]`: some key matches (or, negated, none does).
     KeyRegex(Regex, bool),
+    /// `[/key re/ =~ /value re/]`: some key matching the first has a value
+    /// matching the second; with `!~` (true), none has.
+    KeyValueRegex(Regex, Regex, bool),
     /// A closed way going clockwise (true) or the other way.
     Clockwise(bool),
+    /// `:righthandtraffic` (true) or `!:righthandtraffic`: by the object's
+    /// `driving_side`, else by its place. Where neither says (a map of
+    /// another world, no place), neither holds.
+    RightHandTraffic(bool),
     /// `[setting("name")]`: a style option, with its current value.
     Setting(String, bool),
+    /// `[count(split("|", tag("turn:lanes"))) != tag(lanes)]`: an
+    /// expression, true when it gives something true.
+    Expr(Expr),
     Not(Box<Cond>),
 }
 
@@ -77,6 +92,8 @@ impl Cond {
             | Cond::Lacks(k)
             | Cond::Eq(k, _)
             | Cond::Ne(k, _)
+            | Cond::EqTag(k, _)
+            | Cond::NeTag(k, _)
             | Cond::Prefix(k, _)
             | Cond::Suffix(k, _)
             | Cond::Contains(k, _)
@@ -92,7 +109,7 @@ impl Cond {
     /// A key the object must have for it to hold (to index rules by).
     pub fn required_key(&self) -> Option<&str> {
         match self {
-            Cond::Has(k) | Cond::Eq(k, _) | Cond::Prefix(k, _) | Cond::Suffix(k, _) | Cond::Contains(k, _) | Cond::ListHas(k, _) | Cond::Num(k, _, _) | Cond::Truthy(k) => Some(k),
+            Cond::Has(k) | Cond::Eq(k, _) | Cond::EqTag(k, _) | Cond::Prefix(k, _) | Cond::Suffix(k, _) | Cond::Contains(k, _) | Cond::ListHas(k, _) | Cond::Num(k, _, _) | Cond::Truthy(k) => Some(k),
             Cond::Regex(k, _, false) => Some(k),
             _ => None,
         }
@@ -155,8 +172,8 @@ impl Selector {
 /// How to read what only some readers can use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
-    /// Take pseudo-classes the map doesn't track (`:righthandtraffic`,
-    /// `:selected`…) as their usual value: fine for drawing, not for a
+    /// Take pseudo-classes the map doesn't track (`:selected`, `:hover`,
+    /// `:sameTags`…) as their usual value: fine for drawing, not for a
     /// check (which then refuses the rule).
     pub approximate: bool,
 }
@@ -206,9 +223,21 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
         Some(r) => (true, r.trim()),
         None => (false, c),
     };
-    // `[/re/]`: some key matches; `[!/re/]`: none does.
+    // `[/re/]`: some key matches; `[!/re/]`: none does; `[/k/ =~ /v/]`:
+    // some key matching k has a value matching v; `[/k/ !~ /v/]`: none has.
     if bare.starts_with('/') {
-        return Ok(Cond::KeyRegex(regex_lit(bare)?, neg));
+        let b = bare.as_bytes();
+        let mut end = 1;
+        while end < b.len() && b[end] != b'/' {
+            end += if b[end] == b'\\' { 2 } else { 1 };
+        }
+        let flags = bare[(end + 1).min(bare.len())..].bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (key, rest) = bare.split_at((end + 1 + flags).min(bare.len()));
+        return match rest.trim() {
+            "" => Ok(Cond::KeyRegex(regex_lit(key)?, neg)),
+            r if !neg && (r.starts_with("=~") || r.starts_with("!~")) => Ok(Cond::KeyValueRegex(regex_lit(key)?, regex_lit(&r[2..])?, r.starts_with('!'))),
+            _ => Err(format!("key regex in [{c}]")),
+        };
     }
     // `[setting("name")]`: a style option of the user's.
     if let Some(name) = bare.strip_prefix("setting(").and_then(|r| r.trim_end().strip_suffix(')')) {
@@ -219,6 +248,10 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
         // `[!k?]`: not true (also when there is no k).
         if let Some(k) = bare.strip_suffix('?') {
             return Ok(Cond::Not(Box::new(Cond::Truthy(unquote(k)))));
+        }
+        // `[!has_tag_key(…)]`: an expression that doesn't hold.
+        if find_op(bare, "(").is_some_and(|at| !bare[..at].contains(['=', '<', '>', '~'])) {
+            return expr_cond(bare).map(|e| Cond::Not(Box::new(e)));
         }
         if ["=", "<", ">", "~", "("].iter().any(|op| find_op(bare, op).is_some()) {
             return Err(format!("negated comparison [{c}]"));
@@ -235,15 +268,19 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
     for op in ["=~", "!~", "!=", "^=", "$=", "*=", ">=", "<=", "~=", "=", ">", "<"] {
         let Some(at) = find_op(c, op) else { continue };
         let k = c[..at].trim();
-        // Functions (`tag()`, `count()`…) aren't read.
+        // `[count(…) > 2]`, `[tag(a) = parent_tag(a)]`: an expression.
         if k.contains('(') {
-            return Err(format!("function in [{c}]"));
+            return expr_cond(c);
         }
         let k = unquote(k);
         let v = c[at + op.len()..].trim();
-        // `[a=*b]` compares with another tag's value: not read.
-        if v.starts_with('*') && op != "*=" {
-            return Err(format!("tag reference in [{c}]"));
+        // `[a=*b]`, `[a!=*b]`: compared with another tag's value.
+        if let Some(other) = v.strip_prefix('*').filter(|_| op != "*=") {
+            return match op {
+                "=" => Ok(Cond::EqTag(k, unquote(other.trim()))),
+                "!=" => Ok(Cond::NeTag(k, unquote(other.trim()))),
+                _ => Err(format!("tag reference in [{c}]")),
+            };
         }
         return Ok(match op {
             "=~" | "!~" => Cond::Regex(k, regex_lit(v)?, op == "!~"),
@@ -260,9 +297,21 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
         });
     }
     if c.contains('(') {
-        return Err(format!("function in [{c}]"));
+        return expr_cond(c);
     }
     Ok(Cond::Has(unquote(c)))
+}
+
+/// A condition written as an expression, if every function in it is one
+/// [`eval`](crate::eval) or the matching knows; else an `Err` (as
+/// `JOSM_search("…")`). `prop()` isn't read in a condition.
+fn expr_cond(c: &str) -> Result<Cond, String> {
+    let e = eval::parse(c).map_err(|why| format!("{why} in [{c}]"))?;
+    let known = |f: &&str| *f != "prop" && (eval::FUNCTIONS.contains(f) || crate::matching::PLACE_FUNCTIONS.contains(f));
+    match e.calls().into_iter().find(|f| !known(f)) {
+        Some(f) => Err(format!("function {f}() in [{c}]")),
+        None => Ok(Cond::Expr(e)),
+    }
 }
 
 /// The link operators.
@@ -437,7 +486,11 @@ fn parse_simple(s: &str, opts: Options) -> Result<Selector, String> {
             }
             b'!' if b.get(i + 1) == Some(&b':') => {
                 let name = name_at(i + 2, &[]);
-                sel.conds.push(Cond::Not(Box::new(pseudo(&name, opts)?)));
+                sel.conds.push(match pseudo(&name, opts)? {
+                    // Not "not right-hand": left-hand, where that is known.
+                    Cond::RightHandTraffic(right) => Cond::RightHandTraffic(!right),
+                    c => Cond::Not(Box::new(c)),
+                });
                 i += 2 + name.len();
             }
             b'!' if b.get(i + 1) == Some(&b'.') => {
@@ -470,7 +523,7 @@ fn pseudo(name: &str, opts: Options) -> Result<Cond, String> {
         "anticlockwise" => Cond::Clockwise(false),
         // Mapache checks what it holds, as if all of it were downloaded.
         "completely_downloaded" | "in-downloaded-area" => Cond::Const(true),
-        "righthandtraffic" if opts.approximate => Cond::Const(true),
+        "righthandtraffic" => Cond::RightHandTraffic(true),
         "lefthandtraffic" | "selected" | "hover" | "sameTags" | "unclosed_multipolygon" if opts.approximate => Cond::Const(false),
         other => return Err(format!("pseudo-class :{other}")),
     })
@@ -493,8 +546,22 @@ mod tests {
         assert!(matches!(parse_cond("width>=\"5\""), Ok(Cond::Num(_, NumOp::Ge, n)) if n == 5.0));
         assert!(matches!(parse_cond("!k?"), Ok(Cond::Not(_))));
         assert!(matches!(parse_cond("!/^name:/"), Ok(Cond::KeyRegex(_, true))));
+        assert!(matches!(parse_cond("/^name:/i"), Ok(Cond::KeyRegex(re, false)) if re.is_match("NAME:es")));
+        assert!(matches!(parse_cond("/^wikipedia:[a-z]+$/ =~ /%[0-9A-F]{2}/"), Ok(Cond::KeyValueRegex(k, v, false)) if k.is_match("wikipedia:de") && v.is_match("Foo%27s")));
+        assert!(matches!(parse_cond("/^oneway:/!~/^no$/"), Ok(Cond::KeyValueRegex(_, _, true))));
+        // Not read, rather than read as something else.
+        assert!(parse_cond("!/^a/ =~ /b/").is_err());
+        assert!(parse_cond("/^a/ = b").is_err());
+        assert!(matches!(parse_cond(r#""sidewalk:left"=*"sidewalk:right""#), Ok(Cond::EqTag(a, b)) if a == "sidewalk:left" && b == "sidewalk:right"));
+        assert!(matches!(parse_cond("construction:building != *construction"), Ok(Cond::NeTag(a, b)) if a == "construction:building" && b == "construction"));
+        assert!(parse_cond("a>*b").is_err());
         assert!(matches!(parse_cond("'addr:street'"), Ok(Cond::Has(k)) if k == "addr:street"));
-        for bad in ["!k=v", "a=*b", "count(tag(\"x\"))>1", "tag(\"x\")"] {
+        // Expressions, when every function in them is known.
+        for e in ["eval(number_of_tags()) = 1", "mod(tag(lanes),2)=0", r#"tag("building")=="chapel"||tag("amenity")=="place_of_worship""#, r#"tag("amenity") = parent_tag("amenity")"#, "count(parent_osm_primitives(\"railway\")) > 2", "!has_tag_key(tag(\"fixme\"))"] {
+            assert!(matches!(parse_cond(e), Ok(Cond::Expr(_) | Cond::Not(_))), "{e}");
+        }
+        assert!(matches!(parse_cond("navigationaid=\"ALS (Approach)\""), Ok(Cond::Eq(..))), "brackets in a value");
+        for bad in ["!k=v", "a<*b", "JOSM_search(\"FR\")", "count(prop(x))>1", "tag(\"x\") = "] {
             assert!(parse_cond(bad).is_err(), "{bad}");
         }
     }
@@ -522,8 +589,9 @@ mod tests {
 
     #[test]
     fn guesses_only_when_asked() {
-        assert!(parse_selector("way:righthandtraffic", Options::default()).is_err(), "a rule never fires on a guess");
-        assert!(parse_selector("way:righthandtraffic", Options { approximate: true }).is_ok());
+        assert!(parse_selector("way:selected", Options::default()).is_err(), "a rule never fires on a guess");
+        assert!(parse_selector("way:selected", Options { approximate: true }).is_ok());
+        assert!(matches!(sel("way!:righthandtraffic").conds[..], [Cond::RightHandTraffic(false)]), "left-hand, not \"not right-hand\"");
         assert!(parse_selector("node:connection", Options::default()).is_ok());
         assert!(parse_selector("way[a] > node > node", Options::default()).is_err());
     }

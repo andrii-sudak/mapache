@@ -49,6 +49,11 @@ ve.
 - Una vía seleccionada muestra con flechas el sentido en que está dibujada,
   que es al que se refieren `forward` y `backward`, también en las calles de
   doble sentido. Las flechas de sentido único dicen por dónde va el tráfico.
+- Una vía cerrada seleccionada (un edificio, un área) marca con un
+  cuadradito cada esquina de exactamente 90°, como las deja Ortogonalizar
+  (con el margen del centímetro al que se guardan las coordenadas). Se
+  desactiva en Vista con **Mostrar los ángulos rectos de la vía
+  seleccionada**.
 - Un punto con dirección (`direction`, `camera:direction`,
   `light:direction`…) muestra hacia dónde mira con un cono bajo su icono, o
   un abanico si es un rango como `0-90`. Una señal de stop con `forward`

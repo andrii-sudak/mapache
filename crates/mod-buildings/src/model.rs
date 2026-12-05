@@ -69,6 +69,7 @@ pub fn mesh(s: Scene) -> mapache_editor::module::Mesh3d {
         objects: s.solids,
         labels: Vec::new(),
         seat_with: Vec::new(),
+        feet: Vec::new(),
         normals: Vec::new(),
     }
 }
@@ -390,10 +391,17 @@ impl Snapshot {
         // A building's parts sit on uneven ground together.
         let ds = &self.0.ds;
         let buildings = ds.way_indices().map(Prim::Way).chain(ds.relation_indices().map(Prim::Relation)).filter(|&p| ds.is_live(p) && kind(ds, p) == Some(Kind::Building));
+        let f = Flat::new(area.origin);
         for b in buildings {
-            for w in crate::parts_of(ds, b) {
+            let parts = crate::parts_of(ds, b);
+            if parts.is_empty() {
+                continue;
+            }
+            for w in parts {
                 m.seat_with.push((self.0.original(Prim::Way(w)), self.0.original(b)));
             }
+            let outline = crate::rings_of(ds, b).0.into_iter().flatten().map(|q| local(&f, q).map(|v| v as f32)).collect();
+            m.feet.push((self.0.original(b), outline));
         }
         for t in &mut m.tris {
             t.guessed = guessed.contains(&t.prim);
@@ -555,9 +563,7 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
         }
     }
     for (p, rings, d) in basements {
-        // Its top a little under the ground: at the ground it would be
-        // level with whatever lies there (a part with no height, drawn
-        // flat), and the two would flicker in turns.
+        // Its top a little under the ground (`UNDER_GAP`).
         let shape = Shape { base: -d, eaves: -BASEMENT_GAP, top: -BASEMENT_GAP, roof: "flat".into(), wall: [0x9a, 0x94, 0x8a], roof_color: [0x9a, 0x94, 0x8a], ..Default::default() };
         let to_local = |ring: &[NodeIdx]| -> Vec<[f64; 2]> { ring[..ring.len().saturating_sub(1)].iter().map(|&n| local(&f, ds.coord(n))).collect() };
         let before = s.tris.len();
@@ -574,7 +580,7 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
 
 /// How far under the ground what is below ground stops (see
 /// [`scene_where`]).
-const BASEMENT_GAP: f64 = 0.1;
+const BASEMENT_GAP: f64 = mapache_core::building::UNDER_GAP;
 
 // ---- geometry
 

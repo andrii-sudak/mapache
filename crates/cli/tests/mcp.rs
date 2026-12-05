@@ -74,6 +74,41 @@ fn an_agent_edits_a_session_of_its_own() {
     assert!(refused(&a[13]).contains("needs network"));
 }
 
+/// What the task tools' schemas and descriptions say of the actions is
+/// what the actions take: `analyse`'s heuristics are `analysis.coverage`'s,
+/// the categories named exist, and the search they suggest for the
+/// editing tools finds every one.
+#[test]
+fn task_tools_say_what_the_actions_take() {
+    let dir = std::env::temp_dir().join(format!("mapache-cli-mcp-words-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = session(&dir, "none", &[("tools/list", json!({})), tool("run_action", json!({ "action": "app.actions" })), tool("list_actions", json!({ "search": "tool." }))]);
+    let tools = a[0]["result"]["tools"].as_array().unwrap();
+    let specs = ok(&a[1]).as_array().unwrap();
+    let tool_of = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
+    // analyse: every heuristic analysis.coverage takes, and no other.
+    let coverage = specs.iter().find(|s| s["id"] == "analysis.coverage").unwrap();
+    let heuristic = coverage["params"].as_array().unwrap().iter().find(|p| p["name"] == "heuristic").unwrap();
+    let analyse = tool_of("analyse");
+    assert_eq!(analyse["inputSchema"]["properties"]["heuristic"]["enum"], heuristic["schema"]["enum"]);
+    for h in heuristic["schema"]["enum"].as_array().unwrap() {
+        assert!(analyse["description"].as_str().unwrap().contains(h.as_str().unwrap()), "analyse doesn't name {h}");
+    }
+    // The categories list_actions offers exist.
+    let desc = tool_of("list_actions")["description"].as_str().unwrap();
+    let named = desc.split_once("by category (").unwrap().1.split_once('…').unwrap().0;
+    for c in named.split(", ") {
+        assert!(specs.iter().any(|s| s["category"] == c), "no action of category {c}");
+    }
+    // search "tool." lists every editing tool (and what names one).
+    let found: Vec<&str> = ok(&a[2])["actions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    let all: Vec<&str> = specs.iter().map(|s| s["id"].as_str().unwrap()).filter(|id| id.starts_with("tool.")).collect();
+    assert!(!all.is_empty());
+    for t in all {
+        assert!(found.contains(&t), "search \"tool.\" misses {t}");
+    }
+}
+
 /// Each task tool runs actions that exist (or the app's own).
 #[test]
 fn task_tools_map_onto_actions() {

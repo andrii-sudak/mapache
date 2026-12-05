@@ -12,9 +12,10 @@ use eframe::egui;
 /// The public repository's releases, newest first.
 const RELEASES: &str = "https://api.github.com/repos/oxcar/mapache/releases?per_page=10";
 
-/// A version, which is a date and, for a day's later publications, a
-/// letter: "2026.12.1" or the tag "v2026.12.1" → (2026, 12, 1, 0),
-/// "2026.12.1b" → (2026, 12, 1, 2). In order as published. Anything
+/// A version, which is a date and a publication's letter (a for the
+/// day's first; up to 2026.12.4 that one had none, nor do builds between
+/// publications): "2026.12.1" or the tag "v2026.12.1" → (2026, 12, 1,
+/// 0), "2026.12.1b" → (2026, 12, 1, 2). In order as published. Anything
 /// else: None.
 pub fn parse(v: &str) -> Option<(u32, u32, u32, u32)> {
     let v = v.trim().trim_start_matches('v');
@@ -75,7 +76,7 @@ mod tests {
     fn versions_are_dates() {
         assert_eq!(parse("2026.12.1"), Some((2026, 12, 1, 0)));
         assert_eq!(parse("v2026.12.1"), Some((2026, 12, 1, 0)));
-        // A day's later publications: a letter.
+        // A publication's letter.
         assert_eq!(parse("v2026.12.1a"), Some((2026, 12, 1, 1)));
         assert_eq!(parse("2026.12.1c"), Some((2026, 12, 1, 3)));
         assert_eq!(parse("2026.12.1A"), None);

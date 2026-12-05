@@ -284,10 +284,43 @@ fn icon_for(id: &str) -> Option<&'static str> {
     })
 }
 
+/// A tool as an action: `tool.<id>`.
+fn tool_spec(t: &dyn mapache_tools::Tool) -> ActionSpec {
+    let i = t.info();
+    ActionSpec {
+        id: format!("tool.{}", i.id),
+        name: i.name.into(),
+        category: i.category.label().into(),
+        description: i.description.into(),
+        shortcut: i.shortcut.map(Into::into),
+        icon: Some(i.icon.into()),
+        params: i
+            .params
+            .iter()
+            .map(|p| Param { name: p.name.into(), description: p.label.into(), required: false, schema: Some(tool_param_schema(&p.kind)) })
+            // Panel tools take what their panel fills in (see the
+            // description): never run bare from a key or the palette.
+            .chain((i.category == mapache_tools::Category::Panel).then(|| Param { name: "…".into(), description: "see the description".into(), required: true, schema: None }))
+            .collect(),
+        mutates: true,
+        // Tools work on the data in memory only.
+        access: Vec::new(),
+        access_if: Vec::new(),
+        scripts_only: false,
+    }
+}
+
 /// The `account` param of the actions that reach the server as someone.
 const ACCOUNT: (&str, &str, bool) = ("account", "which of your accounts on the server: its name or id (default: the default one)", false);
 
-fn core_specs() -> Vec<ActionSpec> {
+/// The editor's own actions, made once: every action run asks whether
+/// it changes something (to journal it).
+fn core_specs() -> &'static [ActionSpec] {
+    static SPECS: std::sync::OnceLock<Vec<ActionSpec>> = std::sync::OnceLock::new();
+    SPECS.get_or_init(make_core_specs)
+}
+
+fn make_core_specs() -> Vec<ActionSpec> {
     vec![
         spec("file.open", "Open file", "File", "Open an .osm or .osm.bz2 file as a new layer", Some("Cmd+O"), &[("path", "file path", true)], true),
         spec("session.reset", "New session", "File", "Start again from nothing: closes every data and reference layer and clears filters, issues and the clipboard. Refuses while a layer has unsaved edits unless \"force\" is true", None, &[("force", "true: discard unsaved edits", false)], true),
@@ -303,7 +336,7 @@ fn core_specs() -> Vec<ActionSpec> {
         spec("reference.clear", "Deselect reference feature", "Layers", "Clears the reference selection", None, &[], true),
         spec("layer.activate", "Activate layer", "Layers", "Change the active layer", None, &[("index", "layer position", true)], true),
         spec("layer.merge", "Merge layers", "Layers", "Merges a layer's data, edits included, into the active one (or \"into\") and removes it: its new objects get new ids; an object edited in both keeps the target's version", None, &[("from", "position of the layer to merge", true), ("into", "position of the target; default: the active layer", false)], true),
-        spec("layer.close", "Delete layer", "Layers", "Removes the active layer (or the given one) from the session", None, &[("index", "layer position", false)], true),
+        spec("layer.close", "Close layer", "Layers", "Removes the active layer (or the given one) from the session; its file stays", None, &[("index", "layer position", false)], true),
         spec("layer.rename", "Rename layer", "Layers", "Renames a data layer", None, &[("index", "layer position; default the active one", false), ("name", "new name", true)], true),
         spec("layer.set_visible", "Show or hide layer", "Layers", "Shows or hides a data layer on the map", None, &[("index", "layer position; default the active one", false), ("visible", "true or false; default toggles", false)], true),
         spec("reference.rename", "Rename reference layer", "Layers", "Renames a reference layer", None, &[("index", "reference layer position", true), ("name", "new name", true)], true),
@@ -414,33 +447,21 @@ fn core_specs() -> Vec<ActionSpec> {
 impl Editor {
     /// Every action: core actions plus one per tool.
     pub fn actions(&self) -> Vec<ActionSpec> {
-        let mut v = core_specs();
+        let mut v = core_specs().to_vec();
         v.extend(self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.actions()));
-        for t in &self.tools {
-            let i = t.info();
-            v.push(ActionSpec {
-                id: format!("tool.{}", i.id),
-                name: i.name.into(),
-                category: i.category.label().into(),
-                description: i.description.into(),
-                shortcut: i.shortcut.map(Into::into),
-                icon: Some(i.icon.into()),
-                params: i
-                    .params
-                    .iter()
-                    .map(|p| Param { name: p.name.into(), description: p.label.into(), required: false, schema: Some(tool_param_schema(&p.kind)) })
-                    // Panel tools take what their panel fills in (see the
-                    // description): never run bare from a key or the palette.
-                    .chain((i.category == mapache_tools::Category::Panel).then(|| Param { name: "…".into(), description: "see the description".into(), required: true, schema: None }))
-                    .collect(),
-                mutates: true,
-                // Tools work on the data in memory only.
-                access: Vec::new(),
-                access_if: Vec::new(),
-                scripts_only: false,
-            });
-        }
+        v.extend(self.tools.iter().map(|t| tool_spec(t.as_ref())));
         v
+    }
+
+    /// One action, without making the list of them all.
+    pub fn action(&self, id: &str) -> Option<ActionSpec> {
+        if let Some(s) = core_specs().iter().find(|s| s.id == id) {
+            return Some(s.clone());
+        }
+        if let Some(t) = id.strip_prefix("tool.") {
+            return self.tool(t).map(tool_spec);
+        }
+        self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.actions()).find(|s| s.id == id)
     }
 
     /// Add a data set read elsewhere (e.g. on a background thread) as if
@@ -742,7 +763,7 @@ impl Editor {
             self.journal.push(call.clone());
         }
         if let Err(e) = &r {
-            self.emit(Event::Message(e.clone()));
+            self.emit(Event::Error(e.clone()));
         }
         r
     }
@@ -776,7 +797,7 @@ impl Editor {
                 self.add_loaded(path, ds, stats, t.elapsed().as_millis() as u64)
             }
             "session.reset" => {
-                let unsaved: Vec<&str> = self.layers.iter().filter(|l| l.is_dirty() && !l.ds.changes().is_empty()).map(|l| l.name.as_str()).collect();
+                let unsaved: Vec<&str> = self.layers.iter().filter(|l| l.has_unsaved_edits()).map(|l| l.name.as_str()).collect();
                 if !unsaved.is_empty() && !p.get("force").and_then(Value::as_bool).unwrap_or(false) {
                     return Err(format!("unsaved edits in {}; pass \"force\": true to discard them", unsaved.join(", ")));
                 }
@@ -872,7 +893,7 @@ impl Editor {
                     }
                 }
                 if ways + points == 0 {
-                    return Err("Nothing to convert: no lines, areas or points".into());
+                    return Err("Nothing to convert (no lines, areas or points)".into());
                 }
                 cmd.name = format!("Convert to data: {ways} ways, {points} points");
                 self.commit(cmd, Some(select));
@@ -1037,7 +1058,7 @@ impl Editor {
                 }
                 // An agent (`run_as`) never closes unsaved work, however
                 // its batch got there.
-                if self.acting.is_some() && self.layers[i].is_dirty() {
+                if self.acting.is_some() && self.layers[i].has_unsaved_edits() {
                     return Err("layer.close: that layer has unsaved edits, and only the user closes it".into());
                 }
                 let closed = self.layers.remove(i);
@@ -3503,6 +3524,28 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_action_is_an_error_event() {
+        let mut e = Editor::new();
+        e.take_events();
+        let err = e.run_id("layer.close", Value::Null).unwrap_err();
+        assert_eq!(e.take_events(), vec![Event::Error(err)], "an error, not a message");
+    }
+
+    #[test]
+    fn unsaved_edits_are_what_closing_would_lose() {
+        let mut e = Editor::new();
+        e.run_id("file.new", json!({})).unwrap();
+        let l = e.layer().unwrap();
+        assert!(l.is_dirty() && !l.has_unsaved_edits(), "a new layer with nothing drawn: no file, nothing to lose");
+        e.run_id("draw.node", json!({"lat": 0.5, "lon": 0.5})).unwrap();
+        assert!(e.layer().unwrap().has_unsaved_edits());
+        e.run_id("edit.undo", Value::Null).unwrap();
+        assert!(!e.layer().unwrap().has_unsaved_edits(), "undone: nothing left");
+        // An agent may close it then; a new session doesn't refuse.
+        assert!(e.run_id("session.reset", Value::Null).is_ok());
+    }
+
+    #[test]
     fn notes_and_changesets_are_actions_of_servers() {
         // Their work is detached (the app runs it on a thread), the same
         // that `run` does; writing needs an account, and agents' grants
@@ -3702,6 +3745,19 @@ mod tests {
         assert!(e.check("edit.undo").is_err());
         assert!(Editor::new().check("edit.undo").is_err());
         assert!(e.actions().iter().any(|a| a.id == "tool.split_way"));
+    }
+
+    /// One action looked up alone is the one the whole list has.
+    #[test]
+    fn one_action_is_as_listed() {
+        let e = ed();
+        let all = e.actions();
+        assert!(all.iter().any(|a| a.id.starts_with("tool.")) && all.iter().any(|a| a.id == "file.open"));
+        for a in &all {
+            let one = e.action(&a.id).unwrap_or_else(|| panic!("{} not found alone", a.id));
+            assert_eq!(serde_json::to_value(&one).unwrap(), serde_json::to_value(a).unwrap(), "{}", a.id);
+        }
+        assert!(e.action("tool.nothing").is_none() && e.action("view.nothing").is_none());
     }
 
     #[test]

@@ -17,6 +17,8 @@ fn josm_rule_files() {
         .map(|d| d.join("resources/data/validator"))
         .find(|d| d.is_dir())
         .expect("a JOSM checkout (set MAPACHE_JOSM_DIR)");
+    // The examples are of real places (`inside("US")`).
+    mapache_mapcss::matching::set_real_places(|_| true);
     let mut total = (0, 0, 0, 0);
     for e in std::fs::read_dir(&dir).expect("JOSM checkout").flatten() {
         let p = e.path();

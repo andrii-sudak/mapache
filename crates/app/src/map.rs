@@ -333,6 +333,8 @@ pub struct MapView {
     /// Arrows along selected ways: where traffic goes (roads), else the
     /// way's direction.
     pub show_direction: bool,
+    /// A selected closed way's square corners marked.
+    pub show_right_angles: bool,
     /// Arrows along every one-way street in view.
     pub show_oneway: bool,
     /// Sidewalks module: sidewalks and crossings in their surface's color.
@@ -444,6 +446,8 @@ pub struct MapView {
     /// Icons on points: what to show, the atlas, and each point's icon.
     pub poi: crate::poi::PoiView,
     poi_cache: std::cell::RefCell<crate::poi::PoiCache>,
+    /// The icons the style gives points, per data, style and zoom.
+    poi_style_cache: StyleCache<NodeIdx, Option<mapache_render::mapcss::IconLook>>,
     /// Labels the style gives objects in view, per data, style and zoom.
     label_cache: StyleCache<Prim, Option<mapache_render::mapcss::Label>>,
     /// The same for images repeated along ways.
@@ -451,12 +455,16 @@ pub struct MapView {
     /// One-way streets in the data: which way traffic goes and their
     /// line's color and width, per (layer, data, style, zoom).
     oneway_cache: StyleCache<WayIdx, Option<(i8, Color32, f32)>>,
-    /// Icons that came with styles (by path), as textures.
-    style_images: std::cell::RefCell<FxHashMap<String, Option<egui::TextureHandle>>>,
-    /// The same as tiles for patterns (fill-image), repeating.
-    pattern_images: std::cell::RefCell<FxHashMap<String, Option<egui::TextureHandle>>>,
-    /// Images styles name by web address: fetched once (None while on
-    /// their way; empty when they failed).
+    /// The ways in view, per (layer, data, view): fill and repeat
+    /// images, one-way arrows and labels ask for them in the same frame.
+    view_ways: std::cell::RefCell<Option<((u64, u64, BBox), std::sync::Arc<[WayIdx]>)>>,
+    /// The style's images as textures by path (icons, then patterns,
+    /// which repeat), for the images of the style they came from (held,
+    /// so it is that one): another style's `icons/x.svg` is another
+    /// picture. A change of style lets them go.
+    style_textures: std::cell::RefCell<(Option<StyleImages>, [FxHashMap<String, Option<egui::TextureHandle>>; 2])>,
+    /// Images the style names by web address: fetched once (None while
+    /// on their way; empty when they failed). Let go with the textures.
     remote_images: std::sync::Arc<std::sync::Mutex<FxHashMap<String, Option<Vec<u8>>>>>,
     /// Areas with a fill-image: the image and its triangles, per style,
     /// zoom and edit.
@@ -466,6 +474,9 @@ pub struct MapView {
 /// What the style gives objects in view, kept while the layer, its data,
 /// the style and the style's zoom band stay the same.
 type StyleCache<K, V> = std::cell::RefCell<((u64, u64, usize, usize), FxHashMap<K, V>)>;
+
+/// The images a style came with ([`mapache_render::mapcss::Style::images`]).
+type StyleImages = std::sync::Arc<FxHashMap<String, Vec<u8>>>;
 
 impl Default for MapView {
     fn default() -> Self {
@@ -492,6 +503,7 @@ impl Default for MapView {
             zooming_area: false,
             show_bounds: true,
             show_direction: true,
+            show_right_angles: true,
             show_oneway: true,
             color_sidewalks: false,
             rating: None,
@@ -532,11 +544,12 @@ impl Default for MapView {
             click_preview: None,
             poi: crate::poi::PoiView { on: true, ..Default::default() },
             poi_cache: Default::default(),
+            poi_style_cache: Default::default(),
             label_cache: Default::default(),
             repeat_cache: Default::default(),
             oneway_cache: Default::default(),
-            style_images: Default::default(),
-            pattern_images: Default::default(),
+            view_ways: Default::default(),
+            style_textures: Default::default(),
             remote_images: Default::default(),
             fill_image_cache: Default::default(),
             look: mapache_render::Look::default(),
@@ -646,6 +659,17 @@ impl MapView {
         let after = self.to_world(p);
         self.center.x += before.x - after.x;
         self.center.y += before.y - after.y;
+    }
+
+    /// Esc in "Zoom to an Area" (the app's chain of Esc has it, as the
+    /// key never reaches the map): the mode ends, a rectangle being
+    /// dragged with it. Whether it was on.
+    pub fn stop_zooming_area(&mut self) -> bool {
+        if !std::mem::take(&mut self.zooming_area) {
+            return false;
+        }
+        self.gesture = Gesture::Idle;
+        true
     }
 
     pub fn is_drawing(&self) -> bool {
@@ -797,11 +821,39 @@ impl MapView {
         self.screen_bbox(self.rect.left_top(), self.rect.right_bottom())
     }
 
+    /// With more than `cap` to draw, the middle of the view first: a cap
+    /// then leaves the edges bare, not whatever part of the view the
+    /// spatial index gave last. Sorted only past `cap`.
+    fn middle_first<T>(&self, items: &mut [T], cap: usize, at: impl Fn(&T) -> Option<EastNorth>) {
+        if items.len() <= cap {
+            return;
+        }
+        let mid = self.center;
+        items.sort_by_cached_key(|t| at(t).map_or(u64::MAX, |p| ((p.x - mid.x).powi(2) + (p.y - mid.y).powi(2)).to_bits()));
+    }
+
+    /// The ways in `ways` that `keep` keeps, at most `cap`, the nearest
+    /// the middle of the view when there are more.
+    fn ways_to_draw(&self, ds: &DataSet, ways: &[WayIdx], cap: usize, keep: impl Fn(WayIdx) -> bool) -> Vec<WayIdx> {
+        let mut ways: Vec<WayIdx> = ways.iter().copied().filter(|&w| keep(w)).collect();
+        self.middle_first(&mut ways, cap, |&w| ds.way_bbox(w).map(|b| b.center().project()));
+        ways.truncate(cap);
+        ways
+    }
+
+    /// The same for nodes.
+    fn nodes_to_draw(&self, ds: &DataSet, nodes: Vec<NodeIdx>, cap: usize, keep: impl Fn(NodeIdx) -> bool) -> Vec<NodeIdx> {
+        let mut nodes: Vec<NodeIdx> = nodes.into_iter().filter(|&n| keep(n)).collect();
+        self.middle_first(&mut nodes, cap, |&n| Some(ds.coord(n).project()));
+        nodes.truncate(cap);
+        nodes
+    }
+
     /// The box on the ground between two points of the screen.
     /// Take the screen room `foot` for a label: false (and nothing taken)
     /// when it leaves the map or meets one already in `taken`.
-    fn claim(&self, foot: Vec<Rect>, taken: &mut Vec<Rect>) -> bool {
-        if foot.iter().any(|f| !self.rect.contains_rect(*f) || taken.iter().any(|r| r.intersects(*f))) {
+    fn claim(&self, foot: Vec<Rect>, taken: &mut Room) -> bool {
+        if foot.iter().any(|f| !self.rect.contains_rect(*f) || taken.meets(*f)) {
             return false;
         }
         taken.extend(foot);
@@ -962,11 +1014,13 @@ impl MapView {
         // is, so the data stands out over them; still readable there (fully
         // covered, the downloaded area looked like a black hole, #36), and
         // as they are around it.
-        let veil = editor.layer().filter(|l| l.visible).map(|l| self.area_cells(&l.ds, true)).unwrap_or_default();
+        // Cut only when such a map is shown, once however many there are.
+        let veil = std::cell::OnceCell::new();
         let veil_color = c32(self.look.style.palette.background).gamma_multiply(0.6);
         imagery.paint_all(&painter, self.rect, self.scale, ppp, |p| self.to_world(p), |e| self.to_screen(e), |painter, source| {
             if source.category == "osmbasedmap" {
-                for r in &veil {
+                let veil = veil.get_or_init(|| editor.layer().filter(|l| l.visible).map(|l| self.area_cells(&l.ds, true)).unwrap_or_default());
+                for r in veil {
                     painter.rect_filled(*r, 0.0, veil_color);
                 }
             }
@@ -1094,9 +1148,10 @@ impl MapView {
             }
             // Point icons first, so labels go around them (and around the
             // corner); painted over the labels.
-            let (pois, mut taken) = self.poi_shapes(&painter, editor, l, &[corner.rect, scale_rect]);
-            taken.push(corner.rect);
-            taken.push(scale_rect);
+            let (pois, icons) = self.poi_shapes(&painter, editor, l, &[corner.rect, scale_rect]);
+            let mut taken = Room::new(self.rect);
+            taken.extend(icons);
+            taken.extend([corner.rect, scale_rect]);
             taken.extend(self.covered.iter().copied());
             self.draw_labels(&painter, l, taken);
             painter.extend(pois);
@@ -1171,11 +1226,6 @@ impl MapView {
         if self.zooming_area {
             if response.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
-            }
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.zooming_area = false;
-                self.gesture = Gesture::Idle;
-                return;
             }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.gesture = Gesture::Box(press_pos(ui, &response).unwrap_or_default());
@@ -1897,48 +1947,74 @@ impl MapView {
     /// missing (as JOSM does). Data without download areas (a file from
     /// elsewhere, a new layer) isn't shaded: its extent is unknown.
     /// The view cut along the downloaded areas' edges: the cells inside
-    /// them (`inside`) or outside all of them, merged into vertical runs
-    /// per column; none overlap. Empty when the data has no areas.
+    /// them (`inside`) or outside all of them, as vertical runs per
+    /// column (columns alike in a row merged into one); none overlap.
+    /// Empty when the data has no areas. A sweep from left to right: each
+    /// column merges the spans of the areas over it. Edges are snapped to
+    /// whole points, so however many areas there are, there are never
+    /// more columns than the view is wide.
     fn area_cells(&self, ds: &DataSet, inside: bool) -> Vec<Rect> {
-        if ds.bounds.is_empty() || ds.bounds.len() > 500 {
+        if ds.bounds.is_empty() {
             return Vec::new();
         }
         let view = self.rect;
-        let areas: Vec<Rect> = ds
+        let mut areas: Vec<Rect> = ds
             .bounds
             .iter()
             .map(|b| self.bbox_rect(b))
             .filter(|r| r.intersects(view))
+            .map(|r| Rect::from_min_max(r.min.round(), r.max.round()).intersect(view))
+            .filter(|r| r.width() > 0.0 && r.height() > 0.0)
             .collect();
-        let mut xs = vec![view.left(), view.right()];
-        let mut ys = vec![view.top(), view.bottom()];
-        for r in &areas {
-            xs.extend([r.left(), r.right()].into_iter().filter(|x| *x > view.left() && *x < view.right()));
-            ys.extend([r.top(), r.bottom()].into_iter().filter(|y| *y > view.top() && *y < view.bottom()));
-        }
+        areas.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let mut xs: Vec<f32> = areas.iter().flat_map(|r| [r.left(), r.right()]).chain([view.left(), view.right()]).collect();
         xs.sort_by(f32::total_cmp);
         xs.dedup();
-        ys.sort_by(f32::total_cmp);
-        ys.dedup();
         let mut cells: Vec<Rect> = Vec::new();
+        let mut flush = |runs: &[(f32, f32)], left: f32, right: f32| {
+            cells.extend(runs.iter().map(|&(top, bottom)| Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))));
+        };
+        // The areas over the column, its runs, and where the runs began.
+        let (mut next, mut over) = (0, Vec::<Rect>::new());
+        let (mut runs, mut since) = (Vec::<(f32, f32)>::new(), view.left());
         for cx in xs.windows(2) {
-            let mut run: Option<f32> = None;
-            for cy in ys.windows(2) {
-                let c = egui::pos2((cx[0] + cx[1]) / 2.0, (cy[0] + cy[1]) / 2.0);
-                let wanted = areas.iter().any(|r| r.contains(c)) == inside;
-                match (wanted, run) {
-                    (true, None) => run = Some(cy[0]),
-                    (false, Some(top)) => {
-                        cells.push(Rect::from_min_max(egui::pos2(cx[0], top), egui::pos2(cx[1], cy[0])));
-                        run = None;
-                    }
-                    _ => {}
+            let x = cx[0];
+            while next < areas.len() && areas[next].left() <= x {
+                over.push(areas[next]);
+                next += 1;
+            }
+            over.retain(|a| a.right() > x);
+            let mut spans: Vec<(f32, f32)> = over.iter().map(|a| (a.top(), a.bottom())).collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut covered: Vec<(f32, f32)> = Vec::new();
+            for (top, bottom) in spans {
+                match covered.last_mut() {
+                    Some(last) if top <= last.1 => last.1 = last.1.max(bottom),
+                    _ => covered.push((top, bottom)),
                 }
             }
-            if let Some(top) = run {
-                cells.push(Rect::from_min_max(egui::pos2(cx[0], top), egui::pos2(cx[1], view.bottom())));
+            let column = if inside {
+                covered
+            } else {
+                let mut gaps = Vec::new();
+                let mut y = view.top();
+                for (top, bottom) in covered {
+                    if top > y {
+                        gaps.push((y, top));
+                    }
+                    y = y.max(bottom);
+                }
+                if y < view.bottom() {
+                    gaps.push((y, view.bottom()));
+                }
+                gaps
+            };
+            if column != runs {
+                flush(&runs, since, x);
+                (runs, since) = (column, x);
             }
         }
+        flush(&runs, since, view.right());
         cells
     }
 
@@ -2109,11 +2185,7 @@ impl MapView {
                 out.push(Prim::Way(w));
             }
         }
-        for n in ds.nodes_in(&b) {
-            if ds.is_standalone(n) || !ds.node(n).tags.is_empty() {
-                out.push(Prim::Node(n));
-            }
-        }
+        out.extend(ds.points_in(&b).into_iter().map(Prim::Node));
         let f = &self.look.filters;
         if f.is_active() {
             out.retain(|&p| f.pickable(ds, p));
@@ -2637,8 +2709,8 @@ impl MapView {
             self.rating_cache = Some((key, Default::default()));
         }
         let view = self.view_bbox();
-        let ways: Vec<WayIdx> = ds.ways_in(&view).into_iter().take(6000).collect();
-        let nodes: Vec<NodeIdx> = ds.nodes_in(&view).into_iter().filter(|&n| !ds.tags(Prim::Node(n)).is_empty()).take(4000).collect();
+        let ways = self.ways_to_draw(ds, &ds.ways_in(&view), 6000, |w| ds.is_live(Prim::Way(w)) && !ds.tags(Prim::Way(w)).is_empty());
+        let nodes = self.nodes_to_draw(ds, ds.points_in(&view), 4000, |n| !ds.tags(Prim::Node(n)).is_empty());
         let mut shapes = Vec::new();
         let mut rate = |p: Prim| -> Option<(u8, bool)> {
             let cache = &mut self.rating_cache.as_mut().expect("set above").1;
@@ -2648,9 +2720,6 @@ impl MapView {
         let mut lines = Vec::new();
         for w in ways {
             let p = Prim::Way(w);
-            if !ds.is_live(p) {
-                continue;
-            }
             if let Some((l, impassable)) = rate(p).filter(|(l, _)| *l > 0) {
                 lines.push((w, l, impassable));
             }
@@ -2689,11 +2758,9 @@ impl MapView {
         // Sidewalks and crossings drawn apart, in their surface's color
         // (magenta: no surface yet).
         if self.color_sidewalks {
-            for w in ds.ways_in(&self.view_bbox()).into_iter().take(6000) {
+            let footways = self.ways_to_draw(ds, &ds.ways_in(&self.view_bbox()), 6000, |w| ds.is_live(Prim::Way(w)) && matches!(ds.tag(Prim::Way(w), "footway"), Some("sidewalk" | "crossing")));
+            for w in footways {
                 let p = Prim::Way(w);
-                if !ds.is_live(p) || !matches!(ds.tag(p, "footway"), Some("sidewalk" | "crossing")) {
-                    continue;
-                }
                 let Some(fade) = self.filter_fade(ds, p) else { continue };
                 let pts = self.way_points(ds, w);
                 let c = match ds.tag(p, "surface") {
@@ -2704,11 +2771,9 @@ impl MapView {
                 shapes.push(Shape::line(pts, Stroke::new(4.0, crate::theme::rgb(c).gamma_multiply(fade))));
             }
         }
-        for w in ds.ways_in(&self.view_bbox()).into_iter().take(4000) {
+        let streets = self.ways_to_draw(ds, &ds.ways_in(&self.view_bbox()), 4000, |w| mapache_mod_sidewalks::is_street(ds, w) && ds.tag_pairs(Prim::Way(w)).any(|(k, _)| k.starts_with("sidewalk")));
+        for w in streets {
             let p = Prim::Way(w);
-            if !mapache_mod_sidewalks::is_street(ds, w) || !ds.tag_pairs(p).any(|(k, _)| k.starts_with("sidewalk")) {
-                continue;
-            }
             let Some(fade) = self.filter_fade(ds, p) else { continue };
             let sides = tags::read(ds, w);
             let pts = self.way_points(ds, w);
@@ -3008,6 +3073,8 @@ impl MapView {
         let mut cache = self.poi_cache.borrow_mut();
         let key = (l.uid, ds.generation(), self.poi.version.wrapping_mul(31) ^ editor.presets.lang.len() as u64);
         let hidden: Vec<u8> = crate::poi::GROUPS.iter().enumerate().filter(|(_, g)| self.poi.hidden.iter().any(|h| h == g.0)).map(|(i, _)| i as u8).collect();
+        let style_icons = self.look.style.has_icons();
+        let (_, mut from_style) = self.style_cache(&self.poi_style_cache, l);
         let vertices = self.scale < 1.2;
         let light_map = {
             let b = self.look.style.palette.background;
@@ -3031,11 +3098,13 @@ impl MapView {
         };
         let view = self.view_bbox();
         // Far out, the points in focus rather than every node around.
-        let nodes = if far { focus_points(ds, focus, &view) } else { ds.nodes_in(&view) };
+        let mut nodes: Vec<NodeIdx> = if far { focus_points(ds, focus, &view) } else { ds.points_in(&view) };
+        nodes.retain(|&n| ds.node(n).meta.is_live() && !ds.tags(Prim::Node(n)).is_empty());
+        self.middle_first(&mut nodes, 4000, |&n| Some(ds.coord(n).project()));
         for n in nodes {
             let p = Prim::Node(n);
-            if drawn > 4000 || !ds.node(n).meta.is_live() || ds.tags(p).is_empty() {
-                continue;
+            if drawn > 4000 {
+                break;
             }
             let standalone = ds.is_standalone(n);
             if !standalone && !vertices {
@@ -3044,15 +3113,15 @@ impl MapView {
             if avoid.iter().any(|r| r.contains(self.shown_at(ds, n))) {
                 continue;
             }
-            let (icon, group) = cache.get(key, n, || (crate::poi::icon_for(ds, p, &self.poi, &editor.presets, atlas), crate::poi::group_of(ds, p)));
+            let ((icon, ruled), group) = cache.get(key, n, || (crate::poi::icon_for(ds, p, &self.poi, &editor.presets, atlas), crate::poi::group_of(ds, p)));
             if hidden.contains(&group) {
                 continue;
             }
             let Some(fade) = self.filter_fade(ds, p) else { continue };
             // The style's icon, unless a rule of the user's decided: one of
             // the atlas, or an image that came with the style.
-            let style_icon = if self.look.style.has_icons() && !self.poi.rules.iter().any(|(q, _)| q.matches(ds, p)) { self.look.style.icon(ds, p, self.look.zoom) } else { None };
-            if let Some(look) = &style_icon {
+            let style_icon = if style_icons && !ruled { from_style.entry(n).or_insert_with(|| self.look.style.icon(ds, p, self.look.zoom)).as_ref() } else { None };
+            if let Some(look) = style_icon {
                 let name = &look.name;
                 let opacity = look.opacity * fade;
                 let tint = Color32::WHITE.gamma_multiply(opacity);
@@ -3107,7 +3176,15 @@ impl MapView {
     /// A style's image as a texture (made once): from the style's files,
     /// or fetched when it is a web address. Patterns repeat.
     fn style_texture(&self, ctx: &egui::Context, path: &str, pattern: bool) -> Option<egui::TextureHandle> {
-        let mut cache = if pattern { self.pattern_images.borrow_mut() } else { self.style_images.borrow_mut() };
+        let mut cache = self.style_textures.borrow_mut();
+        let images = &self.look.style.images;
+        if !cache.0.as_ref().is_some_and(|i| std::sync::Arc::ptr_eq(i, images)) {
+            *cache = (Some(images.clone()), Default::default());
+            if let Ok(mut m) = self.remote_images.lock() {
+                m.clear();
+            }
+        }
+        let cache = &mut cache.1[usize::from(pattern)];
         if let Some(t) = cache.get(path) {
             return t.clone();
         }
@@ -3156,6 +3233,22 @@ impl MapView {
 
     /// A [`StyleCache`] for `l`, emptied when it no longer holds, and the
     /// zoom to ask the style at.
+    /// The layer's ways in view: looked up once while the view and the
+    /// data stay as they are.
+    fn ways_in_view(&self, l: &mapache_editor::Layer) -> std::sync::Arc<[WayIdx]> {
+        let view = self.view_bbox();
+        let key = (l.uid, l.ds.generation(), view);
+        let mut c = self.view_ways.borrow_mut();
+        match &*c {
+            Some((k, ways)) if *k == key => ways.clone(),
+            _ => {
+                let ways: std::sync::Arc<[WayIdx]> = l.ds.ways_in(&view).into();
+                *c = Some((key, ways.clone()));
+                ways
+            }
+        }
+    }
+
     fn style_cache<'a, K, V>(&self, cache: &'a StyleCache<K, V>, l: &mapache_editor::Layer) -> (Option<u8>, std::cell::RefMut<'a, FxHashMap<K, V>>) {
         let zoom = self.look.zoom.or_else(|| Some(mapache_render::mapcss::zoom_of(self.scale)));
         let key = (l.uid, l.ds.generation(), std::sync::Arc::as_ptr(&self.look.style) as usize, self.look.style.zoom_band(zoom));
@@ -3176,11 +3269,12 @@ impl MapView {
         let ds = &l.ds;
         let (zoom, mut cache) = self.style_cache(&self.fill_image_cache, l);
         let mut shapes = Vec::new();
-        for w in ds.ways_in(&self.view_bbox()).into_iter().take(3000) {
+        let areas = self.ways_to_draw(ds, &self.ways_in_view(l), 3000, |w| {
             let way = ds.way(w);
-            if !way.meta.is_live() || !way.is_closed() || way.nodes.len() < 4 {
-                continue;
-            }
+            way.meta.is_live() && way.is_closed() && way.nodes.len() >= 4
+        });
+        for w in areas {
+            let way = ds.way(w);
             let p = Prim::Way(w);
             let entry = cache.entry(w).or_insert_with(|| {
                 let look = style.fill_image(ds, p, zoom)?;
@@ -3222,11 +3316,9 @@ impl MapView {
         let ds = &l.ds;
         let (zoom, mut cache) = self.style_cache(&self.oneway_cache, l);
         let mut shapes = Vec::new();
-        for w in ds.ways_in(&self.view_bbox()).into_iter().take(6000) {
+        let roads = self.ways_to_draw(ds, &self.ways_in_view(l), 6000, |w| ds.way(w).meta.is_live() && ds.tag(Prim::Way(w), "highway").is_some());
+        for w in roads {
             let p = Prim::Way(w);
-            if !ds.way(w).meta.is_live() || ds.tag(p, "highway").is_none() {
-                continue;
-            }
             let found = *cache.entry(w).or_insert_with(|| {
                 let flow = mapache_core::highway::oneway(ds, w);
                 if flow == 0 {
@@ -3279,11 +3371,9 @@ impl MapView {
         let ds = &l.ds;
         let (zoom, mut cache) = self.style_cache(&self.repeat_cache, l);
         let mut shapes = Vec::new();
-        for w in ds.ways_in(&self.view_bbox()).into_iter().take(4000) {
+        let tagged = self.ways_to_draw(ds, &self.ways_in_view(l), 4000, |w| !ds.tags(Prim::Way(w)).is_empty() && ds.way(w).meta.is_live());
+        for w in tagged {
             let p = Prim::Way(w);
-            if ds.tags(p).is_empty() || !ds.way(w).meta.is_live() {
-                continue;
-            }
             let Some(look) = cache.entry(w).or_insert_with(|| style.repeat_image(ds, p, zoom)).clone() else { continue };
             // Hidden by a filter: not drawn; dimmed: faded as its line is.
             let Some(fade) = self.filter_fade(ds, p) else { continue };
@@ -3364,7 +3454,7 @@ impl MapView {
     /// areas, along roads; with a halo, and none over another. The
     /// selection's go first, then streets' (major first), other lines',
     /// points' and areas'.
-    fn draw_labels(&self, painter: &egui::Painter, l: &mapache_editor::Layer, mut taken: Vec<Rect>) {
+    fn draw_labels(&self, painter: &egui::Painter, l: &mapache_editor::Layer, mut taken: Room) {
         let style = &self.look.style;
         if !style.has_labels() || self.scale > 8.0 {
             return;
@@ -3372,9 +3462,8 @@ impl MapView {
         let ds = &l.ds;
         let (zoom, mut cache) = self.style_cache(&self.label_cache, l);
         let view = self.view_bbox();
-        let filters = &self.look.filters;
         let mut shapes = Vec::new();
-        let place = |shapes: &mut Vec<Shape>, label: &mapache_render::mapcss::Label, at: Pos2, angle: f32, taken: &mut Vec<Rect>| -> bool {
+        let place = |shapes: &mut Vec<Shape>, label: &mapache_render::mapcss::Label, at: Pos2, angle: f32, taken: &mut Room| -> bool {
             let font = label_font(label);
             let at = at + Vec2::from(label.offset);
             let galley = painter.layout_no_wrap(label.text.clone(), font.clone(), c32(label.color));
@@ -3418,20 +3507,12 @@ impl MapView {
         // The selection, as a set (kept from frame to frame).
         let selected = &self.prefer;
         let mut order: Vec<(u8, u8, Prim)> = Vec::new();
-        let mut n_seen = 0;
-        for n in ds.nodes_in(&view) {
+        for n in self.nodes_to_draw(ds, ds.points_in(&view), 2500, |n| !ds.tags(Prim::Node(n)).is_empty() && ds.node(n).meta.is_live()) {
             let p = Prim::Node(n);
-            if n_seen > 2500 || ds.tags(p).is_empty() || !ds.node(n).meta.is_live() {
-                continue;
-            }
-            n_seen += 1;
             order.push(if selected.contains(&p) { (0, 0, p) } else { (3, 0, p) });
         }
-        for w in ds.ways_in(&view).into_iter().take(4000) {
+        for w in self.ways_to_draw(ds, &self.ways_in_view(l), 4000, |w| !ds.tags(Prim::Way(w)).is_empty() && ds.way(w).meta.is_live()) {
             let p = Prim::Way(w);
-            if ds.tags(p).is_empty() || !ds.way(w).meta.is_live() {
-                continue;
-            }
             let road = ds.tag(p, "highway").filter(|_| ds.tag(p, "area") != Some("yes"));
             order.push(match (selected.contains(&p), road, ds.way(w).is_closed()) {
                 (true, ..) => (0, 0, p),
@@ -3440,13 +3521,20 @@ impl MapView {
                 (false, None, true) => (4, 0, p),
             });
         }
-        order.sort_by_key(|&(rank, sub, _)| (rank, sub));
-        for (_, _, p) in order {
-            if filters.is_active() && filters.visibility(ds, p) != mapache_core::filter::Visibility::Normal {
-                continue;
-            }
+        // What the filters dim: faded as its lines and icons, and after
+        // everything else (never taking the room of what isn't dimmed).
+        let mut order: Vec<(bool, u8, u8, Prim, f32)> = order.into_iter().filter_map(|(rank, sub, p)| self.filter_fade(ds, p).map(|fade| (fade < 1.0, rank, sub, p, fade))).collect();
+        order.sort_by_key(|&(dim, rank, sub, ..)| (dim, rank, sub));
+        for (.., p, fade) in order {
             let label = cache.entry(p).or_insert_with(|| style.label(ds, p, zoom)).clone();
-            let Some(label) = label else { continue };
+            let Some(mut label) = label else { continue };
+            if fade < 1.0 {
+                let faded = |a: u8| (f32::from(a) * fade).round() as u8;
+                label.color[3] = faded(label.color[3]);
+                if let Some((halo, _)) = &mut label.halo {
+                    halo[3] = faded(halo[3]);
+                }
+            }
             let w = match p {
                 Prim::Node(n) => {
                     let q = self.shown_at(ds, n) + Vec2::new(0.0, 9.0 + label.size * 0.7);
@@ -3498,7 +3586,7 @@ impl MapView {
     /// A way's label set letter by letter along its line, where it bends
     /// gently enough (no turn over ~35° under a letter), upright, near the
     /// middle of the way. False when there is no such stretch or room.
-    fn place_along(&self, painter: &egui::Painter, shapes: &mut Vec<Shape>, label: &mapache_render::mapcss::Label, pts: &[Pos2], taken: &mut Vec<Rect>) -> bool {
+    fn place_along(&self, painter: &egui::Painter, shapes: &mut Vec<Shape>, label: &mapache_render::mapcss::Label, pts: &[Pos2], taken: &mut Room) -> bool {
         let font = label_font(label);
         let glyphs: Vec<std::sync::Arc<egui::Galley>> = label.text.chars().map(|c| painter.layout_no_wrap(c.to_string(), font.clone(), c32(label.color))).collect();
         let width: f32 = glyphs.iter().map(|g| g.size().x).sum();
@@ -3724,6 +3812,30 @@ impl MapView {
         out
     }
 
+    /// A square in each corner of a closed way that is 90° on the ground
+    /// ([`square_corners`]), along its two sides; none where a side is
+    /// too short on screen to hold it. Light grey on a dark edge, so it
+    /// doesn't read as part of the selection and shows on light maps and
+    /// dark ones alike.
+    fn right_angle_marks(&self, shapes: &mut Vec<Shape>, ds: &DataSet, w: WayIdx) {
+        let (color, edge) = (Color32::from_gray(215), Color32::from_black_alpha(170));
+        let ring = ds.way(w).ring();
+        let n = ring.len();
+        for i in square_corners(ds, w) {
+            let v = self.screen(ds, ring[i]);
+            let (a, b) = (self.screen(ds, ring[(i + n - 1) % n]) - v, self.screen(ds, ring[(i + 1) % n]) - v);
+            let side = RIGHT_ANGLE_MARK.min(a.length() / 3.0).min(b.length() / 3.0);
+            if side < 4.0 {
+                continue;
+            }
+            let (a, b) = (a.normalized() * side, b.normalized() * side);
+            shapes.push(Shape::convex_polygon(vec![v, v + a, v + a + b, v + b], color.gamma_multiply(0.35), Stroke::NONE));
+            let corner = vec![v + a, v + a + b, v + b];
+            shapes.push(Shape::line(corner.clone(), Stroke::new(3.5, edge)));
+            shapes.push(Shape::line(corner, Stroke::new(1.5, color)));
+        }
+    }
+
     /// Arrows along a selected way, every ~80 px: the way it is drawn (its
     /// nodes' order, what forward and backward say), on every way, two-way
     /// streets too. Where traffic goes is the one-way arrows' to say.
@@ -3773,6 +3885,13 @@ impl MapView {
             for &p in selection.iter().filter(|&&p| visible(p)) {
                 self.outline(&mut shapes, ds, p, c32(self.look.style.palette.selected), 3.0);
             }
+        }
+        // One closed way selected: its square corners, over its outline.
+        if self.show_right_angles
+            && let [p @ Prim::Way(w)] = selection
+            && visible(*p)
+        {
+            self.right_angle_marks(&mut shapes, ds, *w);
         }
         // A selected one-way street drawn against the way traffic goes:
         // its one-way arrows too, over the selection line and between its
@@ -4173,6 +4292,59 @@ fn press_pos(ui: &egui::Ui, response: &egui::Response) -> Option<Pos2> {
 }
 
 /// Distance from p to segment ab and the parameter t of the closest point.
+/// The room on the screen that labels and icons have taken, in a grid of
+/// cells over the map: a label is checked only against what lies in its
+/// cells, not against everything placed (a dense map places thousands of
+/// boxes, one per letter along a curved name).
+struct Room {
+    view: Rect,
+    columns: usize,
+    rects: Vec<Rect>,
+    cells: Vec<Vec<u32>>,
+}
+
+impl Room {
+    const CELL: f32 = 64.0;
+
+    fn new(view: Rect) -> Self {
+        let columns = (view.width() / Self::CELL).ceil().max(1.0) as usize;
+        let rows = (view.height() / Self::CELL).ceil().max(1.0) as usize;
+        Room { view, columns, rects: Vec::new(), cells: vec![Vec::new(); columns * rows] }
+    }
+
+    /// The cells `r` overlaps, as indexes; none when it is off the map.
+    fn cells_of(&self, r: Rect) -> impl Iterator<Item = usize> + use<> {
+        let r = r.intersect(self.view);
+        let rows = self.cells.len() / self.columns;
+        let at = |v: f32, from: f32, n: usize| (((v - from) / Self::CELL).floor().max(0.0) as usize).min(n - 1);
+        let (columns, ok) = (self.columns, r.width() >= 0.0 && r.height() >= 0.0);
+        let (x0, x1) = (at(r.left(), self.view.left(), columns), at(r.right(), self.view.left(), columns));
+        let (y0, y1) = (at(r.top(), self.view.top(), rows), at(r.bottom(), self.view.top(), rows));
+        (y0..=y1).filter(move |_| ok).flat_map(move |y| (x0..=x1).map(move |x| y * columns + x))
+    }
+
+    fn push(&mut self, r: Rect) {
+        let i = self.rects.len() as u32;
+        self.rects.push(r);
+        for c in self.cells_of(r) {
+            self.cells[c].push(i);
+        }
+    }
+
+    /// Whether `r`, on the map, meets anything taken.
+    fn meets(&self, r: Rect) -> bool {
+        self.cells_of(r).any(|c| self.cells[c].iter().any(|&i| self.rects[i as usize].intersects(r)))
+    }
+}
+
+impl Extend<Rect> for Room {
+    fn extend<I: IntoIterator<Item = Rect>>(&mut self, rects: I) {
+        for r in rects {
+            self.push(r);
+        }
+    }
+}
+
 /// A map label's font: its size, semibold when bold.
 fn label_font(label: &mapache_render::mapcss::Label) -> egui::FontId {
     let family = if label.bold { egui::FontFamily::Name(crate::theme::SEMIBOLD.into()) } else { egui::FontFamily::Proportional };
@@ -4352,6 +4524,91 @@ fn render_svg(bytes: &[u8], px: u32) -> Option<egui::ColorImage> {
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
     Some(egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pixmap.data()))
+}
+
+/// The side of a right angle's mark on the map, in points.
+const RIGHT_ANGLE_MARK: f32 = 14.0;
+
+/// How far apart the two nodes of a side may move across it once stored,
+/// in metres: coordinates keep 1e-7° (about 1 cm), so each node is up to
+/// some 0.8 cm from where it was put. It tilts a side of `l` metres by
+/// up to this / `l`: what turns a corner squared exactly into one a hair
+/// from 90° (±0.25° on a house of 7 m sides, ±0.02° on 100 m).
+const STORED_SLACK_M: f64 = 0.016;
+
+/// The corners of a closed way that are 90° on the ground, as places in
+/// its ring: measured in metres about it (the map's projection doesn't
+/// keep angles there, as Orthogonalize doesn't square in it), allowed
+/// only what storing the coordinates can move them, so a corner squared
+/// is one and a corner of 89.9° on a house isn't.
+pub fn square_corners(ds: &DataSet, w: WayIdx) -> Vec<usize> {
+    let way = ds.way(w);
+    let ring = way.ring();
+    if !way.is_closed() || ring.len() < 3 {
+        return Vec::new();
+    }
+    let plane = mapache_core::geodesy::Plane::new(BBox::around(ds.placed(ring)).center());
+    let ps: Vec<EastNorth> = ring.iter().map(|&n| plane.en(ds.coord(n))).collect();
+    let n = ps.len();
+    (0..n)
+        .filter(|&i| {
+            let (v, a, b) = (ps[i], ps[(i + n - 1) % n], ps[(i + 1) % n]);
+            let (ax, ay, bx, by) = (a.x - v.x, a.y - v.y, b.x - v.x, b.y - v.y);
+            let (la, lb) = (ax.hypot(ay), bx.hypot(by));
+            if la == 0.0 || lb == 0.0 {
+                return false;
+            }
+            // How far from 90°: the arcsine of the angle's cosine.
+            let off = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0).asin().abs();
+            off <= STORED_SLACK_M / la + STORED_SLACK_M / lb
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod right_angle_tests {
+    use super::*;
+    use mapache_core::Meta;
+
+    /// A closed way through places given in metres about `at`.
+    fn ring(at: LatLon, corners: &[(f64, f64)]) -> (DataSet, WayIdx) {
+        let mut ds = DataSet::new();
+        let plane = mapache_core::geodesy::Plane::new(at);
+        let mut nodes: Vec<NodeIdx> = corners
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| ds.load_node(Meta { id: i as i64 + 1, ..Default::default() }, Default::default(), plane.ll(EastNorth { x, y })))
+            .collect();
+        nodes.push(nodes[0]);
+        let t = ds.make_tags([("building", "yes")]);
+        let w = ds.load_way(Meta { id: 1, ..Default::default() }, t, nodes);
+        ds.finish_load();
+        (ds, w)
+    }
+
+    #[test]
+    fn square_corners_are_those_of_90_degrees() {
+        // Far north, where the map's projection stretches most: a house
+        // squared on the ground, its corners stored to 1e-7°.
+        let at = LatLon::from_degrees(60.17, 24.94);
+        let (ds, w) = ring(at, &[(0.0, 0.0), (7.3, 1.1), (6.2, 8.4), (-1.1, 7.3)]);
+        assert_eq!(square_corners(&ds, w), [0, 1, 2, 3]);
+        // A corner pulled 10 cm across a side: that side tilts by 0.8°,
+        // so its two corners aren't square; along the other side, it only
+        // grows (by 0.1°, within what storing moves), and its far corner
+        // still is.
+        let (ds, w) = ring(at, &[(0.0, 0.0), (7.3, 1.1), (6.3, 8.4), (-1.1, 7.3)]);
+        assert_eq!(square_corners(&ds, w), [0, 3]);
+        let (ds, w) = ring(at, &[(0.0, 0.0), (7.3, 1.1), (6.2, 8.4), (-1.1, 7.4)]);
+        assert_eq!(square_corners(&ds, w), [0, 1]);
+        // 0.5° off on a house is not square.
+        let a = 0.5f64.to_radians();
+        let (ds, w) = ring(at, &[(0.0, 0.0), (8.0, 0.0), (8.0 + 6.0 * a.sin(), 6.0 * a.cos()), (0.0, 6.0)]);
+        assert!(!square_corners(&ds, w).contains(&1));
+        // A triangle has none.
+        let (ds, w) = ring(at, &[(0.0, 0.0), (10.0, 0.0), (5.0, 8.0)]);
+        assert!(square_corners(&ds, w).is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -4570,5 +4827,196 @@ mod lanes_zoom_tests {
         assert_eq!(lanes_scale("farther"), 2.0);
         // Something this version doesn't know: as usual.
         assert_eq!(lanes_scale("nearest"), LANES_SCALE);
+    }
+}
+
+#[cfg(test)]
+mod area_cells_tests {
+    use super::*;
+
+    /// Many downloaded areas, some overlapping: what the cells cover is
+    /// what the areas cover, inside and out, with no cell over another.
+    #[test]
+    fn cells_cover_what_the_areas_do() {
+        let mut ds = DataSet::new();
+        // 30 × 30 small areas on a grid with gaps, plus wide ones across.
+        for i in 0..30 {
+            for j in 0..30 {
+                let (lat, lon) = (j as f64 * 0.001, i as f64 * 0.001);
+                ds.bounds.push(BBox::around([LatLon::from_degrees(lat, lon), LatLon::from_degrees(lat + 0.0007, lon + 0.0006)]));
+            }
+        }
+        ds.bounds.push(BBox::around([LatLon::from_degrees(0.004, -0.01), LatLon::from_degrees(0.0055, 0.05)]));
+        ds.bounds.push(BBox::around([LatLon::from_degrees(0.0101, 0.0101), LatLon::from_degrees(0.02, 0.02)]));
+        assert!(ds.bounds.len() > 500, "more than the old limit");
+        let m = MapView { rect: Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(400.0, 300.0)), center: LatLon::from_degrees(0.008, 0.011).project(), scale: 6.0, ..Default::default() };
+        let areas: Vec<Rect> = ds.bounds.iter().map(|b| m.bbox_rect(b)).map(|r| Rect::from_min_max(r.min.round(), r.max.round())).collect();
+        let n = areas.iter().filter(|r| r.intersects(m.rect)).count(); assert!(n > 100, "many in view: {n}");
+        let (inside, outside) = (m.area_cells(&ds, true), m.area_cells(&ds, false));
+        assert!(!inside.is_empty() && !outside.is_empty());
+        let mut y = m.rect.top() + 0.5;
+        while y < m.rect.bottom() {
+            let mut x = m.rect.left() + 0.5;
+            while x < m.rect.right() {
+                let p = Pos2::new(x, y);
+                let want = areas.iter().any(|r| r.contains(p));
+                let (i, o) = (inside.iter().filter(|r| r.contains(p)).count(), outside.iter().filter(|r| r.contains(p)).count());
+                assert_eq!((i, o), if want { (1, 0) } else { (0, 1) }, "at {p:?}");
+                x += 3.0;
+            }
+            y += 3.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod style_texture_tests {
+    use super::*;
+
+    fn style(fill: &str) -> std::sync::Arc<mapache_render::mapcss::Style> {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="{fill}"/></svg>"#);
+        let images = [("icons/x.svg".to_string(), svg.into_bytes())].into_iter().collect();
+        std::sync::Arc::new(mapache_render::mapcss::Style::parse("node { icon-image: \"icons/x.svg\"; }").unwrap().with_images(images))
+    }
+
+    /// A point's icon from the style is kept from frame to frame, yet a
+    /// rule of the user's still wins over it, and another style gives its own.
+    #[test]
+    fn a_points_style_icon_follows_rules_and_styles() {
+        use mapache_core::Meta;
+        let ctx = egui::Context::default();
+        let mut ds = DataSet::new();
+        let shop = ds.make_tags([("shop", "bakery")]);
+        ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, shop, LatLon::from_degrees(0.0, 0.0));
+        ds.finish_load();
+        let l = mapache_editor::Layer::new("data", ds, None);
+        let editor = Editor::new();
+        let mut m = MapView { rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)), center: LatLon::from_degrees(0.0, 0.0).project(), scale: 1.0, ..Default::default() };
+        m.poi.on = true;
+        let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), m.rect);
+        // The texture of the point's image, if it shows one.
+        let shown = |m: &MapView| {
+            m.poi_shapes(&painter, &editor, &l, &[]).0.iter().find_map(|s| match s {
+                Shape::Mesh(mesh) => Some(mesh.texture_id),
+                _ => None,
+            })
+        };
+        m.look.style = style("red");
+        let red = m.style_image(&ctx, "icons/x.svg").map(|t| t.id());
+        assert!(red.is_some());
+        assert_eq!(shown(&m), red);
+        assert_eq!(shown(&m), red, "the same next frame");
+        m.look.style = style("blue");
+        let blue = m.style_image(&ctx, "icons/x.svg").map(|t| t.id());
+        assert_eq!(shown(&m), blue, "another style: its own");
+        // A rule of the user's for shops, with no icon: none at all.
+        m.poi.rules = vec![(mapache_core::query::Query::parse("shop").unwrap(), String::new())];
+        m.poi.version += 1;
+        assert_eq!(shown(&m), None, "the rule decides");
+        m.poi.rules.clear();
+        m.poi.version += 1;
+        assert_eq!(shown(&m), blue);
+    }
+
+    /// Two styles with an icon of the same path: each its own picture;
+    /// the same style keeps the one it made.
+    #[test]
+    fn an_icon_is_the_style_in_use() {
+        let ctx = egui::Context::default();
+        let mut m = MapView::default();
+        let id = |m: &MapView| m.style_image(&ctx, "icons/x.svg").map(|t| t.id());
+        m.look.style = style("red");
+        let red = id(&m);
+        assert!(red.is_some());
+        assert_eq!(id(&m), red, "made once");
+        m.look.style = style("blue");
+        let blue = id(&m);
+        assert!(blue.is_some() && blue != red, "not the other style's");
+        // Its options changed (the same images): the same picture.
+        let mut again = (*m.look.style).clone();
+        again.title = "renamed".into();
+        m.look.style = std::sync::Arc::new(again);
+        assert_eq!(id(&m), blue);
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    /// Random boxes taken (big and small, some over the edges or off the
+    /// map): for a box on the map, as labels ask, the grid finds what
+    /// checking every box finds.
+    #[test]
+    fn the_grid_meets_what_every_box_meets() {
+        let view = Rect::from_min_size(egui::pos2(10.0, 20.0), Vec2::new(1000.0, 700.0));
+        let mut seed = 7u64;
+        let mut rnd = |n: f32| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f32 / (1u64 << 31) as f32 * n
+        };
+        let (mut room, mut all) = (Room::new(view), Vec::new());
+        room.extend([Rect::NOTHING]);
+        for i in 0..3000 {
+            let size = if i % 50 == 0 { rnd(400.0) } else { rnd(30.0) };
+            let r = Rect::from_min_size(egui::pos2(rnd(1300.0) - 150.0, rnd(1000.0) - 150.0), Vec2::new(size, rnd(20.0)));
+            if view.contains_rect(r) {
+                assert_eq!(room.meets(r), all.iter().any(|a: &Rect| a.intersects(r)), "{r:?}");
+            }
+            if i % 3 == 0 {
+                room.push(r);
+                all.push(r);
+            }
+        }
+        // Touching edges meet, as Rect::intersects has it, across cells too.
+        let mut room = Room::new(view);
+        room.push(Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(74.0, 60.0)));
+        assert!(room.meets(Rect::from_min_max(egui::pos2(74.0, 55.0), egui::pos2(90.0, 58.0))));
+        assert!(!room.meets(Rect::from_min_max(egui::pos2(74.5, 55.0), egui::pos2(90.0, 58.0))));
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+    use mapache_core::Meta;
+
+    /// Past a cap, what is kept is the middle of the view, whatever order
+    /// the index gives, and only what is wanted counts towards it.
+    #[test]
+    fn a_cap_keeps_the_middle() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        // Far first, near last; every other one untagged.
+        let nodes: Vec<NodeIdx> = (0..10).rev().map(|i| ds.load_node(m(i + 1), Default::default(), LatLon::from_degrees(0.0, i as f64 * 0.001))).collect();
+        ds.finish_load();
+        let view = MapView { rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)), center: LatLon::from_degrees(0.0, 0.0).project(), scale: 1.0, ..Default::default() };
+        let kept = view.nodes_to_draw(&ds, nodes.clone(), 3, |n| ds.node(n).meta.id % 2 == 1);
+        let ids: Vec<i64> = kept.iter().map(|&n| ds.node(n).meta.id).collect();
+        assert_eq!(ids, vec![1, 3, 5], "the three nearest of those wanted");
+        assert_eq!(view.nodes_to_draw(&ds, nodes, 20, |_| true).len(), 10, "under the cap: all, as they came");
+    }
+
+    /// The ways in view are looked up once per frame, and again when the
+    /// data or the view changes.
+    #[test]
+    fn the_ways_in_view_follow_edits_and_the_view() {
+        let mut ds = DataSet::new();
+        let m = |id| Meta { id, version: 1, ..Default::default() };
+        let a = ds.load_node(m(1), Default::default(), LatLon::from_degrees(0.0, 0.0));
+        let b = ds.load_node(m(2), Default::default(), LatLon::from_degrees(0.0, 0.001));
+        let w = ds.load_way(m(3), Default::default(), vec![a, b]);
+        ds.finish_load();
+        let mut l = mapache_editor::Layer::new("data", ds, None);
+        let mut view = MapView { rect: Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)), center: LatLon::from_degrees(0.0, 0.0).project(), scale: 1.0, ..Default::default() };
+        let first = view.ways_in_view(&l);
+        assert_eq!(&*first, [w]);
+        assert!(std::sync::Arc::ptr_eq(&first, &view.ways_in_view(&l)), "once while nothing changes");
+        let back = l.ds.apply_all(vec![l.ds.delete_edit(Prim::Way(w))]);
+        assert!(view.ways_in_view(&l).is_empty(), "an edit looks again");
+        l.ds.apply_all(back);
+        assert_eq!(&*view.ways_in_view(&l), [w]);
+        view.center = LatLon::from_degrees(10.0, 10.0).project();
+        assert!(view.ways_in_view(&l).is_empty(), "so does moving the map");
     }
 }

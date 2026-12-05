@@ -1,0 +1,7 @@
+borders.json: country-coder 6.0.0 (src/data/borders.json), unchanged,
+ISC License (country-coder-LICENSE.md), Copyright (c) 2026,
+country-coder contributors — https://github.com/rapideditor/country-coder
+
+Used as is (`core::borders`) to tell which countries and regions a place
+is in: where a brand of the Name Suggestion Index exists, which side
+traffic drives on, a validator rule's `inside("FR")`.

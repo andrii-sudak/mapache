@@ -32,11 +32,17 @@ pub fn boxes(ds: &DataSet, s: &Scope) -> Mesh3d {
         if !polys.first().is_some_and(|(o, _)| o.first().is_some_and(|&q| s.holds(q))) {
             continue;
         }
-        let (base, top) = heights(ds, p);
+        // Below the ground (a car park): only when that is shown, its
+        // top a little under it.
+        let under = building::underground(ds, p);
+        if under && !s.below {
+            continue;
+        }
+        let (base, top) = if under { (-building::height(ds, p).unwrap_or(LEVEL), -building::UNDER_GAP) } else { heights(ds, p) };
         let guessed = ["height", "building:levels"].iter().all(|k| ds.tag(p, k).is_none());
         m.objects += 1;
         for (outer, holes) in polys {
-            solid(&mut m, p, &outer, &holes, base as f32, top as f32, guessed);
+            solid(&mut m, p, &outer, &holes, base as f32, top as f32, guessed, under);
         }
     }
     m
@@ -45,7 +51,7 @@ pub fn boxes(ds: &DataSet, s: &Scope) -> Mesh3d {
 /// Walls round every ring (facing out), a flat roof, outlines at the
 /// foot and the top and the corners.
 #[allow(clippy::too_many_arguments)]
-fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, top: f32, guessed: bool) {
+fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, top: f32, guessed: bool, under: bool) {
     let mut rings: Vec<Vec<V2>> = Vec::new();
     // Outline counter-clockwise, holes clockwise: walls go round each
     // with the outside on the right.
@@ -65,8 +71,8 @@ fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, to
     for r in &rings {
         for i in 0..r.len() {
             let (a, b) = (r[i], r[(i + 1) % r.len()]);
-            m.tris.push(Tri3d { p: [v(a, base), v(b, base), v(b, top)], color: WALL, prim: p, face: Face3d::Wall, under: false, guessed });
-            m.tris.push(Tri3d { p: [v(a, base), v(b, top), v(a, top)], color: WALL, prim: p, face: Face3d::Wall, under: false, guessed });
+            m.tris.push(Tri3d { p: [v(a, base), v(b, base), v(b, top)], color: WALL, prim: p, face: Face3d::Wall, under, guessed });
+            m.tris.push(Tri3d { p: [v(a, base), v(b, top), v(a, top)], color: WALL, prim: p, face: Face3d::Wall, under, guessed });
             for z in [base, top] {
                 m.edges.push(Edge3d { a: v(a, z), b: v(b, z), prim: p, floor: false });
             }
@@ -74,7 +80,7 @@ fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, to
         }
     }
     for t in geom::triangulate(outer, holes) {
-        m.tris.push(Tri3d { p: t.map(|q| v(q, top)), color: ROOF, prim: p, face: Face3d::Roof, under: false, guessed });
+        m.tris.push(Tri3d { p: t.map(|q| v(q, top)), color: ROOF, prim: p, face: Face3d::Roof, under, guessed });
         // Its underside, facing down (clockwise from above), when it
         // starts above the ground: else it is open below.
         if base > 0.05 {
@@ -82,7 +88,7 @@ fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, to
             if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0 {
                 std::mem::swap(&mut b, &mut c);
             }
-            m.tris.push(Tri3d { p: [v(a, base), v(b, base), v(c, base)], color: WALL, prim: p, face: Face3d::Wall, under: false, guessed });
+            m.tris.push(Tri3d { p: [v(a, base), v(b, base), v(c, base)], color: WALL, prim: p, face: Face3d::Wall, under, guessed });
         }
     }
 }
@@ -104,6 +110,26 @@ mod tests {
         assert_eq!(heights(&ds, l), (0.0, 15.0));
         assert_eq!(heights(&ds, none), (0.0, 3.0));
         assert_eq!(heights(&ds, raised), (4.0, 6.0));
+    }
+
+    /// A building below the ground (a car park): not standing on it;
+    /// shown under it with what is below ground.
+    #[test]
+    fn an_underground_building_only_below_the_ground() {
+        let mut ds = DataSet::new();
+        let a = node(&mut ds, 0.0, 0.0, &[]);
+        let b = node(&mut ds, 0.0001, 0.0, &[]);
+        let c = node(&mut ds, 0.0001, 0.0001, &[]);
+        let park = way(&mut ds, &[a, b, c, a], &[("building", "parking"), ("layer", "-1"), ("height", "6")]);
+        let cellar = way(&mut ds, &[a, b, c, a], &[("building", "yes"), ("location", "underground")]);
+        ds.finish_load();
+        let m = boxes(&ds, &scope(false));
+        assert!(m.tris.is_empty() && m.objects == 0);
+        let m = boxes(&ds, &scope(true));
+        assert_eq!(m.objects, 2);
+        assert!(m.tris.iter().all(|t| t.under && t.p.iter().all(|v| v[2] < 0.0)));
+        let low = |p: Prim| m.tris.iter().filter(|t| t.prim == p).flat_map(|t| t.p).map(|v| v[2]).fold(0.0f32, f32::min);
+        assert_eq!((low(park), low(cellar)), (-6.0, -3.0));
     }
 
     /// Up high (a roof on pillars), a box is closed below, facing down.

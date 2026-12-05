@@ -21,6 +21,7 @@ licenses; on macOS, in the Mapache menu).
 | Map point icons: Maki, Temaki, Pinhead | `crates/app/assets/poi/` | CC0 1.0 |
 | Map point icons: Font Awesome Free | `crates/app/assets/poi/` | CC BY 4.0 — © Fonticons, Inc., https://fontawesome.com/license/free |
 | Map point icons: Röntgen | `crates/app/assets/poi/` | CC BY 4.0 — © Sergey Vartanov, https://github.com/enzet/Roentgen |
+| country-coder's borders (countries and regions by place) | `crates/core/data/` | ISC (`country-coder-LICENSE.md`) |
 | iD tagging schema (presets, fields, translations, deprecated tags) | `crates/presets/data/`, `crates/validator/data/` | ISC (`id-tagging-schema/LICENSE.md`) |
 | Ontologies of `ontologies/` (catalog, example) | compiled into the ontology module | each one's own (its `catalog.json` entry and README); only licences that allow redistribution |
 | OpenSidewalkMap's pathway ontology (`pathways_oswm.owl`) | `ontologies/oswm/`, compiled into the ontology module | MIT — © 2023 Kauê de Moraes Vestena (`ontologies/oswm/LICENSE`) |

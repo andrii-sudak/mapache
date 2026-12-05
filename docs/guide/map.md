@@ -38,6 +38,10 @@ query (`building`, `-name`, `modified`), quick filters (buildings, roads,
 A selected way shows the way it is drawn with arrows along it (what `forward`
 and `backward` refer to), on two-way streets too; one-way arrows say where
 traffic goes.
+A selected closed way (a building, an area) marks with a small square each
+corner of exactly 90°, as Orthogonalize leaves them (allowing only the
+centimetre coordinates are stored to); **Show right angles of the selected
+way** in View turns this off.
 A point with a direction (`direction`, `camera:direction`, `light:direction`…)
 shows where it faces with a cone under its icon, or a fan for a span such as
 `0-90`. A stop sign with `forward` on its way is for the traffic going the way

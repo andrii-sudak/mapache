@@ -482,6 +482,9 @@ impl DataSet {
     /// in member order; objects created locally are never missing.
     pub fn missing_members(&self, r: RelIdx) -> Vec<OsmId> {
         let mut out: Vec<OsmId> = Vec::new();
+        // Seen, so a relation of thousands of members isn't searched once
+        // per member.
+        let mut seen = rustc_hash::FxHashSet::default();
         for m in &self.relation(r).members {
             let missing = match m.prim {
                 Prim::Way(w) if !self.way(w).meta.is_incomplete() => {
@@ -490,7 +493,7 @@ impl DataSet {
                 p => self.meta(p).is_incomplete(),
             };
             let id = self.osm_id(m.prim);
-            if missing && id.id > 0 && !out.contains(&id) {
+            if missing && id.id > 0 && seen.insert(id) {
                 out.push(id);
             }
         }
@@ -502,6 +505,7 @@ impl DataSet {
     /// loaded yet, whose members are fetched once they are.
     pub fn members_to_download(&self, r: RelIdx) -> (Vec<OsmId>, Vec<OsmId>) {
         let mut ids = self.missing_members(r);
+        let mut seen: rustc_hash::FxHashSet<OsmId> = ids.iter().copied().collect();
         let mut then = Vec::new();
         if self.tag(Prim::Relation(r), "type") == Some("route_master") {
             for m in &self.relation(r).members {
@@ -513,7 +517,7 @@ impl DataSet {
                     }
                 } else if self.meta(m.prim).is_live() {
                     for id in self.missing_members(route) {
-                        if !ids.contains(&id) {
+                        if seen.insert(id) {
                             ids.push(id);
                         }
                     }

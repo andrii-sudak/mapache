@@ -470,19 +470,27 @@ mod tests {
         let mut found = ds.nodes_in(&bb);
         found.sort();
         assert_eq!(found, vec![a, b]);
+        assert!(ds.points_in(&bb).is_empty(), "plain vertices aren't points");
         // Removing the way makes its nodes standalone: they get indexed.
         let inv = ds.apply_all(vec![ds.delete_edit(Prim::Way(w))]);
         assert!(ds.node_in_index(a) && ds.node_in_index(b));
         assert_eq!(ds.nodes_in(&bb).len(), 2);
+        assert_eq!(ds.points_in(&bb).len(), 2);
         ds.apply_all(inv);
         assert!(!ds.node_in_index(a));
+        assert!(ds.points_in(&bb).is_empty());
         // Tagging a vertex indexes it; moving it moves its index entry.
         let t = ds.make_tags([("highway", "crossing")]);
-        ds.apply_all(vec![Edit::Tags { prim: Prim::Node(a), tags: t }]);
+        let untag = ds.apply_all(vec![Edit::Tags { prim: Prim::Node(a), tags: t }]);
         assert!(ds.node_in_index(a));
+        assert_eq!(ds.points_in(&bb), vec![a]);
         let far = LatLon::from_degrees(3.0, 3.0);
-        ds.apply_all(vec![Edit::Coord { node: a, coord: far }]);
+        let back = ds.apply_all(vec![Edit::Coord { node: a, coord: far }]);
         assert_eq!(ds.nodes_in(&BBox::point(far)), vec![a]);
+        assert_eq!(ds.points_in(&BBox::point(far)), vec![a]);
+        ds.apply_all(back);
+        ds.apply_all(untag);
+        assert!(ds.points_in(&bb).is_empty(), "untagged again, a vertex again");
     }
 
     #[test]

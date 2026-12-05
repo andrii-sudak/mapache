@@ -36,8 +36,8 @@ out=target/${target:+$target/}$profile
 cargo build --profile "$profile" -p mapache-app -p mapache-cli ${target:+--target "$target"}
 
 # The app's version as macOS takes it, YYYY.M.D (at most three numbers: a
-# day's later publications, 2026.1.5a, show as their day here; the build
-# below tells them apart): a publication's (build/release-version), else
+# publication's letter, 2026.1.5a, goes; the build below tells a day's
+# publications apart): a publication's (build/release-version), else
 # the last commit's date (as build/version.rs), without leading zeros.
 if [ -f build/release-version ]; then
     version=$(tr -d '[:lower:][:space:]' < build/release-version)

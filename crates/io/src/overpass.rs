@@ -364,7 +364,7 @@ pub fn ql_for(query: &str, bbox: &BBox) -> Result<String, String> {
     }
     let outs: Vec<Vec<&str>> = out_statements(&ql).collect();
     if outs.is_empty() {
-        return Err("the query prints nothing: end it with out meta;".into());
+        return Err("the query prints nothing, so end it with out meta;".into());
     }
     if !outs.iter().all(|o| o.contains(&"meta")) {
         return Err("write out meta (not just out), because without versions objects can't be edited and uploaded".into());

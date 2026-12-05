@@ -1,6 +1,6 @@
 // The app's version, YYYY.M.D (2026.1.5: no leading zeros), with a
-// letter for a day's later publications (2026.1.5a, 2026.1.5b…): a
-// publication's, written by scripts/publish.sh in `build/release-version`
+// letter for a publication (2026.1.5a, the day's first, 2026.1.5b…; up to
+// 2026.12.4 the day's first had none): a publication's, written by scripts/publish.sh in `build/release-version`
 // of the public copy; else the date of the last commit (the same for every
 // build of that code), else the day it is built. Shared by the build
 // scripts of the binaries (`include!`), as MAPACHE_VERSION, which hand it

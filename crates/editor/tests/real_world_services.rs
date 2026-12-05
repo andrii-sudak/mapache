@@ -8,6 +8,7 @@ const SERVICES: &[(&str, &str)] = &[
     ("brand checks", "crates/mod-brands/src/checks.rs"),
     ("the driving side by place", "crates/mod-lanes/src/side.rs"),
     ("Wikidata's facts for the validator", "crates/editor/src/wikidata_facts.rs"),
+    ("countries in validator rules (`inside(\"FR\")`)", "crates/editor/src/lib.rs"),
     ("the Wikidata field", "crates/app/src/props.rs"),
     ("street-level photos", "crates/app/src/main.rs"),
     ("the 3D view's terrain", "crates/app/src/view3d.rs"),

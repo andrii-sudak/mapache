@@ -25,6 +25,51 @@ pub fn metres(v: &str) -> Option<f64> {
     t.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0)
 }
 
+/// A length in any unit the wiki allows, as JOSM's validator rules read
+/// it (`siunit_length`), in metres: a number, maybe negative, alone
+/// (metres) or with `m`, `cm`, `mm`, `km`, `mi`, `nmi`, `ft` or `'`, `in`
+/// or `"`; or feet and inches (`12'6"`, `12ft6in`). Spaces are left out
+/// and a comma is a point. [`metres`] is stricter, for drawing.
+pub fn metres_any_unit(v: &str) -> Option<f64> {
+    let s: String = v.chars().filter(|c| *c != ' ').map(|c| if c == ',' { '.' } else { c }).collect();
+    let (neg, s) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s.as_str()),
+    };
+    // A number, up to where it ends: digits, maybe a point and more digits.
+    let number = |t: &str| -> Option<(f64, usize)> {
+        let end = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
+        let n = &t[..end];
+        let ok = n.split('.').count() <= 2 && n.split('.').all(|d| !d.is_empty());
+        ok.then(|| n.parse().ok().map(|x| (x, end))).flatten()
+    };
+    let (a, i) = number(s)?;
+    let rest = &s[i..];
+    let m = match rest.strip_prefix("ft").or_else(|| rest.strip_prefix('\'')).filter(|r| !r.is_empty()) {
+        Some(r) => {
+            let (b, j) = number(r)?;
+            if !matches!(&r[j..], "" | "in" | "\"") {
+                return None;
+            }
+            a * 0.3048 + b * 0.0254
+        }
+        None => {
+            a * match rest {
+                "" | "m" => 1.0,
+                "cm" => 0.01,
+                "mm" => 0.001,
+                "km" => 1000.0,
+                "mi" => 1609.344,
+                "nmi" => 1852.0,
+                "ft" | "'" => 0.3048,
+                "in" | "\"" => 0.0254,
+                _ => return None,
+            }
+        }
+    };
+    Some(if neg { -m } else { m })
+}
+
 /// A length for people: metres to one decimal, kilometres from 1 km.
 pub fn format_length(m: f64) -> String {
     if m >= 1000.0 { format!("{:.2} km", m / 1000.0) } else { format!("{m:.1} m") }
@@ -135,6 +180,18 @@ pub fn measure(ds: &DataSet, prims: &[Prim]) -> Measure {
 mod tests {
     use super::*;
     use crate::{Meta, Tags};
+
+    #[test]
+    fn lengths_in_any_unit() {
+        let near = |v: &str, m: f64| metres_any_unit(v).is_some_and(|x| (x - m).abs() < 1e-9);
+        assert!(near("12", 12.0) && near("12 m", 12.0) && near("2,5", 2.5) && near("-3m", -3.0));
+        assert!(near("224.22 ft", 68.342256) && near("00.00000 ft", 0.0) && near("1.5 km", 1500.0));
+        assert!(near("3 mi", 4828.032) && near("2 nmi", 3704.0) && near("30 cm", 0.3) && near("5mm", 0.005));
+        assert!(near("12'6\"", 3.81) && near("12ft6in", 3.81) && near("10'", 3.048) && near("8\"", 0.2032));
+        for bad in ["", "abc", "12 meters", "1.", ".5", "1.2.3", "12'x", "12 m 3"] {
+            assert_eq!(metres_any_unit(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn nodes_not_downloaded_do_not_count() {

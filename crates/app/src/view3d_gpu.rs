@@ -13,8 +13,15 @@ use egui_wgpu::wgpu;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Vert {
     pub pos: [f32; 3],
-    /// RGBA as sRGB values 0–1 (what egui expects).
-    pub color: [f32; 4],
+    /// RGBA as sRGB bytes (what egui expects), read by the shader as 0–1:
+    /// the colours are bytes already, 12 bytes less a vertex than floats.
+    pub color: [u8; 4],
+}
+
+impl Vert {
+    pub fn new(pos: [f32; 3], c: eframe::egui::Color32) -> Vert {
+        Vert { pos, color: [c.r(), c.g(), c.b(), 255] }
+    }
 }
 
 const SHADER: &str = r#"
@@ -123,7 +130,7 @@ pub struct Gpu {
     tex_binds: std::collections::HashMap<egui::TextureId, wgpu::BindGroup>,
 }
 
-/// A color for a vertex or the clear color.
+/// The clear color.
 pub fn rgba(c: eframe::egui::Color32) -> [f32; 4] {
     [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 1.0]
 }
@@ -134,7 +141,7 @@ impl Gpu {
         let layout = mapache_render::gpu::uniform_layout(device, "view3d");
         let (uniform, bind) = mapache_render::gpu::uniform(device, &layout, "view3d_u", 64);
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], ..Default::default() });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
+        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let pipeline_with = |topology, cull, entry: &str, write: bool, test: bool, bias: wgpu::DepthBiasState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("view3d"),
@@ -215,16 +222,21 @@ impl Gpu {
     }
 
     /// The ground's imagery: triangles by texture (egui's, read from its
-    /// renderer). Nothing: none drawn.
-    pub fn set_ground(&mut self, rs: &egui_wgpu::RenderState, quads: &[(egui::TextureId, Vec<TexVert>)]) {
+    /// renderer). Nothing: none drawn. False when a texture wasn't in the
+    /// renderer yet (its triangles left out: to be set again).
+    pub fn set_ground(&mut self, rs: &egui_wgpu::RenderState, quads: &[(egui::TextureId, Vec<TexVert>)]) -> bool {
         let device = &rs.device;
         let renderer = rs.renderer.read();
         let mut verts: Vec<TexVert> = Vec::with_capacity(quads.len() * 6);
         self.ground_draws.clear();
         let mut used = std::collections::HashSet::new();
+        let mut whole = true;
         for (id, q) in quads {
             if !self.tex_binds.contains_key(id) {
-                let Some(t) = renderer.texture(id).and_then(|t| t.texture.as_ref()) else { continue };
+                let Some(t) = renderer.texture(id).and_then(|t| t.texture.as_ref()) else {
+                    whole = false;
+                    continue;
+                };
                 let view = t.create_view(&Default::default());
                 let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("view3d_tex"),
@@ -241,6 +253,7 @@ impl Gpu {
         // Bindings of textures no longer used go (egui may free them).
         self.tex_binds.retain(|id, _| used.contains(id));
         self.ground_buf = mapache_render::gpu::buffer(device, "view3d_ground", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
+        whole
     }
 
     /// Forget every tile's buffers.

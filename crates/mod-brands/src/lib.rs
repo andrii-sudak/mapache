@@ -7,9 +7,10 @@
 //! entry's tags, with a fix that only adds them.
 //!
 //! The index is downloaded on use (`data`), not shipped; where each entry
-//! exists comes from country-coder's borders (`places`), shipped. The app
-//! loads it in the background (`set_index`); the CLI reads the cached
-//! copy on first use (`load_lazily_from`).
+//! exists comes from country-coder's borders (`mapache_core::borders`,
+//! shipped; location sets in `places`). The app loads it in the
+//! background (`set_index`); the CLI reads the cached copy on first use
+//! (`load_lazily_from`).
 //!
 //! Where things are: the download (`data`: jsDelivr, major version 9,
 //! cached a week), entries by kind of place and name (`index`), location

@@ -168,9 +168,9 @@ fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: 
         }
     }
     let tip = match place {
-        Place::Current => tr("Where the data is now · double click to frame it"),
-        Place::Done => tr("Click: go back to here · double click: frame it"),
-        Place::Undone => tr("Undone · click to redo up to here · double click to frame it"),
+        Place::Current => tr("Where the data is now · double-click to frame it"),
+        Place::Done => tr("Click: go back to here · double-click: frame it"),
+        Place::Undone => tr("Undone · click to redo up to here · double-click to frame it"),
     };
     resp.on_hover_text(tip)
 }

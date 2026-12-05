@@ -76,7 +76,8 @@ pub fn is_water_area(ds: &DataSet, p: Prim) -> bool {
     ds.tag(p, "natural") == Some("water") || ds.tag(p, "waterway") == Some("riverbank") || matches!(ds.tag(p, "landuse"), Some("reservoir" | "basin")) || ds.tag(p, "leisure") == Some("swimming_pool")
 }
 
-/// A waterway drawn as a ribbon, and its usual width.
+/// A waterway drawn as a ribbon, and its width: as tagged (up to 1 km:
+/// more is a slip), else its kind's usual one.
 pub fn waterway_width(ds: &DataSet, p: Prim) -> Option<f64> {
     let usual = match ds.tag(p, "waterway")? {
         "river" => 12.0,
@@ -85,10 +86,12 @@ pub fn waterway_width(ds: &DataSet, p: Prim) -> Option<f64> {
         "ditch" | "drain" => 1.2,
         _ => return None,
     };
-    Some(ds.tag(p, "width").and_then(metres).unwrap_or(usual))
+    Some(ds.tag(p, "width").and_then(metres).filter(|w| *w <= 1000.0).unwrap_or(usual))
 }
 
-/// Areas whose tags say `colour` of them, drawn biggest first.
+/// Areas whose tags say `colour` of them, drawn biggest first: by their
+/// whole size, not what the tile cuts of them, so an area inside another
+/// lies over it in every tile.
 /// An area found: its size, the object, its triangles, its colour.
 type Found = (f64, Prim, Vec<[V2; 3]>, [u8; 3]);
 
@@ -100,12 +103,14 @@ fn areas(ds: &DataSet, s: &Scope, colour: impl Fn(Prim) -> Option<[u8; 3]>) -> (
         let polys = geom::polygons(ds, p, &s.frame);
         // Counted by the tile holding its first point.
         objects += polys.first().map_or(0, |(o, _)| s.owns(o));
-        let (tris, size) = s.fill(&polys);
+        let tris = s.fill(&polys);
         if !tris.is_empty() {
+            let size: f64 = polys.iter().map(|(o, _)| geom::signed_area(o).abs()).sum();
             out.push((size, p, tris, col));
         }
     }
-    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // The same order in every tile, the same size too.
+    out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     (out, objects)
 }
 
@@ -137,4 +142,24 @@ pub fn water(ds: &DataSet, s: &Scope) -> Mesh3d {
     }
     m.objects = objects;
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{node, way};
+
+    #[test]
+    fn a_waterway_s_width_as_tagged_within_reason() {
+        let mut ds = DataSet::new();
+        let (a, b) = (node(&mut ds, 0.0, 0.0, &[]), node(&mut ds, 0.0, 0.001, &[]));
+        let mut river = |width: &str| {
+            let p = way(&mut ds, &[a, b], &[("waterway", "river"), ("width", width)]);
+            waterway_width(&ds, p)
+        };
+        assert_eq!(river("30"), Some(30.0));
+        assert_eq!(river("2,5"), Some(2.5));
+        // A slip (3 km): its kind's usual width.
+        assert_eq!(river("3000"), Some(12.0));
+    }
 }

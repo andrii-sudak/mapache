@@ -132,9 +132,20 @@ pub fn to_hex(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
-/// Switch the interface between the dark and light palettes.
-pub fn set_light(ctx: &egui::Context, light: bool) {
-    ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
+/// The theme a setting names: "light", "system" (the computer's, as it
+/// changes), else dark (the default).
+pub fn theme_preference(setting: &str) -> egui::ThemePreference {
+    match setting {
+        "light" => egui::ThemePreference::Light,
+        "system" => egui::ThemePreference::System,
+        _ => egui::ThemePreference::Dark,
+    }
+}
+
+/// Switch the interface to the palette a setting names
+/// ([`theme_preference`]).
+pub fn set_theme(ctx: &egui::Context, setting: &str) {
+    ctx.set_theme(theme_preference(setting));
 }
 
 /// The accent, for what is selected or on: black in both themes (white
@@ -334,13 +345,119 @@ pub fn dialog_title(ui: &mut egui::Ui, title: impl Into<String>) {
     ui.add_space(space::M);
 }
 
+/// Whether windows of the app have their close (and maximize) at the top
+/// left as macOS's coloured dots, as the system's windows there; elsewhere
+/// at the right, as there (issue #44).
+const MAC_BAR: bool = cfg!(target_os = "macos");
+
 /// A window of the app (a dialog, a tool's window): the first time it
 /// shows, in the middle of the app; after, where it was left (egui keeps
-/// windows' places between sessions, `App::persist_egui_memory`). Held by
-/// its middle only while egui first sizes it, then by its top left as
-/// usual, so it grows downwards when what it shows grows. Every window of
-/// the app goes through here (one maximized fills its room instead).
-pub fn window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>, id: egui::Id) -> egui::Window<'a> {
+/// windows' places between sessions, `App::persist_egui_memory`). Its
+/// title bar is egui's, or on macOS [`window_bar`]'s. Every window of the
+/// app goes through here; one with its own bar ([`window_bar`]) through
+/// [`plain_window`].
+pub fn window<'a>(ctx: &egui::Context, title: impl Into<String>, id: egui::Id) -> Window<'a> {
+    let title = title.into();
+    Window { w: plain_window(ctx, title.clone(), id), id, title, open: None, mac: MAC_BAR }
+}
+
+/// A window of the app ([`window`]) to set up and show, as egui's.
+pub struct Window<'a> {
+    w: egui::Window<'a>,
+    id: egui::Id,
+    title: String,
+    open: Option<&'a mut bool>,
+    /// Its own bar, macOS's ([`MAC_BAR`]; either in tests).
+    mac: bool,
+}
+
+impl<'a> Window<'a> {
+    /// A close button, which sets `open` to false; none shows while false.
+    pub fn open(mut self, open: &'a mut bool) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// Whether egui's bar folds it (a double click on it, its arrow); not
+    /// on macOS's, as the system's windows don't.
+    pub fn collapsible(mut self, collapsible: bool) -> Self {
+        self.w = self.w.collapsible(collapsible);
+        self
+    }
+
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.w = self.w.resizable(resizable);
+        self
+    }
+
+    pub fn default_width(mut self, width: f32) -> Self {
+        self.w = self.w.default_width(width);
+        self
+    }
+
+    pub fn default_height(mut self, height: f32) -> Self {
+        self.w = self.w.default_height(height);
+        self
+    }
+
+    pub fn default_size(mut self, size: impl Into<egui::Vec2>) -> Self {
+        self.w = self.w.default_size(size);
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.w = self.w.min_width(width);
+        self
+    }
+
+    pub fn min_size(mut self, size: impl Into<egui::Vec2>) -> Self {
+        self.w = self.w.min_size(size);
+        self
+    }
+
+    #[cfg(test)]
+    fn mac(mut self, mac: bool) -> Self {
+        self.mac = mac;
+        self
+    }
+
+    /// Shows it, as egui's `Window::show`.
+    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
+        let Window { w, id, title, open, mac } = self;
+        if !mac {
+            return match open {
+                Some(open) => w.open(open),
+                None => w,
+            }
+            .show(ctx, add);
+        }
+        if open.as_deref() == Some(&false) {
+            return None;
+        }
+        // Dragging the bar moves the window, as egui's: before it shows,
+        // since a move while it shows is undone when it ends. Only the
+        // bar: the window itself doesn't move.
+        let bar_id = id.with("bar");
+        let delta = ctx.input(|i| i.pointer.delta());
+        if delta != egui::Vec2::ZERO
+            && ctx.read_response(bar_id).is_some_and(|r| r.dragged())
+            && let Some(mut s) = egui::AreaState::load(ctx, id)
+        {
+            s.set_left_top_pos(s.left_top_pos() + delta);
+            ctx.memory_mut(|m| m.areas_mut().set_state(egui::LayerId::new(egui::Order::Middle, id), s));
+        }
+        w.title_bar(false).collapsible(false).movable(false).show(ctx, |ui| {
+            bar(ui, &title, None, open, Some(bar_id), true);
+            add(ui)
+        })
+    }
+}
+
+/// A window of the app placed as [`window`] does, as egui's `Window`: for
+/// one that draws its own bar with [`window_bar`] (`title_bar(false)`).
+pub fn plain_window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>, id: egui::Id) -> egui::Window<'a> {
+    // Held by its middle only while egui first sizes it, then by its top
+    // left as usual, so it grows downwards when what it shows grows.
     let w = egui::Window::new(title).id(id).frame(window_frame(&ctx.global_style()));
     match egui::AreaState::load(ctx, id) {
         // Never shown, or still being sized: by its middle.
@@ -464,25 +581,113 @@ fn pill_in(ui: &mut egui::Ui, text: impl Into<String>, fill: Color32, ink: Color
 }
 
 /// A floating window's own title bar (egui's has no maximize button): its
-/// title in the middle, maximize (or restore) and close at the right, as
-/// the system's; a double click on it maximizes or restores. Dragging it
-/// moves the window (it takes clicks only).
+/// title in the middle, maximize (or restore) and close as the system's
+/// (at the top left as coloured dots on macOS, at the right elsewhere); a
+/// double click on it maximizes or restores. Dragging it moves the window
+/// (it takes clicks only).
 pub fn window_bar(ui: &mut egui::Ui, title: &str, maximized: &mut bool, open: &mut bool) {
+    bar(ui, title, Some(maximized), Some(open), None, MAC_BAR);
+}
+
+/// A window's title bar: maximize while `maximized` is there, close while
+/// `open` is; dragged by `drag`'s id when there (else it takes clicks
+/// only); `mac`, macOS's dots at the left.
+fn bar(ui: &mut egui::Ui, title: &str, maximized: Option<&mut bool>, open: Option<&mut bool>, drag: Option<egui::Id>, mac: bool) {
     let h = ROW + space::S;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(size::TITLE), ui.visuals().strong_text_color());
     let b = egui::vec2(ROW, ROW);
-    let close = egui::Rect::from_center_size(egui::pos2(rect.right() - b.x / 2.0, rect.center().y), b);
-    let max = close.translate(egui::vec2(-b.x - space::XS, 0.0));
-    let icon = |ui: &mut egui::Ui, r: egui::Rect, name: &str, tip: &str| ui.put(r, egui::Button::new(egui::RichText::new(crate::icons::icon(name)).size(size::ICON)).frame(false)).on_hover_text(tip).clicked();
-    let tip = if *maximized { crate::i18n::tr("Restore") } else { crate::i18n::tr("Maximize") };
-    if icon(ui, max, if *maximized { "minimize-2" } else { "maximize-2" }, tip) || resp.double_clicked() {
-        *maximized = !*maximized;
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), egui::FontId::proportional(size::TITLE), ui.visuals().strong_text_color());
+    // The window's width, and at least the controls' room at each side,
+    // so the title stays in the middle.
+    let least = galley.size().x + 2.0 * (2.0 * b.x + space::XS + space::M);
+    let width = ui.available_width().max(least);
+    let (rect, resp) = match drag {
+        Some(id) => {
+            let rect = ui.allocate_exact_size(egui::vec2(width, h), egui::Sense::hover()).0;
+            (rect, ui.interact(rect, id, egui::Sense::click_and_drag()))
+        }
+        None => ui.allocate_exact_size(egui::vec2(width, h), egui::Sense::click()),
+    };
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ui.visuals().strong_text_color());
+    let tip = |max: bool| if max { crate::i18n::tr("Restore") } else { crate::i18n::tr("Maximize") };
+    let mut toggle = resp.double_clicked();
+    if mac {
+        let dots = mac_dots(ui, rect, open.is_some(), maximized.as_deref().copied());
+        toggle |= dots.1.is_some_and(|r| r.on_hover_text(tip(maximized.as_deref() == Some(&true))).clicked());
+        if let Some(open) = open
+            && dots.0.is_some_and(|r| r.on_hover_text(crate::i18n::tr("Close")).clicked())
+        {
+            *open = false;
+        }
+    } else {
+        let icon = |ui: &mut egui::Ui, r: egui::Rect, name: &str, tip: &str| ui.put(r, egui::Button::new(egui::RichText::new(crate::icons::icon(name)).size(size::ICON)).frame(false)).on_hover_text(tip).clicked();
+        let mut at = egui::Rect::from_center_size(egui::pos2(rect.right() - b.x / 2.0, rect.center().y), b);
+        if let Some(open) = open {
+            if icon(ui, at, "x", crate::i18n::tr("Close")) {
+                *open = false;
+            }
+            at = at.translate(egui::vec2(-b.x - space::XS, 0.0));
+        }
+        if let Some(&max) = maximized.as_deref() {
+            toggle |= icon(ui, at, if max { "minimize-2" } else { "maximize-2" }, tip(max));
+        }
     }
-    if icon(ui, close, "x", crate::i18n::tr("Close")) {
-        *open = false;
+    if toggle && let Some(max) = maximized {
+        *max = !*max;
     }
     ui.separator();
+}
+
+/// Across one of macOS's window buttons, and between their middles.
+const MAC_DOT: f32 = 12.0;
+const MAC_DOT_STEP: f32 = 20.0;
+
+/// macOS's window buttons at the left of a title bar's `rect`: red close
+/// (when `close`) and green maximize (when `maximized` is there; how it
+/// shows depends on it), their symbols while the pointer is over them.
+/// Their responses, close's and maximize's.
+fn mac_dots(ui: &mut egui::Ui, rect: egui::Rect, close: bool, maximized: Option<bool>) -> (Option<egui::Response>, Option<egui::Response>) {
+    let r = MAC_DOT / 2.0;
+    let first = egui::pos2(rect.left() + r + 1.0, rect.center().y);
+    let count = close as usize + maximized.is_some() as usize;
+    let group = egui::Rect::from_min_max(first - egui::vec2(r, r), first + egui::vec2(r + MAC_DOT_STEP * count.saturating_sub(1) as f32, r));
+    let symbols = ui.rect_contains_pointer(group.expand(2.0));
+    let mut at = first;
+    let mut dot = |ui: &mut egui::Ui, salt: &str, fill: Color32, ink: Color32, symbol: &dyn Fn(&egui::Painter, egui::Pos2, Color32)| {
+        let resp = ui.interact(egui::Rect::from_center_size(at, egui::Vec2::splat(MAC_DOT + 2.0)), ui.scope_id().with(salt), egui::Sense::click());
+        let fill = if resp.is_pointer_button_down_on() { darker(fill, 0.8) } else { fill };
+        ui.painter().circle(at, r, fill, egui::Stroke::new(0.5, darker(fill, 0.85)));
+        if symbols {
+            symbol(ui.painter(), at, ink);
+        }
+        at.x += MAC_DOT_STEP;
+        resp
+    };
+    let close = close.then(|| {
+        dot(ui, "mac close", Color32::from_rgb(255, 95, 87), Color32::from_rgb(77, 0, 0), &|p, c, ink| {
+            let d = egui::vec2(2.5, 2.5);
+            let stroke = egui::Stroke::new(1.2, ink);
+            p.line_segment([c - d, c + d], stroke);
+            p.line_segment([c + egui::vec2(-d.x, d.y), c + egui::vec2(d.x, -d.y)], stroke);
+        })
+    });
+    let max = maximized.map(|max| {
+        // Two corners: out to the window's while it isn't maximized, in to
+        // the middle while it is.
+        dot(ui, "mac maximize", Color32::from_rgb(40, 200, 64), Color32::from_rgb(0, 80, 0), &|p, c, ink| {
+            for s in [-1.0, 1.0] {
+                let (corner, leg) = if max { (c + egui::vec2(0.6, 0.6) * s, 4.0 * s) } else { (c + egui::vec2(3.2, 3.2) * s, -4.6 * s) };
+                let points = vec![corner, corner + egui::vec2(leg, 0.0), corner + egui::vec2(0.0, leg)];
+                p.add(egui::Shape::convex_polygon(points, ink, egui::Stroke::NONE));
+            }
+        })
+    });
+    (close, max)
+}
+
+/// `c` with its red, green and blue times `f` (an opaque colour darker).
+fn darker(c: Color32, f: f32) -> Color32 {
+    let m = |v: u8| (v as f32 * f) as u8;
+    Color32::from_rgb(m(c.r()), m(c.g()), m(c.b()))
 }
 
 /// A panel or dialog title, one control tall so titles line up whether or
@@ -518,6 +723,46 @@ pub fn info(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     })
 }
 
+/// A ⋯ at the end of a line: more about it, which [`more_text`] shows
+/// under it while open. A click opens or closes it; the state is kept per
+/// `id`, as [`collapsible`]'s. Returns whether it's open.
+pub fn more(ui: &mut egui::Ui, id: &str) -> bool {
+    let open = is_open(id, false);
+    let color = if open { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    let i = egui::RichText::new(crate::icons::icon("ellipsis")).size(size::ROW_ICON).color(color);
+    let tip = if open { crate::i18n::tr("Show less") } else { crate::i18n::tr("Show more") };
+    let r = ui.add(egui::Label::new(i).sense(egui::Sense::click()).selectable(false)).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    if r.clicked() {
+        set_open(id, !open);
+        return !open;
+    }
+    open
+}
+
+/// What a [`more`] holds: under its line, indented, as a hint.
+pub fn more_text(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.spacing_mut().indent = space::L;
+    ui.indent(ui.next_auto_id(), |ui| {
+        ui.add(egui::Label::new(hint(text)).wrap());
+    });
+}
+
+/// An indent whose items, of several lines each, show where each begins:
+/// `add` pushes the first row of every item, and a dot marks it on the
+/// indent's line (half an indent to the left of what is indented). The
+/// dots go after egui draws that line, so on top of it.
+pub fn indent_marked(ui: &mut egui::Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut egui::Ui, &mut Vec<egui::Rect>)) {
+    let mut rows = Vec::new();
+    let left = ui.indent(id, |ui| {
+        add(ui, &mut rows);
+        ui.max_rect().left()
+    });
+    let x = left.inner - 0.5 * ui.spacing().indent;
+    for r in rows {
+        ui.painter().circle_filled(egui::pos2(x, r.center().y), 3.0, ui.visuals().weak_text_color());
+    }
+}
+
 /// Between two groups ([`group_title`]) of a panel: a thin line across,
 /// [`space::L`] of room on each side.
 pub fn group_gap(ui: &mut egui::Ui) {
@@ -537,6 +782,17 @@ pub fn section_title(ui: &mut egui::Ui, title: impl Into<String>, count: Option<
 /// [`section_title`] with what the section is about in an (i) after it.
 pub fn section_title_info(ui: &mut egui::Ui, title: impl Into<String>, about: &str) {
     ui.add_space(space::M);
+    info_header(ui, title, about);
+}
+
+/// [`section_after_rule`] with what the section is about in an (i)
+/// after it.
+pub fn section_info_after_rule(ui: &mut egui::Ui, title: impl Into<String>, about: &str) {
+    group_gap(ui);
+    info_header(ui, title, about);
+}
+
+fn info_header(ui: &mut egui::Ui, title: impl Into<String>, about: &str) {
     ui.horizontal(|ui| {
         ui.set_min_height(ROW);
         ui.label(strong(title, size::SECTION));
@@ -1034,6 +1290,151 @@ fn held_steps(ui: &egui::Ui, arrow: &egui::Response) -> i32 {
 mod tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
+
+    #[test]
+    fn system_theme_follows_the_computer() {
+        let ctx = egui::Context::default();
+        let theme_when = |ctx: &egui::Context, system: egui::Theme| {
+            ctx.run_ui(RawInput { system_theme: Some(system), ..Default::default() }, |_| {}).textures_delta.clear();
+            ctx.theme()
+        };
+        set_theme(&ctx, "system");
+        assert_eq!(theme_when(&ctx, egui::Theme::Light), egui::Theme::Light);
+        assert_eq!(theme_when(&ctx, egui::Theme::Dark), egui::Theme::Dark, "changes when the computer does");
+        set_theme(&ctx, "dark");
+        assert_eq!(theme_when(&ctx, egui::Theme::Light), egui::Theme::Dark, "a theme chosen stays");
+        set_theme(&ctx, "");
+        assert_eq!(theme_when(&ctx, egui::Theme::Light), egui::Theme::Dark, "dark by default");
+    }
+
+    /// One frame of an 800 × 600 app showing a window of the app (macOS's
+    /// bar when `mac`) titled `title`, with `events`; its rect.
+    fn window_frame_with(ctx: &egui::Context, open: &mut bool, mac: bool, resizable: bool, title: &str, events: Vec<Event>) -> egui::Rect {
+        let input = RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
+        let mut rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(input, |ui| {
+            let w = window(ui.ctx(), title, egui::Id::unique("test window")).open(open).resizable(resizable).mac(mac);
+            let w = if resizable { w.default_size([300.0, 200.0]) } else { w };
+            // Some room under the text, where nothing is.
+            if let Some(r) = w.show(ui.ctx(), |ui| ui.label("Some text") | ui.allocate_response(egui::vec2(0.0, 100.0), egui::Sense::hover())) {
+                rect = r.response.rect;
+            }
+        });
+        out.textures_delta.clear();
+        rect
+    }
+
+    fn press(at: egui::Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    /// A click at `at`; the window's rect after.
+    fn click_window(ctx: &egui::Context, open: &mut bool, mac: bool, at: egui::Pos2) -> egui::Rect {
+        window_frame_with(ctx, open, mac, true, "Title", vec![Event::PointerMoved(at), press(at, true)]);
+        window_frame_with(ctx, open, mac, true, "Title", vec![press(at, false)]);
+        window_frame_with(ctx, open, mac, true, "Title", vec![Event::PointerGone])
+    }
+
+    /// Where, in a window shown at `rect`, its bar's close is (macOS's
+    /// red dot at the left, or egui's × at the right) and the bar's middle.
+    fn bar_points(ctx: &egui::Context, rect: egui::Rect, mac: bool) -> (egui::Pos2, egui::Pos2) {
+        let style = ctx.global_style();
+        let m = window_frame(&style).inner_margin;
+        if mac {
+            let y = rect.top() + m.top as f32 + (ROW + space::S) / 2.0;
+            (pos2(rect.left() + m.left as f32 + MAC_DOT / 2.0 + 1.0, y), pos2(rect.center().x, y))
+        } else {
+            let heading = ctx.fonts_mut(|f| f.row_height(&TextStyle::Heading.resolve(&style)));
+            let y = rect.top() + m.top as f32 + heading / 2.0;
+            (pos2(rect.right() - m.right as f32 - heading / 2.0, y), pos2(rect.center().x, y))
+        }
+    }
+
+    #[test]
+    fn on_macos_a_window_closes_from_the_red_dot_at_its_top_left() {
+        for mac in [true, false] {
+            let ctx = egui::Context::default();
+            let mut open = true;
+            for _ in 0..3 {
+                window_frame_with(&ctx, &mut open, mac, true, "Title", Vec::new());
+            }
+            let rect = window_frame_with(&ctx, &mut open, mac, true, "Title", Vec::new());
+            let (close, _) = bar_points(&ctx, rect, mac);
+            let (other, _) = bar_points(&ctx, rect, !mac);
+            click_window(&ctx, &mut open, mac, pos2(other.x, close.y));
+            assert!(open, "mac {mac}: the other side doesn't close it");
+            click_window(&ctx, &mut open, mac, close);
+            assert!(!open, "mac {mac}: its close closes it");
+        }
+    }
+
+    #[test]
+    fn macos_bar_moves_the_window_and_the_rest_of_it_doesnt() {
+        let ctx = egui::Context::default();
+        let mut open = true;
+        let mut show = |events| window_frame_with(&ctx, &mut open, true, true, "Title", events);
+        for _ in 0..3 {
+            show(Vec::new());
+        }
+        let drag = |show: &mut dyn FnMut(Vec<Event>) -> egui::Rect, from: egui::Pos2| {
+            show(vec![Event::PointerMoved(from), press(from, true)]);
+            let mut at = from;
+            for _ in 0..5 {
+                at += egui::vec2(10.0, 6.0);
+                show(vec![Event::PointerMoved(at)]);
+            }
+            show(vec![press(at, false)]);
+            show(vec![Event::PointerGone])
+        };
+        let before = show(Vec::new());
+        let (_, middle) = bar_points(&ctx, before, true);
+        let after = drag(&mut show, middle);
+        let moved = after.min - before.min;
+        assert!(moved.x >= 30.0 && moved.y >= 18.0, "dragged by its bar: moved {moved:?}");
+        // Under what it shows, where nothing is.
+        let blank = pos2(after.center().x, after.bottom() - 30.0);
+        assert_eq!(drag(&mut show, blank).min, after.min, "dragged by the rest: stays");
+    }
+
+    #[test]
+    fn macos_bar_leaves_a_window_its_own_size() {
+        let settled = |mac: bool, title: &str| {
+            let (ctx, mut open) = (egui::Context::default(), true);
+            (0..4).map(|_| window_frame_with(&ctx, &mut open, mac, false, title, Vec::new())).last().unwrap()
+        };
+        assert_eq!(settled(true, "Title").width(), settled(false, "Title").width(), "as wide as with egui's bar");
+        let title = "A title much longer than what the window shows";
+        let last = settled(true, title);
+        let ctx = egui::Context::default();
+        ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
+        let wide = ctx.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), FontId::proportional(size::TITLE), Color32::WHITE).size().x);
+        assert!(last.width() > wide + 2.0 * MAC_DOT_STEP, "room for its title and the dots: {last:?}, title {wide}");
+    }
+
+    #[test]
+    fn macos_green_dot_maximizes_and_restores() {
+        let ctx = egui::Context::default();
+        let (mut max, mut open) = (false, true);
+        let run = |events: Vec<Event>, max: &mut bool, open: &mut bool| {
+            let mut top = egui::Pos2::ZERO;
+            ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+                top = ui.cursor().min;
+                bar(ui, "Title", Some(max), Some(open), None, true);
+            })
+            .textures_delta
+            .clear();
+            top
+        };
+        let top = run(Vec::new(), &mut max, &mut open);
+        let green = top + egui::vec2(MAC_DOT / 2.0 + 1.0 + MAC_DOT_STEP, (ROW + space::S) / 2.0);
+        for expected in [true, false] {
+            run(vec![Event::PointerMoved(green), press(green, true)], &mut max, &mut open);
+            run(vec![press(green, false)], &mut max, &mut open);
+            run(vec![Event::PointerGone], &mut max, &mut open);
+            assert_eq!(max, expected);
+        }
+        assert!(open);
+    }
 
     /// One frame of a window holding a [`Number`] of `v` (0 to 3, steps
     /// of 0.5) with `events`; its rect.
