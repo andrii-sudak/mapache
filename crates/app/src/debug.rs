@@ -64,6 +64,12 @@ pub struct Debug {
     pub radial: Option<egui::Pos2>,
     /// MAPACHE_LANE_PICK: a road, a direction and a lane index.
     pub lane_pick: Option<(String, String, usize)>,
+    /// MAPACHE_MEMBERS_PICK: rows picked in the selected relation's
+    /// members list (`2,5,6`).
+    pub members_pick: Option<Vec<usize>>,
+    /// MAPACHE_MEMBERS_MODE=1: the selected relation's members edited on
+    /// the map (its mode on).
+    pub members_mode: bool,
     /// Index into the imagery offered (`Imagery::offered`).
     pub imagery: Option<usize>,
     /// MAPACHE_IMAGERY_ID's source was asked for (once, even when it
@@ -105,6 +111,8 @@ impl Debug {
             change_hover: var("MAPACHE_CHANGE_HOVER"),
             palette: var("MAPACHE_PALETTE"),
             radial: var("MAPACHE_RADIAL").and_then(|s| numbers(&s)).map(|[x, y]| egui::pos2(x, y)),
+            members_mode: var("MAPACHE_MEMBERS_MODE").is_some(),
+            members_pick: var("MAPACHE_MEMBERS_PICK").map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()),
             lane_pick: var("MAPACHE_LANE_PICK").and_then(|s| {
                 let v: Vec<&str> = s.split(':').collect();
                 Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.parse().ok()?))

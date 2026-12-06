@@ -13,6 +13,8 @@ mod geometry;
 mod topology;
 pub mod split;
 mod relations;
+pub mod members;
+pub mod merge;
 mod more;
 mod transform;
 mod util;
@@ -21,6 +23,7 @@ use mapache_core::{Command, DataSet, Prim};
 use serde_json::Value;
 
 pub use more::offset_line;
+pub use relations::{connect_at, ways_in_order, SortMembers};
 pub use util::{bbox, bbox_param, bool_param, collect_nodes, insert_between, PendingWays, lat_lon_params, latlon, latlon_param, node_param, num_param, prim_param, prims_param, remove_nodes_from_way, str_param, u64_param, way_param};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +163,7 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(delete::Delete),
         Box::new(delete::Purge),
+        Box::new(merge::MergeInto),
         Box::new(more::Duplicate),
         Box::new(more::ExtractPoint),
         Box::new(geometry::Move),

@@ -38,34 +38,32 @@ pub fn ask(ctx: &egui::Context, why: Leaving, unsaved: &[String], ask_where: boo
         Leaving::NewSession => (tr("Start a new session with unsaved edits?"), tr("Discard and start over")),
     };
     let modal = theme::modal(ctx, ("leave", why == Leaving::Quit), |ui| {
-        ui.set_width(theme::ROW * 20.0);
-        theme::dialog_title(ui, icons::with("triangle-alert", title));
+        // Room for Cancel and the four ways out on one line.
+        ui.set_width(theme::ROW * 28.0);
+        theme::dialog_title(ui, "triangle-alert", title);
         ui.label(trnf("This layer is not saved or uploaded ({names}).", "These layers are not saved or uploaded ({names}).", unsaved.len(), &[("names", &unsaved.join(", "))]));
         ui.label(egui::RichText::new(tr("A session keeps every layer with its edits, and the imagery and the view, in one file.")).weak());
-        ui.add_space(theme::space::L);
-        ui.horizontal(|ui| {
-            let save = if ask_where { tr("Save…") } else { tr("Save") };
-            if ui.button(egui::RichText::new(icons::with("save", save)).strong()).on_hover_text(tr("Each layer to its file (asked where for those without one)")).clicked() {
-                answer = Some(Leave::Save);
-            }
-            if ui.button(icons::with("archive", tr("Save Session…"))).clicked() {
-                answer = Some(Leave::SaveSession);
-            }
-            if ui.button(icons::with("cloud-upload", tr("Review & Upload Changes…"))).clicked() {
-                answer = Some(Leave::Review);
-            }
-        });
-        ui.add_space(theme::space::M);
-        ui.horizontal(|ui| {
-            if ui.button(egui::RichText::new(go).color(theme::error(ui))).clicked() {
-                answer = Some(Leave::Discard);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr("Cancel")).clicked() {
-                    answer = Some(Leave::Cancel);
+        if theme::dialog_buttons(
+            ui,
+            |ui| ui.button(tr("Cancel")).clicked(),
+            |ui| {
+                let save = if ask_where { tr("Save…") } else { tr("Save") };
+                if ui.button(egui::RichText::new(icons::with("save", save)).strong()).on_hover_text(tr("Each layer to its file (asked where for those without one)")).clicked() {
+                    answer = Some(Leave::Save);
                 }
-            });
-        });
+                if ui.button(icons::with("archive", tr("Save Session…"))).clicked() {
+                    answer = Some(Leave::SaveSession);
+                }
+                if ui.button(icons::with("cloud-upload", tr("Review & Upload Changes…"))).clicked() {
+                    answer = Some(Leave::Review);
+                }
+                if ui.button(egui::RichText::new(go).color(theme::error(ui))).clicked() {
+                    answer = Some(Leave::Discard);
+                }
+            },
+        ) {
+            answer = Some(Leave::Cancel);
+        }
     });
     answer.or_else(|| modal.should_close().then_some(Leave::Cancel))
 }

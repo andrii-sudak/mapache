@@ -117,6 +117,13 @@ selection.
   multipolygon.
 - **Other:** split, combine, Extract point (E), Purge (drops objects from the
   layer without deleting them on OSM).
+- **Merge into…** puts the selected object's tags onto another one you click
+  on the map (Esc cancels), which takes its place in its relations, and the
+  selected object goes: a shelter mapped as a point, drawn again as its
+  outline. If the merge would do more than add tags (values that change,
+  another type, new issues from the active validation rules around it), it
+  asks first. A point or a way can be merged; a node of a way or a relation
+  can't, but anything can be merged into.
 
 They are in the tool column, the radial menu, the Tools menu and Ctrl+K / ⌘K.
 Those with settings run at once with the last values; the **Adjust** panel
@@ -126,8 +133,38 @@ under the scale bar changes them and redoes the tool live.
 
 - **Relations**, under each data layer in Layers, lists them as a tree: click
   to select, double-click to frame, the focus button to show only that one. A
-  selected relation lists its members (edit roles, reorder, **Sort members**),
-  gaps marked in red; any object offers **Add to relation…**.
+  selected relation lists its members (edit roles, reorder, **Sort members**;
+  click one to pick it in the list, its place in the line on the left to
+  zoom the map to it, double-click to select it),
+  gaps marked in red (orange where the route goes on along a way not split
+  there, and the mark offers to split it); with the pointer on either end of
+  a gap in that line, the map draws it as a dashed red line; click a warning above the
+  members to go to its next mark, in the list and on the map. **Member of** lists the
+  relations of the selection, several objects too: how many of them are in
+  each, ✕ to take them out of it, + to add the others. Under it, **Add to
+  relation** finds a relation (the nearby ones are offered before you
+  type) and adds the selected objects not in it yet, ways of a route
+  where they join it. Right-click a
+  member for **Sort from here**: those above stay as they are, the rest
+  follow on from them (where a route crosses itself, put the right way in
+  place and sort from the next). **Reverse**, next to **Sort**, puts all
+  the members in the opposite order (a route's stops stay in front; roles
+  don't change).
+- To work on several members, click them in the list (Shift for a range,
+  Ctrl / ⌘ to add or take out one); they show in amber on the map. A bar
+  above the list moves them up or down or to the top or the bottom,
+  reverses their order, gives them a role, zooms to them, selects them on
+  the map or removes them. With the list in use, the arrow keys
+  go through it (Shift to select along), Alt / ⌥ + arrows move the
+  selected members, Ctrl+Alt / ⌥⌘ + arrows to the top or the bottom,
+  Delete removes them, Enter edits the role and Esc clears the selection.
+- To build a relation on the map, turn on the pointer button in the
+  Members header: each click on an object adds it and each click on a
+  member takes it out. A new member goes after the member picked in the
+  list (and the pick moves onto it, so the next goes after it); with none
+  picked, a way goes where it joins the route's ways, anything else at the
+  end. Backspace undoes the last click, Enter or Esc ends. A route has the
+  public transport module's own way of doing this while that module is on.
 - **Edit history** (left panel, clock tab): this session's edits; click one
   to go back or forward to it. **History** (H): every version of the selected
   object on openstreetmap.org.

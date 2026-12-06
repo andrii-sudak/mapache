@@ -281,8 +281,14 @@ pub struct View3d {
     below: bool,
     /// Layers turned off or on by id (on unless set).
     layers: BTreeMap<String, bool>,
-    /// Go where the 2D map's middle goes.
+    /// Go where the 2D map's middle goes, and take it where the view goes.
     follow: bool,
+    /// Following: the map's middle and the view's focus when last in step
+    /// (which of them moved since says which follows the other).
+    followed: Option<(LatLon, [f32; 2])>,
+    /// Following, the view moved (walking, dragged): the 2D map's middle
+    /// goes here (the app takes it).
+    pub map_to: Option<LatLon>,
     /// Tint what is drawn with a usual value (not tagged).
     guessed: bool,
     /// How far (m) it reaches around where it looks (settings.json
@@ -365,6 +371,8 @@ impl Default for View3d {
             layers: std::env::var("MAPACHE_3D_LAYERS").map(|v| ORDER.iter().map(|&id| (id.to_string(), v.split(',').any(|x| x.trim() == id))).collect()).unwrap_or_default(),
             // Test hooks: MAPACHE_3D_FOLLOW=1, MAPACHE_3D_GUESSED=1.
             follow: std::env::var("MAPACHE_3D_FOLLOW").is_ok_and(|v| !v.is_empty()),
+            followed: None,
+            map_to: None,
             guessed: std::env::var("MAPACHE_3D_GUESSED").is_ok_and(|v| !v.is_empty()),
             reach: REACH,
             // Test hook: MAPACHE_3D_IMAGERY=1.
@@ -796,14 +804,36 @@ impl View3d {
         p
     }
 
-    /// Following the map: the view looks at the map's middle.
+    /// Following the map, both ways (issue #49): the map moved, the view
+    /// looks at its middle; the view moved (walking, dragged), the map's
+    /// middle goes where it looks (`map_to`).
     fn follow_map(&mut self, map: LatLon) {
         if !self.follow || !self.open {
+            self.followed = None;
             return;
         }
-        self.place_origin(map);
+        // Closer than this, it didn't move (the map's middle comes back
+        // through its own projection, a hair off).
+        const STILL: f32 = 0.05;
+        let apart = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) > STILL;
+        let o = self.origin;
+        let map_moved = match (self.followed, o) {
+            (Some((m, _)), Some(o)) => apart(local(o, m), local(o, map)),
+            _ => true,
+        };
+        let at = match (self.followed, o) {
+            (Some((_, f)), Some(o)) if !map_moved && apart(f, self.focus()) => {
+                let at = place(o, self.focus());
+                self.map_to = Some(at);
+                at
+            }
+            _ if map_moved => map,
+            _ => return,
+        };
+        self.place_origin(at);
         let o = self.origin.expect("an origin");
-        self.set_focus(local(o, map));
+        self.set_focus(local(o, at));
+        self.followed = Some((at, self.focus()));
     }
 
     /// The data changed: what it touched made again (all of it when
@@ -1189,7 +1219,7 @@ impl View3d {
             ui.separator();
             ui.spacing_mut().item_spacing.x = crate::theme::space::M;
             ui.checkbox(&mut self.select, tr("Select")).on_hover_text(tr("Point at things to light and name them, click to select them; off, the pointer only moves the view"));
-            ui.checkbox(&mut self.follow, tr("Follow the map")).on_hover_text(tr("The view goes where the map's middle goes"));
+            ui.checkbox(&mut self.follow, tr("Follow the map")).on_hover_text(tr("The view and the 2D map move together: each goes where the other goes"));
             let mut walk = self.walk;
             if ui.add(egui::Button::selectable(walk, crate::icons::with("footprints", tr("Walk")))).on_hover_text(crate::i18n::trf("Walk at eye height. Drag to look around, W A S D to move ({shift} faster)", &[("shift", &crate::icons::shortcut("Shift"))])).clicked() {
                 walk = !walk;
@@ -2174,6 +2204,29 @@ mod tests {
         v.follow = true;
         v.follow_map(LatLon::from_degrees(41.0, -3.0));
         assert_eq!(v.origin, Some(LatLon::from_degrees(41.0, -3.0)));
+    }
+
+    #[test]
+    fn following_the_map_takes_it_where_the_view_goes() {
+        // Issue #49: walking (or dragging the view) with Follow on.
+        let mut v = View3d::default();
+        let o = LatLon::from_degrees(40.0, -3.0);
+        v.show_at(o);
+        v.follow = true;
+        v.set_walk(true);
+        v.follow_map(o);
+        // A step ahead: the view stays there, and the map goes there.
+        v.eye[1] += 20.0;
+        v.follow_map(o);
+        assert!((v.eye[1] - 20.0).abs() < 0.01, "the walk isn't undone");
+        let to = v.map_to.take().expect("the map follows");
+        assert!((local(o, to)[1] - 20.0).abs() < 0.01);
+        // The map there next frame (through its projection): nothing more.
+        v.follow_map(LatLon::from_en(to.project()));
+        assert!(v.map_to.is_none() && (v.eye[1] - 20.0).abs() < 0.01);
+        // The map moved: the view follows it again.
+        v.follow_map(place(o, [0.0, 100.0]));
+        assert!((v.eye[1] - 100.0).abs() < 0.5 && v.map_to.is_none());
     }
 
     #[test]

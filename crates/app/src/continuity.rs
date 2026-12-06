@@ -1,8 +1,9 @@
 //! The continuity column of a relation's members (as JOSM's relation
 //! editor): how consecutive ways join and which way each is walked, and
 //! where the chain breaks: a gap, a branch that leads nowhere, a way that
-//! starts in the middle of another, a turn back. Each break is a mark
-//! that shows its place on the map and offers its fix.
+//! starts in the middle of another, a way to split where the route goes
+//! on along it, a turn back. Each break is a mark that shows its place on
+//! the map and offers its fix.
 
 use eframe::egui::{self, pos2, Color32, Stroke};
 use mapache_core::{DataSet, Member, NodeIdx, Prim, WayIdx};
@@ -20,6 +21,10 @@ pub enum Break {
     Gap { from: NodeIdx, to: NodeIdx, meters: f64 },
     /// This way starts in the middle of a way above (split that one there).
     Fork { at: NodeIdx },
+    /// No gap: the way above ends, or this one starts, in the middle of
+    /// another way of the relation (member `way`), which the route goes
+    /// on along. Split it there.
+    Midway { at: NodeIdx, way: usize },
     /// This way goes back over the one above.
     UTurn { at: NodeIdx },
 }
@@ -31,6 +36,8 @@ pub enum Fix {
     Remove(Vec<usize>),
     /// Bring this member here: it goes on from where the chain stops.
     MoveHere(usize),
+    /// Split this member's way at this node.
+    Split { way: usize, at: NodeIdx },
 }
 
 /// One row of the column.
@@ -94,25 +101,39 @@ fn continuity_of(ds: &DataSet, members: &[Member], rings: bool) -> Vec<Link> {
         Prim::Way(w) => w,
         _ => unreachable!("only ways have ends"),
     };
-    let touch = |a: (NodeIdx, NodeIdx), b: (NodeIdx, NodeIdx)| a.0 == b.0 || a.0 == b.1 || a.1 == b.0 || a.1 == b.1;
     let mut links: Vec<Link> = ends.iter().map(|e| Link { way: e.is_some(), closed: e.is_some_and(|(a, b)| a == b), ..Default::default() }).collect();
     let mut tip: Option<NodeIdx> = None;
     // The ways of the chain so far: (member, way, node it was entered at).
     let mut chain: Vec<(usize, WayIdx, Option<NodeIdx>)> = Vec::new();
+    // Rows of a branch on the side, marked already: the chain goes on
+    // after them from where it was.
+    let mut side_until = 0;
     for i in 0..members.len() {
+        if i < side_until {
+            continue;
+        }
         let Some((a, b)) = ends[i] else {
             tip = None;
             chain.clear();
             continue;
         };
         let w = way_of(i);
-        let is_end = |x: NodeIdx| x == a || x == b;
+        // A ring outside an area (a roundabout, a loop) is joined at any
+        // of its nodes, as the sort chains it.
+        let ring: &[NodeIdx] = if links[i].closed && !rings { &ds.way(w).nodes } else { &[] };
+        let is_end = |x: NodeIdx| x == a || x == b || ring.contains(&x);
         let mut entry: Option<NodeIdx> = None;
         let apart = rings && (links[i].closed || (i > 0 && links[i - 1].closed));
         if let Some(prev) = if i > 0 && !apart { ends[i - 1] } else { None } {
             let joined = |links: &mut Vec<Link>| {
                 links[i].up = true;
-                links[i - 1].down = true;
+                // Past a branch on the side, the line goes by it.
+                let mut m = i - 1;
+                while m > 0 && links[m].branch {
+                    links[m].pass = true;
+                    m -= 1;
+                }
+                links[m].down = true;
             };
             if let Some(t) = tip.filter(|&t| is_end(t)) {
                 joined(&mut links);
@@ -124,13 +145,49 @@ fn continuity_of(ds: &DataSet, members: &[Member], rings: bool) -> Vec<Link> {
                 // Out of a ring (a roundabout) at any of its nodes.
                 joined(&mut links);
                 entry = ds.way(way_of(i - 1)).nodes.iter().copied().find(|&x| is_end(x));
-            } else if tip.is_none() && touch(prev, (a, b)) {
+            } else if tip.is_none() && (is_end(prev.0) || is_end(prev.1)) {
                 joined(&mut links);
-                entry = [a, b].into_iter().find(|&x| x == prev.0 || x == prev.1);
+                entry = [prev.0, prev.1].into_iter().find(|&x| is_end(x));
             } else if let Some(pos) = chain.iter().rposition(|&(_, _, e)| e.is_some_and(is_end)) {
                 // Back at a node the chain went through: the ways since
-                // then are a branch that leads nowhere.
+                // then are a branch that leads nowhere, or, when they are
+                // more than this way and those that follow it end to end
+                // (a lane left over at a dual carriageway, listed last),
+                // these are.
                 let (k, _, at) = chain[pos];
+                let at_node = at.expect("an entry");
+                let side = |links: &mut Vec<Link>| -> Option<usize> {
+                    if links[i].closed {
+                        return None;
+                    }
+                    let mut t = if at_node == a { b } else { a };
+                    let mut n = 1;
+                    while let Some((x, y)) = ends.get(i + n).copied().flatten() {
+                        if x == y || (x != t && y != t) {
+                            break;
+                        }
+                        t = if x == t { y } else { x };
+                        n += 1;
+                    }
+                    if i - k <= n {
+                        return None;
+                    }
+                    let mut t = at_node;
+                    for j in i..i + n {
+                        let (x, y) = ends[j].expect("a way");
+                        links[j].branch = true;
+                        links[j].dir = if x == t { 1 } else { -1 };
+                        t = if x == t { y } else { x };
+                    }
+                    links[i].branch_out = at;
+                    links[i].fix = Some(Fix::Remove((i..i + n).collect()));
+                    links[i + n - 1].dead_end = true;
+                    Some(i + n)
+                };
+                if let Some(until) = side(&mut links) {
+                    side_until = until;
+                    continue;
+                }
                 for j in k..i {
                     links[j].branch = true;
                     links[j].pass = pos > 0;
@@ -142,25 +199,40 @@ fn continuity_of(ds: &DataSet, members: &[Member], rings: bool) -> Vec<Link> {
                 links[i].up = pos > 0;
                 entry = at;
                 chain.truncate(pos);
-            } else if let Some(at) = chain.iter().flat_map(|&(_, cw, _)| ds.way(cw).nodes.iter().copied()).find(|&x| is_end(x)) {
+            } else if let Some((k, at)) = chain.iter().find_map(|&(k, cw, _)| ds.way(cw).nodes.iter().copied().find(|&x| is_end(x)).map(|x| (k, x))) {
                 joined(&mut links);
-                links[i].brk = Break::Fork { at };
                 entry = Some(at);
+                // A ring is joined at any of its nodes: no fork there.
+                if !(links[k].closed && !rings) {
+                    links[i].brk = Break::Fork { at };
+                    links[i].fix = Some(Fix::Split { way: k, at });
+                }
             } else {
                 let from: Vec<NodeIdx> = match tip {
                     Some(t) => vec![t],
                     None => vec![prev.0, prev.1],
                 };
-                let (f, to, meters) = from
-                    .iter()
-                    .flat_map(|&f| [a, b].map(|t| (f, t, mapache_core::measure::distance(ds.coord(f), ds.coord(t)))))
-                    .min_by(|x, y| x.2.total_cmp(&y.2))
-                    .expect("two ends");
-                links[i].brk = Break::Gap { from: f, to, meters };
-                // The member that goes on from where the chain stops, if
-                // it is further down.
-                links[i].fix = (i + 1..members.len()).find(|&m| ends[m].is_some_and(|(x, y)| from.contains(&x) || from.contains(&y))).map(Fix::MoveHere);
-                chain.clear();
+                // The chain stops, or this way starts, in the middle of an
+                // open way of the relation: the route goes on along it
+                // (a crossing never split), no gap.
+                let inside = |x: NodeIdx| (0..members.len()).find(|&j| ends[j].is_some_and(|(p, q)| p != q && p != x && q != x) && ds.way(way_of(j)).nodes.contains(&x));
+                let midway = from.iter().copied().chain([a, b]).find_map(|x| inside(x).map(|j| (j, x)));
+                if let Some((j, at)) = midway {
+                    links[i].brk = Break::Midway { at, way: j };
+                    links[i].fix = Some(Fix::Split { way: j, at });
+                    chain.clear();
+                } else {
+                    let (f, to, meters) = from
+                        .iter()
+                        .flat_map(|&f| [a, b].map(|t| (f, t, mapache_core::measure::distance(ds.coord(f), ds.coord(t)))))
+                        .min_by(|x, y| x.2.total_cmp(&y.2))
+                        .expect("two ends");
+                    links[i].brk = Break::Gap { from: f, to, meters };
+                    // The member that goes on from where the chain stops, if
+                    // it is further down.
+                    links[i].fix = (i + 1..members.len()).find(|&m| ends[m].is_some_and(|(x, y)| from.contains(&x) || from.contains(&y))).map(Fix::MoveHere);
+                    chain.clear();
+                }
             }
         }
         if links[i].closed {
@@ -173,11 +245,21 @@ fn continuity_of(ds: &DataSet, members: &[Member], rings: bool) -> Vec<Link> {
         let dir = match entry {
             Some(e) if e == a => 1,
             Some(e) if e == b => -1,
-            _ => match ends.get(i + 1).copied().flatten() {
-                Some(n) if n.0 == b || n.1 == b => 1,
-                Some(n) if n.0 == a || n.1 == a => -1,
-                _ => 0,
-            },
+            _ => {
+                // Towards the next way's end, or a ring's node.
+                let next = |x: NodeIdx| match ends.get(i + 1).copied().flatten() {
+                    Some(n) if n.0 == n.1 && !rings => ds.way(way_of(i + 1)).nodes.contains(&x),
+                    Some(n) => n.0 == x || n.1 == x,
+                    None => false,
+                };
+                if next(b) {
+                    1
+                } else if next(a) {
+                    -1
+                } else {
+                    0
+                }
+            }
         };
         links[i].dir = dir;
         let (start, end) = match dir {
@@ -201,7 +283,12 @@ pub fn wide(links: &[Link]) -> bool {
 #[derive(Default)]
 pub struct CellOut {
     pub hover: Vec<Prim>,
+    /// A gap's two ends, under the pointer (either row next to it): the
+    /// map draws the gap between them.
+    pub gap: Option<(NodeIdx, NodeIdx)>,
     pub focus: Option<Vec<Prim>>,
+    /// The row's member, framed on the map (a row without a mark clicked).
+    pub fit: Option<Vec<Prim>>,
     pub fix: Option<Fix>,
     /// Close the gap over the streets (a route's: the transport module).
     pub fill: bool,
@@ -209,15 +296,48 @@ pub struct CellOut {
 
 /// One row of the column. `can_fill`: the gap on top of it can be closed
 /// by routing.
+/// What a row's mark is about, on the map: its nodes (and a branch's
+/// ways).
+pub fn about(members: &[Member], l: &Link) -> Vec<Prim> {
+    let mut prims: Vec<Prim> = match l.brk {
+        Break::Gap { from, to, .. } => vec![Prim::Node(from), Prim::Node(to)],
+        Break::Fork { at } | Break::UTurn { at } => vec![Prim::Node(at)],
+        Break::Midway { at, way } => vec![Prim::Node(at), members[way].prim],
+        Break::None => Vec::new(),
+    };
+    if let Some(at) = l.branch_out {
+        prims.push(Prim::Node(at));
+        if let Some(Fix::Remove(ix)) = &l.fix {
+            prims.extend(ix.iter().map(|&j| members[j].prim));
+        }
+    }
+    prims
+}
+
 pub fn cell(ui: &mut egui::Ui, ds: &DataSet, members: &[Member], links: &[Link], i: usize, wide: bool, can_fill: bool) -> CellOut {
     let l = &links[i];
     let mut out = CellOut::default();
     let w = if wide { 22.0 } else { 12.0 };
-    let sense = if l.marked() { egui::Sense::click() } else { egui::Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, crate::theme::ROW), sense);
+    // Every row answers a click: a mark opens what it is about, any other
+    // row shows its member on the map.
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, crate::theme::ROW), egui::Sense::click());
+    if !l.marked() && ds.is_live(members[i].prim) {
+        if resp.clicked() {
+            out.fit = Some(vec![members[i].prim]);
+        }
+        resp.clone().on_hover_text(tr("Show it on the map"));
+    }
     // A mark answers the pointer, so it reads as something to click.
     if l.marked() && resp.hovered() {
         ui.painter().rect_filled(rect.expand(1.0), 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    // A gap has two ends, this row's top and the row above's bottom:
+    // either shows it on the map.
+    if resp.hovered() {
+        out.gap = [Some(l), links.get(i + 1)].into_iter().flatten().find_map(|l| match l.brk {
+            Break::Gap { from, to, .. } => Some((from, to)),
+            _ => None,
+        });
     }
     if !l.way {
         return out;
@@ -279,6 +399,9 @@ pub fn cell(ui: &mut egui::Ui, ds: &DataSet, members: &[Member], links: &[Link],
         Break::Fork { .. } => {
             p.circle_filled(pos2(x0, top), 2.5, orange);
         }
+        Break::Midway { .. } => {
+            p.line_segment([pos2(x0 - 5.0, top), pos2(x0 + 5.0, top)], Stroke::new(2.0, orange));
+        }
         Break::UTurn { .. } => {
             p.text(pos2(x0 + 0.5, top + 1.0), egui::Align2::CENTER_CENTER, crate::icons::icon("undo-2"), egui::FontId::proportional(9.0), orange);
         }
@@ -287,20 +410,10 @@ pub fn cell(ui: &mut egui::Ui, ds: &DataSet, members: &[Member], links: &[Link],
     if !l.marked() {
         return out;
     }
-    // What the mark is about, on the map: its nodes (and a branch's ways).
-    let mut prims: Vec<Prim> = match l.brk {
-        Break::Gap { from, to, .. } => vec![Prim::Node(from), Prim::Node(to)],
-        Break::Fork { at } | Break::UTurn { at } => vec![Prim::Node(at)],
-        Break::None => Vec::new(),
-    };
-    if let Some(at) = l.branch_out {
-        prims.push(Prim::Node(at));
-        if let Some(Fix::Remove(ix)) = &l.fix {
-            prims.extend(ix.iter().map(|&j| members[j].prim));
-        }
-    }
+    let prims = about(members, l);
     let text = describe(l);
-    if resp.hovered() {
+    // A gap shows as a line, its ends need no lighting up.
+    if resp.hovered() && !matches!(l.brk, Break::Gap { .. }) {
         out.hover = prims.clone();
     }
     let name = |j: usize| ds.label(members[j].prim);
@@ -322,6 +435,11 @@ pub fn cell(ui: &mut egui::Ui, ds: &DataSet, members: &[Member], links: &[Link],
                     out.fix = l.fix.clone();
                 }
             }
+            Some(Fix::Split { way, .. }) => {
+                if ui.button(crate::icons::with("scissors", &trf("Split {name} here", &[("name", &name(*way))]))).clicked() {
+                    out.fix = l.fix.clone();
+                }
+            }
             None => {}
         }
         if matches!(l.brk, Break::Gap { .. }) && can_fill && ui.button(crate::icons::with("wand-sparkles", tr("Fill this gap (shortest path)"))).clicked() {
@@ -339,6 +457,7 @@ fn describe(l: &Link) -> String {
     match l.brk {
         Break::Gap { meters, .. } => trf("Gap: {m} m between the way above and this one", &[("m", &format!("{meters:.0}"))]),
         Break::Fork { .. } => tr("Fork. This way starts in the middle of a way above, so split that way there").to_string(),
+        Break::Midway { .. } => tr("No gap. The route goes on along a way of the relation that passes here without ending, so split that way here").to_string(),
         Break::UTurn { .. } => tr("Turns back: this way goes back over the one above").to_string(),
         Break::None => match &l.fix {
             Some(Fix::Remove(ix)) => trn("Branch that leads nowhere, since the route goes on from where it leaves, not from its end ({n} way)", "Branch that leads nowhere, since the route goes on from where it leaves, not from its end ({n} ways)", ix.len()),
@@ -400,6 +519,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lane_left_over_at_the_end_is_the_branch() {
+        // The route 0 → 4, and at the end a way back to node 1 (the other
+        // lane of a dual carriageway): that one leads nowhere, not the
+        // three ways since node 1.
+        let (mut ds, n) = data(6);
+        let w: Vec<Member> = (0..4).map(|k| way(&mut ds, &n, 10 + k as i64, &[k, k + 1])).collect();
+        let lane = way(&mut ds, &n, 20, &[1, 5]);
+        ds.finish_load();
+        let l = continuity(&ds, &[w[0], w[1], w[2], w[3], lane]);
+        assert!(l[..4].iter().all(|k| !k.branch), "the route stays the route");
+        assert!(l[4].branch && l[4].dead_end && l[4].branch_out == Some(n[1]));
+        assert_eq!(l[4].fix, Some(Fix::Remove(vec![4])));
+        assert!(!l[3].down);
+        // In the middle: the route goes on past it.
+        let l = continuity(&ds, &[w[0], w[1], w[2], lane, w[3]]);
+        assert!(l[3].branch && l[3].pass && l[2].down && l[4].up && l[4].brk == Break::None);
+    }
+
+    #[test]
     fn forks_turns_back_and_the_member_that_goes_on() {
         let (mut ds, n) = data(6);
         let long = way(&mut ds, &n, 10, &[0, 1, 2]);
@@ -407,6 +545,7 @@ mod tests {
         ds.finish_load();
         let l = continuity(&ds, &[long, off_middle]);
         assert_eq!(l[1].brk, Break::Fork { at: n[1] });
+        assert_eq!(l[1].fix, Some(Fix::Split { way: 0, at: n[1] }));
 
         let (mut ds, n) = data(6);
         let a = way(&mut ds, &n, 10, &[0, 1]);
@@ -446,5 +585,41 @@ mod tests {
         ds.finish_load();
         let l = continuity(&ds, &[into, ring, out]);
         assert!(l[2].up && l[2].brk == Break::None && l[2].dir == 1);
+        // Into it at a node in its middle too (issue #45).
+        let (mut ds, n) = data(6);
+        let into = way(&mut ds, &n, 10, &[0, 2]);
+        let ring = way(&mut ds, &n, 11, &[1, 2, 3, 1]);
+        let out = way(&mut ds, &n, 12, &[3, 4]);
+        ds.finish_load();
+        let l = continuity(&ds, &[into, ring, out]);
+        assert!(l[1].up && l[1].brk == Break::None, "{:?}", l[1].brk);
+        assert_eq!(l[0].dir, 1, "towards the ring");
+        assert!(l[2].up && l[2].brk == Break::None);
+        // An area's ring stays apart.
+        assert!(!rings(&ds, &[into, ring])[1].up);
+        // Back into the ring two rows down: no fork.
+        let back = way(&mut ds, &n, 13, &[5, 2]);
+        let l = continuity(&ds, &[ring, out, back]);
+        assert_eq!(l[2].brk, Break::None);
+    }
+
+    #[test]
+    fn a_way_to_split_where_the_route_goes_on() {
+        // The route ends at 1, where a way of the relation (5-1-2, never
+        // split) passes (issue #45).
+        let (mut ds, n) = data(6);
+        let a = way(&mut ds, &n, 10, &[0, 1]);
+        let other = way(&mut ds, &n, 11, &[3, 4]);
+        let through = way(&mut ds, &n, 12, &[5, 1, 2]);
+        ds.finish_load();
+        let l = continuity(&ds, &[a, other, through]);
+        assert_eq!(l[1].brk, Break::Midway { at: n[1], way: 2 });
+        assert_eq!(l[1].fix, Some(Fix::Split { way: 2, at: n[1] }));
+        // This one starts where a way further down passes.
+        let x = way(&mut ds, &n, 13, &[2, 3, 5]);
+        let l = continuity(&ds, &[a, other, x]);
+        assert_eq!(l[1].brk, Break::Midway { at: n[3], way: 2 });
     }
 }
+
+

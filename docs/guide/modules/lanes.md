@@ -13,10 +13,12 @@ Settings → Modules. With one road selected, the properties panel shows
 
 The road is drawn as seen along the way (its arrows on the map).
 
-- Plus and minus set how many lanes each way; a checkbox adds a
+- How many lanes each way: click the arrows at its sides, drag the
+  number sideways or double-click it to type one. A checkbox adds a
   centre turn lane (`lanes:both_ways=1` and `turn:lanes:both_ways=left`,
-  or `right` where traffic drives on the left). A road with no lane tags shows 0 lanes until you add
-  them.
+  or `right` where traffic drives on the left). A road with no lane tags
+  says **not set** until you give it a number (0 is `lanes=0`, a road
+  without lane markings).
 - **Click a lane** to give it turn arrows, make it a bus lane, say who
   else may use it, set its width, and whether it may be left **To the
   left** or **To the right**. **Whole road** (or a second click) goes

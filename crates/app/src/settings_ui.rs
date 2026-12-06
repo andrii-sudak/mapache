@@ -994,13 +994,13 @@ impl SettingsWindow {
             && let Some(a) = st.accounts.get(i)
         {
             let answer = if a.live {
-                crate::theme::confirm(ui.ctx(), "live_uploads", tr("Upload to the real OpenStreetMap?"), tr("Upload to OpenStreetMap"), false, |ui| {
+                crate::theme::confirm(ui.ctx(), "live_uploads", "cloud-upload", tr("Upload to the real OpenStreetMap?"), tr("Upload to OpenStreetMap"), false, |ui| {
                     ui.label(tr("Your uploads will change openstreetmap.org, the map everyone uses, under your account."));
                 })
             } else {
                 let title = trf("Upload to {server}?", &[("server", &a.name)]);
                 let yes = trf("Upload to {server}", &[("server", &a.name)]);
-                crate::theme::confirm(ui.ctx(), &format!("{}_uploads", a.key), &title, &yes, false, |ui| {
+                crate::theme::confirm(ui.ctx(), &format!("{}_uploads", a.key), "cloud-upload", &title, &yes, false, |ui| {
                     ui.label(trf("Your uploads will change {server}, a map other people use too, under your account.", &[("server", &a.name)]));
                     if let Some(w) = &a.warning {
                         ui.label(RichText::new(icons::with("triangle-alert", tr(w))).color(crate::theme::warning(ui)));

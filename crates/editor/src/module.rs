@@ -566,6 +566,9 @@ pub struct Inspector {
     /// A button in the panel's header, at the right (an action on the
     /// whole thing, such as viewing it in 3D).
     pub corner: Option<Button>,
+    /// Shown before the other modules' panels, right under the object's
+    /// type (ontologies: what the object is comes first).
+    pub first: bool,
 }
 
 /// What a module's own action works on: the active layer's data and

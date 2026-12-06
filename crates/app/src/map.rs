@@ -427,6 +427,9 @@ pub struct MapView {
     pub marks: Vec<mapache_editor::module::Mark>,
     /// Objects to point out (the panel row under the pointer).
     pub highlight: Vec<Prim>,
+    /// Picked in a list (a relation's members), drawn apart from
+    /// `highlight` (what is under the pointer).
+    pub picked: Vec<Prim>,
     /// A changed object as it was and what changed in it, drawn while
     /// its row in the changes' lists is pointed at (taken each frame).
     pub before_after: Option<BeforeAfter>,
@@ -537,6 +540,7 @@ impl Default for MapView {
             deleted: None,
             marks: Vec::new(),
             highlight: Vec::new(),
+            picked: Vec::new(),
             before_after: None,
             click_action: None,
             mode_help: None,
@@ -3671,7 +3675,7 @@ impl MapView {
     /// and the highlighted objects.
     fn draw_marks(&self, painter: &egui::Painter, ds: &DataSet) {
         use mapache_editor::module::{Mark, Status};
-        if self.marks.is_empty() && self.highlight.is_empty() {
+        if self.marks.is_empty() && self.highlight.is_empty() && self.picked.is_empty() {
             return;
         }
         let mut shapes = Vec::new();
@@ -3727,6 +3731,16 @@ impl MapView {
                     shapes.push(Shape::line_segment([a, b], Stroke::new(2.5, gap_color)));
                 }
                 Mark::Spot { .. } => {}
+            }
+        }
+        // Picked members: amber, under what the pointer is on.
+        let amber = Color32::from_rgb(0xff, 0xb0, 0x20);
+        for &p in self.picked.iter().take(MAX_OUTLINED) {
+            if ds.is_live(p) {
+                self.outline(&mut shapes, ds, p, amber, 4.0);
+                if let Prim::Node(n) = p {
+                    shapes.push(Shape::circle_stroke(self.shown_at(ds, n), 11.0, Stroke::new(2.5, amber)));
+                }
             }
         }
         // Highlight over the path, under the stop numbers.

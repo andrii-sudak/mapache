@@ -407,6 +407,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         summary: String::new(),
         rows,
         buttons,
+        first: true,
         ..Default::default()
     })
 }

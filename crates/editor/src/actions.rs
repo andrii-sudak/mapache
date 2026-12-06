@@ -95,6 +95,9 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         ("ontology.get" | "ontology.export", "merged") => t("boolean"),
         ("analysis.export", "format") => one_of(&["json", "csv", "geojson"]),
         ("osm.download_object", "members" | "referrers") => t("boolean"),
+        ("relation.add_member", "connect") => t("boolean"),
+        ("relation.toggle_member" | "edit.merge_into", "target") => id(),
+        ("relation.shift_members", "by") => t("integer"),
         ("osm.download_object", "levels") => t("integer"),
         (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
         (_, "class" | "comment" | "compare" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "profile" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
@@ -253,6 +256,7 @@ fn icon_for(id: &str) -> Option<&'static str> {
         "edit.insert_node" | "edit.extend_way" | "draw.way" => "pencil",
         "draw.rectangle" => "rectangle-horizontal",
         "edit.paste_tags" => "clipboard-paste",
+        "edit.merge_into" => "merge",
         "data.copy_tags" | "data.copy" => "clipboard-copy",
         "edit.paste" => "clipboard-paste",
         "draw.node" => "map-pin",
@@ -270,7 +274,7 @@ fn icon_for(id: &str) -> Option<&'static str> {
         "module.list" | "module.set" | "data.inspect" => "puzzle",
         "osm.history" => "history",
         "validator.rules" | "validator.load_rules" | "validator.get_josm_rules" | "validator.catalog" | "validator.set_enabled" | "validator.test_rule" => "list-checks",
-        "relation.add_member" | "relation.remove_member" | "relation.set_role" | "relation.move_member" | "relation.move_members" | "relation.remove_members" => "network",
+        "relation.add_member" | "relation.toggle_member" | "relation.remove_member" | "relation.set_role" | "relation.set_roles" | "relation.move_member" | "relation.move_members" | "relation.shift_members" | "relation.reverse_members" | "relation.remove_members" => "network",
         "osm.conflicts" | "conflict.choose" | "conflict.apply" | "conflict.list" => "git-merge",
         "filter.add" | "filter.set" | "filter.remove" | "filter.clear" | "filter.list" => "filter",
         "filter.levels" => "layers",
@@ -356,6 +360,7 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("edit.extend_way", "Extend way", "Edit", "Add nodes to the start or end of a way", None, &[("way", "way id", true), ("nodes", "list of ids or [lat, lon]", true), ("at_start", "add at the start", false)], true),
         spec("draw.node", "Add point", "Draw", "Create a standalone node", None, &[("lat", "latitude", true), ("lon", "longitude", true), ("tags", "object {key: value}", false)], true),
         spec("draw.rectangle", "Add rectangle", "Draw", "A rectangular area: one side from a to b, the opposite side through c (default tags building=yes); a_node / b_node: existing nodes to use as those corners (a wall shared with a neighbour); extend: grow that building by the rectangle instead, one area (a and b side by side on its wall)", None, &[("a", "[lat, lon]", true), ("b", "[lat, lon]", true), ("c", "[lat, lon] on the opposite side", true), ("a_node", "node id for corner a", false), ("b_node", "node id for corner b", false), ("a_on", "{way, index}: put corner a into that way at that position (a neighbour's wall)", false), ("b_on", "{way, index} for corner b", false), ("extend", "way id: the building to grow (a and b on its wall)", false), ("tags", "object {key: value}", false)], true),
+        spec("edit.merge_into", "Merge into", "Edit", "Merge an object (default: the one selected; a point or a way) into another: its tags go onto the target (its values win), the target takes its place in its relations, and it is deleted. Refused, saying why, when keys would change value, the target would change feature type, or the active checks would find new issues on the target or around it; \"force\": true merges all the same", None, &[("target", "the object to merge into, e.g. \"w123\"", true), ("ids", "the object to merge; default the selection", false), ("force", "true: merge even with changed values, another type or new issues", false)], true),
         spec("edit.paste_tags", "Paste tags", "Edit", "Set tags from text (key=value per line) on the selection", None, &[("text", "key=value lines", true), ("ids", IDS, false)], true),
         spec("data.copy", "Copy", "Edit", "Copy the selected objects (ways with their nodes, relations with their members) to paste them in any layer", None, &[], true),
         spec("edit.paste", "Paste", "Edit", "Paste the copied objects as new ones into the active layer, centered on a point or where they were", None, &[("at", "[lat, lon] to center them on; default: where they were", false)], true),
@@ -381,11 +386,15 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("data.changes", "Pending changes", "Data", "Counts what an upload would send: created, modified and deleted objects", None, &[], false),
         spec("file.export_changes", "Export changes (osmChange)", "File", "Writes the pending changes as an .osc file", None, &[("path", "file path", true)], true),
         spec("data.export_geojson", "Export as GeoJSON", "File", "Writes objects (default: the selection) as a GeoJSON file: a node as a point, a way as a line or an area, a multipolygon as a multipolygon, another relation as its members; tags as properties", None, &[("path", "file path", true), ("ids", "objects, e.g. [\"w12\", \"r3\"]; default: the selection", false)], false),
-        spec("relation.add_member", "Add to relation", "Edit", "Add objects (default: the selection) to a relation", None, &[("relation", "relation id, e.g. \"r123\"", true), ("ids", IDS, false), ("role", "member role", false), ("index", "position; default the end", false)], true),
+        spec("relation.add_member", "Add to relation", "Edit", "Add objects (default: the selection) to a relation", None, &[("relation", "relation id, e.g. \"r123\"", true), ("ids", IDS, false), ("role", "member role", false), ("index", "position; default the end", false), ("connect", "true: in a route or waterway, new ways go where they join its ways (when that is one place), chained among themselves; else at the end", false)], true),
         spec("relation.remove_member", "Remove relation member", "Edit", "Remove the member at a position", None, &[("relation", "relation id", true), ("index", "member position", true)], true),
         spec("relation.set_role", "Set member role", "Edit", "Change the role of the member at a position", None, &[("relation", "relation id", true), ("index", "member position", true), ("role", "new role", true)], true),
         spec("relation.move_member", "Move relation member", "Edit", "Reorder members", None, &[("relation", "relation id", true), ("from", "position", true), ("to", "new position", true)], true),
+        spec("relation.set_roles", "Set members' role", "Edit", "Give the members at these positions one role (empty: no role)", None, &[("relation", "relation id", true), ("indices", "member positions", true), ("role", "new role", true)], true),
+        spec("relation.shift_members", "Move relation members one place", "Edit", "Move the members at these positions up (negative) or down by places: each block of them swaps with the member next to it, the room between blocks kept", None, &[("relation", "relation id", true), ("indices", "member positions", true), ("by", "places: -1 up, 1 down", true)], true),
+        spec("relation.reverse_members", "Reverse relation members", "Edit", "Put the members at these positions (default: all) in the opposite order, each into one of their slots; stops and platforms (PTv2 roles) among their own slots, so a route's stops stay in front. Roles stay as they are", None, &[("relation", "relation id", true), ("indices", "member positions; default all", false)], true),
         spec("relation.move_members", "Move relation members", "Edit", "Move several members (e.g. a stop and its platform) together: taken out, then put back in their order at a position of the remaining list", None, &[("relation", "relation id", true), ("indices", "member positions", true), ("to", "position in the list without them", true)], true),
+        spec("relation.toggle_member", "Add to or remove from relation", "Edit", "An object clicked while editing a relation on the map: taken out when it is a member (every time it is in it), else added without a role, at the position given, else where it joins the relation's ways (a route, a waterway), else at the end", None, &[("relation", "relation id", true), ("target", "the object, e.g. \"w123\"", true), ("index", "position for a new member; default where it joins, else the end", false)], true),
         spec("relation.remove_members", "Remove relation members", "Edit", "Remove the members at these positions", None, &[("relation", "relation id", true), ("indices", "member positions", true)], true),
         spec("relation.download_members", "Download missing members", "Data", "Downloads the members of the selected relations that aren't loaded yet, and the nodes of member ways, from the server the layer's data came from; for a route master, its routes come whole (members of other member relations stay as they are)", None, &[("ids", "relations; default: the selected ones", false)], true),
         spec("osm.download_object", "Download objects by id", "Data", "Downloads objects by their ids (ways with their nodes, relations with their members) from the server the layer's data came from, into the active layer; those the server has deleted or never had are said (the result lists downloaded, deleted with their last version, and missing), the others still come", None, &[("ids", "list of ids like \"w123\" (also \"way/123\" or an openstreetmap.org address)", true), ("new_layer", "download into a new layer instead", false), ("members", "relations with their members (default true)", false), ("levels", "with members, how many levels of member relations come with their own members too (1: the children's; -1: all the way down; default 0: member relations as placeholders)", false), ("referrers", "also the ways and relations that use them (default false)", false)], true),
@@ -1698,6 +1707,26 @@ impl Editor {
                     .collect();
                 Ok(json!({ "text": lines.join("\n"), "count": lines.len() }))
             }
+            "edit.merge_into" => {
+                let source = match self.ids_param(p, true)?[..] {
+                    [one] => one,
+                    _ => return Err("merge one object at a time".into()),
+                };
+                let target = self.resolve(str_param(p, "target")?)?;
+                let report = self.merge_report(source, target)?;
+                if !report.is_empty() && p.get("force").and_then(Value::as_bool) != Some(true) {
+                    let mut why: Vec<String> = report.collisions.iter().map(|(k, t, s)| format!("{k}: {t} → {s}")).collect();
+                    if let Some((a, b)) = &report.kind {
+                        why.push(format!("type: {a} → {b}"));
+                    }
+                    why.extend(report.issues.iter().map(|(m, d)| if d.is_empty() { format!("new issue: {m}") } else { format!("new issue: {m} ({d})") }));
+                    return Err(format!("{} (\"force\": true merges all the same)", why.join("; ")));
+                }
+                let l = self.layer_mut().ok_or("no layer")?;
+                let cmd = mapache_tools::merge::merge_into(&mut l.ds, source, target)?;
+                let changed = self.commit(cmd, Some(vec![target]));
+                Ok(json!({ "changed": changed, "report": report }))
+            }
             "edit.paste_tags" => {
                 let text = str_param(p, "text")?;
                 let mut tags = serde_json::Map::new();
@@ -1889,12 +1918,13 @@ impl Editor {
                 self.emit(Event::Message(format!("{} changes exported to {}", c.len(), path.display())));
                 Ok(json!({ "path": path, "changes": c.len() }))
             }
-            "relation.add_member" | "relation.remove_member" | "relation.set_role" | "relation.move_member" | "relation.move_members" | "relation.remove_members" => {
+            "relation.add_member" | "relation.toggle_member" | "relation.remove_member" | "relation.set_role" | "relation.set_roles" | "relation.move_member" | "relation.move_members" | "relation.shift_members" | "relation.reverse_members" | "relation.remove_members" => {
                 let Prim::Relation(r) = self.resolve(str_param(p, "relation")?)? else {
                     return Err("\"relation\" must be a relation id like r123".into());
                 };
                 let idx = |k: &str| p.get(k).and_then(Value::as_u64).map(|v| v as usize);
                 let targets = if id == "relation.add_member" { self.ids_param(p, true)? } else { Vec::new() };
+                let target = if id == "relation.toggle_member" { Some(self.resolve(str_param(p, "target")?)?) } else { None };
                 let indices: Vec<usize> = p.get("indices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as usize).collect()).unwrap_or_default();
                 let l = self.layer_mut().ok_or("no layer")?;
                 let mut members = l.ds.relation(r).members.clone();
@@ -1905,11 +1935,32 @@ impl Editor {
                             return Err("a relation can't be its own member".into());
                         }
                         let role = l.ds.intern(p.get("role").and_then(Value::as_str).unwrap_or(""));
-                        let at = idx("index").unwrap_or(n).min(n);
+                        // Where they join the relation's path, chained; else the end.
+                        let (fit, targets) = match idx("index") {
+                            None if p.get("connect").and_then(Value::as_bool) == Some(true) => mapache_tools::connect_at(&l.ds, r, &targets),
+                            _ => (None, targets),
+                        };
+                        let at = idx("index").or(fit).unwrap_or(n).min(n);
                         for (k, &prim) in targets.iter().enumerate() {
                             members.insert(at + k, mapache_core::Member { prim, role });
                         }
                         crate::trn("Add {n} member", "Add {n} members", targets.len())
+                    }
+                    "relation.toggle_member" => {
+                        let t = target.ok_or("missing \"target\"")?;
+                        if t == Prim::Relation(r) {
+                            return Err("a relation can't be its own member".into());
+                        }
+                        if members.iter().any(|m| m.prim == t) {
+                            members.retain(|m| m.prim != t);
+                            crate::trn("Remove {n} member", "Remove {n} members", n - members.len())
+                        } else {
+                            // At the position asked; else where it joins the
+                            // relation's path; else the end.
+                            let at = idx("index").or_else(|| mapache_tools::connect_at(&l.ds, r, &[t]).0).unwrap_or(n).min(n);
+                            members.insert(at, mapache_core::Member { prim: t, role: mapache_core::Sym::EMPTY });
+                            crate::trn("Add {n} member", "Add {n} members", 1)
+                        }
                     }
                     "relation.remove_member" => {
                         let i = idx("index").filter(|&i| i < n).ok_or("no member at that position")?;
@@ -1920,6 +1971,48 @@ impl Editor {
                         let i = idx("index").filter(|&i| i < n).ok_or("no member at that position")?;
                         members[i].role = l.ds.intern(str_param(p, "role")?.trim());
                         "Change role".into()
+                    }
+                    "relation.set_roles" => {
+                        if indices.is_empty() || indices.iter().any(|&i| i >= n) {
+                            return Err("\"indices\" must be member positions".into());
+                        }
+                        let role = l.ds.intern(str_param(p, "role")?.trim());
+                        for &i in &indices {
+                            members[i].role = role;
+                        }
+                        crate::trn("Set the role of {n} member", "Set the role of {n} members", indices.len())
+                    }
+                    "relation.shift_members" => {
+                        if indices.is_empty() || indices.iter().any(|&i| i >= n) {
+                            return Err("\"indices\" must be member positions".into());
+                        }
+                        let by = p.get("by").and_then(Value::as_i64).filter(|&b| b != 0).ok_or("\"by\" must be how many places, e.g. -1 (up) or 1 (down)")?;
+                        // One place at a time, the selection following.
+                        let (mut order, mut sel): (Vec<usize>, Vec<usize>) = ((0..n).collect(), indices.clone());
+                        for _ in 0..by.unsigned_abs().min(n as u64) {
+                            let step = mapache_tools::members::shifted(n, &sel, by < 0).ok_or("They can't move further that way")?;
+                            let at = mapache_tools::members::positions(&step);
+                            sel = sel.iter().map(|&i| at[i]).collect();
+                            order = step.iter().map(|&k| order[k]).collect();
+                        }
+                        members = mapache_tools::members::apply(&members, &order);
+                        if by < 0 {
+                            crate::trn("Move {n} member up", "Move {n} members up", indices.len())
+                        } else {
+                            crate::trn("Move {n} member down", "Move {n} members down", indices.len())
+                        }
+                    }
+                    "relation.reverse_members" => {
+                        if indices.iter().any(|&i| i >= n) {
+                            return Err("\"indices\" must be member positions".into());
+                        }
+                        let order = mapache_tools::members::reversed(&l.ds, &members, &indices);
+                        if order.iter().enumerate().all(|(k, &i)| k == i) {
+                            return Err("Reversing leaves them as they are".into());
+                        }
+                        let count = order.iter().enumerate().filter(|(k, i)| k != *i).count();
+                        members = mapache_tools::members::apply(&members, &order);
+                        crate::trn("Reverse the order of {n} member", "Reverse the order of {n} members", count)
                     }
                     "relation.move_members" | "relation.remove_members" => {
                         if indices.is_empty() || indices.iter().any(|&i| i >= n) {
@@ -1934,10 +2027,10 @@ impl Editor {
                             let to = idx("to").ok_or("missing \"to\"")?.min(rest.len());
                             rest.splice(to..to, taken);
                             members = rest;
-                            format!("Move {} members", set.len())
+                            crate::trn("Move {n} member", "Move {n} members", set.len())
                         } else {
                             members = rest;
-                            format!("Remove {} members", set.len())
+                            crate::trn("Remove {n} member", "Remove {n} members", set.len())
                         }
                     }
                     _ => {
@@ -3430,6 +3523,90 @@ mod tests {
         let got = e.run_id("data.get", json!({"ids": [rel]})).unwrap();
         assert_eq!(got[0]["members"].as_array().unwrap().len(), 1);
         assert!(e.run_id("relation.add_member", json!({"relation": rel, "ids": [rel]})).is_err());
+        // With connect, a way that goes on from the route's last way goes
+        // right after it, not after the member at the end.
+        let members = |e: &mut Editor| e.run_id("data.get", json!({"ids": [rel]})).unwrap()[0]["members"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let first = members(&mut e)[0].clone();
+        let road = |e: &mut Editor, nodes: Value| {
+            e.run_id("draw.way", json!({ "nodes": nodes, "tags": {"highway": "residential"} })).unwrap();
+            e.osm_id(e.selection()[0]).unwrap().to_string()
+        };
+        let a = road(&mut e, json!([[0.0, 0.002], [0.0, 0.003]]));
+        let a_end = e.run_id("data.get", json!({"ids": [a]})).unwrap()[0]["nodes"][1].as_str().unwrap().to_string();
+        e.run_id("relation.add_member", json!({"relation": rel, "ids": [a]})).unwrap();
+        e.run_id("draw.node", json!({"lat": 0.001, "lon": 0.003})).unwrap();
+        let post = e.osm_id(e.selection()[0]).unwrap().to_string();
+        e.run_id("relation.add_member", json!({"relation": rel, "ids": [post], "role": "guidepost"})).unwrap();
+        let b = road(&mut e, json!([a_end, [0.0, 0.004]]));
+        e.run_id("relation.add_member", json!({"relation": rel, "ids": [b], "connect": true})).unwrap();
+        assert_eq!(members(&mut e), [first.as_str(), a.as_str(), b.as_str(), post.as_str()]);
+        // Several at once, one undo step each.
+        e.run_id("relation.shift_members", json!({"relation": rel, "indices": [2, 3], "by": -1})).unwrap();
+        assert_eq!(members(&mut e), [first.as_str(), b.as_str(), post.as_str(), a.as_str()]);
+        assert!(e.run_id("relation.shift_members", json!({"relation": rel, "indices": [0], "by": -1})).is_err(), "at the top already");
+        // The stop keeps the stops' slot; the rest go the other way round.
+        e.run_id("relation.reverse_members", json!({"relation": rel})).unwrap();
+        assert_eq!(members(&mut e), [first.as_str(), a.as_str(), post.as_str(), b.as_str()]);
+        e.run_id("relation.set_roles", json!({"relation": rel, "indices": [1, 3], "role": "forward"})).unwrap();
+        let roles: Vec<String> = e.run_id("data.get", json!({"ids": [rel]})).unwrap()[0]["members"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap().to_string()).collect();
+        assert_eq!(roles, ["stop", "forward", "guidepost", "forward"]);
+        e.run_id("edit.undo", Value::Null).unwrap();
+        e.run_id("edit.undo", Value::Null).unwrap();
+        assert_eq!(members(&mut e), [first.as_str(), b.as_str(), post.as_str(), a.as_str()]);
+        // Edited on the map: a member clicked goes, an object clicked comes
+        // in where asked, else where it joins the route's ways.
+        let toggle = |e: &mut Editor, t: &str, index: Option<usize>| e.run_id("relation.toggle_member", json!({"relation": rel, "target": t, "index": index})).unwrap();
+        toggle(&mut e, &b, None);
+        assert_eq!(members(&mut e), [first.as_str(), post.as_str(), a.as_str()]);
+        toggle(&mut e, &b, Some(1));
+        assert_eq!(members(&mut e), [first.as_str(), b.as_str(), post.as_str(), a.as_str()]);
+        toggle(&mut e, &b, None);
+        e.run_id("relation.move_member", json!({"relation": rel, "from": 2, "to": 1})).unwrap();
+        toggle(&mut e, &b, None);
+        assert_eq!(members(&mut e), [first.as_str(), a.as_str(), b.as_str(), post.as_str()], "after the way it goes on from");
+        assert!(e.run_id("relation.toggle_member", json!({"relation": rel, "target": rel})).is_err());
+    }
+
+    #[test]
+    fn merge_into_says_what_changes_first() {
+        let mut e = ed();
+        let id = |e: &Editor| e.osm_id(e.selection()[0]).unwrap().to_string();
+        let node = |e: &mut Editor, lon: f64, tags: Value| {
+            e.run_id("draw.node", json!({"lat": 0.0005, "lon": lon, "tags": tags})).unwrap();
+            id(e)
+        };
+        let way = |e: &mut Editor, nodes: Value, tags: Value| {
+            e.run_id("draw.way", json!({"nodes": nodes, "tags": tags})).unwrap();
+            id(e)
+        };
+        let merge = |e: &mut Editor, from: &str, into: &str, force: bool| e.run_id("edit.merge_into", json!({"ids": [from], "target": into, "force": force}));
+        // A shelter point onto its untagged outline: merged, nothing asked.
+        let shelter = node(&mut e, 0.0005, json!({"amenity": "shelter"}));
+        e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.001], [0.001, 0.001], [0.001, 0.0]], "closed": true})).unwrap();
+        let outline = id(&e);
+        merge(&mut e, &shelter, &outline, false).unwrap();
+        assert_eq!(e.selection().len(), 1);
+        assert_eq!(id(&e), outline);
+        assert!(e.run_id("data.get", json!({"ids": [shelter]})).is_err(), "the point is gone");
+        // A value that changes: said, and merged when forced.
+        let named = node(&mut e, 0.0005, json!({"amenity": "shelter", "name": "Alto"}));
+        e.run_id("edit.set_tags", json!({"ids": [outline], "tags": {"name": "Collado"}})).unwrap();
+        let err = merge(&mut e, &named, &outline, false).unwrap_err();
+        assert!(err.contains("name: Collado → Alto"), "{err}");
+        merge(&mut e, &named, &outline, true).unwrap();
+        // Another feature type: said.
+        let path = way(&mut e, json!([[0.003, 0.0], [0.003, 0.001]]), json!({"highway": "footway"}));
+        let bench = node(&mut e, 0.002, json!({"amenity": "bench"}));
+        assert!(merge(&mut e, &bench, &path, false).unwrap_err().contains("type:"));
+        // A new issue around it: an untagged line that becomes a road
+        // crossing another with no shared node.
+        way(&mut e, json!([[0.005, 0.0], [0.007, 0.0]]), json!({"highway": "residential"}));
+        let line = way(&mut e, json!([[0.006, -0.001], [0.006, 0.001]]), json!({}));
+        let road = node(&mut e, 0.003, json!({"highway": "residential"}));
+        let err = merge(&mut e, &road, &line, false).unwrap_err();
+        assert!(err.contains("new issue"), "{err}");
+        // The trial left the data as it was.
+        assert!(e.run_id("data.get", json!({"ids": [line]})).unwrap()[0]["tags"].as_object().is_some_and(|t| t.is_empty()));
     }
 
     #[test]

@@ -106,18 +106,24 @@ besides the open data.
 | Insert node into way | `edit.insert_node` | `way` `index` [`node`] [`lat`] [`lon`] |  |
 | Remove node from way | `edit.remove_node` | `way` `node` |  |
 | Extend way | `edit.extend_way` | `way` `nodes` [`at_start`] |  |
+| Merge into | `edit.merge_into` | `target` [`ids`] [`force`] |  |
 | Paste tags | `edit.paste_tags` | `text` [`ids`] |  |
 | Copy | `data.copy` |  |  |
 | Paste | `edit.paste` | [`at`] |  |
 | Copy tags | `data.copy_tags` |  |  |
-| Add to relation | `relation.add_member` | `relation` [`ids`] [`role`] [`index`] |  |
+| Add to relation | `relation.add_member` | `relation` [`ids`] [`role`] [`index`] [`connect`] |  |
 | Remove relation member | `relation.remove_member` | `relation` `index` |  |
 | Set member role | `relation.set_role` | `relation` `index` `role` |  |
 | Move relation member | `relation.move_member` | `relation` `from` `to` |  |
+| Set members' role | `relation.set_roles` | `relation` `indices` `role` |  |
+| Move relation members one place | `relation.shift_members` | `relation` `indices` `by` |  |
+| Reverse relation members | `relation.reverse_members` | `relation` [`indices`] |  |
 | Move relation members | `relation.move_members` | `relation` `indices` `to` |  |
+| Add to or remove from relation | `relation.toggle_member` | `relation` `target` [`index`] |  |
 | Remove relation members | `relation.remove_members` | `relation` `indices` |  |
 | Delete | `tool.delete` |  |  |
 | Purge | `tool.purge` |  |  |
+| Merge into… | `tool.merge_into` |  |  |
 | Duplicate | `tool.duplicate` | [`east`] [`north`] |  |
 | Extract point | `tool.extract_point` |  |  |
 

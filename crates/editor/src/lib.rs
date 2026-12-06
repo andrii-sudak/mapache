@@ -409,6 +409,25 @@ pub fn download_name(ds: &DataSet, area: &mapache_core::BBox) -> String {
 /// How an issue is remembered when ignored: its kind (check and message),
 /// or that and the objects it is about (`all` false), by their OSM ids so
 /// it holds across sessions.
+/// What a merge would do besides adding tags ([`Editor::merge_report`]):
+/// nothing here, it is made without asking.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct MergeReport {
+    /// Keys both have with other values: (key, the target's, the source's).
+    pub collisions: Vec<(String, String, String)>,
+    /// The target's feature type, before and after.
+    pub kind: Option<(String, String)>,
+    /// Issues the merge would bring: message and detail (the validator's
+    /// words, to translate).
+    pub issues: Vec<(String, String)>,
+}
+
+impl MergeReport {
+    pub fn is_empty(&self) -> bool {
+        self.collisions.is_empty() && self.kind.is_none() && self.issues.is_empty()
+    }
+}
+
 pub fn issue_key(ds: &DataSet, issue: &mapache_validator::Issue, all: bool) -> String {
     let kind = format!("{}|{}", issue.code, issue.message);
     if all {
@@ -682,7 +701,10 @@ impl Editor {
         if l.selection.is_empty() {
             return Vec::new();
         }
-        self.modules.iter().filter(|(_, on)| *on).filter_map(|(m, _)| m.inspect(&l.ds, &l.selection)).collect()
+        let mut list: Vec<module::Inspector> = self.modules.iter().filter(|(_, on)| *on).filter_map(|(m, _)| m.inspect(&l.ds, &l.selection)).collect();
+        // Those asking to go first, then the rest, each in modules' order.
+        list.sort_by_key(|i| !i.first);
+        list
     }
 
     pub fn tools(&self) -> &[Box<dyn Tool>] {
@@ -854,6 +876,45 @@ impl Editor {
     /// The checks changed (rules, what is on): validate again.
     pub fn invalidate_issues(&mut self) {
         self.issues_for = None;
+    }
+
+    /// What merging `source` into `target` (`edit.merge_into`) would do
+    /// besides adding tags: the keys whose value changes, the target's
+    /// feature type changing, and the issues the active checks would find
+    /// on the target and its relations that they don't now (the merge is
+    /// made on the data, checked, and taken back: the place around counts,
+    /// a building now crossing a road). Ignored issues stay out.
+    pub fn merge_report(&mut self, source: Prim, target: Prim) -> Result<MergeReport, String> {
+        let l = self.active.ok_or("no data open")?;
+        let ds = &mut self.layers[l].ds;
+        let cmd = mapache_tools::merge::merge_into(ds, source, target)?;
+        let collisions = mapache_tools::merge::tag_collisions(ds, source, target);
+        let kind = |ds: &DataSet| self.presets.match_prim(ds, target).map(|r| self.presets.get(r).name.clone());
+        let around = |ds: &DataSet, also: Prim| {
+            let mut v = vec![target];
+            v.extend(ds.relations_of(target).iter().chain(ds.relations_of(also)).map(|&r| Prim::Relation(r)));
+            v.sort();
+            v.dedup();
+            v
+        };
+        let ignored = |ds: &DataSet, i: &mapache_validator::Issue| self.ignored.contains(&issue_key(ds, i, true)) || self.ignored.contains(&issue_key(ds, i, false));
+        let before_kind = kind(ds);
+        let had: std::collections::BTreeSet<String> = mapache_validator::validate_objects(ds, &around(ds, source)).iter().map(|i| issue_key(ds, i, false)).collect();
+        let undo = ds.apply_all(cmd.edits);
+        let after_kind = kind(ds);
+        let mut issues: Vec<(String, String)> = mapache_validator::validate_objects(ds, &around(ds, target))
+            .iter()
+            .filter(|i| !had.contains(&issue_key(ds, i, false)) && !ignored(ds, i))
+            .map(|i| (i.message.clone(), i.detail.clone()))
+            .collect();
+        ds.apply_all(undo);
+        issues.dedup();
+        // From nothing to a type is what merging into an untagged outline is for.
+        let kind = match (before_kind, after_kind) {
+            (Some(a), Some(b)) if a != b && !ds.tags(target).is_empty() => Some((a, b)),
+            _ => None,
+        };
+        Ok(MergeReport { collisions, kind, issues })
     }
 
     /// True when the active layer changed since the last validation.
@@ -1048,5 +1109,29 @@ mod tests {
         assert_eq!(ed.layer().unwrap().uid, other);
         // Its layer closed: nothing is applied anywhere.
         assert!(ed.with_layer(u64::MAX, |_| unreachable!()).is_none());
+    }
+
+    /// A module with a panel, `first` or not.
+    struct Panel(&'static str, bool);
+    impl module::Module for Panel {
+        fn info(&self) -> module::ModuleInfo {
+            module::ModuleInfo { id: self.0, name: self.0, description: "", opt_in: false, early: false }
+        }
+        fn inspect(&self, _: &DataSet, _: &[Prim]) -> Option<module::Inspector> {
+            Some(module::Inspector { title: self.0.into(), first: self.1, ..Default::default() })
+        }
+    }
+
+    #[test]
+    fn a_panel_that_goes_first_comes_before_the_others() {
+        let mut ed = Editor::new();
+        for (name, first) in [("a", false), ("b", false), ("ontologies", true)] {
+            ed.add_module(Box::new(Panel(name, first)), true);
+        }
+        ed.add_layer(Layer::new("l", data(r#"<osm><node id="1" version="1" lat="1" lon="1"/></osm>"#), None));
+        let n = ed.layer().unwrap().ds.find(OsmId { kind: mapache_core::OsmType::Node, id: 1 }).unwrap();
+        ed.set_selection(vec![n]);
+        let titles: Vec<String> = ed.inspectors().into_iter().map(|i| i.title).collect();
+        assert_eq!(titles, ["ontologies", "a", "b"]);
     }
 }

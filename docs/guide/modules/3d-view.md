@@ -32,8 +32,9 @@ The view only reads: those usual values are never written.
 
 Drag turns the scene, right-drag (or ⇧-drag) moves it, scroll zooms, F
 frames the selection. **Select** (on by default): pointing at something
-names it, a click selects it. **Follow the map** keeps the view on the
-2D map's middle. **Walk** puts the eye at 1.7 m: drag to look around,
+names it, a click selects it. **Follow the map** moves the view and the
+2D map together: moving the map moves the view to its middle, and
+walking or moving the view moves the map. **Walk** puts the eye at 1.7 m: drag to look around,
 W A S D to move (⇧ faster).
 
 Modes: **Shaded**, **Colour** or **Wireframe**.

@@ -405,11 +405,11 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     let park = [0, 1].map(|i| park_code(p.parking[i].kind.as_deref(), p.parking[i].orientation.as_deref()));
     let strips = strips(p.oneway, nf, nb, nc, &p.cycle, park, p.left_hand);
     if p.tagged && nf + nb + nc as usize == 0 {
-        ui.label(crate::theme::hint(tr("No lanes marked (lanes=0). Add them with +.")));
+        ui.label(crate::theme::hint(tr("No lanes marked (lanes=0).")));
     } else if p.tagged {
         ui.label(crate::theme::hint(tr("Click a lane to give it its arrows.")));
     } else {
-        ui.label(crate::theme::hint(tr("Not mapped yet. Add its lanes with +.")));
+        ui.label(crate::theme::hint(tr("Not mapped yet: set how many lanes it has below.")));
     }
     if p.left_hand {
         ui.label(crate::theme::hint(tr("Traffic drives on the left here.")));
@@ -535,17 +535,24 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     }
 
     // ---- how many each way, and the bike lanes
+    // How many lanes one way: stepped with the arrows, dragged or typed;
+    // a drag is one change, made when it's let go. Not mapped yet, it says
+    // so (0 is `lanes=0`, a road without lane markings).
+    let unset = !p.tagged;
     let stepper = |ui: &mut egui::Ui, label: &str, dir: &str, n: usize, out: &mut Vec<ActionCall>| {
         ui.label(label);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(n > 0, egui::Button::new(icons::icon("minus"))).clicked() {
-                out.push(call(dir, "count", None, Some((n - 1).to_string())));
+        let id = egui::Id::unique(("lanes_count", p.way.as_str(), dir));
+        let mut v: i64 = ui.data(|d| d.get_temp(id)).unwrap_or(n as i64);
+        let not_set = tr("not set");
+        let r = ui.add(crate::theme::Number::new(&mut v).range(0..=mapache_mod_lanes::tools::MAX as i64).speed(0.05).formatter(move |x, _| if unset && x == 0.0 { not_set.to_string() } else { format!("{}", x as i64) }));
+        if r.dragged() {
+            ui.data_mut(|d| d.insert_temp(id, v));
+        } else {
+            ui.data_mut(|d| d.remove::<i64>(id));
+            if (r.changed() || r.drag_stopped()) && v != n as i64 {
+                out.push(call(dir, "count", None, Some(v.to_string())));
             }
-            ui.label(RichText::new(n.to_string()).strong());
-            if ui.add_enabled(n < 8, egui::Button::new(icons::icon("plus"))).clicked() {
-                out.push(call(dir, "count", None, Some((n + 1).to_string())));
-            }
-        });
+        }
         ui.end_row();
     };
     let bike = |ui: &mut egui::Ui, label: &str, side: usize, out: &mut Vec<ActionCall>| {

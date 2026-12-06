@@ -167,14 +167,17 @@ impl RunWindow {
                     }
                 }
                 None => {
-                    ui.horizontal(|ui| {
-                        if ui.button(tr("Cancel")).clicked() {
-                            close = true;
-                        }
-                        if ui.button(icons::with("play", tr("Run"))).clicked() {
-                            run = true;
-                        }
-                    });
+                    if crate::theme::dialog_buttons(
+                        ui,
+                        |ui| ui.button(tr("Cancel")).clicked(),
+                        |ui| {
+                            if ui.button(icons::with("play", tr("Run"))).clicked() {
+                                run = true;
+                            }
+                        },
+                    ) {
+                        close = true;
+                    }
                 }
             }
         });

@@ -39,7 +39,9 @@ para moverla. La rueda acerca o aleja, y F encuadra la selección.
 
 - **Seleccionar** (activado por defecto). Al pasar el puntero por algo ves
   su nombre, y con un clic lo seleccionas.
-- **Seguir al mapa** mantiene la vista en el centro del mapa 2D.
+- **Seguir al mapa** mueve juntos la vista y el mapa 2D: si mueves el
+  mapa, la vista va a su centro, y si caminas o mueves la vista, el mapa
+  la sigue.
 - **Pasear** pone tus ojos a 1,7 m del suelo. Arrastra para mirar
   alrededor y usa W A S D para moverte (con ⇧, más rápido).
 

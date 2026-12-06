@@ -31,6 +31,11 @@ Los campos te ayudan en los casos más comunes.
   su nombre.
 - Los campos de fecha tienen un botón «Hoy».
 
+Las secciones del panel (Campos, Etiquetas, Miembro de, Miembros y los
+paneles de los módulos) se pliegan con un clic en su título. Para cambiar
+su orden, arrastra una por el asa que tiene a la derecha del título; el
+orden se guarda.
+
 **Preajustes de JOSM.** En Ajustes > Etiquetado > Preajustes puedes añadir un archivo de
 preajustes de JOSM (`.xml`, desde tu equipo o desde una dirección web) o un
 pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.

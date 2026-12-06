@@ -38,6 +38,10 @@ msgstr ""
 msgid "(no description)"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "(no role)"
+msgstr ""
+
 #: crates/app/src/replace_ui.rs
 msgid "(removed)"
 msgstr ""
@@ -174,6 +178,10 @@ msgstr ""
 msgid "A new session will open."
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "A node of a way can't be merged into another object"
+msgstr ""
+
 #: crates/mod-lanes/src/tools.rs
 msgid "A one-way road has no line between two ways"
 msgstr ""
@@ -188,6 +196,10 @@ msgstr ""
 
 #: crates/app/src/analysis_ui.rs
 msgid "A reference layer's features not in OSM"
+msgstr ""
+
+#: crates/tools/src/merge.rs
+msgid "A relation can't be merged into another object"
 msgstr ""
 
 #: crates/app/src/shapes_ui.rs
@@ -264,6 +276,10 @@ msgstr ""
 
 #: crates/mod-buildings/src/checks.rs
 msgid "A wall tagged as a building"
+msgstr ""
+
+#: crates/tools/src/merge.rs
+msgid "A way can't be merged into one of its own nodes"
 msgstr ""
 
 #: crates/app/src/main.rs
@@ -486,6 +502,12 @@ msgstr ""
 msgid "Add the imagery {name} from {url}"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Add the other {n} selected object"
+msgid_plural "Add the other {n} selected objects"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/mod-lanes/src/tools.rs
 msgid "Add the road's lanes first"
 msgstr ""
@@ -514,12 +536,12 @@ msgstr ""
 msgid "Add to favorites"
 msgstr ""
 
-#: crates/app/src/props.rs
-msgid "Add to relation"
+#: crates/editor/src/actions.rs
+msgid "Add to or remove from relation"
 msgstr ""
 
 #: crates/app/src/props.rs
-msgid "Add to relation…"
+msgid "Add to relation"
 msgstr ""
 
 #: crates/editor/src/actions.rs
@@ -658,6 +680,10 @@ msgstr ""
 msgid "All mine"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "All the members in the opposite order (stops and platforms stay in front, roles as they are)"
+msgstr ""
+
 #: crates/app/src/review.rs
 msgid "All theirs"
 msgstr ""
@@ -701,6 +727,12 @@ msgstr ""
 #: crates/mod-turns/src/tools.rs
 msgid "Already forbidden: another turn is the only one allowed"
 msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Already in it, so it goes in a second time"
+msgid_plural "All already in it, so they go in a second time"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/mod-transit/src/edit.rs
 msgid "Already in the route"
@@ -796,6 +828,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "Another address, such as your own instance"
+msgstr ""
+
+#: crates/app/src/main.rs
+msgid "Another type"
 msgstr ""
 
 #: crates/app/src/analysis_ui.rs
@@ -1502,10 +1538,6 @@ msgstr ""
 msgid "Click a lane to give it its arrows."
 msgstr ""
 
-#: crates/app/src/props.rs
-msgid "Click a mark in the line to see it on the map and fix it"
-msgstr ""
-
 #: crates/app/src/crossings_ui.rs
 msgid "Click a road's crossing (or its +) to say what crosses it."
 msgstr ""
@@ -1518,8 +1550,16 @@ msgstr ""
 msgid "Click a vertex to set it by numbers; {shift} adds to the selection; double-click a side for a new vertex; right drag moves the plane"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Click a warning to go to its mark. Click a mark to see it on the map and fix it"
+msgstr ""
+
 #: crates/mod-transit/src/edit.rs crates/mod-transit/src/tools.rs
 msgid "Click a way, a stop or a platform"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Click an object to add it to the relation, a member to take it out · {back} undoes · Enter or Esc finishes"
 msgstr ""
 
 #: crates/mod-buildings/src/lib.rs
@@ -1554,6 +1594,10 @@ msgstr ""
 msgid "Click the first point (A) on the photo"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Click the object to merge {name} into · Esc cancels"
+msgstr ""
+
 #: crates/mod-lanes/src/lib.rs
 msgid "Click the road where its lanes change. It is cut there and the piece after is selected"
 msgstr ""
@@ -1568,6 +1612,14 @@ msgstr ""
 
 #: crates/app/src/shapes_ui.rs
 msgid "Click to add corners · Done drawing when finished"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Click to go to it, in the list and on the map"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Click to go to the next one, in the list and on the map"
 msgstr ""
 
 #: crates/app/src/wiki_ui.rs
@@ -2521,6 +2573,10 @@ msgstr ""
 msgid "Drag to change where it starts (finer with {shift})"
 msgstr ""
 
+#: crates/app/src/panel_order.rs
+msgid "Drag to move this panel"
+msgstr ""
+
 #: crates/app/src/profile_ui.rs
 msgid "Draw"
 msgstr ""
@@ -2647,6 +2703,10 @@ msgstr ""
 
 #: crates/mod-transit/src/lib.rs
 msgid "Edit on the map"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Edit on the map: a click on an object adds it, on a member takes it out"
 msgstr ""
 
 #: crates/mod-shapes/src/actions.rs
@@ -3142,6 +3202,10 @@ msgstr ""
 msgid "From each street's kerb (half its width, from width, lanes or else its kind) to the sidewalk's axis"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "From here down, sorting leaves them as they are (it chains the ways that meet at their ends)"
+msgstr ""
+
 #: crates/app/src/main.rs
 msgid "From now on, for every agent (Settings → Automation)"
 msgstr ""
@@ -3260,6 +3324,10 @@ msgstr ""
 
 #: crates/mod-buildings/src/parts.rs
 msgid "Give the selected buildings and parts the first one's 3D tags (levels, heights, roof, colours, materials), replacing the others'"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Give them a role"
 msgstr ""
 
 #: crates/app/src/building_ui.rs
@@ -4561,16 +4629,28 @@ msgstr ""
 msgid "Menus, panels, tools, presets and messages. Rules downloaded from JOSM keep their own wording."
 msgstr ""
 
-#: crates/app/src/map.rs
+#: crates/app/src/main.rs
 msgid "Merge"
+msgstr ""
+
+#: crates/app/src/main.rs
+msgid "Merge anyway?"
 msgstr ""
 
 #: crates/mod-buildings/src/parts.rs
 msgid "Merge building parts"
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "Merge into"
+msgstr ""
+
 #: crates/app/src/outliner.rs
 msgid "Merge into the active layer"
+msgstr ""
+
+#: crates/tools/src/merge.rs
+msgid "Merge into…"
 msgstr ""
 
 #: crates/editor/src/actions.rs
@@ -4792,6 +4872,10 @@ msgstr ""
 msgid "Move relation members"
 msgstr ""
 
+#: crates/editor/src/actions.rs
+msgid "Move relation members one place"
+msgstr ""
+
 #: crates/mod-view3d/src/actions.rs
 msgid "Move the 3D view's camera"
 msgstr ""
@@ -4832,13 +4916,27 @@ msgstr ""
 msgid "Move up"
 msgstr ""
 
-#: crates/editor/src/actions.rs
-msgid "Move {0} members"
-msgstr ""
-
 #: crates/app/src/continuity.rs
 msgid "Move {name} here"
 msgstr ""
+
+#: crates/editor/src/actions.rs
+msgid "Move {n} member"
+msgid_plural "Move {n} members"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/editor/src/actions.rs
+msgid "Move {n} member down"
+msgid_plural "Move {n} members down"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/editor/src/actions.rs
+msgid "Move {n} member up"
+msgid_plural "Move {n} members up"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/editor/src/actions.rs crates/tools/src/geometry.rs
 msgid "Move {n} node"
@@ -4882,6 +4980,10 @@ msgstr ""
 msgid "Named streets without addresses"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Nearby relations"
+msgstr ""
+
 #: crates/app/src/outliner.rs
 msgid "Needs a client token (Settings → Services)"
 msgstr ""
@@ -4916,6 +5018,10 @@ msgstr ""
 
 #: crates/app/src/settings_ui.rs
 msgid "New icon rule"
+msgstr ""
+
+#: crates/app/src/main.rs
+msgid "New issues"
 msgstr ""
 
 #: crates/app/src/main.rs
@@ -5038,6 +5144,10 @@ msgstr ""
 msgid "No footway=sidewalk along the {name} side"
 msgstr ""
 
+#: crates/app/src/continuity.rs
+msgid "No gap. The route goes on along a way of the relation that passes here without ending, so split that way here"
+msgstr ""
+
 #: crates/app/src/building_ui.rs
 msgid "No height: drawn flat in 3D"
 msgstr ""
@@ -5063,7 +5173,7 @@ msgid "No lanes come into this junction."
 msgstr ""
 
 #: crates/app/src/lanes_ui.rs
-msgid "No lanes marked (lanes=0). Add them with +."
+msgid "No lanes marked (lanes=0)."
 msgstr ""
 
 #: crates/mod-turns/src/lib.rs
@@ -5296,7 +5406,7 @@ msgid "Not listening: {error}. Is JOSM open? Close it and turn this off and on."
 msgstr ""
 
 #: crates/app/src/lanes_ui.rs
-msgid "Not mapped yet. Add its lanes with +."
+msgid "Not mapped yet: set how many lanes it has below."
 msgstr ""
 
 #: crates/mod-transit/src/lib.rs
@@ -6191,6 +6301,10 @@ msgstr ""
 msgid "Pick a day to type its hours"
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "Pick another object to merge into"
+msgstr ""
+
 #: crates/app/src/start_ui.rs
 msgid "Pick up where you left off"
 msgstr ""
@@ -6404,6 +6518,10 @@ msgstr ""
 
 #: crates/mod-shapes/src/existing.rs
 msgid "Put precise shapes back"
+msgstr ""
+
+#: crates/tools/src/merge.rs
+msgid "Put the selected object's tags onto another one, which takes its place in its relations; the selected object goes"
 msgstr ""
 
 #: crates/app/src/building_ui.rs
@@ -6680,6 +6798,12 @@ msgstr ""
 msgid "Remove the shortcut"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Remove the {n} selected object from this relation"
+msgid_plural "Remove the {n} selected objects from this relation"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/mod-transit/src/checks.rs
 msgid "Remove them from the route master"
 msgstr ""
@@ -6722,9 +6846,11 @@ msgstr ""
 msgid "Remove wikidata"
 msgstr ""
 
-#: crates/editor/src/actions.rs
-msgid "Remove {0} members"
-msgstr ""
+#: crates/app/src/props.rs crates/editor/src/actions.rs
+msgid "Remove {n} member"
+msgid_plural "Remove {n} members"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/app/src/outliner.rs
 msgid "Rename"
@@ -6834,8 +6960,16 @@ msgstr ""
 msgid "Restrictions"
 msgstr ""
 
-#: crates/mod-transit/src/lib.rs
+#: crates/app/src/props.rs crates/mod-transit/src/lib.rs
 msgid "Reverse"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Reverse order"
+msgstr ""
+
+#: crates/editor/src/actions.rs
+msgid "Reverse relation members"
 msgstr ""
 
 #: crates/mod-transit/src/edit.rs crates/mod-transit/src/tools.rs
@@ -6844,6 +6978,16 @@ msgstr ""
 
 #: crates/tools/src/geometry.rs
 msgid "Reverse the direction of ways and fix left/right and forward/backward tags"
+msgstr ""
+
+#: crates/editor/src/actions.rs
+msgid "Reverse the order of {n} member"
+msgid_plural "Reverse the order of {n} members"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/props.rs
+msgid "Reverse their order"
 msgstr ""
 
 #: crates/tools/src/geometry.rs
@@ -6855,6 +6999,10 @@ msgid "Reverse {n} way"
 msgid_plural "Reverse {n} ways"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/app/src/props.rs crates/editor/src/actions.rs
+msgid "Reversing leaves them as they are"
+msgstr ""
 
 #: crates/app/src/tips.rs
 msgid "Review & Upload Changes ({review}) shows each change before it goes, and what the validator found."
@@ -7459,6 +7607,10 @@ msgstr ""
 msgid "Select one multipolygon, and the ways to add to it"
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "Select one object to merge into another"
+msgstr ""
+
 #: crates/tools/src/cad.rs
 msgid "Select one or more ways"
 msgstr ""
@@ -7515,10 +7667,6 @@ msgstr ""
 msgid "Select the objects of every place"
 msgstr ""
 
-#: crates/app/src/props.rs
-msgid "Select the relation"
-msgstr ""
-
 #: crates/mod-transit/src/master.rs crates/mod-transit/src/tools.rs
 msgid "Select the routes of the line"
 msgstr ""
@@ -7537,6 +7685,10 @@ msgstr ""
 
 #: crates/app/src/outliner.rs
 msgid "Select them all"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Select them on the map"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -7701,12 +7853,20 @@ msgstr ""
 msgid "Set member role"
 msgstr ""
 
+#: crates/editor/src/actions.rs
+msgid "Set members' role"
+msgstr ""
+
 #: crates/mod-hours/src/tools.rs
 msgid "Set opening hours"
 msgstr ""
 
 #: crates/mod-hours/src/tools.rs
 msgid "Set opening hours on the selected places (params: key: opening_hours or opening_hours:*; week: 8 days, Monday to Sunday then public holidays, each with a state (unset, closed or open) and its spans (from and to, in minutes; to 65535 for an open end); seasons: a list, each with months (Jun-Sep, or dates Dec 24, weeks week 01-10, SH) and a week whose unset days follow the first; or value: the text, null removes)"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Set role"
 msgstr ""
 
 #: crates/mod-view3d/src/actions.rs
@@ -7716,6 +7876,12 @@ msgstr ""
 #: crates/mod-buildings/src/parts.rs
 msgid "Set the building's height to its tallest part's top (and its levels to the most any part has), since the outline says the whole building's"
 msgstr ""
+
+#: crates/editor/src/actions.rs
+msgid "Set the role of {n} member"
+msgid_plural "Set the role of {n} members"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/app/src/hours_ui.rs
 msgid "Set the same hours for all"
@@ -7899,6 +8065,10 @@ msgstr ""
 
 #: crates/editor/src/actions.rs
 msgid "Show ignored issues again"
+msgstr ""
+
+#: crates/app/src/continuity.rs
+msgid "Show it on the map"
 msgstr ""
 
 #: crates/app/src/theme.rs
@@ -8224,6 +8394,10 @@ msgstr ""
 msgid "Sort"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Sort from here"
+msgstr ""
+
 #: crates/mod-transit/src/checks.rs crates/mod-transit/src/lib.rs
 msgid "Sort members"
 msgstr ""
@@ -8234,6 +8408,10 @@ msgstr ""
 
 #: crates/mod-transit/src/tools.rs
 msgid "Sort route members"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "Sorting leaves them as they are (it chains the ways that meet at their ends)"
 msgstr ""
 
 #: crates/app/src/review.rs
@@ -8310,6 +8488,10 @@ msgstr ""
 
 #: crates/tools/src/topology.rs
 msgid "Split ways at the selected nodes"
+msgstr ""
+
+#: crates/app/src/continuity.rs
+msgid "Split {name} here"
 msgstr ""
 
 #: crates/app/src/shapes_ui.rs
@@ -8668,6 +8850,10 @@ msgstr ""
 msgid "That is the road's end, so its lanes can change there already"
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "That object isn't there"
+msgstr ""
+
 #: crates/app/src/building_ui.rs
 msgid "Thatch"
 msgstr ""
@@ -8832,6 +9018,10 @@ msgstr ""
 msgid "The notes of the area: read, comment, resolve"
 msgstr ""
 
+#: crates/tools/src/merge.rs
+msgid "The object to merge into isn't there"
+msgstr ""
+
 #: crates/tools/src/areas.rs
 msgid "The outline doesn't close; check the areas for overlapping edges"
 msgstr ""
@@ -8854,6 +9044,10 @@ msgstr ""
 
 #: crates/tools/src/relations.rs
 msgid "The relation has fewer than two members"
+msgstr ""
+
+#: crates/tools/src/relations.rs
+msgid "The relation has no member there (they count from 0)"
 msgstr ""
 
 #: crates/tools/src/relations.rs
@@ -8981,7 +9175,7 @@ msgid "The view"
 msgstr ""
 
 #: crates/app/src/view3d.rs
-msgid "The view goes where the map's middle goes"
+msgid "The view and the 2D map move together: each goes where the other goes"
 msgstr ""
 
 #: crates/tools/src/transform.rs
@@ -9068,6 +9262,10 @@ msgstr ""
 msgid "These hours say more than weeks can show (school holidays, sunrise, comments…). Edit them as text in the tags, or start a new week to replace them."
 msgstr ""
 
+#: crates/editor/src/actions.rs
+msgid "They can't move further that way"
+msgstr ""
+
 #: crates/mod-buildings/src/parts.rs
 msgid "They don't make one shape. Parts to merge share walls (their nodes)"
 msgstr ""
@@ -9130,6 +9328,10 @@ msgstr ""
 msgid "This link is from {map}. Turn on its module in Settings > Modules to edit there"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "This member and those below it, going on from the ways above (those above stay as they are)"
+msgstr ""
+
 #: crates/mod-buildings/src/draw.rs
 msgid "This outline can't be cut into that many houses"
 msgstr ""
@@ -9190,6 +9392,10 @@ msgstr ""
 msgid "To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "To the bottom"
+msgstr ""
+
 #: crates/app/src/lanes_ui.rs
 msgctxt "lane change"
 msgid "To the left"
@@ -9198,6 +9404,10 @@ msgstr ""
 #: crates/app/src/lanes_ui.rs
 msgctxt "lane change"
 msgid "To the right"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "To the top"
 msgstr ""
 
 #: crates/app/src/lanes_ui.rs
@@ -9812,6 +10022,10 @@ msgstr ""
 msgid "Values"
 msgstr ""
 
+#: crates/app/src/main.rs
+msgid "Values that change"
+msgstr ""
+
 #: crates/mod-transit/src/tools.rs
 msgid "Vehicle"
 msgstr ""
@@ -10297,6 +10511,10 @@ msgstr ""
 msgid "Zoom to the layer"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "Zoom to them"
+msgstr ""
+
 #: crates/mod-transit/src/panel.rs
 msgid "Zoom to this gap"
 msgstr ""
@@ -10409,6 +10627,10 @@ msgstr ""
 msgid "allowed"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "already in it"
+msgstr ""
+
 #: crates/editor/src/lib.rs
 msgid "an earlier upload may have reached changeset {0} on the {1}, and it isn't known whether it did; check it first (Review → Check the changeset again), or new objects may be created twice"
 msgstr ""
@@ -10424,6 +10646,12 @@ msgstr ""
 #: crates/app/src/main.rs
 msgid "and"
 msgstr ""
+
+#: crates/app/src/props.rs
+msgid "and {n} more"
+msgid_plural "and {n} more"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/app/src/history_ui.rs crates/app/src/notes_ui.rs
 msgid "anonymous"
@@ -10987,6 +11215,10 @@ msgid_plural "members of {n} relations"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/editor/src/actions.rs
+msgid "merge one object at a time"
+msgstr ""
+
 #: crates/mod-buildings/src/checks.rs
 msgid "min_height {min} m, height {h} m"
 msgstr ""
@@ -11029,6 +11261,10 @@ msgstr ""
 
 #: crates/app/src/building_ui.rs
 msgid "mixed"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "mixed roles"
 msgstr ""
 
 #: crates/app/src/props.rs
@@ -11253,6 +11489,10 @@ msgstr ""
 
 #: crates/io/src/history.rs
 msgid "not on the server (new, or from another server)"
+msgstr ""
+
+#: crates/app/src/lanes_ui.rs
+msgid "not set"
 msgstr ""
 
 #: crates/app/src/outliner.rs
@@ -12109,6 +12349,10 @@ msgstr ""
 msgid "{e} m E, {n} m N · {km} km away · {author}, {date}"
 msgstr ""
 
+#: crates/app/src/main.rs
+msgid "{from} becomes {to}"
+msgstr ""
+
 #: crates/mod-turns/src/lib.rs
 msgid "{from} → {to}"
 msgstr ""
@@ -12281,6 +12525,14 @@ msgstr ""
 msgid "{key}={v}; height is a number of meters, without units"
 msgstr ""
 
+#: crates/app/src/props.rs
+msgid "{kind} · new, no name"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "{kind} · no name ({id})"
+msgstr ""
+
 #: crates/mod-transit/src/others.rs
 msgid "{km} km"
 msgstr ""
@@ -12291,6 +12543,15 @@ msgstr ""
 
 #: crates/mod-ontology/src/checks.rs
 msgid "{k} of {min} on it"
+msgstr ""
+
+#. TRANSLATORS: how many of the selected objects are in a relation.
+#: crates/app/src/props.rs
+msgid "{k} of {n}"
+msgstr ""
+
+#: crates/app/src/props.rs
+msgid "{k} of {n} already in it"
 msgstr ""
 
 #: crates/mod-lanes/src/checks.rs
@@ -12844,7 +13105,7 @@ msgstr ""
 msgid "{n} rules ({m} not supported)"
 msgstr ""
 
-#: crates/app/src/main.rs
+#: crates/app/src/main.rs crates/app/src/props.rs
 msgid "{n} selected"
 msgid_plural "{n} selected"
 msgstr[0] ""
@@ -13380,6 +13641,12 @@ msgstr[1] ""
 #: crates/app/src/props.rs
 msgid "⚠ {n} way starts in the middle of another (orange dot)"
 msgid_plural "⚠ {n} ways start in the middle of others (orange dots)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/app/src/props.rs
+msgid "⚠ {n} way to split where the route goes on along it (orange cut)"
+msgid_plural "⚠ {n} ways to split where the route goes on along them (orange cuts)"
 msgstr[0] ""
 msgstr[1] ""
 

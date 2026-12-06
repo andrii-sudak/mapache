@@ -51,3 +51,6 @@ resvg = { version = "0.48", default-features = false }
 muda = "0.21"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSArray", "NSLocale", "NSNotification", "NSString", "NSURL"] }
+
+[dev-dependencies]
+mapache-core = { workspace = true, features = ["testkit"] }

@@ -1466,7 +1466,7 @@ impl Outliner {
             return;
         };
         let title = trf("Close “{name}”?", &[("name", &layer.name)]);
-        match crate::theme::confirm(ctx, "close_layer", &title, &icons::with("x", tr("Close")), true, |ui| {
+        match crate::theme::confirm(ctx, "close_layer", "file-x", &title, &icons::with("x", tr("Close")), true, |ui| {
             ui.label(tr("It has unsaved changes that will be lost."));
         }) {
             Some(true) => {

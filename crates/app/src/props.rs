@@ -49,6 +49,8 @@ pub struct Props {
     shown: Option<Shown>,
     /// What the panel button under the pointer would do, on the map.
     button_marks: Vec<mapache_editor::module::Mark>,
+    /// The gap under the pointer in a relation's members list.
+    gap_mark: Option<mapache_editor::module::Mark>,
     text: String,
     fields: FxHashMap<String, String>,
     pub(crate) search: Option<String>,
@@ -62,12 +64,31 @@ pub struct Props {
     /// A member just moved: the relation, where it went, where it was, and
     /// when (its row flashes, the one it swapped with too, more faintly).
     moved: Option<(Prim, usize, usize, std::time::Instant)>,
-    /// "Add to relation" search and role.
-    add_rel: Option<(String, String)>,
+    /// The last mark a warning above the members went to (relation, row):
+    /// the next click goes to the one after it.
+    went: Option<(Prim, usize)>,
+    /// The members picked in the members list.
+    picked: Option<crate::members_list::Picked>,
+    /// "Give them a role" open over the picked members: the role typed.
+    role_for: Option<String>,
+    /// A relation's continuity column, per relation and state of the data.
+    links: Option<((Prim, u64), Vec<crate::continuity::Link>)>,
+    /// The members list, while it is drawn: it may hold the keyboard (its
+    /// arrows, Delete and Enter aren't the map's then).
+    pub members_list: Option<egui::Id>,
+    /// The picked members, drawn on the map apart from what is under the
+    /// pointer.
+    pub picked_prims: Vec<Prim>,
+    /// "Add to relation" search and role, and the selection they are for
+    /// (another one starts them empty).
+    add_rel: (Vec<Prim>, String, String),
     /// The relations that search finds, per (layer, data, language,
     /// text): each relation's name and kind is worked out to match it, too
     /// much to do every frame with thousands.
     rel_found: Option<RelFound>,
+    /// The relations the selection belongs to (Member of), per layer, data
+    /// and selection: thousands of objects selected take a while.
+    member_of: Option<MemberOf>,
     /// The History button was pressed (the app fetches it).
     pub wants_history: bool,
     /// "Show only this" was pressed (the app runs view.isolate).
@@ -105,6 +126,9 @@ pub struct Props {
     /// them), and of one clicked (the map goes to them).
     pub hover: Vec<Prim>,
     pub focus: Option<Vec<Prim>>,
+    /// Objects the map frames, zoomed to fit them (a relation's member
+    /// clicked).
+    pub fit: Option<Vec<Prim>>,
     /// A module's map editing mode is on for this selection.
     /// The map mode on: for which selection, which inspector, which mode.
     map_mode_for: Option<(Vec<Prim>, usize, usize)>,
@@ -117,6 +141,14 @@ pub struct Props {
     pub click: Option<(String, String, bool, Value)>,
     /// Pointing a direction field at the map: its key, for that selection.
     aiming: Option<(String, Vec<Prim>)>,
+    /// Editing a relation's members on the map (a click adds or removes
+    /// an object): that relation, while it is the selection.
+    members_mode: Option<Prim>,
+    /// It was turned on this frame: a module's map mode goes off.
+    members_mode_new: bool,
+    /// Merge into: the object to merge, while it is the selection; a
+    /// click on the map picks the one to merge it into.
+    merge_from: Option<Prim>,
     /// That mode ends after one click.
     pub click_once: bool,
     /// Street photos along the selected street (set by the app): their
@@ -1230,21 +1262,32 @@ impl Props {
     pub fn stop_map_mode(&mut self) -> bool {
         self.click = None;
         let aimed = self.aiming.take().is_some();
-        self.map_mode_for.take().is_some() || aimed
+        let members = self.members_mode.take().is_some();
+        let merging = self.merge_from.take().is_some();
+        self.map_mode_for.take().is_some() || aimed || members || merging
     }
 
-    /// Is a module's map editing mode on?
+    /// Merge into: pick on the map the object to merge `from` into (one
+    /// map mode at a time: any other goes off).
+    pub fn start_merge_into(&mut self, from: Prim) {
+        self.stop_map_mode();
+        self.merge_from = Some(from);
+    }
+
+    /// Is a map editing mode on (a module's, or the members')?
     pub fn map_mode_on(&self) -> bool {
-        self.map_mode_for.is_some() || self.aiming.is_some()
+        self.map_mode_for.is_some() || self.aiming.is_some() || self.members_mode.is_some() || self.merge_from.is_some()
     }
 
     /// What the shown inspectors draw on the map, and the button the
     /// pointer is on.
     pub fn marks(&self) -> Vec<mapache_editor::module::Mark> {
-        match &self.inspectors {
+        let mut marks = match &self.inspectors {
             Some((_, list)) if self.inspecting => list.iter().flat_map(|i| i.marks.iter().cloned()).chain(self.button_marks.iter().cloned()).collect(),
             _ => Vec::new(),
-        }
+        };
+        marks.extend(self.gap_mark.clone());
+        marks
     }
 
     /// Focus mode (only some objects on the map, to work with them):
@@ -1293,8 +1336,11 @@ impl Props {
         self.inspecting = false;
         self.preview_call = None;
         self.button_marks.clear();
+        self.gap_mark = None;
         self.hover.clear();
         self.click = None;
+        self.members_list = None;
+        self.picked_prims.clear();
         let Some(l) = editor.layer() else {
             crate::theme::panel_title(ui, tr("No data open"), |_| {});
             crate::theme::block_frame(ui).show(ui, |ui| {
@@ -1317,6 +1363,16 @@ impl Props {
         // (once), for the selection it was asked for.
         if self.aiming.as_ref().is_some_and(|a| a.1 != *sel) {
             self.aiming = None;
+        }
+        // Merge into: for the object it was asked for, while selected.
+        if self.merge_from.is_some_and(|p| sel[..] != [p]) {
+            self.merge_from = None;
+        }
+        if let Some(from) = self.merge_from {
+            let hint = trf("Click the object to merge {name} into · Esc cancels", &[("name", &ds.label(from))]);
+            // "ask": the app checks it first (merge_guard).
+            self.click = Some(("edit.merge_into".into(), hint, false, json!({ "ids": [ds.osm_id(from).to_string()], "ask": true })));
+            self.click_once = true;
         }
         if let Some((key, _)) = &self.aiming {
             let hint = trf("Click where it faces · {shift} snaps to 45° · Esc cancels", &[("shift", &icons::shortcut("Shift"))]);
@@ -1562,54 +1618,166 @@ impl Props {
         if self.inspectors.as_ref().map(|c| &c.0) != Some(&key) {
             self.inspectors = Some((key, editor.inspectors()));
         }
-        let mut replaces_members = false;
+        // Out while the sections are drawn (they need `self`), back after.
+        let cache = self.inspectors.take();
+        let list: &[mapache_editor::module::Inspector] = cache.as_ref().map_or(&[], |c| &c.1);
+        let replaces_members = list.iter().any(|i| i.replaces_members);
         // Packs on: the sidewalks panel says what they expect.
         let onto = editor.modules().any(|(m, on)| m.id == "ontology" && on);
-        if let Some((_, list)) = &self.inspectors {
-            let (mut hover, mut focus) = (Vec::new(), None);
-            let mut mode_on: Option<(usize, usize)> = self.map_mode_for.as_ref().filter(|m| m.0 == *sel).map(|m| (m.1, m.2));
-            // A mode that starts by itself (a new route to trace).
-            if mode_on.is_none() && self.auto_mode_for.as_ref() != Some(sel) {
-                mode_on = list.iter().enumerate().find_map(|(k, ins)| ins.map_modes.iter().position(|m| m.start).map(|i| (k, i)));
-                if mode_on.is_some() {
-                    self.auto_mode_for = Some(sel.clone());
-                }
+        let (mut hover, mut focus) = (Vec::new(), None);
+        let mut mode_on: Option<(usize, usize)> = self.map_mode_for.as_ref().filter(|m| m.0 == *sel).map(|m| (m.1, m.2));
+        // A mode that starts by itself (a new route to trace).
+        if mode_on.is_none() && self.auto_mode_for.as_ref() != Some(sel) {
+            mode_on = list.iter().enumerate().find_map(|(k, ins)| ins.map_modes.iter().position(|m| m.start).map(|i| (k, i)));
+            if mode_on.is_some() {
+                self.auto_mode_for = Some(sel.clone());
             }
-            for (k, ins) in list.iter().enumerate() {
-                // This inspector's mode on, if one is.
-                let mut mine = mode_on.filter(|m| m.0 == k).map(|m| m.1);
-                inspector(ui, k, ins, ds, &mut out, &mut hover, &mut focus, &mut mine, &mut self.preview_call, &mut self.button_marks, onto);
-                match mine {
-                    Some(i) => mode_on = Some((k, i)),
-                    None if mode_on.is_some_and(|m| m.0 == k) => mode_on = None,
-                    None => {}
+        }
+
+        // ---- the sections, in the user's order (each moved by the grip
+        // in its header): the modules' panels, then the preset's fields,
+        // the tags, the relations it belongs to and a relation's members.
+        // Each is collapsible, remembered across selections.
+        #[derive(Clone, Copy)]
+        enum Section {
+            Module(usize),
+            Fields,
+            Tags,
+            MemberOf,
+            Members(mapache_core::RelIdx),
+        }
+        let mut shown: Vec<Section> = (0..list.len()).map(Section::Module).collect();
+        if preset.is_some() {
+            shown.push(Section::Fields);
+        }
+        shown.push(Section::Tags);
+        if !sel.is_empty() {
+            shown.push(Section::MemberOf);
+        }
+        if let &[Prim::Relation(r)] = &sel[..] {
+            shown.push(Section::Members(r));
+        }
+        let ids: Vec<String> = shown
+            .iter()
+            .map(|s| match s {
+                Section::Module(k) => format!("module:{}", list[*k].title),
+                Section::Fields => "fields".into(),
+                Section::Tags => "tags".into(),
+                Section::MemberOf => "member_of".into(),
+                Section::Members(_) => "members".into(),
+            })
+            .collect();
+        let mut spans = Vec::new();
+        for i in crate::panel_order::order(&ids) {
+            let id = ids[i].clone();
+            let top = ui.cursor().top();
+            match shown[i] {
+                Section::Module(k) => {
+                    let ins = &list[k];
+                    // This inspector's mode on, if one is.
+                    let mut mine = mode_on.filter(|m| m.0 == k).map(|m| m.1);
+                    inspector(ui, &id, ins, ds, &mut out, &mut hover, &mut focus, &mut mine, &mut self.preview_call, &mut self.button_marks, onto);
+                    match mine {
+                        Some(i) => mode_on = Some((k, i)),
+                        None if mode_on.is_some_and(|m| m.0 == k) => mode_on = None,
+                        None => {}
+                    }
+                    // A street's profile: the street photos along it, to check
+                    // (only when a photo layer has some).
+                    if ins.profile.is_some() && self.photo_layers && !self.photos_near.is_empty() {
+                        ui.add_space(crate::theme::space::S);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                            for (n, (i, about)) in self.photos_near.iter().enumerate() {
+                                if ui.small_button(icons::with("camera", &(n + 1).to_string())).on_hover_text(about).clicked() {
+                                    self.open_photo = Some(*i);
+                                }
+                            }
+                        });
+                    }
+                    if let Some(m) = mode_on.filter(|m| m.0 == k).and_then(|m| ins.map_modes.get(m.1)) {
+                        self.click = Some((m.action.clone(), m.hint.clone(), m.anywhere, Value::Null));
+                        self.click_once = m.once;
+                    }
                 }
-                replaces_members |= ins.replaces_members;
-                // A street's profile: the street photos along it, to check
-                // (only when a photo layer has some).
-                if ins.profile.is_some() && self.photo_layers && !self.photos_near.is_empty() {
-                    ui.add_space(crate::theme::space::S);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-                        for (n, (i, about)) in self.photos_near.iter().enumerate() {
-                            if ui.small_button(icons::with("camera", &(n + 1).to_string())).on_hover_text(about).clicked() {
-                                self.open_photo = Some(*i);
+                // ---- preset form: main fields, then "More fields" (those
+                // with a value are shown with the main ones).
+                Section::Fields => {
+                    if let Some(r) = preset.filter(|_| crate::theme::collapsible(ui, "props.fields", tr("Fields"), None, |ui| crate::panel_order::grip(ui, "fields"))) {
+                        let has_value = |f: &&mapache_presets::Field| f.in_use(tags.keys().map(String::as_str));
+                        let label_w = (ui.available_width() * 0.36).clamp(88.0, 132.0).floor();
+                        // Fields that need a tag the object lacks (a tunnel's name on a
+                        // street with no tunnel) stay out; a mixed value counts as there.
+                        let tag = |k: &str| tags.get(k).map(|v| v.as_deref().unwrap_or("*"));
+                        let mut main = editor.presets.fields(r);
+                        main.retain(|f| f.applies(tag));
+                        let mut more = editor.presets.more_fields(r);
+                        more.retain(|f| f.applies(tag));
+                        let (used, unused): (Vec<_>, Vec<_>) = more.into_iter().partition(has_value);
+                        main.extend(used);
+                        if !main.is_empty() {
+                            for f in &main {
+                                self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
                             }
                         }
+                        if !unused.is_empty() {
+                            let open = crate::theme::is_open("props.more_fields", false);
+                            let r = egui::CollapsingHeader::new(trf("More fields ({n})", &[("n", &unused.len())])).id_salt("more_fields").open(Some(open)).show(ui, |ui| {
+                                for f in &unused {
+                                    self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
+                                }
+                            });
+                            if r.header_response.clicked() {
+                                crate::theme::set_open("props.more_fields", !open);
+                            }
+                        }
+                    }
+                }
+                Section::Tags => {
+                    let tags_open = crate::theme::collapsible(ui, "props.tags", tr("Tags"), Some(tags.len()), |ui| {
+                        crate::panel_order::grip(ui, "tags");
+                        let t = ui.selectable_label(self.text_mode, crate::icons::icon("file-text")).on_hover_text(tr("Edit as text (key=value)"));
+                        let g = ui.selectable_label(!self.text_mode, crate::icons::icon("table")).on_hover_text(tr("Table"));
+                        if t.clicked() {
+                            self.text_mode = true;
+                            self.text = tags_text(&tags);
+                        }
+                        if g.clicked() {
+                            self.text_mode = false;
+                        }
                     });
+                    if tags_open {
+                        if self.text_mode {
+                            self.tags_text_ui(ui, &tags, &mut out);
+                        } else {
+                            self.tags_table_ui(ui, editor, ds, &tags, &mut out);
+                        }
+                    }
                 }
-                if let Some(m) = mode_on.filter(|m| m.0 == k).and_then(|m| ins.map_modes.get(m.1)) {
-                    self.click = Some((m.action.clone(), m.hint.clone(), m.anywhere, Value::Null));
-                    self.click_once = m.once;
-                }
+                Section::MemberOf => self.member_of_ui(ui, editor, l, &mut out),
+                Section::Members(r) => self.members_ui(ui, editor, ds, r, !replaces_members, &mut out),
             }
-            self.map_mode_for = mode_on.map(|(k, i)| (sel.clone(), k, i));
-            self.hover = hover;
-            if focus.is_some() {
-                self.focus = focus;
-            }
-            self.inspecting = !list.is_empty();
+            spans.push((id, egui::Rangef::new(top, ui.cursor().top())));
         }
+        crate::panel_order::drop(ui, &ids, &spans);
+        // One map mode at a time: the members' just turned on puts a
+        // module's off, and one of a module's turned on puts it off.
+        if std::mem::take(&mut self.members_mode_new) {
+            mode_on = None;
+            self.aiming = None;
+        } else if mode_on.is_some() || self.aiming.is_some() {
+            self.members_mode = None;
+        }
+        self.map_mode_for = mode_on.map(|(k, i)| (sel.clone(), k, i));
+        // What a module's panel points at; the members list sets its own.
+        if !hover.is_empty() {
+            self.hover = hover;
+        }
+        if focus.is_some() {
+            self.focus = focus;
+        }
+        self.inspecting = !list.is_empty();
+        self.inspectors = cache;
         // A panel's "Add this key": into the tag table's new row, to type
         // its value there.
         if let Some(i) = out.iter().position(|c| c.action == "app.add_key") {
@@ -1618,160 +1786,204 @@ impl Props {
                 self.new_row = (k.to_string(), String::new());
             }
         }
-
-        // ---- preset form: main fields, then "More fields" (those with a
-        // value are shown with the main ones). Each block below is a
-        // collapsible section, remembered across selections.
-        if let Some(r) = preset.filter(|_| crate::theme::collapsible(ui, "props.fields", tr("Fields"), None, |_| {})) {
-            let has_value = |f: &&mapache_presets::Field| f.in_use(tags.keys().map(String::as_str));
-            let label_w = (ui.available_width() * 0.36).clamp(88.0, 132.0).floor();
-            // Fields that need a tag the object lacks (a tunnel's name on a
-            // street with no tunnel) stay out; a mixed value counts as there.
-            let tag = |k: &str| tags.get(k).map(|v| v.as_deref().unwrap_or("*"));
-            let mut main = editor.presets.fields(r);
-            main.retain(|f| f.applies(tag));
-            let mut more = editor.presets.more_fields(r);
-            more.retain(|f| f.applies(tag));
-            let (used, unused): (Vec<_>, Vec<_>) = more.into_iter().partition(has_value);
-            main.extend(used);
-            if !main.is_empty() {
-                for f in &main {
-                    self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
-                }
-            }
-            if !unused.is_empty() {
-                let open = crate::theme::is_open("props.more_fields", false);
-                let r = egui::CollapsingHeader::new(trf("More fields ({n})", &[("n", &unused.len())])).id_salt("more_fields").open(Some(open)).show(ui, |ui| {
-                    for f in &unused {
-                        self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
-                    }
-                });
-                if r.header_response.clicked() {
-                    crate::theme::set_open("props.more_fields", !open);
-                }
-            }
-        }
-
-        // ---- tags: a compact two-column table (or key=value text)
-        let tags_open = crate::theme::collapsible(ui, "props.tags", tr("Tags"), Some(tags.len()), |ui| {
-                let t = ui.selectable_label(self.text_mode, crate::icons::icon("file-text")).on_hover_text(tr("Edit as text (key=value)"));
-                let g = ui.selectable_label(!self.text_mode, crate::icons::icon("table")).on_hover_text(tr("Table"));
-                if t.clicked() {
-                    self.text_mode = true;
-                    self.text = tags_text(&tags);
-                }
-                if g.clicked() {
-                    self.text_mode = false;
-                }
-        });
-        if tags_open {
-            if self.text_mode {
-                self.tags_text_ui(ui, &tags, &mut out);
-            } else {
-                self.tags_table_ui(ui, editor, ds, &tags, &mut out);
-            }
-        }
-
-        // ---- details
-        if sel.len() == 1 {
-            let p = sel[0];
-            // ---- relations it belongs to
-            let rels = ds.relations_of(p);
-            let mut toggle_add = false;
-            let mut parents = false;
-            let on_server = ds.server.is_some() && ds.osm_id(p).id > 0;
-            let member_of_open = crate::theme::collapsible(ui, "props.member_of", tr("Member of"), Some(rels.len()), |ui| {
-                if ui.small_button(icons::with("plus", tr("Add to relation…"))).clicked() {
-                    toggle_add = true;
-                }
-                if on_server && crate::theme::icon_button(ui, "cloud-download").on_hover_text(tr("Download the ways and relations that use it")).clicked() {
-                    parents = true;
-                }
-            });
-            if parents {
-                out.push(ActionCall::new("osm.download_referrers", json!({ "ids": [ds.osm_id(p).to_string()] })));
-            }
-            if toggle_add {
-                self.add_rel = if self.add_rel.is_some() { None } else { Some((String::new(), String::new())) };
-            }
-            for &r in rels.iter().filter(|_| member_of_open) {
-                let rp = Prim::Relation(r);
-                let positions: Vec<usize> = ds.relation(r).members.iter().enumerate().filter(|(_, mm)| mm.prim == p).map(|(i, _)| i).collect();
-                for i in positions {
-                    // ✕ at the right first; the relation and role share the
-                    // rest, cut with "…".
-                    let w = ui.available_width();
-                    ui.allocate_ui_with_layout(egui::vec2(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::theme::icon_button(ui, "x").on_hover_text(tr("Remove from this relation")).clicked() {
-                            out.push(ActionCall::new("relation.remove_member", json!({ "relation": ds.osm_id(rp).to_string(), "index": i })));
-                        }
-                        let role = ds.str(ds.relation(r).members[i].role);
-                        let role = if role.is_empty() { tr("no role").to_string() } else { role.to_string() };
-                        let rest = ui.available_width().max(0.0);
-                        ui.allocate_ui_with_layout(egui::vec2(rest, crate::theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_max_width(rest);
-                            let name = relation_label(editor, ds, r);
-                            ui.label(RichText::new(icons::icon(icons::relation(ds, rp))).weak());
-                            let link = egui::Label::new(RichText::new(&name).color(ui.visuals().hyperlink_color)).truncate().selectable(false).sense(egui::Sense::click());
-                            if ui.add(link).on_hover_text(format!("{name}\n{}", tr("Select the relation"))).clicked() {
-                                out.push(crate::map::select(ds, &[rp]));
-                            }
-                            ui.add(egui::Label::new(RichText::new(role).weak()).truncate());
-                        });
-                    });
-                }
-            }
-            if let (Some((q, role)), true) = (&mut self.add_rel, member_of_open) {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(q).hint_text(tr("Find a relation by name, ref or type")).desired_width(ui.available_width() - 90.0));
-                        ui.add(egui::TextEdit::singleline(role).hint_text(tr("role")).desired_width(80.0));
-                    });
-                    let ql = crate::i18n::Search::new(q);
-                    // Relations nearby first: those of the selection's neighbours.
-                    let mut near: Vec<mapache_core::RelIdx> = Vec::new();
-                    for &sp in sel.iter().take(50) {
-                        let ns: Vec<_> = match sp {
-                            Prim::Way(w) => ds.way(w).nodes.clone(),
-                            Prim::Node(n) => vec![n],
-                            _ => vec![],
-                        };
-                        for n in ns {
-                            for w in ds.ways_of(n) {
-                                near.extend(ds.relations_of(Prim::Way(w)).iter().copied());
-                            }
-                        }
-                    }
-                    near.sort_unstable();
-                    near.dedup();
-                    let mut list: Vec<mapache_core::RelIdx> = near;
-                    if !ql.is_empty() {
-                        // Every relation that matches (the nearby ones among them).
-                        list = relations_found(&mut self.rel_found, editor, l, q).to_vec();
-                    }
-                    list.retain(|r| !sel.contains(&Prim::Relation(*r)));
-                    ui.scope(|ui| {
-                        if list.is_empty() {
-                            ui.label(RichText::new(if ql.is_empty() { tr("Type to search all relations") } else { tr("No relation matches") }).weak());
-                        }
-                        for r in list.into_iter().take(60) {
-                            if ui.selectable_label(false, relation_label(editor, ds, r)).clicked() {
-                                let ids: Vec<String> = ds.id_strings(sel.iter().copied());
-                                out.push(ActionCall::new(
-                                    "relation.add_member",
-                                    json!({ "relation": ds.osm_id(Prim::Relation(r)).to_string(), "ids": ids, "role": role.trim() }),
-                                ));
-                            }
-                        }
-                    });
-                });
-            }
-            if let Prim::Relation(r) = p {
-                self.members_ui(ui, editor, ds, r, !replaces_members, &mut out);
-            }
-        }
         out
     }
+
+    /// Member of: the relations the selection belongs to (with several
+    /// objects, how many of them are in each, issue #47), to remove them
+    /// from one, add the others, or add them to another.
+    fn member_of_ui(&mut self, ui: &mut egui::Ui, editor: &Editor, l: &mapache_editor::Layer, out: &mut Vec<ActionCall>) {
+        let ds = &l.ds;
+        let sel = &l.selection;
+        let key = (l.uid, SelKey::of(ds.generation(), sel));
+        if self.member_of.as_ref().is_none_or(|c| c.0 != key) {
+            self.member_of = Some((key, member_of_rows(ds, sel)));
+        }
+        let Some(cache) = self.member_of.take() else { return };
+        let rows = &cache.1;
+        let many = sel.len() > 1;
+        let rels = rows.iter().filter(|w| w.first).count();
+        let mut parents = false;
+        let on_server = !many && ds.server.is_some() && ds.osm_id(sel[0]).id > 0;
+        let open = crate::theme::collapsible(ui, "props.member_of", tr("Member of"), Some(rels), |ui| {
+            crate::panel_order::grip(ui, "member_of");
+            if on_server && crate::theme::icon_button(ui, "cloud-download").on_hover_text(tr("Download the ways and relations that use it")).clicked() {
+                parents = true;
+            }
+        });
+        if parents {
+            out.push(ActionCall::new("osm.download_referrers", json!({ "ids": [ds.osm_id(sel[0]).to_string()] })));
+        }
+        // The selected objects not in relation `r`.
+        let missing = |r: mapache_core::RelIdx| {
+            let there: rustc_hash::FxHashSet<Prim> = ds.relation(r).members.iter().map(|m| m.prim).collect();
+            sel.iter().copied().filter(|p| !there.contains(p)).collect::<Vec<Prim>>()
+        };
+        // A selection of thousands can be in hundreds of relations.
+        const MAX_ROWS: usize = 100;
+        for row in rows.iter().filter(|_| open).take(MAX_ROWS) {
+            let (r, rp) = (row.rel, Prim::Relation(row.rel));
+            let rid = ds.osm_id(rp).to_string();
+            // ✕ (and +) at the right first; the relation, role and count
+            // share the rest, cut with "…".
+            let w = ui.available_width();
+            ui.allocate_ui_with_layout(egui::vec2(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let hint = if many { trn("Remove the {n} selected object from this relation", "Remove the {n} selected objects from this relation", row.count) } else { tr("Remove from this relation").to_string() };
+                if crate::theme::icon_button(ui, "x").on_hover_text(hint).clicked() {
+                    out.push(match &row.indices[..] {
+                        [i] => ActionCall::new("relation.remove_member", json!({ "relation": rid, "index": i })),
+                        ix => ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": ix })),
+                    });
+                }
+                let others = sel.len() - row.count;
+                if many && others > 0 {
+                    // Without a role: the user gives it (no role guessed).
+                    let hint = trn("Add the other {n} selected object", "Add the other {n} selected objects", others);
+                    if crate::theme::icon_button(ui, "plus").on_hover_text(hint).clicked() {
+                        let ids = ds.id_strings(missing(r));
+                        out.push(ActionCall::new("relation.add_member", json!({ "relation": rid, "ids": ids, "connect": true })));
+                    }
+                }
+                let mut role = match row.role {
+                    Some(x) if ds.str(x).is_empty() => tr("no role").to_string(),
+                    Some(x) => ds.str(x).to_string(),
+                    None => tr("mixed roles").to_string(),
+                };
+                if many {
+                    // TRANSLATORS: how many of the selected objects are in a relation.
+                    role = format!("{role} · {}", trf("{k} of {n}", &[("k", &row.count), ("n", &sel.len())]));
+                }
+                let rest = ui.available_width().max(0.0);
+                ui.allocate_ui_with_layout(egui::vec2(rest, crate::theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_max_width(rest);
+                    let name = relation_label(editor, ds, r);
+                    ui.label(RichText::new(icons::icon(icons::relation(ds, rp))).weak());
+                    let link = egui::Label::new(RichText::new(&name).color(ui.visuals().hyperlink_color)).truncate().selectable(false).sense(egui::Sense::click());
+                    // A link: a click selects it (a cut name shows whole on
+                    // hover).
+                    if ui.add(link).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        out.push(crate::map::select(ds, &[rp]));
+                    }
+                    ui.add(egui::Label::new(RichText::new(role).weak()).truncate());
+                });
+            });
+        }
+        if open && rows.len() > MAX_ROWS {
+            ui.label(crate::theme::hint(trn("and {n} more", "and {n} more", rows.len() - MAX_ROWS)));
+        }
+        if self.add_rel.0 != *sel {
+            self.add_rel = (sel.clone(), String::new(), String::new());
+        }
+        if open {
+            let (_, q, role) = &mut self.add_rel;
+            // Always there, under the relations it is in.
+            ui.add_space(crate::theme::space::M);
+            ui.label(crate::theme::strong(tr("Add to relation"), crate::theme::size::BODY));
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(q).hint_text(tr("Find a relation by name, ref or type")).desired_width(ui.available_width() - 90.0));
+                    ui.add(egui::TextEdit::singleline(role).hint_text(tr("role")).desired_width(80.0));
+                });
+                let ql = crate::i18n::Search::new(q);
+                // Relations nearby first: those of the selection's neighbours.
+                let mut near: Vec<mapache_core::RelIdx> = Vec::new();
+                for &sp in sel.iter().take(50) {
+                    let ns: Vec<_> = match sp {
+                        Prim::Way(w) => ds.way(w).nodes.clone(),
+                        Prim::Node(n) => vec![n],
+                        _ => vec![],
+                    };
+                    for n in ns {
+                        for w in ds.ways_of(n) {
+                            near.extend(ds.relations_of(Prim::Way(w)).iter().copied());
+                        }
+                    }
+                }
+                near.sort_unstable();
+                near.dedup();
+                let mut list: Vec<mapache_core::RelIdx> = near;
+                if !ql.is_empty() {
+                    // Every relation that matches (the nearby ones among them).
+                    list = relations_found(&mut self.rel_found, editor, l, q).to_vec();
+                }
+                list.retain(|r| !sel.contains(&Prim::Relation(*r)));
+                // How many of the selection each one has already.
+                let already: FxHashMap<mapache_core::RelIdx, usize> = rows.iter().map(|w| (w.rel, w.count)).collect();
+                ui.scope(|ui| {
+                    if list.is_empty() {
+                        ui.label(RichText::new(if ql.is_empty() { tr("Type to search all relations") } else { tr("No relation matches") }).weak());
+                    } else if ql.is_empty() {
+                        // Before a search: those of the objects around it.
+                        ui.add_space(crate::theme::space::XS);
+                        ui.label(crate::theme::hint(tr("Nearby relations")));
+                    }
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for r in list.into_iter().take(60) {
+                        let has = already.get(&r).copied().unwrap_or(0);
+                        let note = match has {
+                            0 => String::new(),
+                            _ if many => trf("{k} of {n} already in it", &[("k", &has), ("n", &sel.len())]),
+                            _ => tr("already in it").to_string(),
+                        };
+                        let mut b = crate::theme::list_row_note(ui, false, &relation_label(editor, ds, r), &note, false);
+                        if has == sel.len() {
+                            b = b.on_hover_text(trn("Already in it, so it goes in a second time", "All already in it, so they go in a second time", sel.len()));
+                        }
+                        if b.clicked() {
+                            // Only those not in it yet; all of them again
+                            // (a way on an out-and-back route) when they all are.
+                            let new = missing(r);
+                            let ids = ds.id_strings(if new.is_empty() { sel.clone() } else { new });
+                            out.push(ActionCall::new(
+                                "relation.add_member",
+                                json!({ "relation": ds.osm_id(Prim::Relation(r)).to_string(), "ids": ids, "role": role.trim(), "connect": true }),
+                            ));
+                        }
+                    }
+                });
+            });
+        }
+        self.member_of = Some(cache);
+    }
+}
+
+/// A relation the selection belongs to, as Member of shows it.
+struct MemberOfRow {
+    rel: mapache_core::RelIdx,
+    /// Where the selected objects are in it (each time).
+    indices: Vec<usize>,
+    /// How many of the selected objects are in it.
+    count: usize,
+    /// The role they have there (`None`: not all the same).
+    role: Option<mapache_core::Sym>,
+    /// The relation's first row (one object in it twice has two).
+    first: bool,
+}
+
+/// What `member_of_rows` found: for (layer, data and selection).
+type MemberOf = ((u64, SelKey), Vec<MemberOfRow>);
+
+/// The relations the selection belongs to, in the order they come up:
+/// one row per relation, or with one object selected, one per time it is
+/// in it (each with its own role, removed alone).
+fn member_of_rows(ds: &DataSet, sel: &[Prim]) -> Vec<MemberOfRow> {
+    let picked: rustc_hash::FxHashSet<Prim> = sel.iter().copied().collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let rels: Vec<mapache_core::RelIdx> = sel.iter().flat_map(|&p| ds.relations_of(p).iter().copied()).filter(|&r| seen.insert(r)).collect();
+    let mut out = Vec::new();
+    for r in rels {
+        let members = &ds.relation(r).members;
+        let indices: Vec<usize> = (0..members.len()).filter(|&i| picked.contains(&members[i].prim)).collect();
+        let Some(&i0) = indices.first() else { continue };
+        if sel.len() == 1 {
+            out.extend(indices.iter().map(|&i| MemberOfRow { rel: r, indices: vec![i], count: 1, role: Some(members[i].role), first: i == i0 }));
+            continue;
+        }
+        let count = indices.iter().map(|&i| members[i].prim).collect::<rustc_hash::FxHashSet<_>>().len();
+        let role = Some(members[i0].role).filter(|&x| indices.iter().all(|&i| members[i].role == x));
+        out.push(MemberOfRow { rel: r, indices, count, role, first: true });
+    }
+    out
 }
 
 /// The layer's relations whose label has `q` in it, kept in `found` until
@@ -1781,7 +1993,7 @@ fn relations_found<'a>(found: &'a mut Option<RelFound>, editor: &Editor, l: &map
     let key = (l.uid, ds.generation(), crate::i18n::current(), q.to_string());
     if found.as_ref().is_none_or(|c| c.0 != key) {
         let ql = crate::i18n::Search::new(q);
-        let list = ds.relation_indices().filter(|&r| ds.is_live(Prim::Relation(r)) && ql.finds(&relation_label(editor, ds, r))).collect();
+        let list = ds.relation_indices().filter(|&r| ds.is_live(Prim::Relation(r)) && ql.finds(&format!("{} {}", relation_label(editor, ds, r), ds.osm_id(Prim::Relation(r))))).collect();
         *found = Some((key, list));
     }
     found.as_ref().map_or(&[], |c| &c.1)
@@ -1800,18 +2012,28 @@ pub(crate) fn relation_kind(editor: &Editor, ds: &DataSet, p: Prim) -> String {
 fn relation_label(editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx) -> String {
     let rp = Prim::Relation(r);
     let kind = relation_kind(editor, ds, rp);
+    let id = ds.osm_id(rp);
     match ds.name_or_ref(rp) {
         Some(n) => format!("{n} · {kind}"),
-        None => format!("{kind} {}", ds.osm_id(rp)),
+        // Without name or ref: a new one's id (r-9) means nothing to
+        // anyone; one on the server's can be looked up.
+        None if id.id < 0 => trf("{kind} · new, no name", &[("kind", &kind)]),
+        None => trf("{kind} · no name ({id})", &[("kind", &kind), ("id", &id)]),
     }
 }
 
 impl Props {
-    /// A relation's members: role, order, remove; click selects one.
+    /// A relation's members: role, order, remove; a click shows one on the
+    /// map, a double click (or its right-click menu) selects it.
     fn members_ui(&mut self, ui: &mut egui::Ui, editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx, open: bool, out: &mut Vec<ActionCall>) {
+        use crate::members_list::{sent_by_order, sent_by_removing, Picked};
+        use mapache_tools::members as order_of;
         let rp = Prim::Relation(r);
         let rid = ds.osm_id(rp).to_string();
         let members = &ds.relation(r).members;
+        let n = members.len();
+        // The rows picked in the list, kept up with the data.
+        self.picked.get_or_insert_with(|| Picked::new(rp, ds.generation())).sync(rp, ds.generation(), n);
         // Folded when a module shows the members its own way (a route's
         // stops and ways); its own id, so folding one doesn't fold the other.
         let id = if open { "props.members" } else { "props.members.raw" };
@@ -1819,12 +2041,23 @@ impl Props {
         // routes): offered in the section's header, so it shows even when
         // the list is folded (e.g. under a route editor).
         let missing = ds.members_to_download(r).0.len();
-        // Sort them (points, ways end to end, relations) when that changes
-        // something.
-        let can_sort = editor.selection() == [rp] && editor.check("tool.sort_members").is_ok();
-        let mut sort = false;
-        let mut download = false;
-        let shown = crate::theme::collapsible_with(ui, id, tr("Members"), Some(members.len()), open, |ui| {
+        // Sort them (points, ways end to end, relations) and reverse them:
+        // always in view for a relation selected alone, greyed out when
+        // that changes nothing (hidden, it looked missing: issue #45).
+        let alone = editor.selection() == [rp];
+        let show_sort = alone && n >= 2;
+        let can_sort = show_sort && editor.check("tool.sort_members").is_ok();
+        let all_reversed = order_of::reversed(ds, members, &[]);
+        let can_reverse = show_sort && changes(&all_reversed);
+        let (mut sort, mut reverse, mut download) = (false, false, false);
+        // Edit on the map: for the relation selected alone, unless a module
+        // edits it its own way (a route's, the transport module's).
+        if self.members_mode.is_some_and(|m| m != rp) || !alone || !open {
+            self.members_mode = None;
+        }
+        let mut mode_on = self.members_mode.is_some();
+        let shown = crate::theme::collapsible_with(ui, id, tr("Members"), Some(n), open, |ui| {
+            crate::panel_order::grip(ui, "members");
             if missing > 0 {
                 let hover = crate::i18n::trn("{n} member not downloaded. Download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded. Download them (ways with their nodes; a route master's routes whole)", missing);
                 // TRANSLATORS: button in the Members header: members still to download.
@@ -1832,12 +2065,53 @@ impl Props {
                     download = true;
                 }
             }
-            if can_sort && ui.small_button(icons::with("arrow-down-wide-narrow", tr("Sort"))).on_hover_text(tr("Points first, then the ways end to end, then relations")).clicked() {
-                sort = true;
+            if show_sort {
+                let b = ui.add_enabled(can_sort, egui::Button::new(icons::with("arrow-down-wide-narrow", tr("Sort"))).small());
+                if b.on_hover_text(tr("Points first, then the ways end to end, then relations")).on_disabled_hover_text(tr("Sorting leaves them as they are (it chains the ways that meet at their ends)")).clicked() {
+                    sort = true;
+                }
+                let b = ui.add_enabled(can_reverse, egui::Button::new(icons::with("arrow-up-down", tr("Reverse"))).small());
+                if b.on_hover_text(tr("All the members in the opposite order (stops and platforms stay in front, roles as they are)")).on_disabled_hover_text(tr("Reversing leaves them as they are")).clicked() {
+                    reverse = true;
+                }
+            }
+            if alone && open && ui.add(egui::Button::selectable(mode_on, icons::icon("mouse-pointer-click")).small()).on_hover_text(tr("Edit on the map: a click on an object adds it, on a member takes it out")).clicked() {
+                mode_on = !mode_on;
             }
         });
+        match (mode_on, self.members_mode.is_some()) {
+            (true, false) => {
+                self.members_mode = Some(rp);
+                self.members_mode_new = true;
+            }
+            (false, true) => self.members_mode = None,
+            _ => {}
+        }
+        if self.members_mode.is_some() {
+            // A new member goes after the row picked (and the pick moves
+            // onto it, to go on from there); else where it joins, else at
+            // the end.
+            let after = self.picked.as_mut().filter(|p| p.rows.len() == 1).map(|p| {
+                let at = p.indices()[0] + 1;
+                p.expect_insert(at);
+                at
+            });
+            let hint = trf("Click an object to add it to the relation, a member to take it out · {back} undoes · Enter or Esc finishes", &[("back", &icons::shortcut("Backspace"))]);
+            let mut own = json!({ "relation": rid });
+            if let Some(at) = after {
+                own["index"] = json!(at);
+            }
+            self.click = Some(("relation.toggle_member".into(), hint, false, own));
+            self.click_once = false;
+        }
         if sort {
             out.push(ActionCall::new("tool.sort_members", json!({})));
+        }
+        if reverse {
+            out.push(ActionCall::new("relation.reverse_members", json!({ "relation": rid })));
+            if let Some(p) = &mut self.picked {
+                p.expect(sent_by_order(&all_reversed));
+            }
         }
         if download {
             out.push(ActionCall::new("relation.download_members", json!({ "ids": [rid] })));
@@ -1848,33 +2122,73 @@ impl Props {
         // How the ways follow each other (JOSM's continuity column), in
         // relations whose ways make a path or rings; in the others (a
         // route master, a stop area, a turn restriction…) order means none.
-        let chained = matches!(ds.tag(rp, "type"), Some("route" | "superroute" | "waterway" | "multipolygon" | "boundary" | "multilinestring"));
+        // A relation with no type yet (just made with Create relation) is
+        // read as a path: it is most often a route being put together.
+        // Worked out once per state of the data (thousands of members).
+        let chained = matches!(ds.tag(rp, "type").unwrap_or(""), "" | "route" | "superroute" | "waterway" | "multipolygon" | "boundary" | "multilinestring");
         let rings = matches!(ds.tag(rp, "type"), Some("multipolygon" | "boundary"));
-        let links = match (chained, rings) {
-            (true, true) => crate::continuity::rings(ds, members),
-            (true, false) => crate::continuity::continuity(ds, members),
-            _ => Vec::new(),
+        let key = (rp, ds.generation());
+        let links = match self.links.take() {
+            Some((k, l)) if k == key => l,
+            _ => match (chained, rings) {
+                (true, true) => crate::continuity::rings(ds, members),
+                (true, false) => crate::continuity::continuity(ds, members),
+                _ => Vec::new(),
+            },
         };
         let wide = crate::continuity::wide(&links);
+        // The row the list scrolls to (a warning's mark, the arrow keys).
+        let mut go: Option<usize> = None;
         if chained && !rings {
             use crate::continuity::Break;
             let gaps = links.iter().filter(|l| matches!(l.brk, Break::Gap { .. })).count();
             let branches = links.iter().filter(|l| l.branch_out.is_some()).count();
             let forks = links.iter().filter(|l| matches!(l.brk, Break::Fork { .. })).count();
-            let warn = |ui: &mut egui::Ui, text: String| ui.label(RichText::new(text).color(crate::theme::warning(ui)).size(crate::theme::size::SMALL));
+            let midways = links.iter().filter(|l| matches!(l.brk, Break::Midway { .. })).count();
+            // A click on a warning goes to its next mark (a long route's
+            // marks can be far down the list): the list scrolls to it, its
+            // row flashes, the map goes to it.
+            let last = self.went.filter(|(p, _)| *p == rp).map(|(_, i)| i);
+            let warn = |ui: &mut egui::Ui, text: String, kind: &dyn Fn(&crate::continuity::Link) -> bool| {
+                let rows: Vec<usize> = links.iter().enumerate().filter(|(_, l)| kind(l)).map(|(i, _)| i).collect();
+                let hint = if rows.len() > 1 { tr("Click to go to the next one, in the list and on the map") } else { tr("Click to go to it, in the list and on the map") };
+                let r = ui.add(egui::Label::new(RichText::new(text).color(crate::theme::warning(ui)).size(crate::theme::size::SMALL)).selectable(false).sense(egui::Sense::click())).on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand);
+                r.clicked().then(|| rows.iter().copied().find(|&i| last.is_none_or(|l| i > l)).or(rows.first().copied())).flatten()
+            };
             if gaps > 0 {
-                warn(ui, crate::i18n::trn("⚠ {n} gap between ways (red cut)", "⚠ {n} gaps between ways (red cuts)", gaps));
+                go = go.or(warn(ui, crate::i18n::trn("⚠ {n} gap between ways (red cut)", "⚠ {n} gaps between ways (red cuts)", gaps), &|l| matches!(l.brk, Break::Gap { .. })));
             }
             if branches > 0 {
-                warn(ui, crate::i18n::trn("⚠ {n} branch that leads nowhere (orange, on the side)", "⚠ {n} branches that lead nowhere (orange, on the side)", branches));
+                go = go.or(warn(ui, crate::i18n::trn("⚠ {n} branch that leads nowhere (orange, on the side)", "⚠ {n} branches that lead nowhere (orange, on the side)", branches), &|l| l.branch_out.is_some()));
             }
             if forks > 0 {
-                warn(ui, crate::i18n::trn("⚠ {n} way starts in the middle of another (orange dot)", "⚠ {n} ways start in the middle of others (orange dots)", forks));
+                go = go.or(warn(ui, crate::i18n::trn("⚠ {n} way starts in the middle of another (orange dot)", "⚠ {n} ways start in the middle of others (orange dots)", forks), &|l| matches!(l.brk, Break::Fork { .. })));
             }
-            if gaps + branches + forks > 0 {
-                ui.label(crate::theme::hint(tr("Click a mark in the line to see it on the map and fix it")));
+            if midways > 0 {
+                go = go.or(warn(ui, crate::i18n::trn("⚠ {n} way to split where the route goes on along it (orange cut)", "⚠ {n} ways to split where the route goes on along them (orange cuts)", midways), &|l| matches!(l.brk, Break::Midway { .. })));
+            }
+            if gaps + branches + forks + midways > 0 {
+                ui.label(crate::theme::hint(tr("Click a warning to go to its mark. Click a mark to see it on the map and fix it")));
+            }
+            if let Some(i) = go {
+                self.went = Some((rp, i));
+                self.focus = Some(crate::continuity::about(members, &links[i]));
+                self.moved = Some((rp, i, i, std::time::Instant::now()));
             }
         }
+        // The list takes the keyboard once a row is clicked: the arrows,
+        // Delete and Enter are its own then, not the map's.
+        let list_id = egui::Id::unique(("members-list", rp));
+        self.members_list = Some(list_id);
+        if ui.memory(|m| m.has_focus(list_id)) {
+            ui.memory_mut(|m| m.set_focus_lock_filter(list_id, egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true }));
+            if let Some(i) = self.member_keys(ui, ds, r, &rid, list_id, out) {
+                go = Some(i);
+                // Keys don't move the map: the member lights up on it.
+                self.hover = vec![members[i].prim];
+            }
+        }
+        self.members_bar(ui, editor, ds, r, &rid, out);
         // A route's gaps can be closed by routing (the transport module):
         // the member after each gap → its number among the route's gaps.
         let fillable: Vec<usize> = if editor.selection() == [rp] && editor.check("tool.pt_fill_gaps").is_ok() {
@@ -1901,15 +2215,43 @@ impl Props {
             };
             ui.label(crate::theme::hint(text));
         }
-        let n = members.len();
+        let picked: Vec<usize> = self.picked.as_ref().map(|p| p.indices()).unwrap_or_default();
+        // The picked members on the map, apart from the one under the pointer.
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.picked_prims = picked.iter().map(|&i| members[i].prim).filter(|&p| ds.is_live(p) && seen.insert(p)).collect();
+        // A click on a row (or its name): (row, right click).
+        let mut clicked: Option<(usize, bool)> = None;
+        let top = ui.cursor().top();
         // All members, in the panel's own scroll (only the rows on screen
         // are drawn, so long routes stay fast).
-        crate::theme::virtual_rows(ui, crate::theme::ROW, n, |ui, i| {
+        crate::theme::virtual_rows_to(ui, crate::theme::ROW, n, go, |ui, i| {
                 let m = members[i];
+                let is_picked = picked.binary_search(&i).is_ok();
                 let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), crate::theme::ROW));
+                // The row picks the member (its name too, below); its right
+                // click offers what can be done with the picked ones. Taken
+                // before the row's widgets, which keep their own clicks.
+                let row_resp = ui.interact(row, ui.scope_id().with(("member-row", i)), egui::Sense::click());
+                if row_resp.secondary_clicked() {
+                    clicked = Some((i, true));
+                }
+                let them: &[usize] = if is_picked { &picked } else { std::slice::from_ref(&i) };
+                // The menu is drawn every frame; what it did, the pick follows.
+                if let (Some(sent), Some(p)) = (member_menu(&row_resp, ds, r, i, them, out), &mut self.picked) {
+                    p.expect(sent);
+                }
+                if row_resp.double_clicked() && ds.is_live(m.prim) {
+                    out.push(crate::map::select(ds, &[m.prim]));
+                } else if row_resp.clicked() {
+                    clicked = Some((i, false));
+                }
+                if is_picked {
+                    ui.painter().rect_filled(row, crate::theme::ROW_RADIUS, accent.gamma_multiply(0.35));
+                }
                 // The member under the pointer lights up on the map (a mark
                 // in the continuity column, below, shows its own place).
-                if ui.rect_contains_pointer(row) && ds.is_live(m.prim) {
+                let hovered = ui.rect_contains_pointer(row);
+                if hovered && ds.is_live(m.prim) {
                     ui.painter().rect_filled(row, crate::theme::ROW_RADIUS, ui.visuals().widgets.hovered.weak_bg_fill);
                     self.hover = vec![m.prim];
                 }
@@ -1925,11 +2267,32 @@ impl Props {
                     if !c.hover.is_empty() {
                         self.hover = c.hover;
                     }
+                    if let Some((a, b)) = c.gap {
+                        let at = |n| {
+                            let p = ds.coord(n);
+                            [p.lat(), p.lon()]
+                        };
+                        self.gap_mark = Some(mapache_editor::module::Mark::Gap { from: at(a), to: at(b) });
+                    }
                     if c.focus.is_some() {
                         self.focus = c.focus;
                     }
+                    if c.fit.is_some() {
+                        self.fit = c.fit;
+                    }
                     match c.fix {
-                        Some(crate::continuity::Fix::Remove(ix)) => out.push(ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": ix }))),
+                        Some(crate::continuity::Fix::Remove(ix)) => {
+                            if let Some(p) = &mut self.picked {
+                                p.expect(sent_by_removing(n, &ix));
+                            }
+                            out.push(ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": ix })));
+                        }
+                        Some(crate::continuity::Fix::Split { way, at }) => {
+                            // Split it, and back to the relation.
+                            out.push(crate::map::select(ds, &[Prim::Node(at), members[way].prim]));
+                            out.push(ActionCall::new("tool.split_way", json!({})));
+                            out.push(crate::map::select(ds, &[rp]));
+                        }
                         Some(crate::continuity::Fix::MoveHere(from)) => {
                             out.push(ActionCall::new("relation.move_member", json!({ "relation": rid, "from": from, "to": i })));
                             self.moved = Some((rp, i, from, std::time::Instant::now()));
@@ -1942,16 +2305,18 @@ impl Props {
                     }
                     let icon = icons::prim(ds, m.prim);
                     ui.label(RichText::new(icons::icon(icon)).weak());
-                    // Role: edited in place, saved on Enter or leaving the field.
+                    // Role: edited in place, saved on Enter or leaving the
+                    // field (Enter in the list opens it).
+                    let role_id = egui::Id::unique(("member-role", rp, i));
                     let editing = matches!(&self.role_edit, Some((p, j, _)) if *p == rp && *j == i);
                     if !editing {
                         let role = ds.str(m.role).to_string();
-                        let resp = ui.add(egui::TextEdit::singleline(&mut role.clone()).desired_width(70.0).hint_text(tr("role")));
+                        let resp = ui.add(egui::TextEdit::singleline(&mut role.clone()).id(role_id).desired_width(70.0).hint_text(tr("role")));
                         if resp.gained_focus() || resp.has_focus() {
                             self.role_edit = Some((rp, i, role));
                         }
                     } else if let Some((_, _, text)) = &mut self.role_edit {
-                        let resp = ui.add(egui::TextEdit::singleline(text).desired_width(70.0).hint_text(tr("role")));
+                        let resp = ui.add(egui::TextEdit::singleline(text).id(role_id).desired_width(70.0).hint_text(tr("role")));
                         if resp.lost_focus() {
                             if text.trim() != ds.str(m.role) {
                                 out.push(ActionCall::new("relation.set_role", json!({ "relation": rid, "index": i, "role": text.trim() })));
@@ -1967,18 +2332,30 @@ impl Props {
                         ds.osm_id(m.prim).to_string()
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let b = |s: &str| egui::Button::new(icons::icon(s)).frame(false);
-                        if ui.add(b("x")).on_hover_text(tr("Remove member")).clicked() {
-                            out.push(ActionCall::new("relation.remove_member", json!({ "relation": rid, "index": i })));
-                        }
-                        if ui.add_enabled(i + 1 < n, b("chevron-down")).on_hover_text(tr("Move down")).clicked() {
-                            out.push(ActionCall::new("relation.move_member", json!({ "relation": rid, "from": i, "to": i + 1 })));
-                            self.moved = Some((rp, i + 1, i, std::time::Instant::now()));
-                        }
-                        if ui.add_enabled(i > 0, b("chevron-up")).on_hover_text(tr("Move up")).clicked() {
-                            out.push(ActionCall::new("relation.move_member", json!({ "relation": rid, "from": i, "to": i - 1 })));
-                            self.moved = Some((rp, i - 1, i, std::time::Instant::now()));
+                        // Icons as in the bar above.
+                        ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                        // The row's own buttons, on the row under the
+                        // pointer and the picked one: the name gets the
+                        // room on the others. With several picked, the
+                        // bar above acts on them all and the rows have none.
+                        if (hovered || is_picked) && picked.len() < 2 {
+                            if crate::theme::row_icon_button_if(ui, true, "x").on_hover_text(tr("Remove member")).clicked() {
+                                if let Some(p) = &mut self.picked {
+                                    p.expect(sent_by_removing(n, &[i]));
+                                }
+                                out.push(ActionCall::new("relation.remove_member", json!({ "relation": rid, "index": i })));
+                            }
+                            for (up, icon, text) in [(false, "chevron-down", tr("Move down")), (true, "chevron-up", tr("Move up"))] {
+                                let order = order_of::shifted(n, &[i], up);
+                                if crate::theme::row_icon_button_if(ui, order.is_some(), icon).on_hover_text(text).clicked() {
+                                    if let (Some(order), Some(p)) = (order, &mut self.picked) {
+                                        let to = if up { i - 1 } else { i + 1 };
+                                        p.expect(sent_by_order(&order));
+                                        self.moved = Some((rp, to, i, std::time::Instant::now()));
+                                    }
+                                    out.push(ActionCall::new("relation.shift_members", json!({ "relation": rid, "indices": [i], "by": if up { -1 } else { 1 } })));
+                                }
+                            }
                         }
                         // The name gets exactly the room left of the buttons,
                         // cut with "…" (whole on hover).
@@ -1989,8 +2366,23 @@ impl Props {
                             ui.set_max_width(w);
                             let text = egui::Label::new(RichText::new(&label).color(color)).truncate();
                             if live {
-                                if ui.add(text.selectable(false).sense(egui::Sense::click())).on_hover_text(format!("{label}\n{}", tr("Select this member"))).clicked() {
+                                // A click picks it and shows it on the map,
+                                // the relation still selected; a double
+                                // click selects it.
+                                // No hint of its own: cut with "…", the name shows whole
+                                // on hover.
+                                let resp = ui.add(text.selectable(false).sense(egui::Sense::click()));
+                                // The menu is drawn every frame; what it did, the pick follows.
+                                if let (Some(sent), Some(p)) = (member_menu(&resp, ds, r, i, them, out), &mut self.picked) {
+                                    p.expect(sent);
+                                }
+                                if resp.secondary_clicked() {
+                                    clicked = Some((i, true));
+                                }
+                                if resp.double_clicked() {
                                     out.push(crate::map::select(ds, &[m.prim]));
+                                } else if resp.clicked() {
+                                    clicked = Some((i, false));
                                 }
                             } else {
                                 ui.add(text).on_hover_text(tr("Not downloaded. Use Download above the members, or download the area"));
@@ -1999,9 +2391,289 @@ impl Props {
                     });
                 });
         });
+        // The list holds the keyboard focus (for its keys) once a row is
+        // clicked; it must say so every frame to keep it.
+        let area = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), top..=ui.cursor().top().max(top));
+        ui.interact(area, list_id, egui::Sense::focusable_noninteractive());
+        if let Some((i, right)) = clicked {
+            let mods = ui.input(|x| x.modifiers);
+            if let Some(p) = &mut self.picked {
+                if !right {
+                    p.click(i, mods.shift, mods.command);
+                } else if !p.rows.contains(&i) {
+                    // A right click on a row not picked picks it alone:
+                    // the menu acts on it.
+                    p.click(i, false, false);
+                }
+            }
+            // The map stays: a click on the row's place in the line on the
+            // left (the continuity column) frames it.
+            ui.memory_mut(|m| m.request_focus(list_id));
+        }
+        self.links = Some((key, links));
+    }
+
+    /// Relation `rel`'s members edited on the map (a test hook).
+    pub fn edit_members_on_map(&mut self, rel: Prim) {
+        self.members_mode = Some(rel);
+        self.members_mode_new = true;
+    }
+
+    /// Rows picked in relation `rel`'s members list (a test hook).
+    pub fn pick_members(&mut self, rel: Prim, generation: u64, rows: &[usize]) {
+        let mut p = crate::members_list::Picked::new(rel, generation);
+        for (k, &i) in rows.iter().enumerate() {
+            p.click(i, false, k > 0);
+        }
+        self.picked = Some(p);
+    }
+
+    /// The keys of the members list while it holds the keyboard: the row
+    /// to bring into view, if one.
+    fn member_keys(&mut self, ui: &mut egui::Ui, ds: &DataSet, r: mapache_core::RelIdx, rid: &str, list_id: egui::Id, out: &mut Vec<ActionCall>) -> Option<usize> {
+        use crate::members_list::{sent_by_order, sent_by_removing};
+        use egui::{Key, Modifiers};
+        use mapache_tools::members as order_of;
+        let members = &ds.relation(r).members;
+        let n = members.len();
+        let rp = Prim::Relation(r);
+        let p = self.picked.as_mut()?;
+        let key = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+        // The most specific first: extra Shift and Alt match a plain key.
+        for (up, k) in [(true, Key::ArrowUp), (false, Key::ArrowDown)] {
+            let idx = p.indices();
+            if key(Modifiers::ALT | Modifiers::COMMAND, k) {
+                if idx.is_empty() {
+                    return None;
+                }
+                let order = order_of::to_end(n, &idx, up);
+                out.push(ActionCall::new("relation.move_members", json!({ "relation": rid, "indices": idx, "to": if up { 0 } else { n - idx.len() } })));
+                p.expect(sent_by_order(&order));
+                return Some(if up { 0 } else { n - 1 });
+            }
+            if key(Modifiers::ALT, k) {
+                let order = order_of::shifted(n, &idx, up)?;
+                out.push(ActionCall::new("relation.shift_members", json!({ "relation": rid, "indices": idx, "by": if up { -1 } else { 1 } })));
+                let to = order_of::positions(&order)[p.cursor];
+                p.expect(sent_by_order(&order));
+                return Some(to);
+            }
+            if key(Modifiers::SHIFT, k) {
+                p.step(up, true, n);
+                return Some(p.cursor);
+            }
+            if key(Modifiers::NONE, k) {
+                p.step(up, false, n);
+                return Some(p.cursor);
+            }
+        }
+        if key(Modifiers::COMMAND, Key::A) {
+            p.all(n);
+        }
+        if key(Modifiers::NONE, Key::Delete) || key(Modifiers::NONE, Key::Backspace) {
+            let idx = p.indices();
+            if !idx.is_empty() {
+                out.push(ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": idx })));
+                p.expect(sent_by_removing(n, &idx));
+            }
+        }
+        if key(Modifiers::COMMAND, Key::Enter) {
+            let prims: Vec<Prim> = p.rows.iter().map(|&i| members[i].prim).filter(|&x| ds.is_live(x)).collect();
+            if !prims.is_empty() {
+                out.push(crate::map::select(ds, &prims));
+            }
+        } else if key(Modifiers::NONE, Key::Enter) {
+            // Its role, typed in.
+            let at = p.cursor;
+            ui.memory_mut(|m| m.request_focus(egui::Id::unique(("member-role", rp, at))));
+        }
+        if key(Modifiers::NONE, Key::Escape) {
+            if p.rows.is_empty() {
+                ui.memory_mut(|m| m.surrender_focus(list_id));
+            } else {
+                p.rows.clear();
+                self.role_for = None;
+            }
+        }
+        None
+    }
+
+    /// What can be done with the picked members: how many, move, reverse,
+    /// give them a role, remove them, and more under "…".
+    fn members_bar(&mut self, ui: &mut egui::Ui, editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx, rid: &str, out: &mut Vec<ActionCall>) {
+        use crate::members_list::{sent_by_order, sent_by_removing};
+        use mapache_tools::members as order_of;
+        let members = &ds.relation(r).members;
+        let n = members.len();
+        let rp = Prim::Relation(r);
+        let idx = self.picked.as_ref().map(|p| p.indices()).unwrap_or_default();
+        if idx.is_empty() {
+            self.role_for = None;
+            return;
+        }
+        let up = order_of::shifted(n, &idx, true);
+        let down = order_of::shifted(n, &idx, false);
+        let rev = order_of::reversed(ds, members, &idx);
+        let prims: Vec<Prim> = idx.iter().map(|&i| members[i].prim).filter(|&x| ds.is_live(x)).collect();
+        // (the action, where it sends the rows)
+        let mut act: Option<(ActionCall, Vec<Option<usize>>)> = None;
+        let (mut role, mut zoom, mut select) = (false, false, false);
+        let shift = |order: &Option<Vec<usize>>, by: i32| order.as_ref().map(|o| (ActionCall::new("relation.shift_members", json!({ "relation": rid, "indices": idx, "by": by })), sent_by_order(o)));
+        ui.horizontal(|ui| {
+            ui.label(crate::theme::hint(trn("{n} selected", "{n} selected", idx.len())));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Each icon lit under the pointer, apart from the next.
+                ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+                let b = crate::theme::row_icon_button_if;
+                // Right to left: remove at the end; before it the map,
+                // the role, the order.
+                if b(ui, true, "x").on_hover_text(trn("Remove {n} member", "Remove {n} members", idx.len())).clicked() {
+                    act = Some((ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": idx })), sent_by_removing(n, &idx)));
+                }
+                if b(ui, !prims.is_empty(), "square-mouse-pointer").on_hover_text(tr("Select them on the map")).clicked() {
+                    select = true;
+                }
+                if b(ui, !prims.is_empty(), "scan-search").on_hover_text(tr("Zoom to them")).clicked() {
+                    zoom = true;
+                }
+                if b(ui, true, "tag").on_hover_text(tr("Give them a role")).clicked() {
+                    role = true;
+                }
+                let can_rev = changes(&rev);
+                if b(ui, can_rev, "arrow-up-down").on_hover_text(tr("Reverse order")).on_disabled_hover_text(tr("Reversing leaves them as they are")).clicked() {
+                    act = Some((ActionCall::new("relation.reverse_members", json!({ "relation": rid, "indices": idx })), sent_by_order(&rev)));
+                }
+                for (top, icon, text) in [(false, "arrow-down-to-line", tr("To the bottom")), (true, "arrow-up-to-line", tr("To the top"))] {
+                    let order = order_of::to_end(n, &idx, top);
+                    if b(ui, changes(&order), icon).on_hover_text(text).clicked() {
+                        let call = ActionCall::new("relation.move_members", json!({ "relation": rid, "indices": idx, "to": if top { 0 } else { n - idx.len() } }));
+                        act = Some((call, sent_by_order(&order)));
+                    }
+                }
+                if b(ui, down.is_some(), "chevron-down").on_hover_text(tr("Move down")).clicked() {
+                    act = shift(&down, 1);
+                }
+                if b(ui, up.is_some(), "chevron-up").on_hover_text(tr("Move up")).clicked() {
+                    act = shift(&up, -1);
+                }
+            });
+        });
+        if let Some((call, sent)) = act {
+            out.push(call);
+            if let Some(p) = &mut self.picked {
+                p.expect(sent);
+            }
+        }
+        if zoom {
+            self.fit = Some(prims.clone());
+        }
+        if select {
+            out.push(crate::map::select(ds, &prims));
+        }
+        let field = egui::Id::unique(("members-role", rp));
+        if role {
+            self.role_for = if self.role_for.is_some() { None } else { Some(String::new()) };
+            ui.memory_mut(|m| m.request_focus(field));
+        }
+        let Some(text) = &mut self.role_for else { return };
+        // The roles to offer: the preset's for this relation, then those
+        // the relation uses.
+        let mut offer: Vec<String> = editor.presets.match_prim(ds, rp).map(|x| editor.presets.get(x).roles.iter().map(|r| r.role.clone()).collect()).unwrap_or_default();
+        for m in members {
+            let x = ds.str(m.role);
+            if !x.is_empty() && !offer.iter().any(|o| o == x) {
+                offer.push(x.to_string());
+            }
+        }
+        let mut give: Option<String> = None;
+        let mut close = false;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let f = ui.add(egui::TextEdit::singleline(text).id(field).hint_text(tr("role")).desired_width((ui.available_width() - 110.0).max(60.0)));
+                if f.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    give = Some(text.trim().to_string());
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) && f.has_focus() {
+                    close = true;
+                }
+                if ui.small_button(tr("Set role")).clicked() {
+                    give = Some(text.trim().to_string());
+                }
+                if crate::theme::icon_button(ui, "x").on_hover_text(tr("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for o in offer.iter().take(16) {
+                    if ui.small_button(o).clicked() {
+                        give = Some(o.clone());
+                    }
+                }
+                if ui.small_button(tr("(no role)")).clicked() {
+                    give = Some(String::new());
+                }
+            });
+        });
+        if let Some(role) = give {
+            out.push(ActionCall::new("relation.set_roles", json!({ "relation": rid, "indices": idx, "role": role })));
+            if let Some(p) = &mut self.picked {
+                p.expect(sent_by_order(&(0..n).collect::<Vec<_>>()));
+            }
+            close = true;
+        }
+        if close {
+            self.role_for = None;
+        }
     }
 }
 
+/// Whether putting the members in `order` changes it.
+fn changes(order: &[usize]) -> bool {
+    order.iter().enumerate().any(|(k, &i)| k != i)
+}
+
+/// A member row's right-click menu, for the members picked (`them`, this
+/// one when it isn't picked): select them on the map (leaving the
+/// relation); sort from this one down (those above stay as they are, the
+/// ways below go on from the last way above; for a route that crosses
+/// itself, after putting the right way in place by hand); with several,
+/// reverse their order and remove them. Where its action sends the rows,
+/// for the list's pick.
+fn member_menu(resp: &egui::Response, ds: &DataSet, r: mapache_core::RelIdx, i: usize, them: &[usize], out: &mut Vec<ActionCall>) -> Option<Vec<Option<usize>>> {
+    let mut sent = None;
+    resp.context_menu(|ui| {
+        let members = &ds.relation(r).members;
+        let rid = ds.osm_id(Prim::Relation(r)).to_string();
+        let prims: Vec<Prim> = them.iter().map(|&j| members[j].prim).filter(|&x| ds.is_live(x)).collect();
+        let text = if them.len() > 1 { tr("Select them on the map") } else { tr("Select this member") };
+        if ui.add_enabled(!prims.is_empty(), egui::Button::new(icons::with("square-mouse-pointer", text))).clicked() {
+            out.push(crate::map::select(ds, &prims));
+            ui.close();
+        }
+        // Worked out only while the menu is open.
+        let changed = mapache_tools::SortMembers::sorted(ds, r, i) != *members;
+        let b = ui.add_enabled(changed, egui::Button::new(icons::with("arrow-down-wide-narrow", tr("Sort from here"))));
+        let b = b.on_hover_text(tr("This member and those below it, going on from the ways above (those above stay as they are)")).on_disabled_hover_text(tr("From here down, sorting leaves them as they are (it chains the ways that meet at their ends)"));
+        if b.clicked() {
+            out.push(ActionCall::new("tool.sort_members", json!({ "from": i })));
+            ui.close();
+        }
+        if them.len() > 1 {
+            let order = mapache_tools::members::reversed(ds, members, them);
+            if ui.add_enabled(changes(&order), egui::Button::new(icons::with("arrow-up-down", tr("Reverse their order")))).clicked() {
+                out.push(ActionCall::new("relation.reverse_members", json!({ "relation": rid, "indices": them })));
+                sent = Some(crate::members_list::sent_by_order(&order));
+                ui.close();
+            }
+            if ui.button(icons::with("x", &trn("Remove {n} member", "Remove {n} members", them.len()))).clicked() {
+                out.push(ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": them })));
+                sent = Some(crate::members_list::sent_by_removing(members.len(), them));
+                ui.close();
+            }
+        }
+    });
+    sent
+}
 
 /// A module's text: whole if it has a translation, else phrase by phrase
 /// ("2 ways, 340 m · against a one-way street").
@@ -2063,10 +2735,13 @@ fn panel_row(ui: &mut egui::Ui, row: &mapache_editor::module::Row, ds: &mapache_
 /// (double-click selects them).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn inspector(ui: &mut egui::Ui, k: usize, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>, onto: bool) {
+fn inspector(ui: &mut egui::Ui, section: &str, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>, onto: bool) {
     // The title like any other section's; once open, its panel and its
     // lists framed as one block.
-    let open = crate::theme::collapsible(ui, &format!("props.inspector.{k}"), tr_msg(&ins.title), None, |ui| {
+    // Open or folded by its title (English): each module's panel its own,
+    // whichever others show beside it.
+    let open = crate::theme::collapsible(ui, &format!("props.inspector.{}", ins.title), tr_msg(&ins.title), None, |ui| {
+        crate::panel_order::grip(ui, section);
         if let Some(b) = &ins.corner {
             if ui.add_enabled(b.enabled, egui::Button::new(crate::icons::with(b.icon, &tr(&b.label))).small()).clicked() {
                 out.push(ActionCall::new(&b.action, b.params.clone()));
@@ -2554,6 +3229,24 @@ mod tests {
         assert_eq!(implied.get("oneway").map(String::as_str), Some("highway=motorway"));
         assert!(!implied.contains_key("foot"), "foot=yes isn't what it implies");
         assert_eq!(often, ["ref", "lanes", "toll=yes", "oneway:bicycle"]);
+    }
+
+    #[test]
+    fn member_of_counts_the_selected_objects_in_each_relation() {
+        let mut b = mapache_core::testkit::Builder::new();
+        let n: Vec<NodeIdx> = (0..4).map(|i| b.node(0.0, i as f64 * 0.001, &[])).collect();
+        let ways: Vec<Prim> = (0..3).map(|i| Prim::Way(b.way(&[n[i], n[i + 1]], &[]))).collect();
+        // The first way twice (out and back), with another role the second time.
+        let route = b.rel(&[(ways[0], ""), (ways[1], ""), (ways[0], "backward")], &[("type", "route")]);
+        let area = b.rel(&[(ways[2], "outer")], &[("type", "multipolygon")]);
+        let ds = b.done();
+        let rows = member_of_rows(&ds, &ways);
+        let got: Vec<_> = rows.iter().map(|w| (w.rel, w.indices.clone(), w.count, w.role.map(|x| ds.str(x)), w.first)).collect();
+        assert_eq!(got, [(route, vec![0, 1, 2], 2, None, true), (area, vec![0], 1, Some("outer"), true)]);
+        // One object: one row each time it is in it.
+        let rows = member_of_rows(&ds, &ways[..1]);
+        let got: Vec<_> = rows.iter().map(|w| (w.indices.clone(), w.role.map(|x| ds.str(x)), w.first)).collect();
+        assert_eq!(got, [(vec![0], Some(""), true), (vec![2], Some("backward"), false)]);
     }
 
     #[test]

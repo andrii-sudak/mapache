@@ -111,18 +111,24 @@ necesita una acción además de los datos abiertos.
 | Insertar nodo en vía | `edit.insert_node` | `way` `index` [`node`] [`lat`] [`lon`] |  |
 | Quitar nodo de la vía | `edit.remove_node` | `way` `node` |  |
 | Prolongar vía | `edit.extend_way` | `way` `nodes` [`at_start`] |  |
+| Fusionar con | `edit.merge_into` | `target` [`ids`] [`force`] |  |
 | Pegar etiquetas | `edit.paste_tags` | `text` [`ids`] |  |
 | Copiar | `data.copy` |  |  |
 | Pegar | `edit.paste` | [`at`] |  |
 | Copiar etiquetas | `data.copy_tags` |  |  |
-| Añadir a relación | `relation.add_member` | `relation` [`ids`] [`role`] [`index`] |  |
+| Añadir a relación | `relation.add_member` | `relation` [`ids`] [`role`] [`index`] [`connect`] |  |
 | Quitar miembro de relación | `relation.remove_member` | `relation` `index` |  |
 | Cambiar rol de miembro | `relation.set_role` | `relation` `index` `role` |  |
 | Mover miembro de relación | `relation.move_member` | `relation` `from` `to` |  |
+| Poner rol a los miembros | `relation.set_roles` | `relation` `indices` `role` |  |
+| Mover miembros de la relación un puesto | `relation.shift_members` | `relation` `indices` `by` |  |
+| Invertir miembros de la relación | `relation.reverse_members` | `relation` [`indices`] |  |
 | Mover miembros de la relación | `relation.move_members` | `relation` `indices` `to` |  |
+| Añadir a la relación o quitar de ella | `relation.toggle_member` | `relation` `target` [`index`] |  |
 | Quitar miembros de la relación | `relation.remove_members` | `relation` `indices` |  |
 | Eliminar | `tool.delete` |  |  |
 | Purgar | `tool.purge` |  |  |
+| Fusionar con… | `tool.merge_into` |  |  |
 | Duplicar | `tool.duplicate` | [`east`] [`north`] |  |
 | Extraer punto | `tool.extract_point` |  |  |
 

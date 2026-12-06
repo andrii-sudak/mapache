@@ -135,6 +135,14 @@ otra) y Ctrl+⇧+V / ⇧⌘V pega solo las etiquetas sobre la selección.
   multipolígono.
 - **Otras.** Dividir, combinar, Extraer punto (E) y Purgar (quita objetos de
   la capa sin borrarlos de OSM).
+- **Fusionar con…** pasa las etiquetas del objeto seleccionado a otro en el
+  que haces clic en el mapa (Esc cancela); ese otro ocupa su lugar en sus
+  relaciones y el seleccionado se elimina. Sirve, por ejemplo, para un
+  refugio mapeado como punto que luego se dibujó con su contorno. Si la
+  fusión hace algo más que añadir etiquetas (valores que cambian, otro tipo,
+  problemas nuevos según las reglas de validación activas en su entorno),
+  te pregunta antes. Se puede fusionar un punto o una vía, no un nodo de una
+  vía ni una relación; el destino puede ser cualquier objeto.
 
 Las encuentras en la columna de herramientas, en el menú radial, en el menú
 Herramientas y con Ctrl+K / ⌘K. Las que tienen opciones se aplican al momento con los
@@ -146,9 +154,43 @@ aparece bajo la barra de escala, y la herramienta se rehace al instante.
 - **Relaciones** aparece bajo cada capa de datos, en la pestaña Capas, con las
   relaciones en forma de árbol. Un clic la selecciona, doble clic la encuadra
   y el botón de foco muestra solo esa. Al seleccionar una relación ves sus
-  miembros (puedes editar los roles, reordenarlos o usar **Ordenar
-  miembros**), con los huecos marcados en rojo. Cualquier objeto tiene
-  **Añadir a relación…**.
+  miembros (un clic en uno lo marca en la lista, un clic en su sitio de la
+  línea de la izquierda ajusta el mapa a él y doble clic lo selecciona;
+  puedes editar los roles,
+  reordenarlos o usar **Ordenar
+  miembros**), con los huecos marcados en rojo (en naranja si la ruta sigue
+  por una vía que no está dividida ahí, y la marca ofrece dividirla). Con
+  el puntero en cualquiera de los dos extremos de un hueco, en esa línea, el
+  mapa lo dibuja como una línea roja discontinua. Un
+  clic en un aviso encima de los miembros lleva a su siguiente marca, en la
+  lista y en el mapa.
+  **Miembro de** muestra las relaciones de la selección, también con varios
+  objetos: cuántos están en cada una, ✕ para sacarlos y + para añadir los
+  demás. Debajo, **Añadir a relación** busca una relación (antes de
+  escribir te ofrece las cercanas) y le añade los seleccionados que aún no
+  están; en una ruta pone las vías donde conectan. Con clic derecho en un miembro, **Ordenar desde
+  aquí** deja como están los de arriba y ordena los demás a continuación
+  (si una ruta se cruza consigo misma, pon a mano la vía correcta y ordena
+  desde la siguiente). **Invertir**, junto a **Ordenar**, pone todos los
+  miembros en orden inverso (las paradas de una ruta siguen delante y los
+  roles no cambian).
+- Para trabajar con varios miembros, haz clic en ellos en la lista (Mayús
+  para un tramo, Ctrl / ⌘ para añadir o quitar uno); en el mapa se ven en
+  ámbar. Una barra encima de la lista los sube o los baja, los lleva al
+  principio o al final, invierte su orden, les pone un rol, acerca el mapa
+  a ellos, los selecciona en el mapa o los quita. Con la lista
+  en uso, las flechas la recorren (Mayús para ir seleccionando), Alt / ⌥ +
+  flechas mueven los miembros seleccionados, Ctrl+Alt / ⌥⌘ + flechas los
+  llevan al principio o al final, Supr los quita, Intro edita el rol y Esc
+  borra la selección.
+- Para montar una relación sobre el mapa, activa el botón del puntero en la
+  cabecera de Miembros: cada clic en un objeto lo añade y cada clic en un
+  miembro lo saca. El miembro nuevo entra detrás del que tengas marcado en
+  la lista (y la marca pasa a él, así el siguiente va detrás); si no hay
+  ninguno marcado, una vía entra donde conecta con las de la ruta y lo demás
+  al final. Retroceso deshace el último clic, Intro o Esc terminan. Las rutas
+  tienen su propia forma de hacerlo en el módulo de transporte público
+  mientras está activo.
 - **Historial** (panel izquierdo, pestaña del reloj). Las ediciones de esta
   sesión. Haz clic en una para volver atrás o adelante hasta ese punto.
   **Historial** (H) muestra todas las versiones del objeto seleccionado en

@@ -2,7 +2,7 @@
 //! from the selection (their type comes from a preset or tags).
 
 use mapache_core::multipolygon::{join, ring_inside};
-use mapache_core::{Command, DataSet, Edit, Member, Prim, Sym, WayIdx};
+use mapache_core::{Command, DataSet, Edit, Member, NodeIdx, Prim, RelIdx, Sym, WayIdx};
 use serde_json::Value;
 
 use crate::{Category, Output, Tool, ToolInfo};
@@ -188,29 +188,39 @@ fn way_tags(ds: &DataSet, w: WayIdx) -> (Vec<(String, String)>, Vec<(String, Str
 /// relation editor): a public transport route's stops and platforms first
 /// (any kind, in their order), then points, then the ways chained end to
 /// end (a multipolygon's outer rings before its inner ones), then
-/// relations.
+/// relations. With `from` (a member's index) the members above it stay
+/// as they are and those from it down are sorted, their ways going on
+/// from the last way above (JOSM's "sort the selected members and all
+/// below"): where a route crosses itself and the sort takes the wrong
+/// way, put the right one in place and sort from the next.
 pub struct SortMembers;
 
 /// A PTv2 stop or platform role (`stop`, `platform_entry_only`…).
-fn stop_or_platform(role: &str) -> bool {
+pub(crate) fn stop_or_platform(role: &str) -> bool {
     role.starts_with("stop") || role.starts_with("platform")
 }
 
 impl SortMembers {
-    fn sorted(ds: &DataSet, r: mapache_core::RelIdx) -> Vec<Member> {
+    /// The relation's members sorted from `from` down (0: all of them).
+    pub fn sorted(ds: &DataSet, r: mapache_core::RelIdx, from: usize) -> Vec<Member> {
         let all = &ds.relation(r).members;
-        let mut out: Vec<Member> = all.iter().filter(|m| stop_or_platform(ds.str(m.role))).copied().collect();
-        let members: Vec<Member> = all.iter().filter(|m| !stop_or_platform(ds.str(m.role))).copied().collect();
+        let from = from.min(all.len());
+        let (above, below) = all.split_at(from);
+        let area = mapache_core::multipolygon::is_multipolygon(ds, r);
+        let after = chain_tip(ds, above, area);
+        let mut out: Vec<Member> = above.to_vec();
+        out.extend(below.iter().filter(|m| stop_or_platform(ds.str(m.role))));
+        let members: Vec<Member> = below.iter().filter(|m| !stop_or_platform(ds.str(m.role))).copied().collect();
         out.extend(members.iter().filter(|m| matches!(m.prim, Prim::Node(_))));
         let ways: Vec<Member> = members.iter().filter(|m| matches!(m.prim, Prim::Way(_))).copied().collect();
-        let groups: Vec<Vec<Member>> = if mapache_core::multipolygon::is_multipolygon(ds, r) {
+        let groups: Vec<Vec<Member>> = if area {
             let (inner, outer): (Vec<Member>, Vec<Member>) = ways.into_iter().partition(|m| ds.str(m.role) == "inner");
             vec![outer, inner]
         } else {
             vec![ways]
         };
         for g in groups {
-            out.extend(chain_members(ds, g));
+            out.extend(chain_members(ds, g, &after, area));
         }
         out.extend(members.iter().filter(|m| matches!(m.prim, Prim::Relation(_))).copied());
         out
@@ -224,36 +234,110 @@ impl SortMembers {
     }
 }
 
-/// Ways one after another where they meet: each chain starts at a way with
-/// a free end (else the first left), and grows from its last way's far
-/// end. Ways that meet nothing keep their order.
-fn chain_members(ds: &DataSet, ways: Vec<Member>) -> Vec<Member> {
-    let ends = |m: &Member| -> (mapache_core::NodeIdx, mapache_core::NodeIdx) {
-        let Prim::Way(w) = m.prim else { unreachable!() };
-        let n = &ds.way(w).nodes;
-        (n[0], n[n.len() - 1])
-    };
-    let usable: Vec<Member> = ways.iter().filter(|m| matches!(m.prim, Prim::Way(w) if ds.is_live(m.prim) && ds.way(w).nodes.len() >= 2)).copied().collect();
-    let mut rest: Vec<Member> = usable.clone();
+/// A way member as the chain sees it: its two ends, and, for a closed way
+/// (a roundabout, a loop) outside an area's rings, all its nodes, as it is
+/// joined at any of them (JOSM does so for roundabouts).
+struct Piece<'a> {
+    m: Member,
+    a: NodeIdx,
+    b: NodeIdx,
+    ring: Option<&'a [NodeIdx]>,
+}
+
+impl Piece<'_> {
+    fn touches(&self, n: NodeIdx) -> bool {
+        self.a == n || self.b == n || self.ring.is_some_and(|r| r.contains(&n))
+    }
+}
+
+/// The member as a piece of the chain, if it can be chained (a live way
+/// of two nodes or more). `area`: a multipolygon's, whose closed ways are
+/// rings of their own.
+fn piece<'a>(ds: &'a DataSet, m: &Member, area: bool) -> Option<Piece<'a>> {
+    let Prim::Way(w) = m.prim else { return None };
+    let n = &ds.way(w).nodes;
+    if !ds.is_live(m.prim) || n.len() < 2 {
+        return None;
+    }
+    let (a, b) = (n[0], n[n.len() - 1]);
+    Some(Piece { m: *m, a, b, ring: (a == b && !area).then_some(&n[..]) })
+}
+
+/// Where the chain goes on from a piece entered at `at`: its other end;
+/// out of a ring, the first of its nodes (but `at`) that a way left
+/// touches, in the members' order, else `at`.
+fn exit(rest: &[Piece], p: &Piece, at: NodeIdx) -> NodeIdx {
+    match p.ring {
+        Some(r) => rest.iter().find_map(|o| r.iter().copied().find(|&x| x != at && o.touches(x))).unwrap_or(at),
+        None if p.a == at => p.b,
+        None => p.a,
+    }
+}
+
+/// Where the ways below go on from, after these members: the far end of
+/// their last way (the one it doesn't share with the way before it), or
+/// both its ends when nothing before it says which; after a ring, its
+/// nodes (but where the way before it joins it).
+fn chain_tip(ds: &DataSet, members: &[Member], area: bool) -> Vec<NodeIdx> {
+    let mut ways = members.iter().rev().filter_map(|m| piece(ds, m, area));
+    let Some(last) = ways.next() else { return Vec::new() };
+    let before = ways.next();
+    if let Some(r) = last.ring {
+        let out: Vec<NodeIdx> = r.iter().copied().filter(|&x| !before.as_ref().is_some_and(|p| p.touches(x))).collect();
+        return if out.is_empty() { r.to_vec() } else { out };
+    }
+    match before {
+        Some(p) if p.touches(last.a) => vec![last.b],
+        Some(p) if p.touches(last.b) => vec![last.a],
+        _ => vec![last.a, last.b],
+    }
+}
+
+/// Ways one after another where they meet: the first chain starts at the
+/// first way touching a node of `after` (the tip of the ways above), the
+/// others at an open way with a free end (else the first left); each grows
+/// from its last way's far end, through rings at any of their nodes. Ways
+/// that meet nothing keep their order.
+fn chain_members(ds: &DataSet, ways: Vec<Member>, after: &[NodeIdx], area: bool) -> Vec<Member> {
+    let mut rest: Vec<Piece> = ways.iter().filter_map(|m| piece(ds, m, area)).collect();
+    let usable: Vec<Member> = rest.iter().map(|p| p.m).collect();
     let mut out = Vec::with_capacity(ways.len());
-    while !rest.is_empty() {
-        // A way with an end no other remaining way touches starts a chain.
-        let free_end = |m: &Member| {
-            let (a, b) = ends(m);
-            let touched = |n| rest.iter().any(|o| o.prim != m.prim && (ends(o).0 == n || ends(o).1 == n));
-            !touched(a) || !touched(b)
+    // Going on from the ways above: the first way that touches their tip,
+    // away from it.
+    let mut go_on = None;
+    if let Some(i) = rest.iter().position(|o| after.iter().any(|&n| o.touches(n))) {
+        let first = rest.remove(i);
+        let at = after.iter().copied().find(|&n| first.touches(n)).expect("touches one");
+        go_on = Some(exit(&rest, &first, at));
+        out.push(first.m);
+    }
+    while !rest.is_empty() || go_on.is_some() {
+        let mut tip = match go_on.take() {
+            Some(t) => t,
+            None => {
+                // An open way with an end no other remaining way touches
+                // starts a chain.
+                let free_end = |p: &Piece| {
+                    let touched = |n| rest.iter().any(|o| o.m.prim != p.m.prim && o.touches(n));
+                    p.ring.is_none() && (!touched(p.a) || !touched(p.b))
+                };
+                let start = rest.iter().position(free_end).unwrap_or(0);
+                let first = rest.remove(start);
+                // Grow from the end that isn't free (the chain goes that way).
+                let touched = |n| rest.iter().any(|o| o.touches(n));
+                let tip = match first.ring {
+                    Some(_) => exit(&rest, &first, first.a),
+                    None if touched(first.a) && !touched(first.b) => first.a,
+                    None => first.b,
+                };
+                out.push(first.m);
+                tip
+            }
         };
-        let start = rest.iter().position(free_end).unwrap_or(0);
-        let first = rest.remove(start);
-        // Grow from the end that isn't free (the chain goes that way).
-        let (a, b) = ends(&first);
-        let mut tip = if rest.iter().any(|o| ends(o).0 == a || ends(o).1 == a) && !rest.iter().any(|o| ends(o).0 == b || ends(o).1 == b) { a } else { b };
-        out.push(first);
-        while let Some(i) = rest.iter().position(|o| ends(o).0 == tip || ends(o).1 == tip) {
+        while let Some(i) = rest.iter().position(|o| o.touches(tip)) {
             let next = rest.remove(i);
-            let (s, e) = ends(&next);
-            tip = if s == tip { e } else { s };
-            out.push(next);
+            tip = exit(&rest, &next, tip);
+            out.push(next.m);
         }
     }
     // Deleted or empty ways stay, at the end, in their order.
@@ -279,19 +363,107 @@ impl Tool for SortMembers {
         if ds.relation(r).members.len() < 2 {
             return Err("The relation has fewer than two members".into());
         }
-        if Self::sorted(ds, r) == ds.relation(r).members {
+        if Self::sorted(ds, r, 0) == ds.relation(r).members {
             return Err("Its members are already in order".into());
         }
         Ok(())
     }
 
-    fn run(&self, ds: &mut DataSet, sel: &[Prim], _: &Value) -> Result<Output, String> {
-        self.check(ds, sel)?;
+    fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
         let r = Self::relation(sel)?;
-        let members = Self::sorted(ds, r);
+        let from = if params.get("from").is_some() { crate::u64_param(params, "from")? as usize } else { 0 };
+        if from >= ds.relation(r).members.len().max(1) {
+            return Err("The relation has no member there (they count from 0)".into());
+        }
+        let members = Self::sorted(ds, r, from);
+        if members == ds.relation(r).members {
+            return Err("Its members are already in order".into());
+        }
         let mut cmd = Command::new("Sort relation members");
         cmd.push(Edit::Members { rel: r, members });
         Ok(Output { command: cmd, select: Some(vec![Prim::Relation(r)]) })
+    }
+}
+
+/// Relations whose ways make a path in member order (a route, a
+/// waterway): new ways go where they join it (`connect_at`).
+pub fn ways_in_order(ds: &DataSet, r: RelIdx) -> bool {
+    matches!(ds.tag(Prim::Relation(r), "type"), Some("route" | "superroute" | "waterway" | "multilinestring"))
+}
+
+/// Where new members `new` go in relation `r` so that its path goes on
+/// through them, and in which order. When the relation's ways make a path
+/// and `new` are open ways that chain into one piece: the chain's order,
+/// and the one place where it joins the relation's ways (a gap it closes,
+/// joining the ways on both sides; after the last way; before the first),
+/// `None` where it joins nowhere or at several places (the end, then).
+/// Else `new` as given, and `None`.
+pub fn connect_at(ds: &DataSet, r: RelIdx, new: &[Prim]) -> (Option<usize>, Vec<Prim>) {
+    let given = (None, new.to_vec());
+    if !ways_in_order(ds, r) || new.is_empty() {
+        return given;
+    }
+    let members: Vec<Member> = new.iter().map(|&prim| Member { prim, role: Sym::EMPTY }).collect();
+    if !members.iter().all(|m| piece(ds, m, false).is_some_and(|p| p.ring.is_none())) {
+        return given;
+    }
+    // The new ways as one chain: its order and its two ends.
+    let chained = chain_members(ds, members, &[], false);
+    let ps: Vec<Piece> = chained.iter().filter_map(|m| piece(ds, m, false)).collect();
+    let (first, mut last) = match ps.get(1) {
+        Some(next) if next.touches(ps[0].b) => (ps[0].a, ps[0].b),
+        Some(next) if next.touches(ps[0].a) => (ps[0].b, ps[0].a),
+        Some(_) => return given,
+        None => (ps[0].a, ps[0].b),
+    };
+    for p in &ps[1..] {
+        last = match last {
+            x if x == p.a => p.b,
+            x if x == p.b => p.a,
+            _ => return given,
+        };
+    }
+    let order: Vec<Prim> = chained.iter().map(|m| m.prim).collect();
+    let all = &ds.relation(r).members;
+    let ways: Vec<(usize, Piece)> = all.iter().enumerate().filter_map(|(i, m)| piece(ds, m, false).map(|p| (i, p))).collect();
+    let Some(&(last_i, _)) = ways.last() else { return (None, order) };
+    // (where it goes, whether the chain goes there the other way round)
+    let mut fits: Vec<(usize, bool)> = Vec::new();
+    // After the last way, before the first: only where the path's end is
+    // known (one node; a way alone, or the one way after a gap, leaves
+    // both its ends open).
+    let tip = chain_tip(ds, all, false);
+    let tip: &[NodeIdx] = if tip.len() == 1 || ways.len() == 1 { &tip } else { &[] };
+    if tip.contains(&first) {
+        fits.push((last_i + 1, false));
+    } else if tip.contains(&last) {
+        fits.push((last_i + 1, true));
+    }
+    if ways.len() >= 2 {
+        // The first way's free end: the tip of the first two, backwards.
+        let head = chain_tip(ds, &[ways[1].1.m, ways[0].1.m], false);
+        let head: &[NodeIdx] = if head.len() == 1 { &head } else { &[] };
+        if head.contains(&last) {
+            fits.push((ways[0].0, false));
+        } else if head.contains(&first) {
+            fits.push((ways[0].0, true));
+        }
+    }
+    let joined = |p: &Piece, q: &Piece| q.touches(p.a) || q.touches(p.b) || p.touches(q.a) || p.touches(q.b);
+    for k in 1..ways.len() {
+        let ((i, prev), (_, next)) = (&ways[k - 1], &ways[k]);
+        if joined(prev, next) {
+            continue;
+        }
+        if prev.touches(first) && next.touches(last) {
+            fits.push((i + 1, false));
+        } else if prev.touches(last) && next.touches(first) {
+            fits.push((i + 1, true));
+        }
+    }
+    match fits[..] {
+        [(at, back)] => (Some(at), if back { order.into_iter().rev().collect() } else { order }),
+        _ => (None, order),
     }
 }
 
@@ -383,6 +555,90 @@ mod tests {
         let back = [w(w4), w(w3), w(w2), w(w1)];
         assert!(ways == fwd || ways == back, "{ways:?}");
         assert!(SortMembers.check(&ds, &[Prim::Relation(r)]).unwrap_err().contains("already"));
+    }
+
+    #[test]
+    fn new_ways_go_where_they_join_the_route() {
+        let mut b = B::new();
+        let n: Vec<_> = (0..8).map(|i| b.point(0.0, i as f64 * 0.001)).collect();
+        let away = [b.point(0.01, 0.0), b.point(0.01, 0.001)];
+        let post = b.point(0.001, 0.0);
+        let way = |b: &mut B, i: usize, j: usize| w(b.way(&[n[i], n[j]], &[]));
+        // A stop in front, then n1-n2-n3, a gap, n4-n5.
+        let [w12, w23, w45] = [(1, 2), (2, 3), (4, 5)].map(|(i, j)| way(&mut b, i, j));
+        let gap = way(&mut b, 4, 3); // drawn the other way
+        let [after, after2] = [way(&mut b, 6, 5), way(&mut b, 6, 7)];
+        let before = way(&mut b, 0, 1);
+        let nowhere = w(b.way(&away, &[]));
+        let with_gap = b.rel(&[(Prim::Node(post), "stop"), (w12, ""), (w23, ""), (w45, "")], &[("type", "route"), ("route", "bus")]);
+        let route = b.rel(&[(Prim::Node(post), "stop"), (w12, ""), (w23, ""), (gap, ""), (w45, "")], &[("type", "route"), ("route", "bus")]);
+        let area = b.rel(&[(w12, "outer")], &[("type", "multipolygon")]);
+        let ds = b.done();
+        assert_eq!(connect_at(&ds, with_gap, &[gap]), (Some(3), vec![gap]), "closes the gap");
+        // After the gap, which end of n4-n5 the route leaves by is unknown.
+        assert_eq!(connect_at(&ds, with_gap, &[after]).0, None);
+        assert_eq!(connect_at(&ds, route, &[after2, after]), (Some(5), vec![after, after2]), "after the last way, chained from it");
+        assert_eq!(connect_at(&ds, route, &[before]), (Some(1), vec![before]), "before the first way, after the stop");
+        assert_eq!(connect_at(&ds, route, &[nowhere]), (None, vec![nowhere]));
+        // Two pieces apart, and a relation whose order means nothing.
+        assert_eq!(connect_at(&ds, route, &[before, after]).0, None);
+        assert_eq!(connect_at(&ds, area, &[w23]), (None, vec![w23]));
+    }
+
+    #[test]
+    fn members_sort_through_a_roundabout() {
+        // In at one of the ring's middle nodes, out at another (issue #45);
+        // the ring listed last, the way out first.
+        let mut b = B::new();
+        let [s, p, q, c, t] = [(0.0, 0.0), (0.0, 0.001), (0.001, 0.0015), (0.0, 0.002), (0.0, 0.003)].map(|(lat, lon)| b.point(lat, lon));
+        let k = b.point(-0.001, 0.0015);
+        let into = w(b.way(&[s, p], &[]));
+        let ring = w(b.way(&[k, p, q, c, k], &[("highway", "primary"), ("junction", "roundabout")]));
+        let out = w(b.way(&[c, t], &[]));
+        let r = b.rel(&[(out, ""), (into, ""), (ring, "")], &[("type", "route"), ("route", "hiking")]);
+        let r2 = b.rel(&[(into, ""), (ring, ""), (out, "")], &[("type", "route"), ("route", "hiking")]);
+        let mut ds = b.done();
+        let run = SortMembers.run(&mut ds, &[Prim::Relation(r)], &Value::Null).unwrap();
+        ds.apply_all(run.command.edits);
+        let order: Vec<Prim> = ds.relation(r).members.iter().map(|m| m.prim).collect();
+        assert!(order == [into, ring, out] || order == [out, ring, into], "{order:?}");
+        // In order already, sorted whole or from the way out of the ring.
+        assert!(SortMembers.check(&ds, &[Prim::Relation(r2)]).unwrap_err().contains("already"));
+        assert!(SortMembers.run(&mut ds, &[Prim::Relation(r2)], &serde_json::json!({ "from": 2 })).err().is_some_and(|e| e.contains("already")));
+    }
+
+    #[test]
+    fn members_sort_from_one_on() {
+        // A figure eight: a way in to the crossing X, then two loops
+        // through it (X-A-B-X and X-C-D-X).
+        let mut b = B::new();
+        let [s, x, a, bb, c, d] = [(0.0, -0.002), (0.0, 0.0), (0.001, 0.001), (0.001, 0.002), (-0.001, 0.001), (-0.001, 0.002)].map(|(lat, lon)| b.point(lat, lon));
+        let e0 = w(b.way(&[s, x], &[]));
+        let e1 = w(b.way(&[x, a], &[]));
+        let e2 = w(b.way(&[a, bb], &[]));
+        let e3 = w(b.way(&[bb, x], &[]));
+        let e4 = w(b.way(&[x, c], &[]));
+        let e5 = w(b.way(&[c, d], &[]));
+        let e6 = w(b.way(&[d, x], &[]));
+        let order = |ds: &DataSet, r| ds.relation(r).members.iter().map(|m| m.prim).collect::<Vec<Prim>>();
+        let sort = |ds: &mut DataSet, r, from: usize| {
+            let out = SortMembers.run(ds, &[Prim::Relation(r)], &serde_json::json!({ "from": from }))?;
+            ds.apply_all(out.command.edits);
+            Ok::<(), String>(())
+        };
+        // The first loop put in place by hand: the rest goes on from A.
+        let route = |list: &[Prim]| list.iter().map(|&p| (p, "")).collect::<Vec<_>>();
+        let r1 = b.rel(&route(&[e0, e1, e4, e5, e6, e2, e3]), &[("type", "route"), ("route", "hiking")]);
+        // Walked the other way from B, the way in last: the two above stay
+        // as they are (sorting them all would start at the free end, S).
+        let r2 = b.rel(&route(&[e3, e2, e6, e0, e1, e4, e5]), &[("type", "route"), ("route", "hiking")]);
+        let mut ds = b.done();
+        sort(&mut ds, r1, 2).unwrap();
+        assert_eq!(order(&ds, r1), [e0, e1, e2, e3, e4, e5, e6]);
+        sort(&mut ds, r2, 2).unwrap();
+        assert_eq!(order(&ds, r2), [e3, e2, e1, e6, e5, e4, e0]);
+        assert!(sort(&mut ds, r2, 2).unwrap_err().contains("already"));
+        assert!(sort(&mut ds, r2, 7).is_err(), "past the last member");
     }
 
     #[test]

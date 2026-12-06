@@ -25,6 +25,10 @@ The fields help with common cases: yes/no lists (payment types, fuels…) as
 chips with "+ Add"; names in each language with "+ Language"; Wikidata fields
 that search Wikidata and show the item by its label; "Today" on date fields.
 
+The panel's sections (Fields, Tags, Member of, Members and the modules'
+panels) fold with a click on their title. To change their order, drag
+one by the grip at the right of its title; the order is kept.
+
 **JOSM presets:** Settings > Tagging > Presets adds a JOSM tagging presets file (`.xml`,
 from a file or an address) or a Mapache pack (`.json`); each pack can be
 turned off or removed.

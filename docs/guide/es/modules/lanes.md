@@ -14,11 +14,13 @@ seleccionar una calle, el panel de propiedades muestra **Carriles**.
 El panel dibuja la calle vista en el sentido de la vía, el que marcan sus
 flechas en el mapa.
 
-- Con más y menos eliges cuántos carriles hay en cada sentido, y una
-  casilla añade un carril central de giro (`lanes:both_ways=1` y
-  `turn:lanes:both_ways=left`, o `right` donde se circula por la
-  izquierda). Si la calle no tiene etiquetas
-  de carriles, verás 0 carriles hasta que los añadas.
+- Para indicar cuántos carriles hay en cada sentido, haz clic en las
+  flechas a los lados del número, arrástralo hacia los lados o haz doble
+  clic para escribirlo. Una casilla añade un carril central de giro
+  (`lanes:both_ways=1` y `turn:lanes:both_ways=left`, o `right` donde se
+  circula por la izquierda). Si la calle no tiene etiquetas de carriles,
+  verás **sin indicar** hasta que le pongas un número (0 es `lanes=0`,
+  una calle sin carriles marcados).
 - **Haz clic en un carril** para darle flechas de giro, convertirlo en
   carril bus, indicar quién más puede usarlo o fijar su anchura. También
   puedes indicar si se puede salir de él para cambiar de carril (**A la

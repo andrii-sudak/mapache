@@ -30,6 +30,7 @@ mod loader;
 #[cfg(target_os = "macos")]
 mod macos_open;
 mod map;
+mod members_list;
 mod menus;
 mod agents_ui;
 mod scripts_ui;
@@ -43,6 +44,7 @@ mod object_menu;
 mod ontology_ui;
 mod analysis_ui;
 mod outliner;
+mod panel_order;
 mod pictures;
 mod photos;
 mod query_ui;
@@ -86,7 +88,7 @@ use serde_json::{json, Value};
 use map::MapView;
 use palette::{Palette, Pick};
 use props::Props;
-use crate::i18n::{tr, trf, trn, trnf};
+use crate::i18n::{tr, tr_msg, trf, trn, trnf};
 
 /// Mapache is in beta: About Mapache says so beside the version (the
 /// User-Agent and the changesets' `created_by` keep the bare version).
@@ -369,6 +371,9 @@ struct App {
     quit_after_upload: bool,
     /// A new session was asked for with unsaved edits: asking.
     reset_asking: bool,
+    /// Merge into, checked first: the call (forced on yes) and what it
+    /// would do besides adding tags.
+    merge_asking: Option<(ActionCall, mapache_editor::MergeReport)>,
     /// A change of mode waiting for the user (ADR 0027): to another
     /// world's server, which starts a new session.
     mode_change: Option<ModeChange>,
@@ -576,6 +581,7 @@ impl App {
             quit_confirmed: false,
             quit_after_upload: false,
             reset_asking: false,
+            merge_asking: None,
             mode_change: None,
             link_choice: None,
             start: start_ui::StartWindow::new(false, 0),
@@ -938,6 +944,39 @@ impl App {
         // Long actions run in the background (same parameters as the editor
         // actions, so scripts and the UI stay interchangeable).
         match call.action.as_str() {
+            // Merge into (issue #50): the object to merge into is picked
+            // on the map; then what the merge changes besides adding tags
+            // is asked first (merge_guard).
+            "tool.merge_into" => {
+                match (self.editor.check("tool.merge_into"), self.editor.selection()) {
+                    (Ok(()), [from]) => self.props.start_merge_into(*from),
+                    (Err(e), _) => self.set_status(format!("⚠ {}", tr_msg(&e))),
+                    _ => {}
+                }
+                return;
+            }
+            "edit.merge_into" if call.params.get("ask").is_some() => {
+                if let Some(p) = call.params.as_object_mut() {
+                    p.remove("ask");
+                }
+                let ends = |e: &Editor| -> Result<(Prim, Prim), String> {
+                    let l = e.layer().ok_or("no data open")?;
+                    let from = call.params["ids"].get(0).and_then(Value::as_str).map(|s| e.resolve(s)).transpose()?.or(l.selection.first().copied()).ok_or("nothing selected")?;
+                    let to = e.resolve(call.params["target"].as_str().unwrap_or_default())?;
+                    Ok((from, to))
+                };
+                match ends(&self.editor).and_then(|(from, to)| self.editor.merge_report(from, to)) {
+                    Ok(r) if r.is_empty() => {}
+                    Ok(r) => {
+                        self.merge_asking = Some((call, r));
+                        return;
+                    }
+                    Err(e) => {
+                        self.set_status(format!("⚠ {}", tr_msg(&e)));
+                        return;
+                    }
+                }
+            }
             // Unsaved edits: ask first. Then the app forgets what belonged
             // to the session too, and the editor empties.
             "session.reset" => {
@@ -1782,19 +1821,21 @@ impl App {
         let mut choice = None;
         theme::modal(ctx, "remote-consent", |ui| {
             ui.set_width(460.0);
-            theme::dialog_title(ui, icons::with("shield-alert", tr("Allow this remote control request?")));
+            theme::dialog_title(ui, "shield-alert", tr("Allow this remote control request?"));
             ui.label(RichText::new(tr("A web page or another program on this computer asks Mapache to:")).weak());
             ui.add_space(theme::space::S);
             ui.label(RichText::new(&what).strong());
-            ui.add_space(theme::space::L);
-            ui.horizontal(|ui| {
-                if ui.button(tr("Refuse")).clicked() {
-                    choice = Some(false);
-                }
-                if ui.button(tr("Allow")).clicked() {
-                    choice = Some(true);
-                }
-            });
+            if theme::dialog_buttons(
+                ui,
+                |ui| ui.button(tr("Refuse")).clicked(),
+                |ui| {
+                    if ui.button(tr("Allow")).clicked() {
+                        choice = Some(true);
+                    }
+                },
+            ) {
+                choice = Some(false);
+            }
         });
         if let Some(allow) = choice {
             let c = self.remote_pending.remove(0);
@@ -1915,22 +1956,24 @@ impl App {
                 let (choice, remember) = (&mut a.choice, &mut a.remember);
                 theme::modal(ctx, "agent-consent", |ui| {
                     ui.set_width(480.0);
-                    theme::dialog_title(ui, icons::with("bot", &trf("Let {client} work on your open data?", &[("client", &client)])));
+                    theme::dialog_title(ui, "bot", &trf("Let {client} work on your open data?", &[("client", &client)]));
                     ui.label(RichText::new(tr("An AI agent asks to read the data you have open and edit it. Each edit shows on the map, is marked as the agent's in the history and the changes, and can be undone. It can never upload. You review and upload.")).weak());
                     ui.add_space(theme::space::M);
                     ui.checkbox(&mut choice.files, tr("Also open and save files"));
                     ui.checkbox(&mut choice.network, tr("Also use the network (download data, look things up)"));
                     ui.add_space(theme::space::S);
                     ui.checkbox(remember, trf("Don't ask again for {client} (with this access)", &[("client", &client)]));
-                    ui.add_space(theme::space::L);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr("Refuse")).clicked() {
-                            decided = Some(agent::Consent::Refused);
-                        }
-                        if ui.button(tr("Allow")).clicked() {
-                            decided = Some(agent::Consent::Allowed(*choice));
-                        }
-                    });
+                    if theme::dialog_buttons(
+                        ui,
+                        |ui| ui.button(tr("Refuse")).clicked(),
+                        |ui| {
+                            if ui.button(tr("Allow")).clicked() {
+                                decided = Some(agent::Consent::Allowed(*choice));
+                            }
+                        },
+                    ) {
+                        decided = Some(agent::Consent::Refused);
+                    }
                 });
             }
             // Remembered: let in without asking from now on, with the
@@ -1977,19 +2020,21 @@ impl App {
             let mut always = self.agents.as_ref().is_some_and(|a| a.remember);
             theme::modal(ctx, "agent-wants", |ui| {
                 ui.set_width(480.0);
-                theme::dialog_title(ui, icons::with("bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))])));
+                theme::dialog_title(ui, "bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))]));
                 ui.label(RichText::new(trf("It needs it for “{action}”. You gave it access to the open data only.", &[("action", &label)])).weak());
                 ui.add_space(theme::space::M);
                 ui.checkbox(&mut always, tr("From now on, for every agent (Settings → Automation)"));
-                ui.add_space(theme::space::L);
-                ui.horizontal(|ui| {
-                    if ui.button(tr("Refuse")).clicked() {
-                        decided = Some(false);
-                    }
-                    if ui.button(tr("Allow")).clicked() {
-                        decided = Some(true);
-                    }
-                });
+                if theme::dialog_buttons(
+                    ui,
+                    |ui| ui.button(tr("Refuse")).clicked(),
+                    |ui| {
+                        if ui.button(tr("Allow")).clicked() {
+                            decided = Some(true);
+                        }
+                    },
+                ) {
+                    decided = Some(false);
+                }
             });
             if let Some(a) = self.agents.as_mut() {
                 a.remember = always;
@@ -2032,17 +2077,19 @@ impl App {
             if decided.is_none() {
                 theme::modal(ctx, "agent-big-change", |ui| {
                     ui.set_width(480.0);
-                    theme::dialog_title(ui, icons::with("bot", &trnf("Let {client} change {n} object?", "Let {client} change {n} objects?", count, &[("client", &client), ("n", &count)])));
+                    theme::dialog_title(ui, "bot", &trnf("Let {client} change {n} object?", "Let {client} change {n} objects?", count, &[("client", &client), ("n", &count)]));
                     ui.label(RichText::new(trf("“{step}” changes more than {limit} objects at once. It was taken back until you decide; allowed, it is made again and can be undone.", &[("step", &name), ("limit", &agent::ASK_ABOVE)])).weak());
-                    ui.add_space(theme::space::L);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr("Refuse")).clicked() {
-                            decided = Some(false);
-                        }
-                        if ui.button(tr("Allow")).clicked() {
-                            decided = Some(true);
-                        }
-                    });
+                    if theme::dialog_buttons(
+                        ui,
+                        |ui| ui.button(tr("Refuse")).clicked(),
+                        |ui| {
+                            if ui.button(tr("Allow")).clicked() {
+                                decided = Some(true);
+                            }
+                        },
+                    ) {
+                        decided = Some(false);
+                    }
                 });
             }
             if let Some(allow) = decided {
@@ -3029,7 +3076,11 @@ impl App {
             self.focus_seen = focused;
             self.typed_in_field = false;
         }
-        if focused.is_some() && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. }))) {
+        // The relation members list holds the keyboard for its own keys
+        // (Delete removes members there): it isn't typed in, so undo stays
+        // the map's.
+        let typing = focused.is_some() && focused != self.props.members_list;
+        if typing && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. }))) {
             self.typed_in_field = true;
         }
         let field = ctx.egui_wants_keyboard_input();
@@ -3150,6 +3201,12 @@ impl App {
                 return;
             }
         };
+        // Merge into waits for the object to merge into, picked on the map:
+        // nothing to show until then (run alone, it only says so).
+        if tool == "merge_into" {
+            self.preview = None;
+            return;
+        }
         let Some(l) = self.editor.layer() else { return };
         let key = (format!("{tool}|{params}"), l.selection.clone(), l.ds.generation());
         if self.preview.as_ref().is_some_and(|(k, _)| *k == key) {
@@ -3721,7 +3778,7 @@ impl App {
             };
             let warning = to.info().warning;
             // Short, as a list; the map's warning last, marked.
-            let choice = theme::confirm(ctx, "mode_change", &title, &yes, false, |ui| {
+            let choice = theme::confirm(ctx, "mode_change", "globe", &title, &yes, false, |ui| {
                 // Room between the lines; a wrapped line stays under its
                 // own text, not under the bullet.
                 ui.spacing_mut().item_spacing.y = theme::space::M;
@@ -3777,19 +3834,21 @@ impl App {
         let mut picked: Option<Option<String>> = None;
         let modal = theme::modal(ctx, "link_choice", |ui| {
             ui.set_width(theme::ROW * 17.5);
-            theme::dialog_title(ui, tr("Which map is this link for?"));
+            theme::dialog_title(ui, "link", tr("Which map is this link for?"));
             ui.label(tr("The site that sent it didn't say."));
-            ui.add_space(theme::space::L);
-            ui.horizontal(|ui| {
-                if ui.button(tr("Cancel")).clicked() {
-                    picked = Some(None);
-                }
-                for s in &maps {
-                    if ui.button(icons::with(servers::icon(s), &servers::label(s))).clicked() {
-                        picked = Some(Some(s.key()));
+            if theme::dialog_buttons(
+                ui,
+                |ui| ui.button(tr("Cancel")).clicked(),
+                |ui| {
+                    for s in &maps {
+                        if ui.button(icons::with(servers::icon(s), &servers::label(s))).clicked() {
+                            picked = Some(Some(s.key()));
+                        }
                     }
-                }
-            });
+                },
+            ) {
+                picked = Some(None);
+            }
         });
         let picked = picked.or_else(|| modal.should_close().then_some(None));
         if let Some(choice) = picked
@@ -3826,6 +3885,51 @@ impl App {
         }
     }
 
+    /// Merge into, when it does more than add tags: what changes, merge or
+    /// cancel.
+    fn merge_guard(&mut self, ctx: &egui::Context) {
+        let Some((call, report)) = &self.merge_asking else { return };
+        let choice = theme::confirm(ctx, "merge_into", "merge", tr("Merge anyway?"), tr("Merge"), false, |ui| {
+            if !report.collisions.is_empty() {
+                ui.add_space(theme::space::S);
+                ui.label(theme::strong(tr("Values that change"), theme::size::BODY));
+                egui::Grid::new("merge_collisions").num_columns(2).spacing([theme::space::M, theme::space::XS]).show(ui, |ui| {
+                    for (k, now, new) in &report.collisions {
+                        ui.monospace(k);
+                        ui.label(format!("{now} → {new}"));
+                        ui.end_row();
+                    }
+                });
+            }
+            if let Some((a, b)) = &report.kind {
+                ui.add_space(theme::space::S);
+                ui.label(theme::strong(tr("Another type"), theme::size::BODY));
+                // (Preset names come in the interface's language.)
+                ui.label(trf("{from} becomes {to}", &[("from", a), ("to", b)]));
+            }
+            if !report.issues.is_empty() {
+                ui.add_space(theme::space::S);
+                ui.label(theme::strong(tr("New issues"), theme::size::BODY));
+                for (m, d) in &report.issues {
+                    ui.label(format!("• {}", tr_msg(m)));
+                    if !d.is_empty() {
+                        ui.label(theme::hint(tr_msg(d)));
+                    }
+                }
+            }
+        });
+        match choice {
+            Some(true) => {
+                let mut call = call.clone();
+                call.params["force"] = json!(true);
+                self.merge_asking = None;
+                self.run(call);
+            }
+            Some(false) => self.merge_asking = None,
+            None => {}
+        }
+    }
+
     /// A new session with unsaved edits: discard them or not.
     fn reset_guard(&mut self, ctx: &egui::Context) {
         if !self.reset_asking {
@@ -3840,7 +3944,7 @@ impl App {
             }
             return;
         }
-        let choice = theme::confirm(ctx, "reset_session", tr("Start a new session?"), tr("Start over"), false, |ui| {
+        let choice = theme::confirm(ctx, "reset_session", "rotate-ccw", tr("Start a new session?"), tr("Start over"), false, |ui| {
             ui.label(tr("Every layer closes (data, reference, photos and notes) and the map starts empty. Nothing unsaved is lost."));
         });
         match choice {
@@ -3873,7 +3977,7 @@ impl App {
             let mut stay = false;
             theme::modal(ctx, "quit-upload", |ui| {
                 ui.set_width(420.0);
-                theme::dialog_title(ui, tr("Quitting when the upload ends"));
+                theme::dialog_title(ui, "hourglass", tr("Quitting when the upload ends"));
                 ui.label(tr("Stopping an upload halfway can leave the server with part of it while this layer doesn't know, and the next upload would create those objects again."));
                 ui.add_space(theme::space::L);
                 if ui.button(tr("Keep Mapache open")).clicked() {
@@ -3979,26 +4083,28 @@ impl App {
         let mut choice = None;
         theme::modal(ctx, "recover", |ui| {
             ui.set_width(460.0);
-            theme::dialog_title(ui, icons::with("life-buoy", tr("Recover unsaved edits?")));
+            theme::dialog_title(ui, "life-buoy", tr("Recover unsaved edits?"));
             ui.label(RichText::new(tr("Mapache closed without saving these layers. Their last autosave can be reopened.")).weak());
             ui.add_space(theme::space::M);
             for (f, on) in &mut self.recover {
                 let source = f.meta.source.as_ref().and_then(|p| p.file_name()).map(|n| trf(" · from {file}", &[("file", &n.to_string_lossy())])).unwrap_or_default();
                 ui.checkbox(on, i18n::trnf("{name} — {n} change, {ago}{source}", "{name} — {n} changes, {ago}{source}", f.meta.changes, &[("name", &f.meta.name), ("ago", &autosave::ago(f.meta.saved)), ("source", &source)]));
             }
-            ui.add_space(theme::space::L);
-            ui.horizontal(|ui| {
-                let any = self.recover.iter().any(|(_, on)| *on);
-                if ui.add_enabled(any, egui::Button::new(icons::with("rotate-ccw", tr("Recover")))).clicked() {
-                    choice = Some("recover");
-                }
-                if ui.add_enabled(any, egui::Button::new(icons::with("trash-2", tr("Discard")))).on_hover_text(tr("Delete the selected autosaves for good")).clicked() {
-                    choice = Some("discard");
-                }
-                if ui.button(tr("Not now")).on_hover_text(tr("Ask again next time")).clicked() {
-                    choice = Some("later");
-                }
-            });
+            let any = self.recover.iter().any(|(_, on)| *on);
+            if theme::dialog_buttons(
+                ui,
+                |ui| ui.button(tr("Not now")).on_hover_text(tr("Ask again next time")).clicked(),
+                |ui| {
+                    if ui.add_enabled(any, egui::Button::new(icons::with("rotate-ccw", tr("Recover")))).clicked() {
+                        choice = Some("recover");
+                    }
+                    if ui.add_enabled(any, egui::Button::new(icons::with("trash-2", tr("Discard")))).on_hover_text(tr("Delete the selected autosaves for good")).clicked() {
+                        choice = Some("discard");
+                    }
+                },
+            ) {
+                choice = Some("later");
+            }
         });
         if std::env::var_os("MAPACHE_AUTO_RECOVER").is_some() {
             choice = Some("recover"); // test hook
@@ -4130,6 +4236,16 @@ impl eframe::App for App {
             }
             if let Some(q) = self.debug.palette.take() {
                 self.palette.open_with(&q);
+            }
+            if let Some(rows) = self.debug.members_pick.take() {
+                if let (Some(l), [Prim::Relation(_)]) = (self.editor.layer(), self.editor.selection()) {
+                    self.props.pick_members(self.editor.selection()[0], l.ds.generation(), &rows);
+                }
+            }
+            if std::mem::take(&mut self.debug.members_mode) {
+                if let [rel @ Prim::Relation(_)] = self.editor.selection() {
+                    self.props.edit_members_on_map(*rel);
+                }
             }
             if let Some((way, dir, i)) = self.debug.lane_pick.take() {
                 lanes_ui::set_picked(ui.ctx(), &way, Some((dir, i)));
@@ -4592,6 +4708,7 @@ impl eframe::App for App {
         // Module marks show while their panel does.
         self.map.marks.clear();
         self.map.highlight.clear();
+        self.map.picked.clear();
         self.map.click_action = None;
         if self.show_right {
             egui::Panel::right("props").frame(theme::panel_frame(ui.style())).default_size(340.0).min_size(310.0).show(ui, |ui| {
@@ -4615,10 +4732,18 @@ impl eframe::App for App {
                     }
                     self.map.marks = self.props.marks();
                     self.map.highlight = self.props.hover.clone();
+                    self.map.picked = self.props.picked_prims.clone();
                     self.map.click_action = self.props.click.clone();
                     if let Some(prims) = self.props.focus.take() {
                         let b = self.editor.layer().map(|l| l.ds.bbox_of(&prims)).unwrap_or(mapache_core::BBox::EMPTY);
                         self.map.show(b);
+                    }
+                    // Framed as Zoom to selection frames it.
+                    if let Some(prims) = self.props.fit.take() {
+                        let b = self.editor.layer().map(|l| l.ds.bbox_of(&prims)).unwrap_or(mapache_core::BBox::EMPTY);
+                        if !b.is_empty() {
+                            self.frame(b);
+                        }
                     }
                     if std::mem::take(&mut self.props.prefs_changed) {
                         self.settings.favorite_presets = self.props.favorites.clone();
@@ -5304,6 +5429,10 @@ impl eframe::App for App {
         self.view3d.room = room;
         self.shapes_win.room = room;
         calls.extend(self.view3d.ui(&ctx, &self.editor, frame.wgpu_render_state(), &hover, LatLon::from_en(self.map.center), &mut self.imagery));
+        // Following the map, the view moved: the map goes with it.
+        if let Some(at) = self.view3d.map_to.take() {
+            self.map.center = at.project();
+        }
         // The precision shapes window, while its module is on.
         if !self.editor.modules().any(|(m, on)| on && m.id == "shapes") {
             self.shapes_win.open = false;
@@ -5803,6 +5932,7 @@ impl eframe::App for App {
         self.recovery_dialog(&ctx);
         self.quit_guard(&ctx);
         self.reset_guard(&ctx);
+        self.merge_guard(&ctx);
         self.mode_guard(&ctx);
         self.link_choice_guard(&ctx);
     }

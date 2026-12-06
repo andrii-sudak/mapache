@@ -338,10 +338,13 @@ pub fn window_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::window(style).fill(window_fill(&style.visuals))
 }
 
-/// A dialog's title: a step more room under it than a panel's, as the
-/// card's margin round it.
-pub fn dialog_title(ui: &mut egui::Ui, title: impl Into<String>) {
-    ui.label(strong(title, size::TITLE));
+/// A dialog's title, the same in all: an icon that says what the dialog
+/// is about, and a line across under it, between it and what the dialog
+/// says (as `dialog_buttons` above the buttons).
+pub fn dialog_title(ui: &mut egui::Ui, icon: &str, title: &str) {
+    ui.label(strong(crate::icons::with(icon, title), size::TITLE));
+    ui.add_space(space::S);
+    ui.separator();
     ui.add_space(space::M);
 }
 
@@ -496,24 +499,38 @@ pub fn user_link(ui: &mut egui::Ui, web: &str, user: &str) -> egui::Response {
 /// (`body`), Cancel and `yes` (red when it destroys something). Some(true)
 /// for yes; Some(false) for Cancel, Escape or a click outside; None while
 /// it waits.
-pub fn confirm(ctx: &egui::Context, id: &str, title: &str, yes: &str, destroys: bool, body: impl FnOnce(&mut egui::Ui)) -> Option<bool> {
+pub fn confirm(ctx: &egui::Context, id: &str, icon: &str, title: &str, yes: &str, destroys: bool, body: impl FnOnce(&mut egui::Ui)) -> Option<bool> {
     let mut answer = None;
     let modal = modal(ctx, ("confirm", id), |ui| {
         ui.set_width(ROW * 17.5);
-        dialog_title(ui, title);
+        dialog_title(ui, icon, title);
         body(ui);
-        ui.add_space(space::L);
-        ui.horizontal(|ui| {
-            if ui.button(crate::i18n::tr("Cancel")).clicked() {
-                answer = Some(false);
-            }
-            let text = egui::RichText::new(yes);
-            if ui.button(if destroys { text.color(error(ui)) } else { text.strong() }).clicked() {
-                answer = Some(true);
-            }
-        });
+        if dialog_buttons(
+            ui,
+            |ui| ui.button(crate::i18n::tr("Cancel")).clicked(),
+            |ui| {
+                let text = egui::RichText::new(yes);
+                if ui.button(if destroys { text.color(error(ui)) } else { text.strong() }).clicked() {
+                    answer = Some(true);
+                }
+            },
+        ) {
+            answer = Some(false);
+        }
     });
     answer.or_else(|| modal.should_close().then_some(false))
+}
+
+/// The foot of a dialog, the same in all of them: a line across, then at
+/// the left the button that leaves without doing anything (Cancel,
+/// Refuse, Not now…: `cancel` adds it and says whether it was clicked),
+/// and at the right the actions (`actions`, added right to left: the main
+/// one first). True when the cancel button was clicked.
+pub fn dialog_buttons(ui: &mut egui::Ui, cancel: impl FnOnce(&mut egui::Ui) -> bool, actions: impl FnOnce(&mut egui::Ui)) -> bool {
+    ui.add_space(space::M);
+    ui.separator();
+    ui.add_space(space::S);
+    egui::containers::Sides::new().show(ui, cancel, actions).0
 }
 
 /// The card at the top of a panel that says what's shown (the selected
@@ -992,7 +1009,12 @@ fn header(ui: &mut egui::Ui, title: egui::RichText, count: Option<usize>, right:
 
 /// `n` rows of height `row_h`, laid out in full (the enclosing scroll area
 /// scrolls them) but drawn only while on screen, so thousands cost nothing.
-pub fn virtual_rows(ui: &mut egui::Ui, row_h: f32, n: usize, mut row: impl FnMut(&mut egui::Ui, usize)) {
+pub fn virtual_rows(ui: &mut egui::Ui, row_h: f32, n: usize, row: impl FnMut(&mut egui::Ui, usize)) {
+    virtual_rows_to(ui, row_h, n, None, row);
+}
+
+/// `virtual_rows`, scrolling row `to` into view (to the middle).
+pub fn virtual_rows_to(ui: &mut egui::Ui, row_h: f32, n: usize, to: Option<usize>, mut row: impl FnMut(&mut egui::Ui, usize)) {
     if n == 0 {
         return;
     }
@@ -1000,6 +1022,10 @@ pub fn virtual_rows(ui: &mut egui::Ui, row_h: f32, n: usize, mut row: impl FnMut
     let step = row_h + gap;
     let w = ui.available_width();
     let top = ui.cursor().top();
+    if let Some(i) = to.filter(|&i| i < n) {
+        let at = egui::Rect::from_min_size(egui::pos2(ui.cursor().left(), top + i as f32 * step), egui::vec2(w, row_h));
+        ui.scroll_to_rect(at, Some(egui::Align::Center));
+    }
     let clip = ui.clip_rect();
     let first = (((clip.top() - top) / step).floor().max(0.0) as usize).min(n);
     let last = ((((clip.bottom() - top) / step).ceil().max(0.0) as usize) + 1).min(n).max(first);
@@ -1059,6 +1085,17 @@ pub fn icon_button_if(ui: &mut egui::Ui, on: bool, icon: &str) -> egui::Response
     ui.add_enabled(on, egui::Button::new(crate::icons::icon(icon)).frame(false))
 }
 
+/// An icon button among others in a row (a list's row, a bar): no frame
+/// but under the pointer, so it shows which one a click hits. Its margin
+/// is the room between icons (set `item_spacing.x` to `space::XS`).
+pub fn row_icon_button_if(ui: &mut egui::Ui, on: bool, icon: &str) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(space::XS + 1.0, 1.0);
+        ui.add_enabled(on, egui::Button::new(crate::icons::icon(icon)).frame(true).frame_when_inactive(false))
+    })
+    .inner
+}
+
 /// A colour given as red, green and blue bytes.
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -1114,6 +1151,12 @@ pub fn row_sized(ui: &mut egui::Ui, size: egui::Vec2, selected: bool, soft: bool
 /// A full-width list row, one control tall: highlighted when selected or
 /// hovered, its text cut with "…" when it doesn't fit.
 pub fn list_row(ui: &mut egui::Ui, selected: bool, text: &str, weak: bool) -> egui::Response {
+    list_row_note(ui, selected, text, "", weak)
+}
+
+/// [`list_row`] with a `note` after the text, greyed out (" · already in
+/// it").
+pub fn list_row_note(ui: &mut egui::Ui, selected: bool, text: &str, note: &str, weak: bool) -> egui::Response {
     let (rect, resp) = row(ui, ROW, selected);
     let v = ui.visuals();
     let color = if selected {
@@ -1123,7 +1166,11 @@ pub fn list_row(ui: &mut egui::Ui, selected: bool, text: &str, weak: bool) -> eg
     } else {
         v.text_color()
     };
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(size::BODY), color);
+    let font = FontId::proportional(size::BODY);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font.clone(), color);
+    if !note.is_empty() {
+        job.append(&format!(" · {note}"), 0.0, egui::TextFormat::simple(font, v.weak_text_color()));
+    }
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 2.0 * space::M);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let pos = egui::pos2(rect.left() + space::M, rect.center().y - galley.size().y / 2.0);

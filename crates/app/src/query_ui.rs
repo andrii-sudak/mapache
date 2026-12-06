@@ -150,18 +150,17 @@ impl QueryWindow {
             }
             self.messages(ui, &ql, failed.as_deref(), &area);
             ui.add_space(space::XL);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.new_layer, tr("Into a new layer"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.checkbox(&mut self.new_layer, tr("Into a new layer"));
+            let cancel = crate::theme::dialog_buttons(
+                ui,
+                |ui| ui.button(tr("Cancel")).clicked(),
+                |ui| {
                     let ok = ql.is_ok();
                     let go = ui.add_enabled(ok, egui::Button::new(icons::with("cloud-download", tr("Download")))).on_hover_text(crate::i18n::trf("{keys} in the field", &[("keys", &icons::shortcut("Cmd+Enter"))])).clicked();
                     let enter = ok && r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
                     if go || enter {
                         remember_recent(&self.text);
                         run = Some(Run { query: self.text.clone(), new_layer: self.new_layer });
-                    }
-                    if ui.button(tr("Cancel")).clicked() {
-                        self.open = false;
                     }
                     let busy = self.counting.is_some();
                     let endpoint = server.as_ref().ok().and_then(|s| s.overpass());
@@ -172,8 +171,11 @@ impl QueryWindow {
                         let (q2, ctx) = (q.clone(), ui.ctx().clone());
                         self.counting = Some((q.clone(), Pending::spawn(&ctx, move || mapache_io::overpass::count(&endpoint, &q2, &mapache_io::Progress::new(0)))));
                     }
-                });
-            });
+                },
+            );
+            if cancel {
+                self.open = false;
+            }
         });
         if self.counting.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
