@@ -34,7 +34,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The page as on main, also in a release's run (on its tag, which
+      # may be older than a later docs publication).
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Fill in the latest release
         env:
           GH_TOKEN: ${{ github.token }}

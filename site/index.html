@@ -16,17 +16,21 @@
 <meta name="description" content="A desktop OpenStreetMap editor for macOS, Windows and Linux.">
 <link rel="icon" href="mapache.png">
 <script>
-  // Before the page shows: the language chosen before, else the browser's.
+  // Before the page shows: the language chosen before, else the first of
+  // the browser's that the page has. Without storage (blocked by the
+  // browser) the choice holds until the page is left.
   (function () {
-    var l = localStorage.getItem("lang");
+    var l = null;
+    try { l = localStorage.getItem("lang"); } catch (e) {}
     if (l !== "en" && l !== "es") {
-      l = (navigator.languages || [navigator.language]).some(function (x) { return /^es\b/i.test(x); }) ? "es" : "en";
+      var first = (navigator.languages || [navigator.language || ""]).filter(function (x) { return /^(en|es)\b/i.test(x); })[0];
+      l = first && /^es/i.test(first) ? "es" : "en";
     }
     document.documentElement.lang = l;
   })();
   function setLang(l) {
-    localStorage.setItem("lang", l);
     document.documentElement.lang = l;
+    try { localStorage.setItem("lang", l); } catch (e) {}
   }
 </script>
 <style>
@@ -87,6 +91,7 @@
   .people a:hover img { border-color: var(--muted); }
   .lang { margin: 3rem 0 0; color: var(--muted); font-size: 0.9rem; }
   .lang button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .lang button:focus-visible { outline: revert; }
   html[lang=en] .lang .to-en, html[lang=es] .lang .to-es { text-decoration: none; color: var(--fg); cursor: default; }
   @media (max-width: 420px) { .downloads { grid-template-columns: 1fr; } }
 </style>
@@ -125,8 +130,8 @@
     </div>
   </section>
   <p class="lang">
-    <button class="to-en" onclick="setLang('en')" lang="en">English</button> ·
-    <button class="to-es" onclick="setLang('es')" lang="es">Español</button>
+    <button type="button" class="to-en" onclick="setLang('en')" lang="en">English</button> ·
+    <button type="button" class="to-es" onclick="setLang('es')" lang="es">Español</button>
   </p>
 </main>
 </body>
