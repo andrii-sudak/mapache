@@ -2,219 +2,283 @@
 
 English · [Español](es/editing.md)
 
-Mapache has no modes: what you do with the mouse decides whether you select,
-move, draw or pan. Edits keep ways really connected (shared nodes), not just
-touching.
+Mapache is modeless: what you do with the mouse decides whether you
+select, move, draw, or pan. Edits keep ways genuinely connected through
+shared nodes, rather than merely touching.
 
 ![The main window: a road selected, the tools beside the map, its fields and tags on the right, the layers on the left](images/editing.jpg)
 
 ## The window
 
-The **left panel** (Ctrl+B / ⌘B) has tabs for Layers, View, Issues, Changes and
-History. In **Layers**, data, reference and imagery layers share one list: eye
-to show or hide, double-click to rename, X to close (the file stays),
-right-click for more. The **right panel** (Ctrl+Alt+B / ⌥⌘B) shows the selection's properties;
-Ctrl+\\ / ⌘\\ toggles both. The tools that fit the selection stand in a column
-at the map's top left; hovering one, there or in the radial menu, previews its
-result. The **command bar** (Ctrl+K / ⌘K) searches actions, presets, places,
-coordinates (`19.43, -99.13`), tag queries (`highway=residential name~mayor`)
-and ids (`w123`, or an openstreetmap.org address; one not loaded opens
-**Download Objects** with it).
+- **Left panel (`Ctrl+B` / `⌘B`)**: tabs for **Layers**, **View**,
+  **Issues**, **Changes to upload**, **History**, and **Analysis** (when
+  the Analysis module is enabled). In **Layers**, data, reference, and
+  imagery layers share a single list: click the eye icon to show or hide
+  a layer, double-click to rename it, click `X` to close it (the file on
+  disk is untouched), or right-click for more actions.
+- **Right panel (`Ctrl+Alt+B` / `⌥⌘B`)**: shows the properties, preset
+  fields, and tags of the current selection. Press `Ctrl+\` / `⌘\` to
+  toggle both side panels at once.
+- **Tools**: tools that apply to the current selection appear in a
+  column at the top left of the map. Hovering over a tool — there or in
+  the radial menu — previews its result directly on the map.
+- **Command bar (`Ctrl+K` / `⌘K`)**: searches actions, presets, places,
+  coordinates (`19.43, -99.13`), tag queries (`highway=residential
+  name~mayor`), and object IDs (`w123`, or an openstreetmap.org URL; if
+  the object isn't loaded yet, it opens **Download Objects** prefilled
+  with it).
 
 ### Tag queries
 
-The same language selects in the command bar, in **Select by tags**, in
-the map filters, in your own rules and in a pack's conditions. Terms
-separated by spaces must all hold; ` | ` or `OR` between them are
-alternatives.
+The same query syntax works in the command bar, **Select by tags**, map
+filters, your own validation rules, and pack conditions. Space-separated
+terms must all match; ` | ` or `OR` separates alternatives.
 
 | Term | Matches |
 | --- | --- |
 | `building`, `-name` | has the key / lacks it |
 | `highway=residential`, `highway=*` | that value / any value |
 | `highway=footway\|path` | one of these values |
-| `name!=Main`, `name~main` | another value or none / a value containing it (any case) |
+| `name!=Main`, `name~main` | another value or none / a value containing it (case-insensitive) |
 | `surface!=asphalt\|concrete` | none of these values, or no value |
 | `name!~main`, `ref!~/^A/` | no value containing it / matching it (or no value) |
-| `ref~/^A-?\d+$/`, `ref~/^a/i` | a value matching a regular expression (`i`: any case) |
-| `maxspeed>100`, `width<=1.2m`, `\|incline\|>8%` | numbers compared, in the unit written (no space before it) |
-| `type:way`, `closed`, `untagged` | a kind of object / a closed way / no tags at all |
-| `only:type,name` | no keys but these |
-| `in:way`, `in:relation`, `in:type=route`, `-in:way` | a node of a way / a member of a relation (of one where that holds) / not so |
-| `modified`, `new` | edited here / created here |
+| `ref~/^A-?\d+$/`, `ref~/^a/i` | a value matching a regular expression (`i`: case-insensitive) |
+| `maxspeed>100`, `width<=1.2m`, `\|incline\|>8%` | numeric comparisons in the written unit (no space before the unit) |
+| `type:way`, `closed`, `untagged` | object type / closed way / no tags at all |
+| `only:type,name` | no keys other than these |
+| `in:way`, `in:relation`, `in:type=route`, `-in:way` | a node of a way / a member of a relation (optionally matching a query) / the opposite |
+| `modified`, `new` | edited in this session / created in this session |
 
-Values with spaces go in quotes (`name="Main Street"`); a quoted value
-is taken as it is (`turn:lanes="left|through"` is one value). A regular
-expression may hold spaces (`name~/  /` finds double spaces): it ends at
-a `/` followed by a space or the end.
+Put values containing spaces in quotes (`name="Main Street"`); a quoted
+value is matched literally (`turn:lanes="left|through"` is one value).
+Regular expressions can contain spaces (`name~/  /` finds double spaces):
+they end at a `/` followed by a space or the end of the query.
 
 ## Selecting and moving around
 
-| Gesture | Effect |
+| Gesture / Shortcut | Effect |
 | --- | --- |
-| Click / ⇧ + click | Select / add to the selection |
-| Drag on an object | Move it (or the whole selection) |
-| Drag on empty | Box select, or pan (see below) |
-| ⇧ + drag / Alt + drag (⌥ on macOS) on empty | Box select adding to the selection / lasso select |
-| Right or middle drag, Space + drag, arrow keys | Pan |
-| Wheel, two-finger scroll, pinch | Zoom at the cursor (two fingers can pan instead, see below) |
-| + / − (= too) | Zoom in / out one level on the middle of the map |
-| F / Home / Z | Frame the selection / all data / a rectangle you drag |
-| Right click | Radial menu with the tools for what is under the pointer (a tool's name shows beside it; a click elsewhere, moving the map or Esc closes it) |
+| Click / `⇧` + click | Select / add to the selection |
+| Drag on an object | Move it (or the entire selection) |
+| Drag on empty map | Box select, or pan (see below) |
+| `⇧` + drag / `Alt` + drag (`⌥` on macOS) on empty map | Box select adding to selection / lasso select |
+| Right or middle drag, `Space` + drag, arrow keys | Pan the map |
+| Mouse wheel, two-finger scroll, pinch | Zoom at the pointer (two fingers can pan instead; see below) |
+| `+` / `−` (`=` also works) | Zoom in / out one level at the map center |
+| `F` / `Home` / `Z` | Frame selection / all data / a rectangle you drag |
+| Right-click | Radial menu with tools for what is under the pointer (a tool's name appears beside it; click elsewhere, pan, or press `Esc` to close) |
+| `Ctrl+Z` / `⌘Z` and `Ctrl+⇧+Z` / `⇧⌘Z` | Undo / Redo |
+| `Delete` / `Backspace` | Delete the selection |
 
-In Settings > Keyboard and mouse > Mouse and trackpad you choose what a drag on empty map
-does: select with a box (the default) or move the map, as in iD. With Move
-the map, a drag also moves the map while you draw a way, and ⇧ + drag
-still selects. Two fingers on a trackpad can move the map too, instead of
-zooming; then you zoom by pinching, or with Ctrl / ⌘ + scroll. The first time
-two fingers zoom the map, Mapache offers this at the bottom of the map. Without
-data, or with the layer hidden, a drag always moves the map.
+In **Settings → Keyboard and mouse → Mouse and trackpad**, you can
+choose what dragging on empty map does: draw a selection box (default)
+or pan the map like iD. When set to pan, dragging also pans while you
+draw a way, and `⇧` + drag still box-selects. Two-finger scrolling on a
+trackpad can pan instead of zooming; in that mode, pinch or use
+`Ctrl` / `⌘` + scroll to zoom (Mapache offers this shortcut at the
+bottom of the map the first time you zoom with two fingers). When no
+data is loaded or the data layer is hidden, dragging always pans.
 
-Scrolling moves or zooms the map the way your system scrolls (on macOS,
-System Settings > Trackpad > Natural scrolling). **Reverse the direction
-on the map**, in the same place, turns it the other way for the map
-alone, with two fingers, a wheel or Ctrl / ⌘ + scroll; pinching isn't
-reversed.
+Scrolling follows your system's scroll direction (on macOS, **System
+Settings → Trackpad → Natural scrolling**). Enable **Reverse the
+direction on the map** in the same Settings page to invert scrolling on
+the map alone (for two fingers, mouse wheel, or `Ctrl` / `⌘` + scroll;
+pinching is never inverted).
+
+Coming from JOSM? Open **Settings → Keyboard and mouse → Shortcuts like
+JOSM** to apply JOSM's key bindings to commands shared by both editors.
 
 ## Drawing
 
-- **Double-click** on empty map starts a way (double-click a way's end to
-  continue it). Clicks add nodes, snapping to nodes and ways; **Enter**, **Esc**
-  or the last node finishes, the first node closes it.
-- While drawing, **⇧** turns in 15° steps and **typing a length** in
-  meters places the next node that far. With your last two nodes on an
-  existing way, **F** adds that way's next node (Follow line).
-- **Drag a node** onto another to merge them, onto a way to make a junction;
-  **Alt / ⌥** places it freely, **⇧** slides it along its way. Drag the dot
-  mid-segment of a selected way to add a node.
-- **Improving a way's shape** (as JOSM's Improve Way Accuracy, without
-  leaving the selection): with the way selected, **Alt / ⌥ + click** on one
-  of its nodes takes it out, and **Ctrl / ⌘ + click** on one of its
-  segments adds a node there. Holding the key, the map shows what the
-  click would do. A node other ways use only leaves this way; a node with
-  tags of its own (a `source` or a `note` don't count) or in a relation
-  isn't taken out, and the map says why. Some Linux desktops keep
-  Alt + click for moving windows; there you can change it in the
-  desktop's settings.
-- **Buildings**: B, then click a corner, the next corner and the width.
+- **Place a standalone point (POI)**: **double-click** on empty map to
+  drop a node, then press **Enter** or **Esc** immediately (or click the
+  node again) to finish without drawing a way. Pick a preset in the
+  right panel to tag it (a café, a bench, a bus stop).
+- **Draw or continue a way**: **double-click** on empty map to start a
+  way, or double-click a way's endpoint to continue it. Each click adds
+  a node and snaps to nearby nodes and ways. Press **Enter** or **Esc**
+  (or click the last node) to finish; click the first node to close it
+  into an area.
+- **Constraints while drawing**: hold **⇧** to snap angles to 15° steps,
+  or **type a number** to place the next node at that exact distance in
+  meters. When your last two nodes lie on an existing way, press **F**
+  to follow it one node at a time (*Follow line*).
+- **Move and connect nodes**: **drag a node** onto another to merge
+  them, or onto a way to create a junction. Hold **Alt / ⌥** to move
+  freely without snapping, or **⇧** to slide the node along its way.
+  Drag the midpoint dot of a selected way's segment to insert a new
+  node.
+- **Improve a way's shape** (like JOSM's Improve Way Accuracy, without
+  leaving your selection): with a way selected, **Alt / ⌥ + click** a
+  node to remove it, or **Ctrl / ⌘ + click** a segment to add a node.
+  Holding the modifier previews what the click will do. A node shared
+  with other ways is only detached from this way; a node with its own
+  tags (`source` and `note` don't count) or relation memberships is kept,
+  and the map explains why. Some Linux desktops reserve `Alt` + click
+  for moving windows — you can rebind that in your desktop settings.
+- **Buildings**: press **B**, then click one corner, the next corner,
+  and finally the building's depth.
 
 ## Working on an area
 
-- **Download Area… (D; on macOS ⇧⌘D in the menu):** drag a rectangle, Enter
-  downloads. The bar chooses the server (the development server by default, or
-  OpenStreetMap) and **Whole relations**. Downloads merge into the active layer
-  without overwriting your edits; the map is hatched outside them.
-- **Download with a query** (File menu, Layers → Add): only what matches, such
-  as `highway=bus_stop` or `building -addr:housenumber`, selected once it
-  comes. Overpass QL works too: `{{bbox}}` stands for the area (and
-  overpass-turbo's `{{center}}` and `{{geocodeArea:…}}`), and it ends with
-  `out meta;` so the objects can be edited. **Count** says how much a query
-  would bring; **Recent** and **Saved** keep your queries; **Update Data**
-  runs the layer's queries again. If Overpass is slow, pick another instance
-  in Settings > Services (**Test the instances** shows which answers fastest).
-  When the instance you chose is busy, Mapache sends the query to the other
-  public instances; to keep your queries on the one you chose, turn off **If
-  it's busy, try the other public instances** there.
-- **Download Objects** (File menu, Layers → Add): objects by their ids, as
-  you paste them: `n123, w45, r6`, `way/45` or openstreetmap.org addresses,
-  each with its type. It shows what it understood before downloading, and
-  can bring relations with their members (and, under **Sublevels of
-  member relations**, how many levels of member relations come with
-  their own members too, ∞ for all of them: a relation of relations
-  whole), the ways and
-  relations that use
-  the objects, and put them in a new layer. The window stays open while
-  they come, with how it's going and a **Cancel** button; if some don't, it says which: deleted on the server (with
-  their last version and a **History** button) or never there. The rest
-  still come, selected. Correct the list and download again, or close it.
-- **Update Data** / **Update Selection** (File menu) fetch newer versions of
-  what you haven't touched; **Download Parent Ways and Relations** what uses
-  the selection, before editing at the edge of the downloaded area.
-- **Reference layers (Ctrl+⇧+O / ⇧⌘O):** GeoJSON, KML, KMZ or Shapefile. Click a
-  polygon for **Download OSM data inside**, a line for **Download along**.
-- A layer uploads only to the server its data came from. Right-click a layer
-  → **Merge into the active layer** to combine two.
+- **Download Area (`D`; `⇧⌘D` in the macOS menu)**: drag a rectangle
+  and press `Enter`. The bar lets you pick the server (development
+  server by default, or OpenStreetMap) and toggle **Whole relations**.
+  Downloads merge into the active layer without overwriting your edits;
+  areas outside what you've downloaded appear hatched. Use **File →
+  Download Visible Area (`Alt+D`)** to download the current viewport
+  directly.
+- **Download with a query** (**File** menu, or **Layers → Add**): fetch
+  only objects matching a tag query (such as `highway=bus_stop` or
+  `building -addr:housenumber`), automatically selected on arrival.
+  Overpass QL works too: `{{bbox}}` expands to the selected area
+  (`{{center}}` and `{{geocodeArea:…}}` from overpass-turbo also work),
+  and queries should end with `out meta;` so objects remain editable.
+  Click **Count** to preview how many objects a query would return;
+  **Recent** and **Saved** store your queries; **Update Data** re-runs
+  the layer's queries. If Overpass is slow, pick another instance in
+  **Settings → Services** (**Test the instances** shows which responds
+  fastest). When your chosen instance is busy, Mapache falls back to
+  other public instances unless you turn off **If it's busy, try the
+  other public instances**.
+- **Download Objects** (**File** menu, or **Layers → Add**): paste
+  object IDs (`n123, w45, r6`, `way/45`) or openstreetmap.org URLs,
+  each with its type. Before downloading, Mapache shows what it parsed
+  and lets you include:
+  - Relation members, plus **Sublevels of member relations** (`∞` fetches
+    every nested level of a relation of relations).
+  - Parent ways and relations that reference those objects.
+  - Putting the result in a new layer.
 
-**Copy and paste:** Ctrl+C / ⌘C copies the selected objects and their tags;
-Ctrl+V / ⌘V pastes them as new objects at the pointer, Ctrl+Alt+V / ⌥⌘V where
-they were (to move data between layers). Ctrl+⇧+C / ⇧⌘C copies only the tags
-(those the selected objects share), and Ctrl+⇧+V / ⇧⌘V pastes them onto the
-selection; the Tags section has a button for each. Tags copied in another
-program as `key=value` lines paste the same way. Pasting adds the tags and
-replaces the value of a key the object already has; it removes none.
+  The window stays open with progress and a **Cancel** button. If some
+  objects fail to download, it reports which ones were deleted on the
+  server (with their last version and a **History** button) or never
+  existed, while still downloading and selecting the rest. You can fix
+  the list and retry, or close the window.
+- **Update Data / Update Selection** (**File** menu): fetch newer
+  versions of untouched objects. Use **Download Parent Ways and
+  Relations** before editing objects near the edge of your downloaded
+  area.
+- **Reference layers (`Ctrl+⇧+O` / `⇧⌘O`)**: open GeoJSON, KML, KMZ, or
+  Shapefile layers. Click a polygon for **Download OSM data inside**, or
+  a line for **Download along**.
+- **Sessions and layers**: **File → Save Session…** saves all open
+  layers, edits, imagery, and your current view into a single `.mapache`
+  file. Each data layer can only upload to the server its data came
+  from; right-click a layer → **Merge into the active layer** to combine
+  two layers.
+
+### Copy, paste, and bulk tag editing
+
+- **Copy and paste objects**: `Ctrl+C` / `⌘C` copies the selected
+  objects and their tags. `Ctrl+V` / `⌘V` pastes them as new objects at
+  the pointer; `Ctrl+Alt+V` / `⌥⌘V` pastes them in their original
+  coordinates (handy for moving data between layers).
+- **Copy and paste tags**: `Ctrl+⇧+C` / `⇧⌘C` copies only the tags
+  shared by the selection, and `Ctrl+⇧+V` / `⇧⌘V` pastes them onto the
+  selection (the Tags section also has buttons for both). Tags copied as
+  `key=value` lines from another app paste the same way. Pasting adds
+  missing tags and replaces values of existing keys without removing
+  other keys.
+- **Find and Replace in Tags (`Ctrl+⇧+F` / `⇧⌘F`)**: search and replace
+  keys or values across the selection or layer, with regular expression
+  support (`$1` for capture groups; leaving the replacement empty
+  removes matches).
 
 ## Tools
 
-- **Connecting:** Join at crossings (⇧J), Extend to next way (X), Trim
-  overshoot (⇧T), Connect loose ends, Merge nodes, Disconnect (G).
-- **Shapes:** Parallel way, Simplify way, Rotate, Scale, Mirror horizontally
-  and vertically, Create circle, Extrude, Distribute nodes, Make
-  perpendicular, Duplicate (⇧D).
-- **Areas:** Join areas, Split area, Create multipolygon (⇧M), Update
+- **Connecting**: Join at crossings (`⇧J`), Extend to next way (`X`),
+  Trim overshoot (`⇧T`), Connect loose ends, Merge nodes (`M`),
+  Disconnect (`G`).
+- **Shapes**: Orthogonalize (`Q`), Align in line (`L`), Align in circle
+  (`O`), Parallel way, Simplify way (`⇧Y`), Rotate, Scale, Mirror
+  horizontally and vertically, Create circle, Extrude, Distribute nodes,
+  Make perpendicular, Duplicate (`⇧D`).
+- **Areas**: Join areas, Split area, Create multipolygon (`⇧M`), Update
   multipolygon.
-- **Other:** split, combine, Extract point (E), Purge (drops objects from the
-  layer without deleting them on OSM).
-- **Merge into…** puts the selected object's tags onto another one you click
-  on the map (Esc cancels), which takes its place in its relations, and the
-  selected object goes: a shelter mapped as a point, drawn again as its
-  outline. If the merge would do more than add tags (values that change,
-  another type, new issues from the active validation rules around it), it
-  asks first. A point or a way can be merged; a node of a way or a relation
-  can't, but anything can be merged into. A point already on
-  openstreetmap.org merged into a newly drawn outline isn't deleted: it
-  becomes the outline's corner nearest to it, without its tags, so its
-  history goes on.
+- **Ways and points**: Split way (`P`), Combine ways (`C`), Reverse way
+  (`R`), Extract point (`E`), Purge (removes objects from the layer
+  without deleting them from OSM).
+- **Merge into…**: transfers the selected object's tags and relation
+  memberships onto another object you click on the map (`Esc` cancels),
+  then removes the original — ideal when replacing a mapped point (such
+  as a shelter) with a drawn outline. If the merge would overwrite
+  values, change object type, or trigger new validation warnings,
+  Mapache asks for confirmation first. You can merge a standalone point
+  or a way (not a way's node or a relation) into any target object. When
+  an existing openstreetmap.org point is merged into a newly drawn
+  outline, it isn't deleted: it becomes the outline's nearest corner
+  without its tags, preserving its OSM history.
 
-They are in the tool column, the radial menu, the Tools menu and Ctrl+K / ⌘K.
-Those with settings run at once with the last values; the **Adjust** panel
-under the scale bar changes them and redoes the tool live.
+Tools are available in the tool column, the radial menu, the **Tools**
+menu, and the command bar (`Ctrl+K` / `⌘K`). Tools with adjustable
+parameters run immediately using your last values; a small options card
+appears beside the tool column (named after the tool) so you can tweak
+parameters and watch the result update live.
 
-## Relations and history
+## Relations
 
-- **Relations**, under each data layer in Layers, lists them as a tree: click
-  to select, double-click to frame, the focus button to show only that one. A
-  selected relation lists its members (edit roles, reorder, **Sort members**;
-  click one to pick it in the list, its place in the line on the left to
-  zoom the map to it, double-click to select it),
-  gaps marked in red (orange where the route goes on along a way not split
-  there, and the mark offers to split it); with the pointer on either end of
-  a gap in that line, the map draws it as a dashed red line; click a warning above the
-  members to go to its next mark, in the list and on the map. **Member of** lists the
-  relations of the selection, several objects too: how many of them are in
-  each, ✕ to take them out of it, + to add the others. Under it, **Add to
-  relation** finds a relation (the nearby ones are offered before you
-  type) and adds the selected objects not in it yet, ways of a route
-  where they join it. Right-click a
-  member for **Sort from here**: those above stay as they are, the rest
-  follow on from them (where a route crosses itself, put the right way in
-  place and sort from the next). **Reverse**, next to **Sort**, puts all
-  the members in the opposite order (a route's stops stay in front; roles
-  don't change).
-- To work on several members, click them in the list (Shift for a range,
-  Ctrl / ⌘ to add or take out one); they show in amber on the map. A bar
-  above the list moves them up or down or to the top or the bottom,
-  reverses their order, gives them a role, zooms to them, selects them on
-  the map or removes them. With the list in use, the arrow keys
-  go through it (Shift to select along), Alt / ⌥ + arrows move the
-  selected members, Ctrl+Alt / ⌥⌘ + arrows to the top or the bottom,
-  Delete removes them, Enter edits the role and Esc clears the selection.
-- To reorder, drag a member in the list to where it goes (a line shows
-  where); dragging one of the selected members moves them all, together.
-  Near the panel's edge the list scrolls; Esc cancels.
-- To build a relation on the map, turn on the pointer button in the
-  Members header: each click on an object adds it and each click on a
-  member takes it out. A new member goes after the member picked in the
-  list (and the pick moves onto it, so the next goes after it); with none
-  picked, a way goes where it joins the route's ways, anything else at the
-  end. Backspace undoes the last click, Enter or Esc ends. A route has the
-  public transport module's own way of doing this while that module is on.
-- **Edit history** (left panel, clock tab): this session's edits; click one
-  to go back or forward to it. **History** (H): every version of the selected
-  object on openstreetmap.org.
-- The properties' header shows the type (**Mixed types** when they
-  differ), how many objects are selected, length, area and perimeter, or
-  coordinates. **Focus on this object** above it (or View > Focus on the
-  Selection) leaves only the selection on the map, to work with it. While
-  in focus mode, the top of the right panel says how many objects are in
-  focus, with **Select all**, and **Focus mode off** to leave it.
-  The validator is in [Checking and uploading](checking-and-uploading.md).
+Under each data layer in **Layers**, **Relations** shows a tree of
+relations: click to select, double-click to frame, or click the focus
+button to isolate that relation on the map.
+
+### Inspecting and sorting members
+
+Selecting a relation lists its members in the right panel:
+
+- **Navigate and inspect**: click a member to highlight it in the list,
+  click its position on the continuity bar at the left to zoom to it, or
+  double-click to select it on the map. Gaps appear in red (orange where
+  a route continues onto an unsplit way, with a button to split it
+  there). Hovering either side of a gap draws a dashed red line on the
+  map; clicking a warning above the list jumps to the next issue.
+- **Sort and reverse**: click **Sort members** to order the whole
+  relation, or right-click a member for **Sort from here** (keeps
+  earlier members fixed and orders the rest — useful when a route
+  crosses itself). **Reverse**, next to **Sort**, flips the member order
+  while keeping route stops at the front and preserving roles.
+- **Multi-member editing**: click members with `⇧` (range) or
+  `Ctrl` / `⌘` (toggle); selected members highlight in amber on the map.
+  The toolbar above the list moves them up/down or to the top/bottom,
+  reverses their order, assigns a role, zooms to them, selects them on
+  the map, or removes them. When the list has focus: arrow keys navigate
+  (`⇧` extends selection), `Alt` / `⌥` + arrows move selected members,
+  `Ctrl+Alt` / `⌥⌘` + arrows move them to the top or bottom, `Delete`
+  removes them, `Enter` edits the role, and `Esc` clears the list
+  selection.
+- **Drag to reorder**: drag any member (or a group of selected members)
+  to a new position; the list auto-scrolls near the edges, and `Esc`
+  cancels.
+
+### Adding and building relations on the map
+
+- **Member of / Add to relation**: when objects are selected, **Member
+  of** shows which relations contain them (with counts when multiple
+  objects are selected), `✕` removes them, and `+` adds the remaining
+  selected objects. **Add to relation** suggests nearby relations before
+  you even type and inserts route ways where they connect.
+- **Build on the map**: turn on the pointer button in the **Members**
+  header to click objects directly on the map to add them (clicking an
+  existing member removes it). New members insert after the currently
+  highlighted list item (advancing the highlight as you go); if none is
+  highlighted, route ways insert where they connect and other objects go
+  at the end. Press `Backspace` to undo the last click, or `Enter` /
+  `Esc` to finish. When the Public transport module is enabled, transit
+  routes offer their own dedicated route-building flow.
+
+## Focus mode and history
+
+- **Focus mode**: the right-panel header displays the selection's type
+  (**Mixed types** when mixed), count, and measurements (length, area
+  and perimeter, or coordinates). Click **Focus on this object** above
+  it — or use **View → Focus on the Selection** — to hide everything
+  else on the map while you work. While focus mode is active, the top of
+  the right panel shows how many objects are in focus, with **Select
+  all** and **Focus mode off**.
+- **Edit history** (left panel, clock tab): lists every edit in this
+  session; click any entry to jump directly backward or forward to it.
+- **OSM History (`H`)**: shows every version of the selected object on
+  openstreetmap.org.
+
+Validation and uploading are covered in
+[Checking and uploading](checking-and-uploading.md).

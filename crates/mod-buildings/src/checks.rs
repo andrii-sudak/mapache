@@ -44,7 +44,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
             if crate::model::colour(v).is_none() {
                 let bare = v.trim();
                 let fix = (bare.len() == 6 && bare.chars().all(|c| c.is_ascii_hexdigit())).then(|| set_tags(json!({ key: format!("#{bare}") }), "Add the # of a hexadecimal color")).flatten();
-                out.push(issue(Severity::Warning, "bld_colour", "Color the 3D view doesn't take", format!("{key} takes a colour as #rrggbb or a name (white, red, lightgrey…), not {v}"), vec![p], fix));
+                out.push(issue(Severity::Warning, "bld_colour", "Color the 3D view doesn't take", format!("{key} takes a color as #rrggbb or a name (white, red, lightgrey…), not {v}"), vec![p], fix));
             }
         }
     }
@@ -102,7 +102,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
         if count >= 2 && walls > 0.0 {
             let per = walls / count as f64;
             if !(2.0..=8.0).contains(&per) {
-                out.push(issue(Severity::Warning, "bld_height_levels", "Height doesn't fit its levels", format!("{walls} m for {count} levels is {per:.1} m each (usually about {LEVEL_HEIGHT:.0})"), vec![p], None));
+                out.push(issue(Severity::Warning, "bld_height_levels", "Height doesn't fit its levels", format!("{walls} m for {count} levels is {per:.1} m each (usually about {LEVEL_HEIGHT:.0} m)"), vec![p], None));
             }
         }
     }

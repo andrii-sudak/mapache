@@ -616,7 +616,7 @@ impl Outliner {
                     let foreign = l.server().is_some_and(|s| s != editor.server.web);
                     let icon = if foreign { "globe" } else if l.is_dirty() { "file-pen" } else { "file" };
                     let tip = match (foreign, l.is_dirty()) {
-                        (true, _) => trf("From {from} · can't be uploaded to the {server}", &[("from", &tr(&mapache_editor::server_label(l.server().unwrap_or_default()))), ("server", &tr(&editor.server.name))]),
+                        (true, _) => trf("From {from} · can't be uploaded to {server}", &[("from", &tr(&mapache_editor::server_label(l.server().unwrap_or_default()))), ("server", &tr(&mapache_editor::server_label(&editor.server.web)))]),
                         (false, true) => tr("Unsaved changes").to_string(),
                         (false, false) => tr("Data layer").to_string(),
                     };
@@ -1544,7 +1544,7 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                     match &issue.source {
                         Some(src) if mapache_packs::manage::pack_rules(&src.pack).iter().any(|r| r.id == src.rule) => {
                             ui.separator();
-                            if ui.button(icons::with("circle-off", tr("Turn off this rule"))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
+                            if ui.button(icons::with("circle-off", tr("Turn off this rule"))).on_hover_text(tr("For every object, until you turn it on again in Settings → Validation")).clicked() {
                                 calls.push(ActionCall::new("validator.set_enabled", json!({ "pack": src.pack, "rule": src.rule, "enabled": false })));
                                 ui.close();
                             }
@@ -1553,7 +1553,7 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                         None => {
                             if let Some(title) = mapache_validator::check_title(issue.code).filter(|_| !mapache_validator::INTEGRITY.contains(&issue.code)) {
                                 ui.separator();
-                                if ui.button(icons::with("circle-off", &trf("Turn off the check “{check}”", &[("check", &tr(title))]))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
+                                if ui.button(icons::with("circle-off", &trf("Turn off the check “{check}”", &[("check", &tr(title))]))).on_hover_text(tr("For every object, until you turn it on again in Settings → Validation")).clicked() {
                                     calls.push(ActionCall::new("validator.set_enabled", json!({ "id": issue.code, "enabled": false })));
                                     ui.close();
                                 }

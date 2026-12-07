@@ -2,35 +2,40 @@
 
 English · [Español](es/remote-control.md)
 
-Mapache answers JOSM's remote control, so the "Edit in JOSM" buttons of
-openstreetmap.org, Osmose, MapRoulette, the Tasking Manager and other
-tools open in Mapache instead.
+Mapache implements JOSM's remote control protocol — enabled by default on
+local port `8111` while Mapache is running — so the "Edit in JOSM"
+buttons on openstreetmap.org, Osmose, MapRoulette, the Tasking Manager,
+and other tools open directly in Mapache.
 
 ## What you can do
 
-- Click a site's JOSM button: Mapache zooms there and downloads the data
-  from openstreetmap.org into a layer of its own. With a module of another
-  map on (such as [OpenGeofiction](modules/geofiction.md)), its sites'
-  links load its data, after switching to its mode; a link that doesn't
-  say which site sent it is the map in use's in that mode, and in normal
-  mode Mapache asks which map it is for.
-- Links that change data or open something (adding tags or objects,
-  importing, imagery by address, opening a file) wait until you allow
-  them, since any web page can send them. Zooming and downloading run at
-  once.
-- Links that mark data as not for upload open it as a read-only reference
-  layer.
+- **Open an area or object**: click a site's JOSM button to zoom Mapache
+  there and download the data from openstreetmap.org into its own layer.
+  When an alternate-map module such as
+  [OpenGeofiction](modules/geofiction.md) is enabled, links from its
+  sites switch to its mode and load its data. If a link doesn't identify
+  its source site, Mapache assumes it belongs to the active alternate
+  map while in that mode, or asks which map it is for in normal mode.
+- **Safety prompts**: links that only zoom or download data run
+  immediately. Links that modify data or open external resources (adding
+  tags or objects, importing data, adding imagery by URL, or opening a
+  local file) wait for your confirmation first, since any web page can
+  trigger them.
+- **Read-only links**: links marked as non-uploadable open as a
+  read-only reference layer.
 
 ## Tasking Manager
 
-The task's boundary opens as a reference layer, with the project's
-imagery, the OSM data around the task and the changeset comment (with the
-project's hashtags) filled in. The Layers list and the upload review name
-the task and project and link to it (lock, mark as mapped or validate
-there). The review also points out changed objects outside the task's
-boundary.
+Opening a Tasking Manager task loads its boundary as a reference layer,
+adds the project's imagery, downloads the surrounding OSM data, and
+prefills the changeset comment with the project's hashtags. The
+**Layers** list and **Review & Upload** display the task and project
+names with direct links back to the task (to lock, mark as mapped, or
+validate), and the upload review flags any modified objects outside the
+task boundary.
 
 ## Tips
 
-- If JOSM is open, it holds the port. Settings > Automation > Remote
-  control turns this off or retries.
+- If JOSM is already running, it holds port `8111`. Use **Settings →
+  Automation → Remote control** to disable remote control or retry
+  binding the port after closing JOSM.

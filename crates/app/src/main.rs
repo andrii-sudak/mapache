@@ -670,7 +670,7 @@ impl App {
 
     fn sign_in_job(&mut self, server: mapache_io::osm_auth::Server, scopes: String, want: Option<mapache_editor::Account>) {
         match mapache_io::osm_auth::client_id(&server) {
-            None => self.set_status(trf("⚠ This build can't sign in to the {server}, because it was built without an app registration there", &[("server", &tr(&server.name))])),
+            None => self.set_status(trf("⚠ This build can't sign in to {server}, because it was built without an app registration there", &[("server", &tr(&mapache_editor::server_label(&server.web)))])),
             Some(id) => {
                 self.queue_job(Job::SignIn(server, id.to_string(), scopes, want));
                 self.set_status(tr("Allow Mapache in the browser").into());
@@ -1370,7 +1370,7 @@ impl App {
         if let C::LoadAndZoom { server, .. } | C::LoadObject { server, .. } = &c {
             if let Some(module) = server.strip_prefix(remote::MODULE_OFF) {
                 let name = self.editor.modules().find(|(m, _)| m.id == module).map(|(m, _)| tr(m.name).to_string()).unwrap_or_default();
-                self.warn(trf("This link is from {map}. Turn on its module in Settings > Modules to edit there", &[("map", &name)]));
+                self.warn(trf("This link is from {map}. Turn on its module in Settings → Modules to edit there", &[("map", &name)]));
                 return;
             }
             if self.changes_mode(server) {
@@ -1694,7 +1694,7 @@ impl App {
                 let (choice, remember) = (&mut a.choice, &mut a.remember);
                 theme::modal(ctx, "agent-consent", |ui| {
                     ui.set_width(480.0);
-                    theme::dialog_title(ui, "bot", &trf("Let {client} work on your open data?", &[("client", &client)]));
+                    theme::dialog_title(ui, "bot", &trf("Let {client} work on your currently open data?", &[("client", &client)]));
                     ui.label(RichText::new(tr("An AI agent asks to read the data you have open and edit it. Each edit shows on the map, is marked as the agent's in the history and the changes, and can be undone. It can never upload. You review and upload.")).weak());
                     ui.add_space(theme::space::M);
                     ui.checkbox(&mut choice.files, tr("Also open and save files"));
@@ -1755,7 +1755,7 @@ impl App {
             theme::modal(ctx, "agent-wants", |ui| {
                 ui.set_width(480.0);
                 theme::dialog_title(ui, "bot", &trf("Let {client} {what}?", &[("client", &client), ("what", &what.join(&format!(" {} ", tr("and"))))]));
-                ui.label(RichText::new(trf("It needs it for “{action}”. You gave it access to the open data only.", &[("action", &label)])).weak());
+                ui.label(RichText::new(trf("It needs it for “{action}”. You gave it access to the currently open data only.", &[("action", &label)])).weak());
                 ui.add_space(theme::space::M);
                 ui.checkbox(&mut always, tr("From now on, for every agent (Settings → Automation)"));
                 if theme::dialog_buttons(
@@ -1809,7 +1809,7 @@ impl App {
                 theme::modal(ctx, "agent-big-change", |ui| {
                     ui.set_width(480.0);
                     theme::dialog_title(ui, "bot", &trnf("Let {client} change {n} object?", "Let {client} change {n} objects?", count, &[("client", &client), ("n", &count)]));
-                    ui.label(RichText::new(trf("“{step}” changes more than {limit} objects at once. It was taken back until you decide; allowed, it is made again and can be undone.", &[("step", &name), ("limit", &agent::ASK_ABOVE)])).weak());
+                    ui.label(RichText::new(trf("“{step}” changes more than {limit} objects at once. It has been reverted pending your confirmation; if allowed, it will be reapplied and can still be undone.", &[("step", &name), ("limit", &agent::ASK_ABOVE)])).weak());
                     if theme::dialog_buttons(
                         ui,
                         |ui| ui.button(tr("Refuse")).clicked(),
@@ -2281,7 +2281,7 @@ impl App {
                     self.ask_updates(&ctx);
                 }
             }
-            "app.user_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url())),
+            "app.user_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url("getting-started"))),
             "app.report_problem" => self.ctx.open_url(egui::OpenUrl::new_tab("https://github.com/oxcar/mapache/issues")),
             "app.quit" => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "app.agents" => self.settings_win.show_section("automation"),
@@ -2290,10 +2290,7 @@ impl App {
                 let b = self.map.view_bbox();
                 self.run_fetched(ActionCall::new("gpx.area", json!({ "bbox": b.swne(), "name": tr("OSM GPS traces") })));
             }
-            "app.automation_guide" => {
-                let page = if i18n::current() == "es" { "es/automation.md" } else { "automation.md" };
-                self.ctx.open_url(egui::OpenUrl::new_tab(format!("https://github.com/oxcar/mapache/blob/main/docs/guide/{page}")));
-            }
+            "app.automation_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url("automation"))),
             "app.save_session" => {
                 if let Some(p) = rfd::FileDialog::new().add_filter(tr("Mapache session"), &["mapache"]).set_file_name("session.mapache").save_file() {
                     self.save_session(p);
@@ -4034,7 +4031,7 @@ impl eframe::App for App {
                     if let Some(name) = &mode {
                         ui.add_space(theme::space::M);
                         theme::warning_pill(ui, icons::with("map", &trf("{map} mode", &[("map", name)])))
-                            .on_hover_text(tr("Data, imagery and links of this map only; what is made for real places is off. Settings > Services goes back to normal mode."));
+                            .on_hover_text(tr("Data, imagery and links of this map only; what is made for real places is off. Settings → Services goes back to normal mode."));
                     }
                 });
             });
@@ -4418,7 +4415,7 @@ impl eframe::App for App {
                                     self.download_from = Some(s.key());
                                 }
                             }
-                        }).response.on_hover_text(trf("Where the data comes from. Uploads go to the {server}; data from elsewhere can be edited but not uploaded there.", &[("server", &tr(&configured.name))]));
+                        }).response.on_hover_text(trf("Where the data comes from. Uploads go to {server}; data from elsewhere can be edited but not uploaded there.", &[("server", &tr(&mapache_editor::server_label(&configured.web)))]));
                         if let Some(w) = warn {
                             ui.label(RichText::new(icons::with("triangle-alert", w)).color(theme::warning(ui)));
                         }
@@ -4479,7 +4476,7 @@ impl eframe::App for App {
                 theme::bar_frame(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(icons::with("move", tr("Two fingers on the trackpad zoom the map")));
-                        let tip = trf("Then {cmd} + scrolling zooms. You can change it in Settings > Keyboard and mouse.", &[("cmd", &cmd)]);
+                        let tip = trf("Then {cmd} + scrolling zooms. You can change it in Settings → Keyboard and mouse.", &[("cmd", &cmd)]);
                         if ui.button(tr("Move it with two fingers")).on_hover_text(tip).clicked() {
                             answer = Some(true);
                         }

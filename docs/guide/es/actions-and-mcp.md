@@ -2,56 +2,67 @@
 
 [English](../actions-and-mcp.md) · Español
 
-Todo lo que hace Mapache es una acción. Los menús, los atajos, Ctrl+K / ⌘K, los
-macros, `mapache-cli` y los agentes de IA ejecutan las mismas. Esta
-página reúne las herramientas que ve un agente de IA y todas las
-acciones. `mapache-cli describe <acción>` explica una a fondo. Cómo
-conectar un agente o ejecutar acciones está en
-[Automatización](automation.md).
+Todo lo que hace Mapache es una acción: los menús, los atajos,
+`Ctrl+K` / `⌘K`, las macros, `mapache-cli` y los agentes de IA ejecutan
+exactamente las mismas acciones. Esta página reúne las herramientas MCP
+que ve un agente de IA y todas las acciones de la aplicación. Ejecuta
+`mapache-cli describe <acción>` para ver sus parámetros al detalle. En
+[Automatización](automation.md) se explica cómo conectar un agente o
+ejecutar acciones.
 
-Ctrl+K / ⌘K y los atajos dejan fuera las acciones que solo le sirven a
-un script: las que responden con datos que la app ya muestra en otro
-sitio (Obtener objetos, Resumen de los datos, Tus conjuntos de
-cambios…) y aquellas cuyos parámetros son justo lo que cambian (la
-cámara, las capas y las opciones de la vista 3D).
+`Ctrl+K` / `⌘K` y los atajos de teclado omiten las acciones pensadas
+solo para scripts: consultas que devuelven datos ya visibles en la
+interfaz (*Obtener objetos*, *Resumen de los datos*, *Tus conjuntos de
+cambios*…) y acciones cuyos parámetros definen directamente lo que
+configuran (la cámara, las capas y las opciones de la vista 3D).
 
 ## Herramientas MCP
 
 | Para | Herramientas |
 | --- | --- |
 | Ver y buscar | `get_view` (la vista, la selección, las capas), `search` (objetos, con la misma sintaxis que la app), `get_objects` (etiquetas y geometría) |
-| Lugares y mapa | `find_place` (como Ctrl+K / ⌘K), `download` (una zona, o un lugar, solo lo que queda dentro de su límite), `go_to`, `select`, `frame` (seleccionar y mostrar) |
-| Editar | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (la caja de herramientas: dividir, unir, ortogonalizar…), `undo` (solo sus propias ediciones) |
+| Lugares y mapa | `find_place` (como `Ctrl+K` / `⌘K`), `download` (un área o un lugar: solo lo que queda dentro de su límite), `go_to`, `select`, `frame` (seleccionar y encuadrar) |
+| Editar | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (herramientas de edición: dividir, fusionar, ortogonalizar…), `undo` (solo sus propias ediciones) |
 | Revisar | `validate`, `fix_issue`, `analyse` (el módulo de análisis), `changes` (lo que revisarás antes de subir) |
-| Todo lo demás | `list_actions`, `describe_action` y `run_action`, con cualquier acción de las de abajo |
+| Todo lo demás | `list_actions`, `describe_action` y `run_action`: acceso a cualquier acción de las de abajo |
 
-También puede leer los preajustes (`mapache://preset/{id}`), la
-documentación de las etiquetas (`mapache://tag/{tag}`), las comprobaciones
-del validador y los packs de ontología. Cada herramienta se describe a sí
-misma cuando el cliente se conecta.
+Los agentes también pueden leer los preajustes (`mapache://preset/{id}`),
+la documentación de etiquetas (`mapache://tag/{tag}`), las
+comprobaciones del validador y los packs de ontología. Cada herramienta
+describe su propio esquema al cliente MCP al conectarse.
 
 ## Qué puede ejecutar un agente
 
 Con `run_action`, un agente puede ejecutar cualquier acción de esta
-página, con estos límites.
+página dentro de estos límites:
 
-- Nunca sube nada. Una acción que sube se rechaza, porque solo subes tú,
-  desde la app.
-- Una acción que abre o guarda archivos o usa la red necesita ese
-  acceso, y Mapache te lo pregunta en ese momento (Ajustes >
-  Automatización).
-- Solo deshace y rehace sus propios pasos. No puede moverse por tu
-  historial (`edit.history_go`), empezar una sesión nueva
-  (`session.reset`), fusionar capas (`layer.merge`) ni cerrar una capa con
-  cambios sin guardar.
-- Un paso que cambia más de 500 objetos espera a que lo apruebes.
-- Las ventanas de la app (Ajustes, Revisar y subir…) no son acciones, así
-  que un agente no puede abrirlas.
+- **Nunca sube cambios**: cualquier acción que escriba en OSM (`subida`,
+  que abarca subir ediciones, crear o editar notas de OSM y comentar o
+  cerrar conjuntos de cambios) se rechaza. Solo tú subes cambios, desde
+  la aplicación.
+- **Acceso a archivos y red**: las acciones que abren o guardan archivos
+  o usan la red requieren permiso; Mapache te lo pregunta cuando hace
+  falta (**Ajustes → Automatización**).
+- **Deshacer limitado y seguridad de sesión**: un agente solo deshace y
+  rehace sus propios pasos. No puede moverse por tu historial
+  (`edit.history_go`), iniciar una sesión nueva (`session.reset`),
+  fusionar capas (`layer.merge`) ni cerrar una capa con cambios sin
+  guardar.
+- **Confirmación en cambios masivos**: cualquier paso que modifique más
+  de 500 objetos queda en espera hasta que lo apruebes.
+- **Sin ventanas de la interfaz**: las ventanas de la app (**Ajustes**,
+  **Revisar y subir**…) no son acciones, así que un agente no puede
+  abrirlas.
 
 ## Acciones
 
-Los parámetros opcionales van entre [corchetes]. «Accede a» dice qué
-necesita una acción además de los datos abiertos.
+Los parámetros opcionales aparecen entre `[corchetes]`. Los puntos
+suspensivos (`…`) en **Parámetros** indican acciones de módulos con
+esquemas más detallados: ejecuta `mapache-cli describe <acción>` (o
+`describe_action` por MCP) para ver cada parámetro. **Accede a** indica
+qué permisos necesita una acción además de los datos cargados
+(`archivos`, `red` o `subida`). Las entradas de **Paneles** son las
+acciones especializadas que aportan los módulos activados.
 
 <!-- actions: written by a test from the actions themselves -->
 
@@ -69,13 +80,13 @@ necesita una acción además de los datos abiertos.
 | Descargar datos de OSM a lo largo de una línea | `osm.download_along` | [`line`] [`width`] [`new_layer`] [`server`] | red |
 | Exportar cambios (osmChange) | `file.export_changes` | `path` | archivos |
 | Exportar como GeoJSON | `data.export_geojson` | `path` [`ids`] | archivos |
-| Comprobar una subida dudosa | `osm.upload_check` | [`discard`] [`account`] | red, subir |
+| Comprobar una subida dudosa | `osm.upload_check` | [`discard`] [`account`] | red, subida |
 | Comprobar de qué servidor son los datos de un archivo | `osm.match_server` | [`server`] | red |
 | Comprobar conflictos de subida | `osm.conflicts` |  | red |
 | Listar conflictos de subida | `conflict.list` |  |  |
 | Elegir una versión en un conflicto | `conflict.choose` | `index` `side` [`part`] |  |
 | Aplicar las decisiones de conflictos | `conflict.apply` |  |  |
-| Subir cambios | `osm.upload` | `comment` [`source`] [`review`] [`tags`] [`ids`] [`changeset`] [`keep_open`] [`account`] | red, subir |
+| Subir cambios | `osm.upload` | `comment` [`source`] [`review`] [`tags`] [`ids`] [`changeset`] [`keep_open`] [`account`] | red, subida |
 
 ### Capas
 
@@ -180,13 +191,13 @@ necesita una acción además de los datos abiertos.
 | Trazas GPS de una zona | `gpx.area` | `bbox` [`pages`] [`name`] | red |
 | Tus conjuntos de cambios | `changeset.list` | [`limit`] [`account`] | red |
 | Un conjunto de cambios y su discusión | `changeset.get` | `id` | red |
-| Cerrar un conjunto de cambios | `changeset.close` | `id` [`account`] | red, subir |
+| Cerrar un conjunto de cambios | `changeset.close` | `id` [`account`] | red, subida |
 | Notas de una zona | `note.list` | `bbox` | red |
-| Abrir una nota | `note.create` | `lat` `lon` `text` [`account`] | red, subir |
-| Comentar una nota | `note.comment` | `id` `text` [`account`] | red, subir |
-| Cerrar una nota | `note.close` | `id` [`text`] [`account`] | red, subir |
-| Reabrir una nota | `note.reopen` | `id` [`text`] [`account`] | red, subir |
-| Comentar un conjunto de cambios | `changeset.comment` | `id` `text` [`account`] | red, subir |
+| Abrir una nota | `note.create` | `lat` `lon` `text` [`account`] | red, subida |
+| Comentar una nota | `note.comment` | `id` `text` [`account`] | red, subida |
+| Cerrar una nota | `note.close` | `id` [`text`] [`account`] | red, subida |
+| Reabrir una nota | `note.reopen` | `id` [`text`] [`account`] | red, subida |
+| Comentar un conjunto de cambios | `changeset.comment` | `id` `text` [`account`] | red, subida |
 | Actualizar selección | `osm.update` | [`ids`] | red |
 | Actualizar datos | `osm.update_areas` |  | red |
 | Descargar vías y relaciones que lo usan | `osm.download_referrers` | [`ids`] | red |
@@ -210,14 +221,14 @@ necesita una acción además de los datos abiertos.
 | Consultar una etiqueta en la wiki de OSM | `tag.wiki` | `key` [`value`] [`lang`] | red |
 | Revisar cambios | `data.review` |  |  |
 | Validar | `data.validate` | [`scope`] |  |
-| Arreglar problema | `issue.fix` | `index` |  |
+| Corregir problema | `issue.fix` | `index` |  |
 | Resumen de los datos | `data.info` |  |  |
 
 ### Preajustes
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Paquetes de preajustes | `preset.packs` |  |  |
+| Packs de preajustes | `preset.packs` |  |  |
 | Buscar preajustes | `preset.search` | `query` [`geometry`] [`limit`] |  |
 | Preajuste | `preset.get` | `id` |  |
 | Aplicar preajuste | `preset.apply` | `preset` [`ids`] |  |
@@ -328,14 +339,14 @@ necesita una acción además de los datos abiertos.
 | Pegar etiquetas 3D | `tool.building_paste_3d` | `…` |  |
 | Poner los carriles de una calle | `tool.lanes_set` | `…` |  |
 | Cambiar carriles desde aquí | `tool.lanes_split` | `…` |  |
-| Ajustar los bordillos al borde de la calzada | `tool.lanes_snap_kerbs` | `…` |  |
+| Ajustar bordillos a los bordes de la calle | `tool.lanes_snap_kerbs` | `…` |  |
 | Conectar carriles | `tool.lanes_connect` | `…` |  |
 | Dividir las calles aquí | `tool.lanes_split_junction` | `…` |  |
 | Cambiar el horario de apertura | `tool.hours_set` | `…` |  |
 | Colocar una forma precisa | `tool.shape_place` | `…` |  |
-| Devolver formas precisas | `tool.shape_apply` | `…` |  |
+| Aplicar formas precisas al mapa | `tool.shape_apply` | `…` |  |
 | Cambiar la acera de una calle | `tool.sidewalk_set` | `…` |  |
-| Cambiar un cruce | `tool.crossing_set` | `…` |  |
+| Modificar un paso peatonal | `tool.crossing_set` | `…` |  |
 | Dibujar aparte la acera de una calle | `tool.sidewalk_draw` | `…` |  |
 | Generar aceras | `tool.sidewalks_generate` | `…` |  |
 | Desplazar una acera en paralelo | `tool.sidewalk_shift` | `…` |  |

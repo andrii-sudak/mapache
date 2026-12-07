@@ -2,48 +2,57 @@
 
 English · [Español](../es/modules/3d-view.md)
 
-See the data around you in 3D, to check heights, roofs, widths and
-bridges at a glance. Turn it on in Settings → Modules → 3D view, then
-open it with Ctrl+K / ⌘K → "3D view". It is the same window the
-[Buildings](buildings.md) module opens.
+Explore the OSM data around you in 3D to check building heights, roof
+shapes, road widths, and bridges at a glance. Enable the module in
+**Settings → Modules → 3D view**, then click the cube icon in the top
+bar (or run `Ctrl+K` / `⌘K` → **3D view**). This is the same 3D window
+opened by the [Buildings](buildings.md) module.
 
-![The 3D view in Colour mode: the Basílica del Pilar in Zaragoza with its towers and domes, the streets around and the Ebro](../images/3d-view.jpg)
+![The 3D view in Color mode: the Basílica del Pilar in Zaragoza with its towers and domes, the streets around and the Ebro](../images/3d-view.jpg)
 
 ## What it shows
 
-The active layer's data around where it looks, 1 km by default (500 m to
-3 km in the distance menu next to **Layers**; farther needs a better
-GPU). The **Layers** menu turns on and off Ground, Water, Roads,
-Railways, Barriers, Buildings (with roofs and parts when the Buildings
-module is on), Trees and Places.
+The 3D view renders the active layer around its center — 1 km across by
+default (adjustable from 500 m to 3 km in the distance menu beside
+**Layers**; larger distances need a faster GPU). The **Layers** menu
+toggles Ground, Water, Roads, Railways, Barriers, Buildings (with roofs
+and parts when the Buildings module is enabled), Trees, and Places.
 
-- **Imagery on the ground** lays the map's imagery under the view.
-- **Terrain** (off by default: it downloads) lays everything on the
-  ground's elevation; **Spain: IGN MDT** uses the IGN's finer bare-earth
-  model there.
-- **Below ground** shows tunnels and underground levels.
-- **Show guesses** tints in orange what is drawn with a usual value (a
-  building's or tree's height, a road's width, a bridge's layer), so you
-  see what still needs mapping.
+- **Imagery on the ground**: drapes your active map imagery onto the
+  ground plane.
+- **Terrain** (off by default because it downloads elevation tiles):
+  places everything on real-world terrain; in Spain, **Spain: IGN MDT**
+  uses the IGN's higher-resolution bare-earth model.
+- **Below ground**: reveals tunnels and underground building levels.
+- **Show guesses**: tints features drawn with estimated defaults in
+  orange (missing building or tree heights, road widths, or bridge
+  layers) so you can spot what still needs mapping.
 
-The view only reads: those usual values are never written.
+The 3D view is read-only — estimated defaults are never written back to
+your data.
 
 ## Moving around
 
-Drag turns the scene, right-drag (or ⇧-drag) moves it, scroll zooms, F
-frames the selection. **Select** (on by default): pointing at something
-names it, a click selects it. **Follow the map** moves the view and the
-2D map together: moving the map moves the view to its middle, and
-walking or moving the view moves the map. **Walk** puts the eye at 1.7 m: drag to look around,
-W A S D to move (⇧ faster).
+Drag to orbit the scene, right-drag (or `⇧` + drag) to pan, scroll to
+zoom, and press `F` to frame the selection.
 
-Modes: **Shaded**, **Colour** or **Wireframe**.
+- **Select** (on by default): hover over an object to see its name, or
+  click to select it.
+- **Follow the map**: synchronizes the 3D view with the 2D map — panning
+  the 2D map moves the 3D center, and moving or walking in 3D pans the
+  2D map.
+- **Walk**: drops the camera to eye level (1.7 m); drag to look around
+  and use `W A S D` to walk (`⇧` moves faster).
+
+Render modes: **Shaded** (neutral lit solids), **Color** (with wall,
+roof, and feature colors), and **Wireframe** (geometry edges only).
 
 ## Window and export
 
-The maximize button in its title bar makes it fill Mapache's window.
-**Own window** moves it to a window of its own, for another screen;
-there **Full screen** and **Into the main window** are offered.
+Click the maximize button in the 3D title bar to fill Mapache's main
+window. **Own window** detaches the 3D view into a separate window (for
+a second monitor), with **Full screen** and **Into the main window**
+controls.
 
-**Export…** writes what the view shows to a `.glb` (glTF) or `.obj` file
-for 3D software.
+**Export…** writes the current 3D scene to `.glb` (glTF) or `.obj` for
+use in external 3D software.

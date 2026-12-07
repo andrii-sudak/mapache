@@ -106,16 +106,17 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     let call = |k: &str, v: Option<&str>| ActionCall::new(&c.action, json!({ "node": c.node, "arm": a.id, "key": k, "value": v }));
     ui.add_space(crate::theme::space::S);
     ui.label(crate::theme::strong(trf("Crossing over {road}", &[("road", &a.label)]), crate::theme::size::SECTION));
-    choices(ui, tr("Kind"), &[("", tr("None")), ("unmarked", tr("Unmarked")), ("marked", tr("Marked")), ("traffic_signals", tr("Traffic lights"))], a.crossing.as_str(), &mut |v| out.push(call("type", v)));
+    // TRANSLATORS: crossing type "None" (no pedestrian crossing here).
+    choices(ui, tr("Kind"), &[("", crate::i18n::trc("crossing", "None")), ("unmarked", tr("Unmarked")), ("marked", tr("Marked")), ("traffic_signals", tr("Traffic lights"))], a.crossing.as_str(), &mut |v| out.push(call("type", v)));
     if a.crossing.is_empty() {
         return;
     }
     choices(ui, tr("Markings"), &[("zebra", tr("Zebra")), ("lines", tr("Lines")), ("ladder", tr("Ladder")), ("yes", tr("Other kind")), ("no", tr("None")), ("", tr("Unknown"))], a.markings.as_str(), &mut |v| out.push(call("markings", v)));
     if !a.drawn {
-        ui.label(crate::theme::hint(tr("Only a node on the road. Choosing a kind draws the crossing and its kerbs.")));
+        ui.label(crate::theme::hint(tr("Only a node on the road. Choosing a kind draws the crossing and its curbs.")));
         return;
     }
-    choices(ui, tr("Kerbs"), &[("lowered", tr("Lowered")), ("flush", tr("Flush")), ("raised", tr("Raised")), ("rolled", tr("Rolled")), ("no", tr("No kerb")), ("", tr("Unknown"))], a.kerb.as_str(), &mut |v| out.push(call("kerb", v)));
+    choices(ui, tr("Curbs"), &[("lowered", tr("Lowered")), ("flush", tr("Flush")), ("raised", tr("Raised")), ("rolled", tr("Rolled")), ("no", tr("No curb")), ("", tr("Unknown"))], a.kerb.as_str(), &mut |v| out.push(call("kerb", v)));
     choices(ui, tr("Tactile paving"), &[("yes", tr("Yes")), ("no", tr("No")), ("", tr("Unknown"))], a.tactile.as_str(), &mut |v| out.push(call("tactile", v)));
 }
 

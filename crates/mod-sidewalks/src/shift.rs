@@ -121,7 +121,7 @@ impl Tool for ShiftSidewalk {
             id: "sidewalk_shift",
             icon: "move-horizontal",
             name: "Move a sidewalk sideways",
-            description: "Move a sidewalk drawn as its own way sideways, keeping its shape and connections, with the crossings and footways joined to it sliding along (params: way, by: metres further from the street, or at: [lat, lon] to pass there)",
+            description: "Move a sidewalk drawn as its own way sideways, keeping its shape and connections, with the crossings and footways joined to it sliding along (params: way, by: meters further from the street, or at: [lat, lon] to pass there)",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -152,7 +152,7 @@ impl Tool for ShiftSidewalk {
             }
             best.1
         } else {
-            let by = params.get("by").and_then(Value::as_f64).ok_or("missing \"by\" (metres) or \"at\"")?;
+            let by = params.get("by").and_then(Value::as_f64).ok_or("missing \"by\" (meters) or \"at\"")?;
             let away = street_beside(ds, w).map_or(1.0, |s| s.2);
             by * away
         };

@@ -222,7 +222,7 @@ impl Tool for SetCrossing {
                     let tags = ds.tags_with(Prim::Node(kn), &[(k, value.as_deref())]);
                     cmd.push(Edit::Tags { prim: Prim::Node(kn), tags });
                 }
-                cmd.name = "Set a crossing's kerbs".into();
+                cmd.name = "Set a crossing's curbs".into();
             }
             k => return Err(format!("unknown key {k}")),
         }

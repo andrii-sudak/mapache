@@ -29,7 +29,7 @@ const TURN_GRID: [[Option<&str>; 3]; 5] = [
     [Some("slide_left"), None, Some("slide_right")],
 ];
 
-const PARKING: &[(&str, &str)] = &[("no", "None"), ("lane", "Lane"), ("street_side", "Bay"), ("half_on_kerb", "Half on kerb"), ("on_kerb", "On kerb")];
+const PARKING: &[(&str, &str)] = &[("no", "None"), ("lane", "Lane"), ("street_side", "Bay"), ("half_on_kerb", "Half on curb"), ("on_kerb", "On curb")];
 
 const RESTRICTION: &[(&str, &str)] = &[("no_parking", "No parking"), ("no_stopping", "No stopping"), ("no_standing", "No standing"), ("loading_only", "Loading only"), ("charging_only", "Charging only")];
 
@@ -433,7 +433,7 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             painter.text(egui::pos2(r.center().x, r.bottom() - 10.0), egui::Align2::CENTER_CENTER, icons::icon("shield-alert"), egui::FontId::proportional(12.0), white);
         }
         let tip = match dir {
-            "both_ways" => tr("Centre lane, both ways").to_string(),
+            "both_ways" => tr("Center lane, both ways").to_string(),
             "backward" => trf("Lane {n} against the way", &[("n", &(index + 1))]),
             _ => trf("Lane {n} along the way", &[("n", &(index + 1))]),
         };
@@ -597,12 +597,12 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         });
         if p.oneway == 0 && p.tagged {
             let mut centre = p.both_ways > 0;
-            if ui.checkbox(&mut centre, tr("Centre turn lane")).changed() {
+            if ui.checkbox(&mut centre, tr("Center turn lane")).changed() {
                 out.push(call("both_ways", "count", None, Some(if centre { "1" } else { "0" }.into())));
             }
             if !centre {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Centre line")).on_hover_text("divider");
+                    ui.label(tr("Center line")).on_hover_text("divider");
                     let names = [("no", trc("centre line", "None")), ("dashed_line", trc("centre line", "Dashed")), ("solid_line", trc("centre line", "Solid")), ("double_solid_line", trc("centre line", "Double solid"))];
                     let now = p.divider.as_deref();
                     let shown = now.map_or("—".to_string(), |v| names.iter().find(|n| n.0 == v).map_or(v.to_string(), |n| n.1.to_string()));
@@ -655,8 +655,8 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             });
             if let Some((d, i, at)) = straight_centre(ds, &p.way) {
                 let value = ats.iter().find(|a| a.0 == at).map_or("middle_of", |a| a.1).to_string();
-                let tip = trf("Sets where its way runs ({place}) so its centre line meets the next road's", &[("place", &name(&Some((d.to_string(), i, at))))]);
-                if ui.button(icons::with("align-center-vertical", tr("Keep the centre line straight"))).on_hover_text(tip).clicked() {
+                let tip = trf("Sets where its way runs ({place}) so its center line meets the next road's", &[("place", &name(&Some((d.to_string(), i, at))))]);
+                if ui.button(icons::with("align-center-vertical", tr("Keep the center line straight"))).on_hover_text(tip).clicked() {
                     out.push(call(d, "placement", Some(i), Some(value)));
                 }
             }
@@ -966,7 +966,7 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     ui.label(RichText::new(trf("Coming in on {road}", &[("road", &a.label)])).strong());
     match lane {
         Some(LaneId::N(k)) => ui.label(trf("Lane {n} picked. Click the lanes it goes on to.", &[("n", &k)])),
-        Some(LaneId::Bw) => ui.label(tr("The centre lane is picked. Click the lanes it goes on to.")),
+        Some(LaneId::Bw) => ui.label(tr("The center lane is picked. Click the lanes it goes on to.")),
         None => ui.label(crate::theme::hint(tr("Click one of its lanes to connect it."))),
     };
     let mut any = false;

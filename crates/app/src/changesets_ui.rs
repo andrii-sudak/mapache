@@ -101,7 +101,7 @@ impl ChangesetsWindow {
                 return;
             };
             ui.horizontal(|ui| {
-                ui.label(crate::theme::hint(trf("{user} on the {server}", &[("user", &account.user), ("server", &tr(&server.name))])));
+                ui.label(crate::theme::hint(trf("{user} on {server}", &[("user", &account.user), ("server", &tr(&mapache_editor::server_label(&server.web)))])));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.list_rx.is_some() {
                         ui.spinner();

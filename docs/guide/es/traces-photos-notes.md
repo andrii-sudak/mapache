@@ -2,63 +2,71 @@
 
 [English](../traces-photos-notes.md) · Español
 
-Aquí puedes traer lo que recogiste sobre el terreno y lo que otros
-mapeadores informaron. Además, puedes guardar todo tu trabajo en un archivo
-de sesión. Las fotos y las notas son capas, y las añades desde Capas → Fotos
-y notas → +.
+Incorpora las trazas y fotos que tomaste sobre el terreno junto con las
+notas que dejaron otros mapeadores, y guarda todo tu trabajo en un
+archivo de sesión. Las fotos y las notas se añaden como capas desde
+**Capas → Fotos y notas → +**.
 
 ## Trazas y fotos
 
-- Los archivos **GPX** se abren como capas de referencia. Con **Convertir en
-  datos** (clic derecho en la capa, o en la barra de una línea
-  seleccionada) copias sus líneas y puntos a la capa de datos como vías y
-  nodos nuevos, ya simplificados y listos para etiquetar. Hazlo solo con
-  fuentes cuya licencia permita usarlas en OSM.
-- **Tus trazas GPS en OpenStreetMap.** En Capas → Referencia → + → **Tus
-  trazas GPS…** ves las trazas que subiste, también las privadas, y con
-  **Abrir** pones una en el mapa como capa de referencia. La primera vez,
-  Mapache te pide volver a iniciar sesión para poder leer tus trazas.
-- **Trazas GPS en la vista.** En ese mismo menú tienes todas las trazas
-  públicas de OpenStreetMap que hay en la vista, juntas en una capa de
-  referencia. Las que su autor hizo identificables se ven como líneas, y
-  el resto como puntos sueltos, porque OSM manda sus puntos desordenados
-  para que nadie pueda leer el recorrido de otra persona. Aun así, se ve
-  por qué calles camina la gente.
-- **Fotos de Panoramax** y **Fotos de Mapillary** (esta necesita un token
-  de cliente, que se pone en Ajustes > Servicios) muestran puntos en el mapa. Haz clic en uno para ver
-  su foto. Si las fotos de una fuente no cargan, el motivo aparece debajo
-  de su capa hasta que carguen. Las fotos de Panoramax vienen de
-  api.panoramax.xyz, el catálogo de todos los servidores de Panoramax; si
-  tu red lo bloquea, indica otro servidor (como explore.panoramax.fr) en
-  Ajustes > Servicios > Fotos a pie de calle.
-- **Tus fotos…** muestra los JPEG de una carpeta, cada uno en su posición
-  GPS y orientado en la dirección en que se tomó.
+- **Archivos GPX**: abre un archivo `.gpx` local con **Archivo → Abrir**
+  (`Ctrl+O` / `⌘O`) o **Capas → Referencia → +** para cargarlo como capa
+  de referencia. Usa **Convertir en datos** (clic derecho en la capa o
+  desde la barra de una línea seleccionada) para copiar sus trazas y
+  puntos a la capa de datos activa como vías y nodos simplificados,
+  listos para etiquetar. Hazlo solo con fuentes cuya licencia permita
+  incluirlas en OSM.
+- **Tus trazas GPS en OpenStreetMap**: **Capas → Referencia → + → Tus
+  trazas GPS…** lista las trazas que has subido a OSM (también las
+  privadas); haz clic en **Abrir** para añadir una como capa de
+  referencia. La primera vez, Mapache te pedirá volver a iniciar sesión
+  para autorizar la lectura de tus trazas.
+- **Trazas GPS en la vista**: en el mismo menú, carga todas las trazas
+  públicas de OSM visibles en pantalla en una única capa de referencia.
+  Las trazas identificables se dibujan como líneas; el resto aparece
+  como puntos sueltos (OSM desordena sus puntos para proteger la
+  privacidad), pero aun así muestran por dónde circula la gente.
+- **Fotos de Panoramax** y **Fotos de Mapillary** (Mapillary necesita un
+  token de cliente en **Ajustes → Servicios**): haz clic en cualquier
+  punto para ver la foto. Si una fuente no carga, el motivo aparece bajo
+  su capa hasta que se resuelva (abre la
+  [ventana del registro](getting-started.md#cuando-algo-falla) desde el
+  icono inferior izquierdo para ver la URL exacta y el error de red).
+  Panoramax usa `api.panoramax.xyz` (el catálogo de todos los servidores
+  Panoramax) por defecto; si tu red lo bloquea o prefieres otra
+  instancia, indica otro servidor (como `explore.panoramax.fr`; puedes
+  pegar directamente una URL del navegador) en **Ajustes → Servicios →
+  Fotos a pie de calle**.
+- **Tus fotos…**: carga los archivos JPEG de una carpeta local,
+  colocados en su posición GPS y orientados según su dirección.
 
 ![Fotos a pie de calle de Panoramax y notas de OSM como capas sobre los datos, dentro del grupo Fotos y notas](images/photos-notes.jpg)
 
 ## Notas OSM
 
-La capa **Notas OSM** muestra las notas de la zona, agrupadas debajo de ella
-en **Mis notas**, **Abiertas** y **Resueltas**. Si iniciaste sesión y tienes
-el permiso de notas, puedes comentarlas, resolverlas, reabrirlas y crear
-notas nuevas. Para crear una, pulsa N o usa el botón de nota de la barra
-superior mientras la capa está activa.
+La capa **Notas OSM** muestra las notas de la zona agrupadas en **Mis
+notas**, **Abiertas** y **Resueltas**. Si has iniciado sesión con
+permiso de notas, puedes comentarlas, resolverlas, reabrirlas y crear
+notas nuevas (pulsa **N** o usa el botón de nota de la barra superior
+mientras la capa esté visible).
 
 ## Sesiones
 
-Con **Archivo → Guardar sesión… / Abrir sesión…** (también Ctrl+O / ⌘O) guardas todo
-tu trabajo en un solo archivo `.mapache`, como el .joz de JOSM. Ahí van las
-capas con sus ediciones, las imágenes, la vista y los paneles abiertos; el
-historial de deshacer, en cambio, no se guarda. Si quieres empezar de cero,
-usa **Sesión nueva** (menú Archivo).
+**Archivo → Guardar sesión…** y **Abrir sesión…** (o `Ctrl+O` / `⌘O`)
+guardan todo tu espacio de trabajo en un solo archivo `.mapache`, como
+el `.joz` de JOSM: todas las capas con sus ediciones pendientes, las
+imágenes de fondo, la vista del mapa y los paneles abiertos (el
+historial de deshacer no se guarda). **Archivo → Sesión nueva** empieza
+desde cero.
 
-El **autoguardado** guarda cada minuto las ediciones que aún no guardaste.
-Así, si la app se cierra de golpe, te las ofrece de nuevo. Por último, los
-archivos `.osc` se abren como ediciones pendientes, listas para subir.
+El **autoguardado** copia cada minuto las ediciones sin guardar y te
+permite recuperarlas si Mapache se cierra de forma inesperada. Los
+archivos `.osc` se abren como ediciones pendientes listas para revisar y
+subir.
 
-Si sales de Mapache (Ctrl+Q / ⌘Q, cerrando la ventana, desde el Dock o al cerrar
-sesión) o empiezas una sesión nueva con ediciones sin guardar ni subir,
-primero te pregunta qué hacer. Puedes **Guardar** cada capa en su archivo,
-**Guardar sesión…**, **Revisar y subir cambios…** o seguir sin ellas. Si
-aun así el sistema cierra Mapache, las ediciones se autoguardan una última
-vez y te las ofrece al volver a abrirlo.
+Si sales de Mapache (`Ctrl+Q` / `⌘Q`, cerrando la ventana, desde el Dock
+o al cerrar sesión) o inicias una sesión nueva con cambios sin guardar
+ni subir, Mapache te pregunta cómo proceder: **Guardar** cada capa en su
+archivo, **Guardar sesión…**, **Revisar y subir cambios…** o descartar
+los cambios. Si el sistema cierra Mapache de todos modos, las ediciones
+se autoguardan una última vez y se ofrecen al volver a abrirlo.

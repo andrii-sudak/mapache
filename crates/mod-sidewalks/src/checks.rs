@@ -6,9 +6,9 @@ use crate::tags::{self, Presence, LEFT};
 
 pub const CATALOG: &[(&str, &str)] = &[
     ("sw_crossing_kind", "Crossing of unknown kind"),
-    ("sw_crossing_kerbs", "Crossing without its kerbs"),
+    ("sw_crossing_kerbs", "Crossing without its curbs"),
     ("sw_crossing_key", "crossing=* on something that isn't a crossing"),
-    ("sw_kerb_on_way", "Kerb tagged on a way"),
+    ("sw_kerb_on_way", "Curb tagged on a way"),
     ("sw_surface", "Sidewalk or crossing without surface"),
     ("sw_separate_missing", "Street says its sidewalk is drawn apart, but none is"),
     ("sw_twice", "Sidewalk mapped twice"),
@@ -36,7 +36,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     let Prim::Way(w) = p else { return };
     let pedestrian = footway == Some("sidewalk") || is_crossing_way;
     if pedestrian && ds.tag(p, "kerb").is_some() {
-        out.push(issue(Severity::Warning, "sw_kerb_on_way", "Kerb tagged on a way", "kerbs are points, barrier=kerb nodes where it meets the kerb".into(), vec![p], set_tags(json!({ "kerb": null }), "Remove kerb=*")));
+        out.push(issue(Severity::Warning, "sw_kerb_on_way", "Curb tagged on a way", "curbs are points, barrier=kerb nodes where it meets the curb".into(), vec![p], set_tags(json!({ "kerb": null }), "Remove kerb=*")));
     }
     if pedestrian && ds.tag(p, "surface").is_none() {
         out.push(issue(Severity::Info, "sw_surface", "Sidewalk or crossing without surface", "surface=* tells how accessible it is".into(), vec![p], None));
@@ -49,7 +49,7 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
         let kerbs = ds.way(w).nodes.iter().filter(|&&n| ds.tag(Prim::Node(n), "barrier") == Some("kerb")).count();
         let crosses_road = ds.way(w).nodes.iter().any(|&n| ds.ways_of(n).any(|o| o != w && crate::is_street(ds, o)));
         if kerbs < 2 && crosses_road {
-            out.push(issue(Severity::Info, "sw_crossing_kerbs", "Crossing without its kerbs", format!("{kerbs} of 2 barrier=kerb nodes"), vec![p], None));
+            out.push(issue(Severity::Info, "sw_crossing_kerbs", "Crossing without its curbs", format!("{kerbs} of 2 barrier=kerb nodes"), vec![p], None));
         }
     }
     if crate::is_street(ds, w) && ds.tag_pairs(p).any(|(k, _)| k.starts_with("sidewalk")) {

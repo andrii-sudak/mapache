@@ -14,10 +14,10 @@
 
 <p align="center">English · <a href="README.es.md">Español</a></p>
 
-A desktop OpenStreetMap editor that makes editing OSM more accessible,
-with a focus on data quality and the user experience.
+A desktop OpenStreetMap editor built to make mapping more approachable,
+with a focus on data quality and user experience.
 
-**[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](https://oxcar.github.io/mapache/guide/) · [Website](https://oxcar.github.io/mapache/)
+**[Download for macOS, Windows and Linux](https://oxcar.github.io/mapache/)** · [User guide](https://oxcar.github.io/mapache/guide/) · [Website](https://oxcar.github.io/mapache/)
 
 > [!WARNING]
 > **Mapache is in beta.** It works, but has some rough edges.
@@ -50,7 +50,6 @@ make good data that follows the community's practices.
   through menus.
 - **Undo any step.** Go back and forth through every edit of the session,
   one at a time or straight to any point in the edit history.
-
 - **Handles large files.** `.osm`, `.osm.bz2` and `.osm.pbf`, extracts of
   small countries included, and stays smooth while you edit.
 - **Catches mistakes before they reach OSM.** Checks run as you edit, many
@@ -60,7 +59,7 @@ make good data that follows the community's practices.
 - **Modular features.** Streets lane by lane, sidewalks and crossings,
   turn restrictions, buildings in 3D, opening hours as a weekly calendar,
   bus routes. Each module stays off until you turn it on.
-- **Your city in 3D.** (optional module) Walk around the OSM data on real terrain to see
+- **Your city in 3D (optional module).** Walk around the OSM data on real terrain to see
   where information is missing, such as buildings without a height or a
   roof shape, and to preview how your edits will look. You can export it
   too.
@@ -77,7 +76,7 @@ make good data that follows the community's practices.
 - **Automate the boring stuff.** Every operation is an action you can run
   from a CLI (mapache-cli) or your own macros.
 - **Map side by side with an AI agent.** Mapache has an MCP server. Once
-  you connect your own AI agent, it sees what you see, the map, your selection and
+  you connect your own AI agent, it sees what you see — the map, your selection, and
   its issues. Ask it why the selected bus route has gaps, what's wrong
   with this junction, or which shops on screen have no opening hours, to
   check on your next walk. If it edits, it never uploads. You
@@ -98,7 +97,7 @@ make good data that follows the community's practices.
 >   country's or your town's channels) and wait for agreement.
 > - If the data comes from another source, the
 >   [Import guidelines](https://wiki.openstreetmap.org/wiki/Import/Guidelines)
->   apply too, and its licence must be compatible with OpenStreetMap's.
+>   apply too, and its license must be compatible with OpenStreetMap's.
 > - Review every change before uploading. You're responsible for what you
 >   upload, whoever made the edit, an AI agent included.
 >
@@ -107,8 +106,9 @@ make good data that follows the community's practices.
 
 ## Download
 
-Mapache for macOS, Windows and Linux is on the
-[Releases](https://github.com/oxcar/mapache/releases) page; [Getting
+Download Mapache for macOS, Windows and Linux from its
+[website](https://oxcar.github.io/mapache/); every version, with what it brings, is on the
+[Releases](https://github.com/oxcar/mapache/releases) page. [Getting
 started](https://oxcar.github.io/mapache/guide/getting-started) has the first steps.
 
 ## Documentation

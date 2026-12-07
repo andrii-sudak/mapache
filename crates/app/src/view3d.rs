@@ -946,7 +946,7 @@ impl View3d {
         let mut wrapped = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-            for (m, icon, name) in [(Mode::Shaded, "box", tr("Shaded")), (Mode::Color, "palette", tr("Colour")), (Mode::Wireframe, "scan", tr("Wireframe"))] {
+            for (m, icon, name) in [(Mode::Shaded, "box", tr("Shaded")), (Mode::Color, "palette", tr("Color")), (Mode::Wireframe, "scan", tr("Wireframe"))] {
                 if ui.add(egui::Button::selectable(self.mode == m, crate::icons::with(icon, name))).clicked() {
                     self.mode = m;
                 }

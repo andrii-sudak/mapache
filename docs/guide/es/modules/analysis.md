@@ -3,66 +3,76 @@
 [English](../../modules/analysis.md) · Español
 
 > [!NOTE]
-> **En fase inicial.** Este módulo funciona, pero todavía le falta
-> mucho y puede cambiar. Revisa lo que hace antes de subir los cambios.
+> **En fase inicial.** Este módulo ya funciona, pero sigue evolucionando
+> y puede cambiar.
 
-Este módulo mide lo completos que están los datos cargados y su calidad,
-para que sepas qué te conviene mapear después. Solo lee los datos, no cambia nada.
-Actívalo en Ajustes → Módulos → Análisis y tendrás la pestaña **Análisis**
-en el panel izquierdo.
+Mide la calidad y completitud de los datos cargados para descubrir dónde
+hace falta más trabajo de mapeo. Es un módulo de solo lectura que nunca
+modifica tus datos. Actívalo en **Ajustes → Módulos → Análisis** para
+añadir la pestaña **Análisis** al panel izquierdo.
 
-- En la lista junto a **Analizar** eliges qué revisar: todos los datos,
-  la vista, la selección o lo que hay dentro de un área (selecciona un
-  límite, un multipolígono o una vía cerrada). El análisis corre en segundo plano mientras editas y
-  muestra tres apartados.
-  - **Resumen**, con recuentos, errores y advertencias, objetos sin
-    etiquetas y la antigüedad de las últimas ediciones.
-  - **Problemas**, agrupados por código. Lo que encuentran los packs
-    cuenta en todos los datos, editados o no.
-  - **Clases**: para cada clase de los packs de ontología activados, sus
-    objetos, los que no encajan en el pack, los que no llevan todas las
-    claves que deberían y las claves que fallan. Cada pack se pliega, y
-    las clases en las que todo encaja quedan aparte, en una línea
-    plegada. Después vienen los
-    elementos de calidad y las valoraciones de accesibilidad.
+## Ejecutar un análisis
 
-  Haz clic en cualquier número y se seleccionan sus objetos. Después
-  puedes recorrerlos uno a uno con anterior y siguiente, arriba de la
-  pestaña: cada uno se encuadra y se selecciona, y el panel derecho te
-  dice qué le falta.
-- **Mapa de calor**, el botón junto a Exportar y Comparar, activa una
-  cuadrícula bajo los datos que sombrea cada celda según
-  una medida, como objetos, proporción con problemas, claves que faltan,
-  proporción que no encaja en su clase, sin etiquetas, antigüedad
-  mediana… Cuanto más oscura, más trabajo queda. La
-  cuadrícula se actualiza a medida que editas. Donde hay celdas, un clic
-  elige una celda y se seleccionan sus objetos (con Mayús+clic se añaden
-  a la selección); ahí no puedes elegir los objetos de debajo uno a uno,
-  y arrastrar mueve el mapa. Con **Opacidad** decides cuánto se ve el
-  mapa debajo. Un pack con valoraciones
-  de accesibilidad añade una opción por perfil («Desfavorable o peor:
-  Usuario de silla de ruedas»): la proporción de los objetos que ese
-  perfil valora con nivel 2 o peor, o que no puede pasar.
-- **Huecos de cobertura** busca lugares que probablemente aún no están
-  mapeados, para que los revises, como zonas residenciales sin edificios,
-  calles sin direcciones, calles con un lado del que no se sabe nada de
-  aceras (sin etiqueta de acera ni una acera dibujada a lo largo) o
-  elementos de una capa de referencia abierta que no tienen nada cerca en
-  OSM. Quedan marcados en el mapa para revisarlos uno a uno; la x los
-  quita.
-- **Exportar** guarda lo que se ha medido en JSON, CSV o GeoJSON. Objetos
-  con sus clases (GeoJSON) guarda cada objeto del que un pack dice algo,
-  con sus clases, si encaja, las claves que fallan y su nivel en cada
-  perfil, para abrirlo en QGIS o compartirlo con un proyecto.
-- **Comparar…** lee una exportación JSON que hiciste antes de la misma zona
-  y muestra, encima del resumen, lo que ha cambiado desde entonces: objetos,
-  problemas, problemas por tipo y, en cada clase, los que no encajan o están
-  incompletos. Vuelve a analizar para ver cuánto ha avanzado tu trabajo; la
-  x deja de comparar.
+Elige el alcance junto a **Analizar**: todos los datos cargados, la
+vista actual, la selección o todo lo contenido en un área seleccionada
+(una relación de límite, un multipolígono o una vía cerrada). El
+análisis se ejecuta en segundo plano mientras sigues editando y muestra:
 
-![La pestaña Análisis después de Analizar, el resumen, los problemas por tipo y la cuadrícula que sombrea el mapa según lo incompleto que está](../images/analysis.jpg)
+- **Resumen**: recuento de objetos, errores y avisos, objetos sin
+  etiquetas y antigüedad de las últimas ediciones.
+- **Problemas**: avisos del validador y de los packs agrupados por
+  código sobre todos los datos cargados (no solo los que editaste).
+- **Clases**: para cada clase de los
+  [packs de ontología](ontologies.md) activos, muestra el total de
+  objetos, los que incumplen reglas del pack, los que carecen de claves
+  esperadas y qué claves faltan. Cada pack se pliega y las clases en las
+  que todo encaja se agrupan en una línea plegada aparte.
+- **Elementos de calidad y valoraciones de accesibilidad**: resúmenes de
+  calidad y desgloses de accesibilidad por perfil de usuario (del nivel
+  0 óptimo al nivel 4 intransitable).
 
-**Compleción** necesita el módulo Ontologías y un pack con esas
-clases. **Lo básico del mapeo**, del catálogo, abarca calles, edificios,
-direcciones, tiendas y más. Además, solo añade información, nunca
-advertencias.
+Hacer clic en cualquier número selecciona esos objetos para recorrerlos
+uno a uno con los botones de anterior y siguiente arriba en la pestaña:
+cada objeto se encuadra en el mapa mientras el panel derecho muestra qué
+le falta.
+
+## Mapa de calor y huecos de cobertura
+
+- **Mapa de calor**: haz clic en el botón junto a **Exportar** y
+  **Comparar** para activar una cuadrícula sombreada según la métrica
+  elegida (objetos, proporción con problemas, claves ausentes,
+  incumplimiento de clase, sin etiquetas, antigüedad mediana…): cuanto
+  más oscura es una celda, más trabajo queda. La cuadrícula se actualiza
+  en vivo al editar. Un clic selecciona los objetos de esa celda
+  (`Mayús` + clic suma otra celda); mientras está activo, arrastrar
+  desplaza el mapa. Ajusta **Opacidad** para ver el mapa debajo. Los
+  packs con accesibilidad añaden una métrica por perfil (por ejemplo,
+  *Desfavorable o peor: Usuario de silla de ruedas*, es decir, la
+  proporción valorada con nivel 2 o peor, o intransitable).
+- **Huecos de cobertura**: señala lugares que probablemente faltan en
+  OSM para revisarlos (nunca se muestran como errores del validador):
+  zonas residenciales sin edificios, calles sin direcciones, calles con
+  algún lado sin información de acera y elementos de una capa de
+  referencia abierta sin equivalente cercano en OSM. Recórrelos en el
+  mapa y pulsa `×` para limpiarlos.
+
+## Exportar y comparar
+
+- **Exportar**: guarda los resultados en JSON, CSV o GeoJSON. *Objetos
+  con sus clases (GeoJSON)* exporta cada objeto evaluado por los packs
+  activos con sus clases, cumplimiento, claves con fallo y valoración
+  por perfil, listo para abrir en QGIS o compartir en un proyecto.
+- **Comparar…**: carga una exportación JSON anterior de la misma zona y
+  muestra sobre el resumen qué ha cambiado desde entonces (recuentos,
+  problemas por tipo y cumplimiento o completitud por clase). Vuelve a
+  pulsar **Analizar** para ver avanzar tu trabajo; `×` detiene la
+  comparación.
+
+![La pestaña Análisis después de Analizar: el resumen, los problemas por tipo y la cuadrícula que sombrea el mapa según su completitud](../images/analysis.jpg)
+
+> [!TIP]
+> Las métricas de completitud requieren el módulo
+> [Ontologías](ontologies.md) y un pack que defina clases y etiquetas
+> esperadas. El pack **Lo básico del mapeo** del catálogo cubre calles,
+> edificios, direcciones, comercios, pasos peatonales y paradas de
+> autobús, y solo muestra información de completitud, nunca avisos.

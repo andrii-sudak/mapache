@@ -195,7 +195,7 @@ impl Tool for NewRoute {
                 text("ref", "Number (ref)"),
                 text("network", "Network"),
                 text("operator", "Operator"),
-                text("colour", "Colour"),
+                text("colour", "Color"),
             ],
         }
     }
@@ -277,7 +277,7 @@ impl Tool for CreateMaster {
             id: "pt_create_master",
             icon: "folder-plus",
             name: "Create line",
-            description: "A route master for the selected routes (its directions and variants), with the name, ref, network, operator and colour they share",
+            description: "A route master for the selected routes (its directions and variants), with the name, ref, network, operator and color they share",
             category: Category::Transit,
             shortcut: None,
             params: Vec::new(),

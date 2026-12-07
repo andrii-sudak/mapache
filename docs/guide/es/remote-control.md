@@ -2,39 +2,45 @@
 
 [English](../remote-control.md) · Español
 
-Mapache entiende el control remoto de JOSM. Por eso, los botones «Editar en
-JOSM» de openstreetmap.org, Osmose, MapRoulette, el Tasking Manager y otras
-herramientas abren Mapache en lugar de JOSM.
+Mapache es compatible con el protocolo de control remoto de JOSM —activo
+por defecto en el puerto local `8111` mientras Mapache está abierto—,
+así que los botones «Editar en JOSM» de openstreetmap.org, Osmose,
+MapRoulette, el Tasking Manager y otras herramientas se abren
+directamente en Mapache.
 
 ## Qué puedes hacer
 
-- Haz clic en el botón de JOSM de un sitio web y Mapache irá a esa zona y
-  descargará los datos de openstreetmap.org en una capa aparte. Si tienes
-  activo el módulo de otro mapa (como [OpenGeofiction](modules/geofiction.md)),
-  los enlaces de sus sitios cargan sus datos, después de cambiar a su
-  modo. Si un enlace no dice qué sitio lo envió, en ese modo se toma como
-  del mapa en uso, y en el modo normal Mapache te pregunta de qué mapa es.
-- Algunos enlaces cambian datos o abren algo. Añaden etiquetas u objetos,
-  importan, añaden imágenes desde una dirección o abren un archivo. Como
-  cualquier página web puede enviarlos, esperan a que les des permiso. En
-  cambio, los que solo acercan el mapa o descargan datos se ejecutan al
-  momento.
-- Si un enlace marca los datos como no aptos para subir, Mapache los abre
-  en una capa de referencia de solo lectura.
+- **Abrir una zona o un objeto**: haz clic en el botón de JOSM de un
+  sitio web para que Mapache se centre ahí y descargue los datos de
+  openstreetmap.org en su propia capa. Si tienes activado el módulo de
+  otro mapa (como [OpenGeofiction](modules/geofiction.md)), los enlaces
+  de sus sitios cambian a su modo y cargan sus datos. Si un enlace no
+  indica de qué sitio procede, en el modo de otro mapa se asume que
+  pertenece a ese mapa, y en modo normal Mapache te pregunta a cuál
+  corresponde.
+- **Avisos de seguridad**: los enlaces que solo acercan el mapa o
+  descargan datos se ejecutan al instante. Los que modifican datos o
+  abren recursos externos (añadir etiquetas u objetos, importar datos,
+  añadir imágenes desde una URL o abrir un archivo local) esperan tu
+  confirmación, ya que cualquier página web puede enviarlos.
+- **Enlaces de solo lectura**: si un enlace marca los datos como no
+  aptos para subir, Mapache los abre como capa de referencia de solo
+  lectura.
 
 ## Tasking Manager
 
-Cuando abres una tarea, su límite aparece como capa de referencia. Además,
-se cargan las imágenes del proyecto y los datos de OSM alrededor de la
-tarea, y el comentario del conjunto de cambios ya viene rellenado con los
-hashtags del proyecto.
+Al abrir una tarea del Tasking Manager, su límite se carga como capa de
+referencia junto con las imágenes del proyecto, los datos de OSM
+alrededor de la tarea y el comentario del conjunto de cambios ya
+rellenado con los hashtags del proyecto.
 
-La lista de Capas y la revisión antes de subir muestran el nombre de la
-tarea y del proyecto, con un enlace a la tarea. Desde ahí la bloqueas, la
-marcas como mapeada o la validas. La revisión también te señala los
-objetos que cambiaste fuera del límite de la tarea.
+La lista de **Capas** y **Revisar y subir** muestran el nombre de la
+tarea y del proyecto con enlaces directos (para bloquearla, marcarla
+como mapeada o validarla), y la revisión avisa si modificaste algún
+objeto fuera del límite de la tarea.
 
 ## Consejos
 
-- Si JOSM está abierto, ocupa el puerto. En Ajustes > Automatización > Control
-  remoto puedes desactivar esta función o volver a intentarlo.
+- Si JOSM está abierto, ocupa el puerto `8111`. En **Ajustes →
+  Automatización → Control remoto** puedes desactivar el control remoto
+  o volver a intentar enlazar el puerto tras cerrar JOSM.

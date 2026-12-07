@@ -2,79 +2,106 @@
 
 English · [Español](../es/modules/lanes.md)
 
-Draw and tag a road's lanes as you see them from above: how many each
-way, their turn arrows, bus and bike lanes, parking. Turn it on in
-Settings → Modules. With one road selected, the properties panel shows
-**Lanes**.
+Draw and tag a road's lanes from a top-down diagram: lane counts in each
+direction, turn arrows, bus and bike lanes, and curbside parking. Enable
+the module in **Settings → Modules**; selecting a road adds the
+**Lanes** panel in the right sidebar.
 
 ![A road selected: its lanes each way in the Lanes panel, drawn lane by lane on the map with bus lanes and turn arrows](../images/lanes.jpg)
 
 ## In the Lanes panel
 
-The road is drawn as seen along the way (its arrows on the map).
+The diagram shows the road looking along its drawn direction (matching
+its direction arrows on the map):
 
-- How many lanes each way: click the arrows at its sides, drag the
-  number sideways or double-click it to type one. A checkbox adds a
-  centre turn lane (`lanes:both_ways=1` and `turn:lanes:both_ways=left`,
-  or `right` where traffic drives on the left). A road with no lane tags
-  says **not set** until you give it a number (0 is `lanes=0`, a road
-  without lane markings).
-- **Click a lane** to give it turn arrows, make it a bus lane, say who
-  else may use it, set its width, and whether it may be left **To the
-  left** or **To the right**. **Whole road** (or a second click) goes
-  back to the road's own fields.
-- **Centre line** (two-way roads) and **The way runs along** (where on
-  the road the way is drawn, `placement`).
-- **Bike lanes and parking** for each side: none, a lane or a track;
-  parking in a lane, a bay or on the kerb, how cars stand, and its
-  restrictions.
-- **Change lanes from here** cuts the road where you click, so the piece
-  after it gets lanes of its own.
-- **Snap kerbs to the road's edges** puts the kerbs of the road's
-  crossings on the edges of the road as drawn.
+- **Lane counts**: click the side arrows, drag the number sideways, or
+  double-click it to type a count. Check **Center turn lane** to add a
+  shared center lane (`lanes:both_ways=1` with
+  `turn:lanes:both_ways=left`, or `right` in left-hand traffic). Roads
+  without lane tags show **not set** until you set a number (`0` writes
+  `lanes=0` for an unmarked road).
+- **Per-lane attributes**: **click a lane** to edit its turn arrows,
+  mark it as a bus lane, set additional vehicle access, enter its width,
+  or allow lane changes **To the left** or **To the right**. Click
+  **Whole road** (or click the lane again) to return to road-level
+  fields.
+- **Center line and placement**: set the **Center line** style on
+  two-way roads and **The way runs along** (`placement`) to align the
+  centerline with adjacent segments.
+- **Bike lanes and parking**: for each side, choose none, a painted bike
+  lane, or a separated bike track; configure parking (lane, bay, half on
+  curb, or on curb), orientation, and parking restrictions.
+- **Change lanes from here**: splits the road where you click so the
+  next section can carry different lane tags.
+- **Snap curbs to the road's edges**: aligns `barrier=kerb` nodes on
+  the road's crossings to the outer edges of its drawn lanes.
 
-It writes `lanes`, `lanes:forward|backward`, `turn:lanes`, `bus:lanes`,
-`cycleway:left|right` and the parking keys; every usual form is read.
+The panel writes standard OSM tags (`lanes`, `lanes:forward|backward`,
+`turn:lanes`, `bus:lanes`, `cycleway:left|right`, and `parking:*`) and
+reads all common tagging variants.
 
 ## Lane connections
 
-Select a junction node where roads with lanes meet and the panel shows
-**Lane connections**: a drawing of the junction with each road's lanes
-numbered. Click the road you come in on, one of its lanes, then the
-lanes it goes on to; clicking again cycles connected, connected by
-changing lanes, not. This writes a `type=connectivity` relation. The
-roads must end at the junction: **Split the roads here** splits those
-going through.
+Select a junction node where roads with lane tags meet to open **Lane
+connections**, a diagram showing numbered lanes on every approach. Click
+an incoming road, pick one of its lanes, and then click the outgoing
+lanes it connects to; clicking an outgoing lane again cycles through
+connected, connected via lane change, and disconnected. This writes a
+`type=connectivity` relation. Roads must terminate at the junction —
+click **Split the roads here** to split any way passing straight
+through.
 
 ## On the map
 
-View → Roads with their lanes (on by default) draws roads with tagged
-lanes, zoomed in, as wide as their lanes with their markings, turn
-arrows, bus lanes in red and bike lanes in green, shaped into their
-junctions. A lane that goes straight on has its arrow before the
-road's end; one that turns has it again about every 50 m along the
-road (another distance in the settings), so you see where the turn lane
-starts. View → Zebra crossings
-paints marked crossings on them.
-Stop lines go where lanes come into a junction, and at a traffic signal,
-stop or give way mapped on the road before it (dashed for a give way),
-across the lanes of the traffic it is for: as its `direction` or
-`traffic_signals:direction` says, else a one-way road's way, else the
-way to a junction near on one side only. When that can't be told, none
-is drawn.
-Below them, **Opacity** (20 to 100 %) lets the imagery's markings show
-through, to line lanes up with them or to click a road under them. V shows
-and hides them (also **Roads with their lanes: show/hide** in the
-command palette, Ctrl+K / ⌘K; another key in Settings > Keyboard and
-mouse).
+- **Lane rendering (`V`)**: **View → Roads with their lanes** (on by
+  default) draws lane-tagged roads at their lane width when zoomed in,
+  complete with lane markings, turn arrows, red bus lanes, green bike
+  lanes, and smooth junction geometry. Straight lanes show their arrow
+  before the end of the road; turning lanes repeat their arrow roughly
+  every 50 m (configurable) so you can see where the turn lane begins.
+  **View → Zebra crossings** draws marked crossings on top.
+- **Stop lines**: drawn where lanes enter a junction, and at traffic
+  signals, stop signs, or give-way signs mapped before a junction
+  (dashed for give-way). Mapache determines which traffic direction a
+  sign applies to from `direction` or `traffic_signals:direction`; if
+  absent, it uses the road's one-way direction, or the direction toward
+  a single nearby junction. If the direction is ambiguous, no stop line
+  is drawn.
+- **Opacity and quick toggle**: use the **Opacity** slider (20 to 100%)
+  below the option to see underlying aerial imagery markings or click
+  features beneath the lanes. Press `V` (or run **Roads with their
+  lanes: show/hide** in `Ctrl+K` / `⌘K`; customizable in **Settings →
+  Keyboard and mouse**) to toggle the overlay.
 
-Tip: traffic drives on the right or left depending on the country; a
-road's own `driving_side` tag wins, and Settings → Modules → Lanes can
-set one side for everywhere.
+## Validator checks
 
-Settings > Modules > Lanes also sets how they're drawn: from how close
-(**Closer**, **Usual**, **Farther**: farther shows more roads with their
-lanes and takes longer to draw), whether a turning lane's arrow repeats
-along the road and how often (20 to 200 m), whether stop lines are drawn at signals, stops and give
-ways along a road (those where lanes come into a junction always are),
-and the colours of bus and bike lanes, as they're painted where you map.
+The Lanes module checks for:
+
+- Mismatched lane counts in `turn:lanes`, `bus:lanes`, or access lane
+  tags.
+- Forward and backward lane counts that don't add up to `lanes`.
+- Unknown turn arrow values.
+- Directional lane keys used on a one-way road, or bare `turn:lanes` on
+  a two-way road.
+- Crossing curb nodes that are out of line with the crossing (with a
+  one-click fix to snap curbs to the road's edges).
+- Legacy `parking:lane` tags (with a one-click migration to
+  `parking:*`) and parking orientation tagged without parking.
+
+## Settings
+
+> [!TIP]
+> Left- or right-hand traffic is detected automatically from the
+> country, with a road's own `driving_side` tag taking precedence. You
+> can override the driving side globally in **Settings → Modules →
+> Lanes**.
+
+In **Settings → Modules → Lanes**, you can also configure:
+
+- **Detail distance** (**Closer**, **Usual**, **Farther** — farther
+  shows more lane-rendered roads at lower zooms, at a higher drawing
+  cost).
+- **Repeating turn arrows** (toggle and spacing, 20 to 200 m).
+- **Mid-block stop lines** at traffic signals, stop signs, and give-way
+  signs (junction stop lines are always shown).
+- **Bus and bike lane colors**, to match local road markings.

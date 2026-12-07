@@ -8,8 +8,8 @@
         "es": "Mapache"
       },
       "description": {
-        "en": "Mapache's own checks on tags, and links for url and contact:email. A default pack: Mapache keeps it installed and up to date.",
-        "es": "Las comprobaciones de etiquetas propias de Mapache, y enlaces para url y contact:email. Un pack por defecto: Mapache lo mantiene instalado y al día."
+        "en": "Mapache's built-in tag checks and links for url and contact:email. This is a default pack that Mapache keeps installed and up to date.",
+        "es": "Las comprobaciones de etiquetas propias de Mapache y enlaces para url y contact:email. Es un pack por defecto que Mapache mantiene instalado y al día."
       },
       "licence": "CC0-1.0",
       "attribution": "Mapache contributors",
@@ -28,8 +28,8 @@
         "es": "Preajustes de iD"
       },
       "description": {
-        "en": "The presets, fields and outdated tags of the iD editor's tagging schema: the kinds of objects you pick and the fields you fill. A default pack: Mapache keeps it installed and up to date.",
-        "es": "Los preajustes, campos y etiquetas obsoletas del esquema de etiquetado del editor iD: los tipos de objeto que eliges y los campos que rellenas. Un pack por defecto: Mapache lo mantiene instalado y al día."
+        "en": "Presets, fields, and deprecated tags from the iD editor's tagging schema: the object types you pick and the fields you fill in. This is a default pack that Mapache keeps installed and up to date.",
+        "es": "Los preajustes, campos y etiquetas obsoletas del esquema de etiquetado del editor iD: los tipos de objeto que eliges y los campos que rellenas. Es un pack por defecto que Mapache mantiene instalado y al día."
       },
       "licence": "ISC",
       "attribution": "iD tagging schema contributors",
@@ -49,8 +49,8 @@
         "es": "Mapache para los preajustes de iD"
       },
       "description": {
-        "en": "What Mapache adds to iD's presets: keys that hold several values and their numbered keys. A default pack: Mapache keeps it installed and up to date.",
-        "es": "Lo que Mapache añade a los preajustes de iD: claves con varios valores y sus claves numeradas. Un pack por defecto: Mapache lo mantiene instalado y al día."
+        "en": "Mapache's extensions to iD's presets, such as multi-value keys and their numbered variants. This is a default pack that Mapache keeps installed and up to date.",
+        "es": "Las ampliaciones de Mapache para los preajustes de iD, como claves con varios valores y sus variantes numeradas. Es un pack por defecto que Mapache mantiene instalado y al día."
       },
       "licence": "CC0-1.0",
       "attribution": "Mapache contributors",
@@ -69,8 +69,8 @@
         "es": "Enlaces de etiquetas (tag2link)"
       },
       "description": {
-        "en": "Where a tag's value is seen on another site (a website, a Wikipedia article, an id in an outside service): the link under its value in the Tags table, as osm.org and JOSM make it. A default pack: Mapache keeps it installed and up to date.",
-        "es": "Dónde se ve el valor de una etiqueta en otro sitio (una web, un artículo de Wikipedia, un id en un servicio externo): el enlace bajo su valor en la tabla de etiquetas, como lo hacen osm.org y JOSM. Un pack por defecto: Mapache lo mantiene instalado y al día."
+        "en": "Turns tag values that point to external sites (websites, Wikipedia articles, external service IDs) into clickable links in the Tags table, matching osm.org and JOSM. This is a default pack that Mapache keeps installed and up to date.",
+        "es": "Convierte en enlaces los valores de etiqueta que remiten a otros sitios (una web, un artículo de Wikipedia o un ID en un servicio externo) bajo su valor en la tabla de etiquetas, como en osm.org y JOSM. Es un pack por defecto que Mapache mantiene instalado y al día."
       },
       "licence": "ISC",
       "attribution": "tag2link contributors (Simon Legner), from the OSM wiki and Wikidata",
@@ -90,8 +90,8 @@
         "es": "Ejemplo peatonal"
       },
       "description": {
-        "en": "A few pedestrian features, to show how an ontology for Mapache is written",
-        "es": "Unos pocos elementos peatonales, para mostrar cómo se escribe una ontología para Mapache"
+        "en": "A small set of pedestrian features demonstrating how to write an ontology pack for Mapache.",
+        "es": "Un conjunto reducido de elementos peatonales para mostrar cómo se escribe una ontología para Mapache."
       },
       "licence": "CC0-1.0",
       "attribution": "Mapache contributors",
@@ -106,8 +106,8 @@
         "es": "Caminos de OpenSidewalkMap"
       },
       "description": {
-        "en": "OpenSidewalkMap's pathway ontology with its data quality checks: improper and suspicious keys, values to replace, missing surface, crossings without kerbs, kerbs off crossings, loose sidewalks, old data",
-        "es": "La ontología de caminos de OpenSidewalkMap con sus comprobaciones de calidad: claves impropias y sospechosas, valores a sustituir, superficie que falta, cruces sin bordillos, bordillos fuera de cruces, aceras sueltas, datos viejos"
+        "en": "OpenSidewalkMap's pathway ontology and data quality checks: improper and suspicious keys, values to replace, missing surfaces, crossings without curbs, curbs off crossings, disconnected sidewalks, and outdated data.",
+        "es": "La ontología de caminos de OpenSidewalkMap con sus comprobaciones de calidad: claves incorrectas y sospechosas, valores por sustituir, falta de superficie, pasos peatonales sin bordillos, bordillos fuera de pasos peatonales, aceras desconectadas y datos desactualizados."
       },
       "licence": "MIT",
       "attribution": "Kauê de Moraes Vestena (OpenSidewalkMap); mapping to OSM by Mapache contributors",
@@ -120,11 +120,12 @@
     {
       "id": "opensidewalks-0.3",
       "name": {
-        "en": "OpenSidewalks Schema 0.3"
+        "en": "OpenSidewalks Schema 0.3",
+        "es": "Esquema OpenSidewalks 0.3"
       },
       "description": {
-        "en": "The pedestrian network as the OpenSidewalks project describes it: its kinds of features with their OSM tags, values and ranges",
-        "es": "La red peatonal tal como la describe el proyecto OpenSidewalks: sus tipos de elementos con sus tags de OSM, valores y rangos"
+        "en": "The pedestrian network as defined by the OpenSidewalks project: its feature types along with their OSM tags, allowed values, and numeric ranges.",
+        "es": "La red peatonal tal como la define el proyecto OpenSidewalks: sus tipos de elementos con sus etiquetas de OSM, valores permitidos y rangos."
       },
       "licence": "CC-BY-ND-4.0",
       "attribution": "Taskar Center for Accessible Technology, University of Washington",
@@ -140,8 +141,8 @@
         "es": "Lo básico del mapeo"
       },
       "description": {
-        "en": "What common objects usually carry (streets, buildings, addresses, shops and food, crossings, bus stops): profiles for the analysis module",
-        "es": "Lo que suelen llevar los objetos comunes (calles, edificios, direcciones, tiendas y comida, cruces, paradas): perfiles para el módulo de análisis"
+        "en": "Expected tags for common features (streets, buildings, addresses, shops and dining, crossings, and bus stops): profiles for the Analysis module.",
+        "es": "Las etiquetas habituales de los objetos comunes (calles, edificios, direcciones, comercios y hostelería, pasos peatonales y paradas de autobús): perfiles para el módulo de análisis."
       },
       "licence": "CC0-1.0",
       "attribution": "Mapache contributors",

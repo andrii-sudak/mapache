@@ -77,7 +77,7 @@ pub struct Activity {
 
 type Log = Arc<Mutex<VecDeque<Activity>>>;
 
-pub const OFF: &str = "AI agents are turned off in Mapache: the user can turn them on in Settings > Automation";
+pub const OFF: &str = "AI agents are turned off in Mapache: the user can turn them on in Settings → Automation";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Consent {

@@ -3,53 +3,74 @@
 English · [Español](../es/modules/analysis.md)
 
 > [!NOTE]
-> **Early development.** This module works, but much is still missing and
-> it may change. Check what it does before you upload.
+> **Early development.** This module works, but is still evolving and
+> may change.
 
-Measures how complete and good the loaded data is, to find what to map
-next. It only reads. Turn it on in Settings → Modules → Analysis; it adds
-the **Analysis** tab to the left panel.
+Measure the quality and completeness of your loaded data to spot where
+mapping effort is most needed. The module is read-only and never alters
+your data. Enable it in **Settings → Modules → Analysis** to add the
+**Analysis** tab to the left panel.
 
-- Choose in the list beside **Analyse** what to measure: all data, the
-  view, the selection or what lies inside an area (select a boundary, a
-  multipolygon or a closed way). It runs in the
-  background while you edit and shows an **Overview** (counts, errors and
-  warnings, untagged objects, age of last edits), **Issues** by code
-  (what the packs find counts on all the data, edited or not) and
-  **Classes**: per class of the enabled ontology packs, its objects, those
-  that don't fit the pack, those without every key they should carry, and
-  the keys at fault. Each pack folds; the classes where all fit wait in
-  a folded line of their own. Then the quality elements and the accessibility
-  ratings. Every number selects its objects, and then lets you go
-  through them one by one (previous and next, at the top of the tab):
-  each is framed and selected, and the right panel says what it lacks.
-- **Heatmap**, the button beside Export and Compare, turns on a grid
-  under the data that shades one measure per tile
-  (objects, share with problems, keys lacking, share that doesn't fit its
-  class, untagged, median age…);
-  darker means more to do. It follows your edits. Where it has cells, a
-  click picks a cell, which selects its objects (Shift+click adds them);
-  the objects under it can't be picked one by one there, and a drag
-  moves the map. **Opacity** sets how much of the map shows through. A pack with
-  accessibility ratings adds one choice per profile ("Unfavorable or
-  worse: Wheelchair user"): the share of the objects that profile rates
-  at level 2 or worse, or can't pass.
-- **Coverage gaps** finds places probably not mapped yet, to check:
-  residential areas without buildings, streets without addresses, streets
-  with a side nothing says of (no sidewalk tag, no sidewalk drawn along
-  it), features of an open reference layer with nothing in OSM near.
-  They're marked on the map to go through one by one; the x clears them.
-- **Export** saves what was measured (JSON, CSV or GeoJSON). Objects with
-  their classes (GeoJSON) writes each object a pack says something about,
-  with its classes, whether it fits, the keys at fault and its level per
-  profile, to open in QGIS or share with a project.
-- **Compare…** reads a JSON export made earlier of the same area and lists,
-  above the overview, what changed since: objects, problems, issues per
-  kind, and per class those that don't fit or are incomplete. Analyse again
-  to see your work count; the x stops comparing.
+## Running an analysis
 
-![The Analysis tab after Analyse: the overview, the issues by kind, and the grid shading the map by how incomplete it is](../images/analysis.jpg)
+Choose a scope beside **Analyze** — all loaded data, the current view,
+the selection, or everything inside a selected area (a boundary
+relation, multipolygon, or closed way). Analysis runs in the background
+while you continue editing and reports:
 
-Tip: Completeness needs the Ontologies module and a pack with such classes.
-The catalog's **Mapping basics** covers streets, buildings, addresses,
-shops and more, and only adds information, never warnings.
+- **Overview**: object counts, errors and warnings, untagged objects,
+  and edit age distribution.
+- **Issues**: validator and pack issues grouped by code across all
+  loaded data (not just objects you edited).
+- **Classes**: for each class defined by your enabled
+  [ontology packs](ontologies.md), shows total objects, objects that
+  violate the pack's rules, objects missing expected keys, and which
+  keys are missing. Each pack collapses cleanly, and fully conforming
+  classes fold into their own summary line.
+- **Quality elements and accessibility ratings**: per-element quality
+  summaries and accessibility breakdowns by user profile (from level 0
+  optimal through level 4 impassable).
+
+Clicking any count selects those objects so you can step through them
+one by one using the previous/next buttons at the top of the tab — each
+object is framed on the map while the right panel shows what it lacks.
+
+## Heatmap and coverage gaps
+
+- **Heatmap**: click the button beside **Export** and **Compare** to
+  overlay a grid shaded by any metric (object count, share with issues,
+  missing keys, share violating class rules, untagged objects, median
+  age, etc.) — darker cells indicate more work remaining. The grid
+  updates live as you edit. Clicking a cell selects its objects
+  (`⇧` + click adds another cell); while active, dragging pans the map.
+  Use **Opacity** to see the map beneath. Packs with accessibility
+  ratings add one metric per profile (such as *Unfavorable or worse:
+  Wheelchair user* — the share rated level 2 or worse, or impassable).
+- **Coverage gaps**: highlights places likely missing from OSM for you
+  to inspect (never flagged as validator errors): residential areas
+  without buildings, streets without addresses, streets with a side
+  lacking any sidewalk information, and features in an open reference
+  layer with no nearby matching OSM object. Step through them on the
+  map; click `×` to clear.
+
+## Exporting and comparing
+
+- **Export**: saves results as JSON, CSV, or GeoJSON. Exporting *Objects
+  with their classes (GeoJSON)* writes every object evaluated by active
+  packs along with its classes, conformance status, missing/failing
+  keys, and per-profile accessibility ratings — ready to open in QGIS or
+  share with a mapping project.
+- **Compare…**: loads an earlier JSON export of the same area and shows
+  what changed since then above the overview (object counts, issues by
+  type, and per-class conformance and completeness). Run **Analyze**
+  again as you map to watch your progress; click `×` to clear the
+  comparison.
+
+![The Analysis tab after Analyze: the overview, the issues by kind, and the grid shading the map by how incomplete it is](../images/analysis.jpg)
+
+> [!TIP]
+> Completeness metrics require the [Ontologies](ontologies.md) module
+> and a pack defining classes and expected tags. The catalog's **Mapping
+> basics** pack covers streets, buildings, addresses, shops, crossings,
+> and bus stops — and only reports informational completeness, never
+> warnings.

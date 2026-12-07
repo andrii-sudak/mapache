@@ -2,27 +2,27 @@
 
 [English](../../modules/README.md) · Español
 
-Las partes opcionales del editor son módulos. Cada uno trae sus propias
-herramientas, sus comprobaciones para el validador y un panel para lo que
-tengas seleccionado. Todos vienen desactivados hasta que los activas en
-Ajustes > Módulos, donde aparecen todos, y los que están activados llevan
-la etiqueta «Activo». Si un módulo tiene opciones propias, mientras esté
-activado tiene su propia página bajo Módulos en la barra lateral, como
-Ajustes > Módulos > Carriles; su botón Opciones también lleva ahí.
-Los marcados **En fase inicial** van al final: funcionan, pero
-todavía les falta mucho.
+Las partes opcionales del editor se organizan en **módulos**: cada uno
+añade sus propias herramientas, comprobaciones del validador y un panel
+para la selección. Todos vienen desactivados por defecto hasta que los
+activas en **Ajustes → Módulos** (los activos llevan la etiqueta
+«Activo»). Los módulos con opciones propias muestran una subpágina bajo
+**Módulos** en la barra lateral mientras están activados (como **Ajustes
+→ Módulos → Carriles**, también accesible desde su botón **Opciones**).
+Los marcados como **En fase inicial** aparecen al final: ya funcionan,
+pero siguen evolucionando.
 
 | Módulo | Para qué sirve |
 | --- | --- |
-| [Aceras](sidewalks.md) | aceras, cruces y bordillos, dibujados o como etiquetas de la calle |
-| [Carriles](lanes.md) | carriles en cada sentido, flechas de giro y calles dibujadas carril a carril |
-| [Dibujo de precisión](precision-shapes.md) | formas que diseñas en metros y luego colocas en el mapa |
-| [Edificios](buildings.md) | etiquetas 3D de edificios, partes de edificio y el edificio visto de lado |
-| [Horario de apertura](opening-hours.md) | el horario de apertura en forma de semana |
-| [Marcas](brands.md) | marcas y operadores del Name Suggestion Index |
-| [Restricciones de giro](turn-restrictions.md) | qué se permite en un cruce |
-| [Vista 3D](3d-view.md) | los datos alrededor de un lugar en 3D, con el terreno, y cómo exportarlos |
-| [Análisis](analysis.md) | **En fase inicial** · lo completos y buenos que son los datos, en una cuadrícula |
-| [Ontologías](ontologies.md) | **En fase inicial** · packs que indican qué debe llevar cada tipo de cosa |
-| [OpenGeofiction](geofiction.md) | **En fase inicial** · un mundo ficticio compartido, su servidor y sus mapas, separado de OpenStreetMap |
-| [Transporte público](public-transport.md) | **En fase inicial** · rutas de autobús (PTv2), líneas y áreas de parada |
+| [Aceras](sidewalks.md) | aceras, pasos peatonales y bordillos, trazados por separado o como etiquetas de la calle |
+| [Carriles](lanes.md) | carriles por sentido, flechas de giro, estacionamiento y calles dibujadas carril a carril |
+| [Dibujo de precisión](precision-shapes.md) | diseña formas exactas sobre una cuadrícula en metros y colócalas en el mapa |
+| [Edificios](buildings.md) | etiquetas 3D de edificios, partes de edificio y vista lateral |
+| [Horario de apertura](opening-hours.md) | edita `opening_hours` como un calendario semanal visual |
+| [Marcas](brands.md) | etiqueta marcas y operadores según el Name Suggestion Index |
+| [Restricciones de giro](turn-restrictions.md) | consulta y edita giros permitidos, prohibidos y obligatorios en intersecciones |
+| [Vista 3D](3d-view.md) | recorre los datos de OSM de tu zona en 3D con terreno real y expórtalos |
+| [Análisis](analysis.md) | **En fase inicial** · analiza la calidad y completitud de los datos en una cuadrícula |
+| [Ontologías](ontologies.md) | **En fase inicial** · packs que definen tipos de elementos, etiquetas esperadas y valoraciones de accesibilidad |
+| [OpenGeofiction](geofiction.md) | **En fase inicial** · edita el mundo ficticio compartido con su propio servidor e imágenes, separado de OSM |
+| [Transporte público](public-transport.md) | **En fase inicial** · rutas de transporte público (PTv2), líneas (`route_master`) y áreas de parada |

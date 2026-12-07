@@ -73,8 +73,8 @@ impl Layer {
     pub fn upload_blocker(&self, target: &mapache_io::osm_auth::Server) -> Option<String> {
         if let Some(u) = config::unsure_uploads().into_iter().find(|u| u.server == target.web) {
             return Some(format!(
-                "an earlier upload may have reached changeset {} on the {}, and it isn't known whether it did; check it first (Review → Check the changeset again), or new objects may be created twice",
-                u.changeset, target.name
+                "an earlier upload may have reached changeset {} on {}, and it isn't known whether it did; check it first (Review → Check the changeset again), or new objects may be created twice",
+                u.changeset, server_label(&target.web)
             ));
         }
         if self.ds.upload_never {
@@ -90,9 +90,9 @@ impl Layer {
         }
         Some(match &self.ds.server {
             Some(from) => format!(
-                "this layer's data comes from {}; it can't be uploaded to the {} (its ids don't exist there)",
+                "this layer's data comes from {}; it can't be uploaded to {} (its IDs don't exist there)",
                 server_label(from),
-                target.name
+                server_label(&target.web)
             ),
             None => format!("this layer's data comes from a file that doesn't say its server, so it can't be uploaded to {} until checked against it", server_label(&target.web)),
         })

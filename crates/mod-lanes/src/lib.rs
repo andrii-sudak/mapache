@@ -95,7 +95,7 @@ pub fn inspect(ds: &DataSet, w: WayIdx) -> Inspector {
     } else if l.oneway != 0 {
         format!("{} lanes, one way", l.total())
     } else if l.both_ways > 0 {
-        format!("{} lanes: {} + {} and a centre lane", l.total(), l.forward.len(), l.backward.len())
+        format!("{} lanes: {} + {} and a center lane", l.total(), l.forward.len(), l.backward.len())
     } else {
         format!("{} lanes: {} + {}", l.total(), l.forward.len(), l.backward.len())
     };
@@ -106,7 +106,7 @@ pub fn inspect(ds: &DataSet, w: WayIdx) -> Inspector {
         buttons: {
             let n = tools::kerbs_to_snap(ds, w).len();
             if n > 0 {
-                vec![mapache_editor::module::Button { label: "Snap kerbs to the road's edges".into(), icon: "magnet", action: "tool.lanes_snap_kerbs".into(), params: serde_json::json!({ "way": ds.osm_id(p).to_string() }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false }]
+                vec![mapache_editor::module::Button { label: "Snap curbs to the road's edges".into(), icon: "magnet", action: "tool.lanes_snap_kerbs".into(), params: serde_json::json!({ "way": ds.osm_id(p).to_string() }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false }]
             } else {
                 vec![]
             }

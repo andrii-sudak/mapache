@@ -901,7 +901,7 @@ impl ShapesWindow {
             ui.horizontal(|ui| {
                 ui.label(tr("Opacity"));
                 ui.add(egui::Slider::new(&mut ph.opacity, 0.1..=1.0).show_value(false));
-                if ui.small_button(icons::icon("x")).on_hover_text(tr("Take the photo away")).clicked() {
+                if ui.small_button(icons::icon("x")).on_hover_text(tr("Remove photo")).clicked() {
                     remove = true;
                 }
             });

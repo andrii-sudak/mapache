@@ -2,79 +2,98 @@
 
 English · [Español](es/presets-and-tags.md)
 
-Presets give each kind of feature a name and a form, so you can tag a café or
-a bus stop without remembering its keys. All of iD's presets and fields come
-with Mapache, as a pack (**iD's presets**, in Settings > Packs).
+Presets give each type of feature a human-readable name and a structured
+form, so you can tag a café or a bus stop without memorizing OSM keys.
+All of iD's presets and fields are built into Mapache as a default pack
+(**iD's presets** in **Settings → Packs**).
 
 ## Presets
 
-**Change type…** in the properties lists your starred presets and the ones
-used lately; typing searches them, favorites first. The star next to a preset
-adds or removes it. Presets that fit only another geometry show greyed, so you
-see why one is missing (Building for a point: an area only).
+Click **Change type…** in the right panel to browse your starred presets
+and recently used ones; typing filters the list with favorites shown
+first. Click the star next to any preset to favorite or unfavorite it.
+Presets that only apply to another geometry appear grayed out so you can
+see why they aren't selectable (for example, *Building* only applies to
+areas, not points).
 
-On a node of a line or area, it also offers what is usual there, as iD's
-presets list it: towers and poles on a power line, an entrance on a house's
-wall. These come first when you type too, so `t` on a power line finds the
-tower first. Where the node joins several ways, what more of them list comes
-first.
+When you select a node that belongs to a line or area, Mapache also
+suggests features commonly placed there (matching iD's presets): towers
+and poles along a power line, or an entrance on a building's wall. These
+rank first when you type, so typing `t` on a power line puts *Power
+Tower* at the top. If a node connects multiple ways, features suggested
+by more of those ways appear first.
 
-Some presets and fields are made for some countries only, as iD has them: a
-Blue Plaque in Britain and Ireland, the CAI hiking scale in Italy, the way
-Germany tags crossing markings. Mapache offers them where the object is, from
-the country borders it comes with. On a map of another world (OpenGeofiction)
-there are no countries, so all of them may show, and where a key has a field
-for everywhere and one for some countries, the one for everywhere. Fields
-also follow the object's geometry: Elevation on a peak, not on a hiking
-route.
+Some presets and fields apply only in specific countries (such as a Blue
+Plaque in Britain and Ireland, the CAI hiking scale in Italy, or
+Germany's crossing-marking tags). Mapache filters them automatically
+using its built-in country boundaries. On a fictional map
+(OpenGeofiction), where real-world countries do not apply, all presets
+remain available and global field variants are used. Fields also adapt
+to geometry — *Elevation* appears on a peak, not on a hiking route.
 
 ![Searching with Ctrl+K / ⌘K: the bakery preset among the results, the selected shop's fields on the right](images/presets-search.jpg)
 
-The fields help with common cases: yes/no lists (payment types, fuels…) as
-chips with "+ Add"; names in each language with "+ Language"; Wikidata fields
-that search Wikidata and show the item by its label; "Today" on date fields.
-Fields for an id in another service (a Panoramax picture, an Instagram
-account) link to it with **Open**, or say when a value doesn't look like
-one. A key that holds several values gets a link for each (`panoramax=a;b`:
-**Open 1**, **Open 2**), and `panoramax:1`, `panoramax:2`… show under the
-field with theirs. A key no field shows gets its line under its row in the
-Tags table.
+Form fields make common tagging patterns quick and consistent:
 
-A website, an email or a phone has its **Open** too: the website in your
-browser (`example.com` opens as `https://example.com`), the email in your
-mail program, the phone in the program your system uses for calls. Two in one
-tag (`phone=+34 600 000 000;+34 911 000 000`) get one link each. Many other
-keys link under their row in the Tags table to where their value is seen
-(`wikipedia` to its article, `mapillary` to its picture), as osm.org and JOSM
-link them: those links come from tag2link, a default pack in Settings >
-Packs, which you can turn off. Only web addresses, emails and phones open.
+- **Yes/no lists** (payment methods, fuel types, etc.) appear as chips
+  with **+ Add**.
+- **Multilingual names** can be added with **+ Language**.
+- **Wikidata fields** search Wikidata live and display items by their
+  human-readable label.
+- **Date fields** include a **Today** button.
+- **External service IDs** (such as a Panoramax photo or an Instagram
+  account) include an **Open** link and flag values that look invalid.
+  Multi-value keys (`panoramax=a;b`) get one link per value (**Open 1**,
+  **Open 2**), and numbered keys (`panoramax:1`, `panoramax:2`…) appear
+  underneath with their own links. Keys without a dedicated field show
+  their links under their row in the Tags table.
+- **Websites, emails, and phone numbers** each get an **Open** button:
+  websites open in your browser (`example.com` opens as
+  `https://example.com`), emails in your mail app, and phone numbers in
+  your system's calling app. Multiple values separated by `;`
+  (`phone=+34 600 000 000;+34 911 000 000`) each get their own link.
+  Many other keys link out directly beneath their row in the Tags table
+  (`wikipedia` to its article, `mapillary` to its image), just like
+  osm.org and JOSM — these come from the default **Tag links
+  (tag2link)** pack in **Settings → Packs**, which you can turn off at
+  any time. Only web URLs, email addresses, and phone numbers are ever
+  opened.
 
-The panel's sections (Fields, Tags, Member of, Members and the modules'
-panels) fold with a click on their title. To change their order, drag
-one by the grip at the right of its title; the order is kept.
+Click any section header in the right panel (**Fields**, **Tags**,
+**Member of**, **Members**, and module panels) to collapse or expand it.
+Drag the grip handle on the right side of a header to reorder sections;
+your layout is saved automatically.
 
-**JOSM presets:** presets come from the packs turned on in Settings >
-Packs (iD's by default), and Settings > Tagging > Presets lists them. To
-add a JOSM tagging presets file (`.xml`, like those on the JOSM wiki),
-use **Add a file…** or the address field in Settings > Packs, under
-Other packs: it becomes a pack, turned on, with its texts in each
-language the file has. Turn it off or remove it there, like any pack.
+**JOSM presets**: active presets come from the packs enabled in
+**Settings → Packs** (iD's by default) and are listed under **Settings →
+Tagging → Presets**. To load a JOSM tagging presets file (`.xml`, such
+as those published on the JOSM wiki), use **Add a file…** or the URL
+field under **Other packs** in **Settings → Packs**. Mapache converts
+and enables it as a pack, preserving every language included in the
+file, and you can toggle or remove it there like any other pack.
 
 ## Tags and the tag wiki
 
 ![The wiki card of highway=residential: its status, where it goes, how much it is used and what goes with it](images/tag-wiki.jpg)
 
-- Keys and values are suggested as you type, from the open data, taginfo
-  (with counts) and the presets. Ctrl+C / ⌘C and Ctrl+V / ⌘V copy and paste tags
-  as `key=value` lines.
-- In the table, tags you added in this session are green and values you
-  changed are orange; point at one to see what it was.
-- Outdated tags are flagged above the table, with **Upgrade tags**.
-- The book icon on a tag row (or a field's label) shows the OSM wiki's card
-  for it: description, status, usage, what it goes on, what it implies and
-  is often used with, and **Open in the wiki**. Ctrl+K / ⌘K → `highway=residential`
-  does the same.
-- Settings > Tagging > Tagging help turns the online lookups off (free text
-  such as names is never sent), and has **Download the wiki for offline
-  use**. With it the table also notes implied tags and lists **Often with**
-  tags to add in a click.
+- **Autocomplete and copy/paste**: keys and values autocomplete from
+  your loaded data, taginfo (with usage counts), and active presets.
+  Use `Ctrl+⇧+C` / `⇧⌘C` and `Ctrl+⇧+V` / `⇧⌘V` (or the buttons in the
+  Tags header) to copy and paste tags as `key=value` lines. You can also
+  switch the Tags table to **Edit as text** to edit raw `key=value`
+  lines directly.
+- **Session diff colors**: tags added in this session appear in green
+  and modified values appear in orange; hover over a changed row to see
+  its previous value.
+- **Deprecated tags**: outdated tags are flagged above the table with a
+  one-click **Upgrade tags** button.
+- **OSM tag wiki**: click the book icon on any tag row (or field label)
+  to view its OSM wiki card — description, status, usage count,
+  applicable geometries, implied tags, commonly paired tags, and **Open
+  in the wiki**. Pressing `Ctrl+K` / `⌘K` and typing a tag such as
+  `highway=residential` opens the same card.
+- **Offline wiki and privacy**: in **Settings → Tagging → Tagging help**,
+  you can turn off online lookups (free text such as names and addresses
+  is never sent) or click **Download the wiki for offline use**. With
+  the offline wiki downloaded, the Tags table also highlights implied
+  tags and shows one-click **Often with** suggestions.

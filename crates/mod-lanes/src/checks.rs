@@ -12,7 +12,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("ln_turn_value", "Unknown turn arrow"),
     ("ln_oneway_directional", "Lanes said by direction on a one-way road"),
     ("ln_twoway_turns", "turn:lanes on a two-way road"),
-    ("ln_kerbs_line", "Kerbs of a crossing not in line with it"),
+    ("ln_kerbs_line", "Curbs of a crossing not in line with it"),
     ("ln_parking_old", "Parking tagged the old way (parking:lane)"),
     ("ln_parking_orientation", "Parking orientation without parking"),
 ];
@@ -46,9 +46,9 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
     let off = crate::tools::kerbs_out_of_line(ds, w);
     if !off.is_empty() {
-        let fix = Fix::new("Snap kerbs to the road's edges", "tool.lanes_snap_kerbs", json!({ "way": id }));
+        let fix = Fix::new("Snap curbs to the road's edges", "tool.lanes_snap_kerbs", json!({ "way": id }));
         let detail = off.iter().map(|&n| ds.osm_id(Prim::Node(n)).to_string()).collect::<Vec<_>>().join(", ");
-        out.push(mapache_validator::issue(Severity::Warning, "ln_kerbs_line", "Kerbs of a crossing not in line with it", detail, vec![p], Some(fix)));
+        out.push(mapache_validator::issue(Severity::Warning, "ln_kerbs_line", "Curbs of a crossing not in line with it", detail, vec![p], Some(fix)));
     }
     let tidy = |label: &str| Some(Fix::new(label, "tool.lanes_set", json!({ "way": id, "key": "tidy" })));
     let oneway = if tags::contraflow(ds, w) { 0 } else { tags::oneway(ds, w) };

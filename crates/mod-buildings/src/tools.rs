@@ -40,7 +40,7 @@ pub fn normalize(key: &str, value: &str) -> Result<String, String> {
     }
     if key.ends_with(":colour") {
         let ok = crate::model::colour(v).is_some() || v.chars().all(|c| c.is_ascii_alphabetic());
-        return if ok { Ok(v.to_lowercase()) } else { Err(format!("{key} takes a colour name or #rrggbb, not {v}")) };
+        return if ok { Ok(v.to_lowercase()) } else { Err(format!("{key} takes a color name or #rrggbb, not {v}")) };
     }
     Ok(v.to_string())
 }

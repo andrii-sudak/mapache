@@ -3,8 +3,8 @@
   "id": "mapache-id",
   "name": { "en": "Mapache for iD's presets", "es": "Mapache para los preajustes de iD" },
   "description": {
-    "en": "What Mapache adds to iD's presets: keys that hold several values (a separator) and their numbered keys (key:1, key:2), as the OSM wiki documents them.",
-    "es": "Lo que Mapache añade a los preajustes de iD: claves con varios valores (un separador) y sus claves numeradas (clave:1, clave:2), según las documenta la wiki de OSM."
+    "en": "Mapache's extensions to iD's presets: keys that accept multiple values (using a separator) and their numbered variants (key:1, key:2), as documented on the OSM wiki.",
+    "es": "Las ampliaciones de Mapache para los preajustes de iD: claves que admiten varios valores (mediante un separador) y sus variantes numeradas (clave:1, clave:2), según se documentan en la wiki de OSM."
   },
   "version": "1",
   "licence": "CC0-1.0",

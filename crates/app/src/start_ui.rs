@@ -125,13 +125,13 @@ fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(v) = &st.available {
                 if ui.link(icons::with("download", &trf("Mapache {version} is out", &[("version", v)]))).clicked() {
-                    out.push(release(v));
+                    out.push(StartOut::Url(site_url()));
                 }
             } else if let Some(v) = &st.new_version {
                 if ui.link(icons::with("sparkles", &trf("What's new in {version}", &[("version", v)]))).clicked() {
                     out.push(release(v));
                 }
-            } else if st.updates_off && ui.link(tr("Tell me about new versions")).on_hover_text(tr("Settings > General > Updates")).clicked() {
+            } else if st.updates_off && ui.link(tr("Tell me about new versions")).on_hover_text(tr("Settings → General → Updates")).clicked() {
                 out.push(StartOut::Settings("general"));
             }
         });
@@ -271,7 +271,7 @@ fn recent_downloads(ui: &mut egui::Ui, list: &[RecentDownload], out: &mut Vec<St
 fn footer(ui: &mut egui::Ui, show: bool, out: &mut Vec<StartOut>) {
     ui.horizontal(|ui| {
         let mut on = show;
-        if ui.checkbox(&mut on, tr("Show when Mapache opens")).on_hover_text(tr("Also in Settings > General > At start, and Help > Start Window")).changed() {
+        if ui.checkbox(&mut on, tr("Show when Mapache opens")).on_hover_text(tr("Also in Settings → General → At start, and Help → Start Window")).changed() {
             out.push(StartOut::ShowAtStart(on));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -280,13 +280,23 @@ fn footer(ui: &mut egui::Ui, show: bool, out: &mut Vec<StartOut>) {
             }
             ui.label(egui::RichText::new("·").weak());
             if ui.link(tr("User guide")).clicked() {
-                out.push(StartOut::Url(guide_url()));
+                out.push(StartOut::Url(guide_url("getting-started")));
             }
         });
     });
 }
 
-pub fn guide_url() -> String {
-    let page = if crate::i18n::current() == "es" { "es/getting-started.md" } else { "getting-started.md" };
-    format!("https://github.com/oxcar/mapache/blob/main/docs/guide/{page}")
+const SITE: &str = "https://oxcar.github.io/mapache/";
+
+fn site_lang() -> &'static str {
+    if crate::i18n::current() == "es" { "es" } else { "en" }
+}
+
+pub fn site_url() -> String {
+    format!("{SITE}?lang={}", site_lang())
+}
+
+pub fn guide_url(page: &str) -> String {
+    let lang = if site_lang() == "es" { "es/" } else { "" };
+    format!("{SITE}guide/{lang}{page}")
 }

@@ -81,7 +81,7 @@ fn copy_block(ui: &mut egui::Ui, name: &str, text: &str) {
 fn permissions(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let mut on = st.on;
     ui.horizontal(|ui| {
-        if ui.checkbox(&mut on, tr("Let AI agents work on the open data")).changed() {
+        if ui.checkbox(&mut on, tr("Let AI agents work on the currently open data")).changed() {
             out.push(Out::SetOn(on));
         }
         crate::theme::info(ui, tr("Their edits are marked as theirs, and they never upload."));
@@ -183,7 +183,7 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     match &cli {
         Some(p) => copy_block(ui, "cli_path", &p.display().to_string()),
         None => {
-            ui.label(crate::theme::hint(tr("This build has no mapache-cli beside it. The builds handed out carry one.")));
+            ui.label(crate::theme::hint(tr("This build has no mapache-cli beside it. Official release builds include one.")));
         }
     }
 }

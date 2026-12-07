@@ -2,31 +2,51 @@
 
 [English](../../modules/opening-hours.md) · Español
 
-Con este módulo editas `opening_hours` como una semana, no como texto.
-Actívalo en Ajustes → Módulos → Horario de apertura y selecciona una
-tienda, una oficina, un restaurante, un museo o cualquier otra cosa que
-abra y cierre. Verás su horario como una barra de 24 horas para cada día,
-de lunes a domingo, más otra para los festivos. Si hay otras claves
-`opening_hours:*` (la cocina, el autoservicio para vehículos…), cada una
-tiene su propia pestaña.
+Edita `opening_hours` de forma visual como un calendario semanal en
+lugar de escribir la sintaxis a mano. Activa el módulo en **Ajustes →
+Módulos** y selecciona una tienda, oficina, restaurante, museo o
+cualquier lugar con horario (también puedes editar varios objetos
+seleccionados a la vez). Cada día de lunes a domingo y los festivos
+(`PH`) aparecen como una barra de 24 horas, y las claves adicionales
+`opening_hours:*` (`kitchen`, `drive_through`, etc.) tienen su propia
+pestaña.
 
-- Haz clic en un día para elegirlo. Con ⇧ eliges un intervalo de días y con
-  Ctrl / ⌘, varios; también puedes usar lun–vie, Fin de semana o Todos los
-  días. Después escribe su horario debajo (`9`, `9:30` y `0930` valen
-  igual) o elige Cerrado, Todo el día o Sin indicar. En **Nota** va el
-  comentario de esos días.
-- Para añadir un tramo, arrastra a lo largo de una barra. Para moverlo,
-  arrastra uno de sus extremos.
-- Si el horario cambia según el mes, unas fechas o las vacaciones
-  escolares, verás pestañas encima de la semana, una para *Resto del año* y
-  otra para cada temporada. Con **+ Temporada** añades otra. Las horas de salida y
-  puesta del sol aparecen con ☀, y puedes escribirlas como `sunrise`,
-  `sunset+0:30`, `dawn` o `dusk`.
-- Cada vez que cambias algo, la semana se escribe siempre de la misma forma
-  ordenada, por ejemplo `Mo-Fr 09:00-14:00,17:00-20:00; Sa 10:00-14:00; Su,PH off`.
+## Editar una semana
 
-![Una tienda seleccionada, su horario de apertura en forma de semana](../images/opening-hours.jpg)
+- **Seleccionar días**: haz clic en un día (`Mayús` para un rango,
+  `Ctrl` / `⌘` para añadir o quitar días, o usa los botones **Lun–vie**,
+  **Fin de semana** y **Todos los días**).
+- **Escribir o elegir estado**: introduce el horario debajo (`9`,
+  `9:30` y `0930` son válidos; se admiten tramos nocturnos como
+  `22:00-02:00` y horarios sin hora de cierre como `17:00+`), o elige
+  **Cerrado**, **Todo el día** (si todos los días están todo el día,
+  escribe `24/7`) o **Sin indicar**. Usa **Nota** para añadir un
+  comentario a los días seleccionados.
+- **Arrastrar sobre las barras**: arrastra sobre una barra para añadir
+  un tramo nuevo, arrastra cualquiera de los extremos de un tramo para
+  ajustar su hora de inicio o de cierre (con ajuste cada 15 minutos) o
+  usa el botón de quitar del tramo para eliminarlo.
 
-Si un horario no se puede mostrar como semana, se queda como está
-para que lo edites como texto. «Empezar una semana nueva» solo lo
-reemplaza cuando defines algo.
+Cada cambio escribe un valor normalizado y limpio en OSM, por ejemplo
+`Mo-Fr 09:00-14:00,17:00-20:00; Sa 10:00-14:00; Su,PH off`.
+
+## Temporadas y horarios especiales
+
+- **Pestañas de temporada**: los horarios que cambian según el mes
+  (`Jun-Sep`), fechas concretas (`Dec 24`), semanas del año
+  (`week 01-10`) o vacaciones escolares (`SH`) aparecen como pestañas
+  sobre la semana —*Resto del año* más una pestaña por temporada (**+
+  Temporada** añade otra)—. En *Resto del año*, **Sin indicar** omite
+  ese día en la etiqueta; dentro de una temporada, **Sin indicar** hace
+  que ese día herede el horario de *Resto del año*.
+- **Horas solares**: las horas de salida y puesta de sol se muestran con
+  `☀` y se pueden escribir como `sunrise`, `sunset+0:30`, `dawn` o
+  `dusk`.
+
+![Una tienda seleccionada: su horario de apertura en forma de semana](../images/opening-hours.jpg)
+
+> [!TIP]
+> Los valores complejos de `opening_hours` que no pueden representarse
+> en la cuadrícula semanal se conservan intactos para que los edites
+> como texto. Pulsar **Empezar una semana nueva** solo reemplaza el
+> valor anterior cuando realmente defines un horario.

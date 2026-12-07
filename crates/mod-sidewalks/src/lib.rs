@@ -271,9 +271,9 @@ fn lone_crossing(ds: &DataSet, p: Prim) -> Option<Inspector> {
         None => Row::new("circle-help", "Its kind isn't said yet", Status::Warning, both.clone()),
     }];
     rows.push(match (kerbs.len(), kerb) {
-        (0, _) => Row::new("minus", "No kerb nodes", Status::Info, vec![]),
-        (n, Some(k)) => Row::new("check", mapache_editor::trnf("{n} kerb: {k}", "{n} kerbs: {k}", n, &[("k", &k)]), Status::Ok, kerbs.iter().map(|&k| Prim::Node(k)).collect()),
-        (n, None) => Row::new("circle-help", mapache_editor::trn("{n} kerb of unknown kind", "{n} kerbs of unknown kind", n), Status::Info, kerbs.iter().map(|&k| Prim::Node(k)).collect()),
+        (0, _) => Row::new("minus", "No curb nodes", Status::Info, vec![]),
+        (n, Some(k)) => Row::new("check", mapache_editor::trnf("{n} curb: {k}", "{n} curbs: {k}", n, &[("k", &k)]), Status::Ok, kerbs.iter().map(|&k| Prim::Node(k)).collect()),
+        (n, None) => Row::new("circle-help", mapache_editor::trn("{n} curb of unknown kind", "{n} curbs of unknown kind", n), Status::Info, kerbs.iter().map(|&k| Prim::Node(k)).collect()),
     });
     let set = |label: &str, icon: &'static str, tags: serde_json::Value| Button { label: label.into(), icon, action: "edit.set_tags".into(), params: serde_json::json!({ "ids": ids, "tags": tags }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false };
     let kind = |v: &str| {
@@ -287,7 +287,7 @@ fn lone_crossing(ds: &DataSet, p: Prim) -> Option<Inspector> {
     ];
     if !kerbs.is_empty() {
         let kerb_ids: Vec<String> = kerbs.iter().map(|&k| ds.osm_id(Prim::Node(k)).to_string()).collect();
-        for (label, icon, v) in [("Kerbs lowered", "arrow-down-to-line", "lowered"), ("Kerbs flush", "equal", "flush"), ("Kerbs raised", "arrow-up-to-line", "raised"), ("Kerbs rolled", "waves", "rolled"), ("No kerb", "x", "no")] {
+        for (label, icon, v) in [("Curbs lowered", "arrow-down-to-line", "lowered"), ("Curbs flush", "equal", "flush"), ("Curbs raised", "arrow-up-to-line", "raised"), ("Curbs rolled", "waves", "rolled"), ("No curb", "x", "no")] {
             buttons.push(Button { label: label.into(), icon, action: "edit.set_tags".into(), params: serde_json::json!({ "ids": kerb_ids, "tags": { "kerb": v } }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false });
         }
     }

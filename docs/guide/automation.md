@@ -4,76 +4,82 @@ English · [Español](es/automation.md)
 
 > [!IMPORTANT]
 > **Automation makes big changes easy, and OpenStreetMap has rules for
-> them.** Changing many objects at once (from a macro, a program or an AI
-> agent) is an automated edit, and the community expects it to be agreed
-> first. Careless automated edits are hard to undo, and are treated as
-> vandalism. Before uploading changes like these:
+> them.** Changing many objects at once (from a macro, a program, or an
+> AI agent) is an automated edit, and the community expects it to be
+> agreed on first. Careless automated edits are hard to undo and are
+> treated as vandalism. Before uploading changes like these:
 >
 > - Follow the [Automated Edits code of
 >   conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct).
 >   Document what you plan on the wiki, discuss it with the community it
->   affects (the [OSM forum](https://community.openstreetmap.org), your
->   country's or your town's channels) and wait for agreement.
+>   affects (the [OSM forum](https://community.openstreetmap.org) and
+>   your country's or town's channels), and wait for consensus.
 > - If the data comes from another source, the
 >   [Import guidelines](https://wiki.openstreetmap.org/wiki/Import/Guidelines)
->   apply too, and its licence must be compatible with OpenStreetMap's.
-> - Review every change before uploading. You're responsible for what you
->   upload, whoever made the edit, an AI agent included.
+>   apply too, and its license must be compatible with OpenStreetMap's.
+> - Review every change before uploading. You are responsible for what
+>   you upload, whoever made the edit — including an AI agent.
 >
 > Fixes you review one by one are normal mapping. When in doubt, ask
-> first. See also [Good practice](https://wiki.openstreetmap.org/wiki/Good_practice).
+> first. See also
+> [Good practice](https://wiki.openstreetmap.org/wiki/Good_practice).
 
-Everything the UI does is an action, and the same actions run without a
-window: from an AI agent, from the command line or from a program of your
-own. `mapache-cli actions` lists them all. None of them ever uploads: only
-you do, from the app.
+Everything the UI does is an action, and the same actions run headless
+from an AI agent, the command line, or your own scripts. Run
+`mapache-cli actions` to list them all. Neither AI agents nor
+`mapache-cli` upload edits to OSM on their own — uploading always
+happens from the app after you review your changes.
 
-`mapache-cli` comes with Mapache. On Linux and Windows it is beside
-`mapache`; on macOS it is inside the app, at
-`/Applications/Mapache.app/Contents/MacOS/mapache-cli`. Use its full path,
-or put its folder on your `PATH`.
+`mapache-cli` ships with Mapache. On Linux and Windows it sits beside
+`mapache`; on macOS it lives inside the app bundle at
+`/Applications/Mapache.app/Contents/MacOS/mapache-cli`. Use its full
+path or add its folder to your `PATH`.
 
 ## AI agents (MCP)
 
-`mapache-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
-server, so any MCP client can work with Mapache. Settings > Automation
-(also Automation > AI Agents…), under **Connect an MCP client**, gives you
-what to put in the client's config, with the full path to
-`mapache-cli` on your computer and the access you choose: as JSON, or as a
-command and its arguments for clients that ask for those. Copy it into
-the client's config and restart the client. The JSON looks like this:
+`mapache-cli mcp` is a
+[Model Context Protocol](https://modelcontextprotocol.io) server so any
+MCP client can work alongside you in Mapache. Open **Settings →
+Automation** (also **Automation → AI Agents**): under **Connect an MCP
+client**, Mapache generates the exact configuration snippet with the
+full path to `mapache-cli` on your computer and the permissions you
+choose — either as JSON or as a command and arguments. Copy it into your
+client's config and restart the client. The JSON looks like this:
 
 ```json
 {"mcpServers": {"mapache": {"command": "mapache-cli", "args": ["mcp", "--allow", "files"]}}}
 ```
 
-In the same place you:
+In the same settings view, you can:
 
-- turn agents on or off (off, an agent that connects is told so, and
-  where to turn them on);
-- choose what they may do besides working on the open data: open and
-  save files, use the network. When an agent needs something it wasn't
-  given, Mapache asks you there and then;
-- choose whether Mapache asks before letting each one in. When it asks,
-  you can tell it not to ask again for that client;
-- see the agents connected, each with **Disconnect** (the status bar
-  shows them too), and, under **Recent activity**, what they did lately.
+- **Enable or disable agents**: when disabled, any agent that connects
+  is told so and pointed to where to turn agents on.
+- **Control permissions**: choose what agents may access beyond the
+  currently open data (reading/writing files and using the network). If
+  an agent needs a permission you haven't granted, Mapache asks you on
+  the spot.
+- **Require approval on connect**: choose whether Mapache asks before
+  letting each client connect (with an option to remember that client).
+- **Monitor active agents**: inspect connected agents, click
+  **Disconnect** on any of them (they also appear in the status bar),
+  and review **Recent activity**.
 
-With Mapache open, the agent works on the data you have open. Its edits
-show on the map as it makes them and are marked as its own in History.
-In Changes to upload, each agent's go in a group of their own, below
-yours, with **Undo its changes**; a person icon marks what you both
-changed, and the review tells you an agent made some of them. With
-Mapache closed, it works on a session of its own.
+When Mapache is open, the agent works directly on your open data. Its
+edits appear live on the map and are labeled as the agent's in
+**History**. In **Changes to upload**, each agent's edits appear in
+their own group below yours with an **Undo its changes** button; a
+person icon flags objects modified by both you and the agent, and the
+upload review notes that an agent made part of the edits. When Mapache
+is closed, the agent runs in its own standalone session.
 
-Everything an agent can do, and every action, is in [Actions and MCP
-tools](actions-and-mcp.md).
+Every action and MCP tool is documented in
+[Actions and MCP tools](actions-and-mcp.md).
 
-## Lists of actions
+## Lists of actions and macros
 
-`mapache-cli do` runs a list of actions, one after the other. This one
-saves the shops with no opening hours as GeoJSON, to check them on your
-next walk:
+`mapache-cli do` runs a sequence of actions one after another. For
+example, this command exports shops without opening hours to GeoJSON so
+you can survey them on your next walk:
 
 ```sh
 mapache-cli do file.open '{"path":"city.osm.pbf"}' \
@@ -81,72 +87,95 @@ mapache-cli do file.open '{"path":"city.osm.pbf"}' \
                data.export_geojson '{"path":"to-visit.geojson"}'
 ```
 
-The app keeps lists like this too, as macros. Automation → Save Steps as
-Macro… lists what you did in the session and saves the steps you tick;
-opening and saving files and downloads are left out unless you tick them,
-so the macro works on whatever is open where it runs. Automation → Run
-Macro… shows what a macro does and whether it opens files or uses the network
-before you run it, then how it went; its edits are one step you can
-undo. When a macro changes 10 objects or more, it reminds you that's an
-automated edit, and the review before uploading offers to mark the
-changeset as one ([Checking and uploading](checking-and-uploading.md)).
+You can also record and replay lists of actions inside the app as
+**macros**:
 
-## For programmers (serve)
+- **Automation → Save Steps as Macro…** lists your session's actions and
+  saves the ones you check. File opens, saves, and downloads are
+  unchecked by default so the macro works on whatever layer is open when
+  you run it.
+- **Automation → Run Macro…** previews what a macro does — and whether
+  it touches files or the network — before running it, then reports the
+  result. Its edits group into a single undoable step. When a macro
+  modifies 10 or more objects, it reminds you that this counts as an
+  automated edit, and **Review & Upload** offers to mark the changeset
+  accordingly ([Checking and uploading](checking-and-uploading.md)).
 
-`mapache-cli serve` reads one action per line on stdin and answers one
-line on stdout, keeping the session between lines. Unlike a list, your
-program sees each answer before it decides the next step. To only read
-OSM data, Python has libraries of its own (pyosmium, osmnx); `serve` is
-for what Mapache knows: its validator (with your rules), its editing
-tools, the presets and brands, the modules. This writes every issue the
-validator finds to a CSV, with the fix Mapache offers for each:
+## For programmers (`serve`)
+
+`mapache-cli serve` reads one JSON action per line on `stdin` and writes
+one JSON response per line on `stdout`, keeping the session alive
+between calls. Unlike `do`, your program can inspect each response
+before choosing the next step.
+
+If you only need to read OSM data, Python already has dedicated
+libraries (`pyosmium`, `osmnx`); `serve` is for tapping into what
+Mapache knows — its validator (including your custom rules), editing
+tools, presets, brands, and modules. This script exports every validator
+issue to a CSV alongside Mapache's suggested fix:
 
 ```python
-import csv, json, subprocess
-p = subprocess.Popen(["mapache-cli", "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-def call(action, **params):
-    p.stdin.write(json.dumps({"action": action, "params": params}) + "\n"); p.stdin.flush()
-    return json.loads(p.stdout.readline())["ok"]
-call("file.open", path="city.osm")
-with open("issues.csv", "w", newline="") as f:
-    out = csv.writer(f)
-    out.writerow(["severity", "message", "objects", "fix"])
-    for i in call("data.validate", scope="all"):
-        fix = i["fix"]["label"] if i["fix"] else ""
-        out.writerow([i["severity"], i["message"], " ".join(i["ids"]), fix])
+import csv
+import json
+import subprocess
+
+proc = subprocess.Popen(
+    ['mapache-cli', 'serve'],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    text=True,
+)
+
+
+def call_action(action, **params):
+    proc.stdin.write(json.dumps({'action': action, 'params': params}) + '\n')
+    proc.stdin.flush()
+    return json.loads(proc.stdout.readline())['ok']
+
+
+call_action('file.open', path='city.osm')
+with open('issues.csv', 'w', newline='') as handle:
+    writer = csv.writer(handle)
+    writer.writerow(['severity', 'message', 'objects', 'fix'])
+    for issue in call_action('data.validate', scope='all'):
+        fix = issue['fix']['label'] if issue['fix'] else ''
+        writer.writerow([issue['severity'], issue['message'], ' '.join(issue['ids']), fix])
 ```
 
-When a program you didn't write drives it, give it only the access it
-needs: `--allow files,network`, or `--allow none`.
+When driving `serve` from an untrusted program, restrict its access with
+`--allow files,network` or `--allow none`.
 
-## mapache-cli commands
+## `mapache-cli` commands
 
 | Command | What it does |
 | --- | --- |
-| `mapache-cli actions [words]` | Lists the actions (those with the words in their id, name or category) with their params and the access they need |
-| `mapache-cli describe <action>` | One action in full: what it does, its params, what it reaches |
-| `mapache-cli do <action> [json] …` | Runs actions in order |
-| `mapache-cli macro <file.json>` | Runs a macro saved from the app (a list of actions) |
-| `mapache-cli serve [--allow …]` | One action per line, for your programs |
-| `mapache-cli mcp [--allow …]` | The MCP server for AI agents |
-| `mapache-cli login`, `logout`, `whoami` | Your OSM accounts, shared with the app |
-| `mapache-cli stats <file>…` | Measures how long files take to load |
+| `mapache-cli actions [words]` | Lists actions (matching words in ID, name, or category) with their parameters and required permissions |
+| `mapache-cli describe <action>` | Shows full details for one action: description, parameters, and access scope |
+| `mapache-cli do <action> [json] …` | Runs a sequence of actions in order |
+| `mapache-cli macro <file.json>` | Runs a macro saved from the app |
+| `mapache-cli serve [--allow …]` | Persistent line-by-line JSON interface for scripts and programs |
+| `mapache-cli mcp [--allow …]` | Starts the MCP server for AI agents |
+| `mapache-cli login`, `logout`, `whoami` | Manages OSM accounts shared with the app |
+| `mapache-cli stats <file>…` | Benchmarks how long files take to load |
 
-`mapache-cli` with no command prints this list.
+Running `mapache-cli` with no arguments prints this command list.
 
-## If something doesn't work
+## Troubleshooting
 
-- **The agent says AI agents are turned off.** Turn them on in
-  Settings > Automation.
-- **The agent works but you see nothing on the map.** Mapache wasn't open
-  when it started, so it works on a session of its own. Open Mapache; its
-  next call goes to the app.
-- **It says "AI agents connect to the other Mapache window".** Only one
-  window serves agents: the first one opened. Close the other one, or use
-  it.
-- **A call needs files or the network.** Mapache asks you when it
-  happens. To stop being asked, tick them in Settings > Automation.
-- **macOS won't run `mapache-cli` from the Terminal.** As with the app the
-  first time, allow it in System Settings → Privacy & Security.
-- **The Automation Guide link doesn't open.** It is on the project's
-  page on GitHub; this page is the same guide.
+- **The agent says AI agents are turned off**: enable them in
+  **Settings → Automation**.
+- **The agent runs, but nothing appears on the map**: Mapache was closed
+  when the agent started, so it opened a standalone session. Launch
+  Mapache and the agent's next call will connect to the app.
+- **"AI agents connect to the other Mapache window"**: only the first
+  Mapache window serves agents (a second window takes over automatically
+  once the first closes). Switch to the first window or close it.
+- **A call needs file or network access**: Mapache prompts you when it
+  happens. To allow it without prompting, check those options in
+  **Settings → Automation**.
+- **macOS refuses to run `mapache-cli` from Terminal**: just like the
+  app on first launch, allow it in **System Settings → Privacy &
+  Security**.
+- **The Automation Guide link doesn't open**: the menu link points to
+  this page on Mapache's website — you're already reading the same
+  guide.

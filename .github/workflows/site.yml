@@ -1,13 +1,14 @@
 # Mapache's website (GitHub Pages, oxcar.github.io/mapache) as
 # site/build.sh makes it: the page, with the latest release (its version,
-# and its tag in the download links) and the contributors, and the user
-# guide (guide/). Runs on each release, when the site, the guide, the
-# images or the contributors change, and by hand. Only in the public
-# repository.
+# and its tag in the download links), the translations and the
+# contributors, and the user guide (guide/). Runs on each release, when
+# the site, the guide, the images, the translations or the contributors
+# change, and by hand. Only in the public repository.
 #
-# Set once in the repository's settings: Pages > Source: GitHub Actions;
-# Environments > github-pages > deployment branches and tags: add the tag
-# rule v* (a release's run is on its tag, which by default may not deploy).
+# A release's run is on its tag, with this file as it was there (an old
+# one would publish an old site): it only asks main's to publish.
+#
+# Set once in the repository's settings: Pages > Source: GitHub Actions.
 name: Site
 
 on:
@@ -15,7 +16,7 @@ on:
     types: [published]
   push:
     branches: [main]
-    paths: [site/**, docs/guide/**, logo/**, docs/images/madrid.webp, .all-contributorsrc, .github/workflows/site.yml]
+    paths: [site/**, docs/guide/**, logo/**, docs/images/madrid.webp, crates/app/locales/**, crates/app/src/i18n.rs, .all-contributorsrc, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -28,18 +29,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release:
+    if: github.repository == 'oxcar/mapache' && github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Publish from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml -R "$GITHUB_REPOSITORY" --ref main
+
   deploy:
-    if: github.repository == 'oxcar/mapache'
+    if: github.repository == 'oxcar/mapache' && github.event_name != 'release'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The page as on main, also in a release's run (on its tag, which
-      # may be older than a later docs publication).
       - uses: actions/checkout@v4
-        with:
-          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22

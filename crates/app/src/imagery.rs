@@ -1135,7 +1135,7 @@ fn explain_fetch(e: ureq::Error) -> String {
     if text.contains("lookup address") || text.contains("nodename nor servname") || text.contains("Name or service not known") || text.contains("No such host") {
         "imagery: the server's name can't be found (no internet connection, or a wrong address). Tiles are asked for again shortly".into()
     } else if text.contains("close_notify") || text.contains("peer closed") || text.contains("connection reset") {
-        "imagery: the server closed the connection. It may want an HTTP header such as Referer (set in the imagery's address window), or be limiting how much it's asked (asked again later, waiting longer each time)".into()
+        "imagery: the server closed the connection. It may want an HTTP header such as Referer (set in the imagery's address window), or be rate-limiting requests (retrying later with increasing delays)".into()
     } else if matches!(e, ureq::Error::Timeout(_)) {
         "imagery: the server took too long to answer (asked again later, waiting longer each time)".into()
     } else if matches!(e, ureq::Error::StatusCode(401 | 403)) {

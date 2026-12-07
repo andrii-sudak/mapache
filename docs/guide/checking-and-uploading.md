@@ -2,132 +2,159 @@
 
 English · [Español](es/checking-and-uploading.md)
 
-Mapache checks your edits as you make them and shows you everything an
-upload would send before it goes. Uploads go to the OSM *development
-server* (a sandbox for testing) by default, until you pick
-openstreetmap.org in Settings > Services. The development server holds only
-scattered test data: to work on your area's real data, switch to
-openstreetmap.org first.
+Mapache validates your edits as you work and lets you review every
+change before uploading. By default, uploads go to the OSM *development
+server* (a testing sandbox with scattered sample data) until you select
+openstreetmap.org in **Settings → Services**. Switch to
+openstreetmap.org first when you're ready to edit real map data.
 
 ## Issues
 
-The Issues tab (⚠ on the left) lists problems in what you created or
-modified: crossings without a junction, outdated tags, likely typos,
-duplicate nodes, unclosed areas, untagged objects, values that don't fit
-their field (a Panoramax picture id that isn't one). Click one to frame it;
-**Fix** repairs it as an undoable edit. The eye button ignores a warning
-(right-click: every one like it, or turn off its check or its pack's
-rule for good); errors
-can't be ignored. Settings > Validation lists what you ignored, to show
-each one again. Problems of
-one kind found more than once fold into a group with their count, and
-the module or pack they come from; its button selects them all.
+The **Issues** tab (`⚠` in the left panel) lists problems found in
+objects you created or modified: unjoined crossings, deprecated tags,
+likely typos, duplicate nodes, unclosed areas, untagged objects, and
+values that don't fit their field (such as an invalid Panoramax photo
+ID).
+
+Click any issue to frame it on the map. **Fix** repairs it as an
+undoable edit. Click the eye icon to ignore a warning (right-click to
+ignore all warnings of that type, or disable the underlying check or
+pack rule permanently); errors cannot be ignored. **Settings →
+Validation** lists everything you've ignored so you can restore
+individual items later. Multiple instances of the same problem fold into
+a group showing the count and source module or pack, with a button to
+select them all.
 
 ![The Issues tab with an outdated tag, its Fix button beside it](images/issues.jpg)
 
 ## Review & Upload
 
-**Review & Upload** (cloud button, Ctrl+⇧+U / ⇧⌘U) lists the created, modified and
-deleted objects, highlighted on the map, with the validator's verdict
-(errors block the upload) and a suggested changeset comment. Under
-**Source** it offers the imagery shown while you edited (not maps drawn
-from OSM data): click one to add it. **Export
-.osc** saves the changes as a file instead. A file from another editor
-that doesn't say which server its objects are from can't be uploaded
-until **Check it against** that server finds them there at the same
-versions. **Upload Selection…** (File
-menu) sends only the selected objects' changes.
+**Review & Upload** (cloud button, `Ctrl+⇧+U` / `⇧⌘U`) lists every
+created, modified, and deleted object, highlights them on the map, shows
+the validator's verdict (errors block uploading), and suggests a
+changeset comment. Under **Source**, it suggests imagery layers that
+were visible while you edited (excluding maps rendered from OSM data) —
+click any to add it.
 
-In that list, and in the Changes to upload tab, point at a modified
-object to see on the map what you changed in it: how it was (dashed),
-vertices you added (green), removed (red ✕) and moved (orange, with a line
-from where they were).
+- **Inspecting changes**: hover over a modified object in **Review &
+  Upload** or the **Changes to upload** tab to preview the exact diff on
+  the map: its previous geometry (dashed), added vertices (green),
+  removed vertices (red `✕`), and moved vertices (orange, with a line
+  from their previous position).
+- **Partial uploads and `.osc` export**: **File → Upload Selection…**
+  uploads only the changes for the currently selected objects. **Export
+  .osc…** saves the pending changes to a file instead of uploading. If
+  you open a file from another editor that does not specify which server
+  its objects came from, click **Check it against** to verify those
+  objects and versions on the target server before uploading.
+- **Automated edits**: when 10 or more objects were modified in a single
+  step (for example via **Find and Replace in Tags** or a macro), the
+  review window flags it as a potential automated edit. Under OSM's
+  [Automated Edits code of
+  conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct),
+  clicking **Mark as mechanical** adds `mechanical=yes` and a
+  `description` tag where you link to the wiki documentation page.
+  Nothing is added unless you click it. See also
+  [Automation](automation.md).
+- **Interrupted uploads**: if your connection drops and Mapache cannot
+  tell whether an upload reached the server, it pauses further uploads
+  until you click **Check the changeset again**, preventing duplicate
+  object creation.
 
-When 10 objects or more were changed at once (with Find and Replace in
-Tags or a macro), the review says so: that's an automated edit, and the
-[code of
-conduct](https://wiki.openstreetmap.org/wiki/Automated_Edits_code_of_conduct)
-asks for the changeset to be marked as such. **Mark as mechanical** adds
-`mechanical=yes` and a `description` tag, where you put the link to the
-wiki page that documents it. Nothing is added unless you click it. See
-also [Automation](automation.md).
+### Upload conflicts
 
-If the connection drops and Mapache can't tell whether an upload arrived,
-it stops further uploads until you **Check the changeset again**:
-uploading blindly could create objects twice.
+If someone else modified an object on the server after you downloaded
+it, the upload stops and opens the **Conflicts** resolver. For each
+conflicting object, Mapache compares your version against the server's
+latest version — tags, geometry, and relation members — so you can keep
+your version, keep the server's version, or pick individual changes
+before retrying the upload.
 
 ![Review changes: three new objects, no problems found, the suggested changeset comment](images/review.jpg)
 
 ## Accounts and changesets
 
-Settings > Services lists your accounts, on any server, as many as you
-use (one for your own mapping, another for an import, say). Each row
-says its server (the development server is marked **Test**) and whether
-it is signed in. To add one, pick its server, type its user name and
-click **Add account**; then **Sign in…** on its row opens your browser,
-so no password passes through Mapache. **Sign out** keeps the account in
-the list; ✕ takes it out. The account you pick is the one in use: its
-server is where downloads come from and uploads go, and switching to
-openstreetmap.org asks first. With more than one signed in on a server,
-**Upload as** in Review changes picks which one uploads.
+**Settings → Services** lists all of your accounts across any server
+(for example, your regular mapping account and a separate import
+account). Each row shows its server (the development server is tagged
+**Test**) and sign-in status. To add an account, choose the server,
+enter your username, and click **Add account**, then click **Sign in…**
+to authorize in your browser — Mapache never sees your password. **Sign
+out** keeps the account listed; `✕` removes it.
 
-The browser signs in as whoever is signed in to the site there. If that
-isn't the account on the row, Mapache doesn't keep it and says so: sign
-out of the site (the link beside the message), then sign in again.
+The selected account determines which server downloads come from and
+uploads go to, and switching to openstreetmap.org asks for confirmation.
+When multiple accounts are signed in on the same server, **Upload as**
+in **Review & Upload** selects which account sends the changeset.
 
-**Your changesets** (File menu) lists your recent changesets, to see
-their discussion, comment, upload into an open one or close it.
+Because sign-in uses your browser's active session on the site, if you
+are logged into a different OSM account there, Mapache rejects the
+mismatch and shows a sign-out link so you can switch accounts in the
+browser and try again.
 
-## Validation rules of your own
-
-Settings > Validation turns each check on and off and gives it another
-severity (Error, Warning, Info, or Default: its own). Checks that the
-data holds together (a way with fewer than two nodes, a reference to a
-deleted object, a broken multipolygon, an empty relation) are always on.
-**Packs' rules** lists the rules of each pack turned on: turn one off,
-or give it another severity. Your changes are kept apart from the pack,
-so an update of it keeps them; Settings > Packs counts them under the
-pack, and **Discard** puts the pack's own back.
-
-In Settings > Packs, under Other packs, **Get JOSM's rules** downloads
-JOSM's tag checks and makes them a pack on your computer, JOSM's rules.
-**Add a file…** and the address field do the same with any rule file
-in JOSM's MapCSS (`.mapcss`): each becomes a pack, turned on. Like every pack, they
-check what you edit. Most rules become plain rules; those that need
-more than a search (another object, an expression) run as JOSM wrote
-them, and the pack's notes list them. **My rules** makes
-a rule without writing MapCSS: which objects (a search, as in the search
-box: `highway -surface`), what to say of them, how serious it is, and
-optionally a fix (`surface=asphalt -surface:note`). **Try on the data**
-shows what it would flag. **My MapCSS** keeps rules you write in
-MapCSS. Your rules are a pack of their own, My rules, listed in
-Settings > Packs, where you can turn them all off at once.
+**File → Your changesets** lists your recent changesets so you can read
+discussions, post comments, upload into an open changeset, or close it.
 
 ## Packs
 
-Checks also come in **packs**: rules on tags, and kinds of things with
-what each should carry. Settings > Packs lists them; turn each on or
-off.
+Presets, tag links, validation rules, and ontology profiles are
+distributed as **packs**, managed in **Settings → Packs**, where you can
+toggle each one on or off:
 
-- **Default packs**: Mapache's own checks, **iD's presets** (the kinds
-  of objects you pick when tagging, their fields and the outdated tags)
-  and **Mapache for iD's presets** (what Mapache adds to them) are
-  installed and kept up to date by Mapache. Until they are downloaded,
-  the copies built into Mapache run. You can turn them off, not remove
-  them. Mapache for iD's presets runs iD's inside it: with both off, the
-  editor offers no presets but those of other packs.
-- **Get more** from the catalog, from a web address, or from a file
-  (**Add a file…**). Packs start off; rule files and JOSM presets
-  files become packs turned on. A pack whose licence isn't open is
-  asked about before it is installed. A pack added from a file is
-  installed again each time you save that file. Ontologies in OWL +
-  SHACL or JSON Schema need the [Ontologies](modules/ontologies.md)
-  module, which converts them.
-- **Change one**: each pack is a folder in Mapache's settings folder,
-  `packs/<id>/`. Its files can be edited by hand, and the
-  pack then says **Edited**; **Restore** puts it back as it came.
-  **Duplicate** makes a copy of your own that updates never reach, and
-  takes the pack's place. **Extend** makes an empty pack over it, for
-  your changes, while the pack's updates still arrive.
+- **Default packs**: four packs are installed and kept up to date
+  automatically by Mapache:
+  - **Mapache**: built-in tag checks and links for `url` and
+    `contact:email`.
+  - **iD's presets**: object presets, form fields, and deprecated tags.
+  - **Mapache for iD's presets**: multi-value and numbered-key
+    extensions on top of iD's presets (runs iD's presets inside it; if
+    both are disabled, only presets from other packs appear).
+  - **Tag links (`tag2link`)**: clickable external links beneath tag
+    values in the Tags table.
 
-How to write a pack: [`packs/README.md`](../../packs/README.md).
+  Until downloaded, built-in copies ship inside Mapache. Default packs
+  can be disabled, but not removed.
+- **Getting more packs**: install packs from the catalog, from a URL, or
+  from a local file (**Add a file…**). Newly installed catalog packs
+  start disabled so you can review them first; JOSM rule files and JOSM
+  preset files are converted and enabled right away. Packs with
+  non-open licenses ask for your confirmation before installing. A pack
+  added from a local file reinstalls automatically whenever you save
+  that file. Ontologies in OWL + SHACL or JSON Schema require the
+  [Ontologies](modules/ontologies.md) module to convert them.
+- **Customizing a pack**: each pack lives in `packs/<id>/` inside
+  Mapache's settings folder. If you edit its files by hand, the pack is
+  badged **Edited** and a **Restore** button reverts it. Next to each
+  pack, the **Duplicate** icon button creates an independent copy that
+  updates won't overwrite (replacing the original), while the **Extend**
+  icon button creates a small override pack on top of it so upstream
+  updates continue to arrive.
+
+To author your own pack, see [`packs/README.md`](../../packs/README.md).
+
+## Validation rules of your own
+
+**Settings → Validation** lets you toggle built-in checks and change
+their severity (**Error**, **Warning**, **Info**, or **Default**).
+Structural integrity checks (ways with fewer than two nodes, references
+to deleted objects, broken multipolygons, empty relations) always stay
+on. **Packs' rules** lets you toggle or change the severity of rules
+from any enabled pack; your overrides are stored separately so pack
+updates keep them (**Settings → Packs** counts overrides under each
+pack, with **Discard** to reset them).
+
+- **JOSM validator rules**: under **Other packs** in **Settings →
+  Packs**, click **Get JOSM's rules** to download JOSM's tag checks as a
+  local pack (**JOSM's rules**). **Add a file…** and the URL field do
+  the same for any JOSM MapCSS rule file (`.mapcss`). Most rules compile
+  into simple tag checks; rules that inspect other objects or
+  expressions run directly as JOSM wrote them and are listed in the
+  pack's notes.
+- **My rules (no MapCSS needed)**: create a rule in **Settings →
+  Validation** by writing a tag query (such as `highway -surface`), the
+  message to show, its severity, and an optional fix
+  (`surface=asphalt -surface:note`). Click **Try on the data** to test
+  what it flags right away.
+- **My MapCSS**: write custom MapCSS rules directly. All of your custom
+  rules live in a local pack named **My rules**, which you can toggle as
+  a group in **Settings → Packs**.

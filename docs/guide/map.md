@@ -2,75 +2,100 @@
 
 English · [Español](es/map.md)
 
-The map shows your data over background imagery, in a style you choose, with
-filters to hide what is in the way.
+The map displays your OSM data over background imagery using a map style
+of your choice, with filters to hide clutter while you work.
 
 ## Background imagery
 
-Layers → Add offers OpenStreetMap Carto, Esri World Imagery and **Imagery for
-this area…** (the aerial photos and maps covering the map's center, best
-first). Imagery layers stack, each with its own opacity.
+**Layers → Add** offers OpenStreetMap Carto, Esri World Imagery, and
+**Imagery for this area…** (aerial photos and maps covering the map
+center, ranked best first). You can stack multiple imagery layers, each
+with its own opacity.
 
-- **Order:** point at an imagery layer and use its up and down arrows. To
-  flip between imagery (an older and a newer one), **Cycle imagery layers**
-  in the command palette puts the top one under the others; with Shortcuts
-  like JOSM it is the key left of 1.
-- **Maps made from OSM** (OpenStreetMap Carto and the like) are dimmed
-  where you have data downloaded, so your data stands out over the same
-  streets and names; aerial photos are left as they are. **View > Dim OSM
-  Maps Under the Data** (or the View tab) turns that off, and the View
-  tab's **Strength** sets how much (10 to 90 %).
-- **Offset:** click an imagery layer to shift it when it doesn't line up; the
-  people button lists offsets other mappers measured nearby.
-- **Keys:** Mapbox Satellite, Thunderforest, Bing Maps Aerial and Azure Maps
-  need your key, in Settings > Services > Imagery keys.
-- **From an address…** adds imagery of your own (a drone flight, a city's
-  orthophoto) from a tile or WMS address.
-- **Closer than the imagery goes:** where a layer has no imagery at the
-  zoom you are at, the closest zoom that has some is shown enlarged.
+- **Order**: hover over an imagery layer and use its up and down arrows
+  to reorder it. To flip between two layers (such as older and newer
+  aerial photos), run **Cycle imagery layers** from the command bar to
+  move the top layer beneath the others (with **Shortcuts like JOSM**,
+  this is the key to the left of `1`).
+- **Dimming OSM-based maps**: maps rendered from OSM (such as
+  OpenStreetMap Carto) are automatically dimmed over areas where you
+  have data downloaded so your edits stand out clearly; aerial photos
+  are unaffected. Toggle this in **View → Dim OSM Maps Under the Data**
+  (or the **View** tab), and adjust **Strength** in the **View** tab
+  (10 to 90%, default 60%).
+- **Offset**: click an imagery layer to drag its alignment when it
+  doesn't line up with GPS traces or existing data; the people button
+  queries the Imagery Offset Database for offsets measured nearby by
+  other mappers.
+- **API keys**: Mapbox Satellite, Thunderforest, Bing Maps Aerial, and
+  Azure Maps require your own key, configured in **Settings → Services →
+  Imagery keys**.
+- **From an address…**: add custom imagery (such as a drone orthophoto
+  or municipal map) from a tile or WMS URL.
+- **Overzoom**: when you zoom in closer than an imagery layer provides
+  tiles for, Mapache enlarges the closest available zoom level.
 
-Use only imagery whose terms allow mapping for OSM.
+Only use imagery whose license allows tracing for OpenStreetMap.
 
 ## View and filters
 
-The **View** tab (eye icon, left) has filters that hide or dim what matches a
-query (`building`, `-name`, `modified`), quick filters (buildings, roads,
-**Only changes**, **Only fixme**…), levels to hide (the metro underground),
-**Icons on points**, one-way arrows and the shading of areas not downloaded.
-A selected way shows the way it is drawn with arrows along it (what `forward`
-and `backward` refer to), on two-way streets too; one-way arrows say where
-traffic goes.
-A selected closed way (a building, an area) marks with a small square each
-corner of exactly 90°, as Orthogonalize leaves them (allowing only the
-centimetre coordinates are stored to); **Show right angles of the selected
-way** in View turns this off.
-A point with a direction (`direction`, `camera:direction`, `light:direction`…)
-shows where it faces with a cone under its icon, or a fan for a span such as
-`0-90`. A stop sign with `forward` on its way is for the traffic going the way
-the way is drawn, so its cone faces that traffic, back along the way
-(`backward`, the other way). To set one, the direction field in the panel has a compass (click or
-drag it; Shift goes by 45°) and a crosshair button: then click on the map where
-the point faces, its cone following the pointer.
-View → Wireframe switches to bare geometry and back. Zoomed out, small things
-aren't drawn; a note at the bottom left says which. Points stay where there
-are few of them around the view, so a quiet area doesn't look empty, and
-in focus mode what is in focus shows at any zoom.
+The **View** tab (eye icon in the left panel) controls what appears on
+the map:
+
+- **Query filters**: hide or dim objects matching a tag query
+  (`building`, `-name`, `modified`).
+- **Quick filters**: isolate common categories such as buildings, roads,
+  **Only changes**, or **Only fixme**.
+- **Levels**: hide specific building or underground levels (such as a
+  subway network).
+- **Map overlays**: toggle **Icons on points**, one-way arrows, and the
+  shading of undownloaded areas.
+- **Way direction arrows**: a selected way displays arrows showing its
+  drawn direction (the direction `forward` and `backward` refer to),
+  even on two-way streets. One-way arrows indicate traffic direction.
+- **Right-angle markers**: a selected closed way (such as a building or
+  area) marks every exact 90° corner with a small square — as left by
+  **Orthogonalize**, within the centimeter precision of OSM coordinates.
+  Turn this off in **View** with **Show right angles of the selected
+  way**.
+- **Directional points**: a point with a direction tag (`direction`,
+  `camera:direction`, `light:direction`…) shows a cone under its icon
+  (or a fan for ranges such as `0-90`). For a stop sign tagged
+  `direction=forward` on a road, the sign applies to traffic traveling
+  in the way's drawn direction, so its cone faces oncoming traffic (back
+  along the way; `backward` faces the opposite direction). To set a
+  direction, use the compass in the right panel (click or drag; hold
+  `⇧` for 45° steps) or click the crosshair button and then click on the
+  map where the point faces.
+
+**View → Wireframe** toggles bare geometry view on and off. When zoomed
+out, small features are hidden for clarity, with a note at the bottom
+left listing what is omitted. Points remain visible in sparse areas so
+quiet neighborhoods don't look empty, and objects in
+[focus mode](editing.md#focus-mode-and-history) remain visible at every
+zoom level.
 
 ![The View tab: what the map shows, icons by kind, levels and quick filters](images/map-view-tab.jpg)
 
 ## Styles and settings
 
-- **Settings** (Ctrl+, / ⌘,): the interface in a dark or a light theme and in
-  your language (**Help us translate Mapache**, under the languages, shows
-  how to translate it into yours), and the blue tag at the top of the map that says what
-  to do in a map mode (drawing, building mode, a module's tool), on or off
-  (Settings > General), what a drag and two fingers do
-  and the **shortcuts** (Settings > Keyboard and mouse: click a shortcut
-  and press the new one; **Shortcuts like** Mapache or JOSM starts from
-  JOSM's keys if you're used to them), your OSM account (Settings >
-  Services).
-- Settings → Map: the map style (Dark, Light, Wireframe or a MapCSS file),
-  the background at start, and **Point icons** to give some points another
-  icon or none.
-- **Get JOSM styles…** (Settings → Map) installs JOSM's map paint styles over
-  the map style; **Style layers** turns them on and off and orders them.
+Open **Settings** with `Ctrl+,` / `⌘,`:
+
+- **General** (**Settings → General**): switch between dark and light
+  themes, change the interface language (**Help us translate Mapache**
+  under the language list explains how to contribute), and toggle the
+  blue hint banner at the top of the map that explains what each click
+  does during drawing, building mode, or module tools.
+- **Keyboard and mouse** (**Settings → Keyboard and mouse**): configure
+  empty-map drag and two-finger trackpad gestures, customize any
+  shortcut (click a binding and press the new key), or switch **Shortcuts
+  like** between Mapache and JOSM.
+- **Services** (**Settings → Services**): manage your OSM accounts,
+  Overpass instance, and imagery API keys.
+- **Map style and point icons** (**Settings → Map**): pick the base map
+  style (Dark, Light, Wireframe, or a custom MapCSS file), choose the
+  default startup imagery, and configure **Point icons** to override or
+  hide icons for specific point queries.
+- **JOSM map paint styles** (**Settings → Map → Get JOSM styles…**):
+  install JOSM map paint styles on top of the active style; toggle and
+  reorder them under **Style layers**.

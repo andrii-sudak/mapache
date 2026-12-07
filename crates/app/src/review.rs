@@ -620,9 +620,9 @@ pub fn change_rows(ui: &mut egui::Ui, l: &mapache_editor::Layer, web: &str, item
                             } else if last > 0 {
                                 (trn("Undo its last {n} step", "Undo its last {n} steps", last), crate::i18n::trf("Its earlier steps come before some of yours, so undo those ({undo}) to reach them", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             } else {
-                                (tr("Undo its changes").to_string(), crate::i18n::trf("Your own steps come after its, so undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
+                                (tr("Undo its changes").to_string(), crate::i18n::trf("Your own edits come after the agent's, so undo yours first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))]))
                             };
-                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(crate::i18n::trf("Your own steps come after its, so undo those first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
+                            if ui.add_enabled(last > 0, egui::Button::new(RichText::new(label).size(crate::theme::size::SMALL))).on_hover_text(hint).on_disabled_hover_text(crate::i18n::trf("Your own edits come after the agent's, so undo yours first ({undo})", &[("undo", &crate::keymap::shown("edit.undo", "Cmd+Z"))])).clicked() {
                                 out.push(Out::UndoAgent(last));
                             }
                         });
@@ -695,9 +695,13 @@ pub fn kind_filters(ui: &mut egui::Ui, counts: (usize, usize, usize), filter: &m
     let (c, m, d) = counts;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-        for (kind, n, label) in [(ChangeKind::Created, c, tr("{n} created")), (ChangeKind::Modified, m, tr("{n} modified")), (ChangeKind::Deleted, d, tr("{n} deleted"))] {
+        for (kind, n, label) in [
+            (ChangeKind::Created, c, crate::i18n::trn("{n} created", "{n} created", c)),
+            (ChangeKind::Modified, m, crate::i18n::trn("{n} modified", "{n} modified", m)),
+            (ChangeKind::Deleted, d, crate::i18n::trn("{n} deleted", "{n} deleted", d)),
+        ] {
             let on = *filter == Some(kind);
-            let text = RichText::new(trf(label, &[("n", &n)])).color(if n == 0 { ui.visuals().weak_text_color() } else { ink(ui, kind_color(kind)) });
+            let text = RichText::new(label).color(if n == 0 { ui.visuals().weak_text_color() } else { ink(ui, kind_color(kind)) });
             if ui.add(egui::Button::new(text).selected(on)).on_hover_text(tr("Show only these")).clicked() {
                 *filter = if on { None } else { Some(kind) };
             }

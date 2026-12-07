@@ -7,7 +7,7 @@
 ---
 
 <p align="center">
-  <img src="logo/mapache_logo_round.png" alt="Logo de Mapache, un mapache con anteojos" width="140">
+  <img src="logo/mapache_logo_round.png" alt="Logo de Mapache: un mapache con gafas" width="140">
 </p>
 
 <h1 align="center">Mapache</h1>
@@ -17,7 +17,7 @@
 Un editor de OpenStreetMap para escritorio que facilita la edición de OSM,
 con especial cuidado en la calidad de los datos y en la experiencia de uso.
 
-**[Descarga Mapache para macOS, Windows y Linux](https://github.com/oxcar/mapache/releases)** · [Guía de usuario](https://oxcar.github.io/mapache/guide/es/) · [Sitio web](https://oxcar.github.io/mapache/)
+**[Descarga Mapache para macOS, Windows y Linux](https://oxcar.github.io/mapache/?lang=es)** · [Guía de usuario](https://oxcar.github.io/mapache/guide/es/) · [Sitio web](https://oxcar.github.io/mapache/?lang=es)
 
 > [!WARNING]
 > **Mapache está en beta.** Ya funciona, pero todavía tiene
@@ -26,13 +26,13 @@ con especial cuidado en la calidad de los datos y en la experiencia de uso.
 
 ![Madrid](docs/images/madrid.webp)
 
-![Mapache, un cruce dibujado carril a carril, con las aceras y los carriles de la calle seleccionada](docs/images/mapache.webp)
+![Mapache: un cruce dibujado carril a carril, con las aceras y los carriles de la calle seleccionada](docs/images/mapache.webp)
 
 ## Por qué Mapache
 
 Hice Mapache para mapear yo mismo, y lo comparto por si a alguien más le
-sirve. Mientras mapeas, te da retroalimentación y herramientas que te
-ayudan a crear datos de calidad que siguen las buenas prácticas de la
+sirve. Mientras mapeas, te da avisos útiles y herramientas que te
+ayudan a crear datos de calidad siguiendo las buenas prácticas de la
 comunidad.
 
 - **Un editor moderno y rápido.** Nativo (se ejecuta directamente en tu
@@ -54,25 +54,24 @@ comunidad.
 - **Deshaz cualquier paso.** Avanza y retrocede por todas las ediciones de
   la sesión, de una en una o saltando directamente a cualquier punto del
   historial.
-
 - **Abre archivos grandes.** Archivos `.osm`, `.osm.bz2` y `.osm.pbf`,
   incluso extractos de países pequeños, y sigue fluido mientras editas.
 - **Detecta los errores antes de que lleguen a OSM.** Las comprobaciones
-  se hacen mientras editas, y muchas se arreglan con un clic. Antes de
+  se hacen mientras editas, y muchas se corrigen con un clic. Antes de
   subir ves cada cambio en el mapa, y los conflictos los resuelves tú.
   Puedes añadir las reglas de JOSM o crear las tuyas sin escribir MapCSS.
-- **Funciones modulares.** Calles carril a carril, aceras y cruces
+- **Funciones modulares.** Calles carril a carril, aceras y pasos
   peatonales, restricciones de giro, edificios en 3D, horarios de apertura
-  como un calendario semanal y rutas de autobús. Cada módulo está
+  como un calendario semanal y rutas de transporte público. Cada módulo está
   desactivado hasta que lo activas.
-- **Tu ciudad en 3D.** (módulo opcional) Recorre los datos de OSM sobre el terreno real para
+- **Tu ciudad en 3D (módulo opcional).** Recorre los datos de OSM sobre el terreno real para
   ver dónde falta información, como edificios sin altura o sin forma de
-  techo, y previsualizar cómo quedarán tus ediciones. También puedes
+  tejado, y previsualizar cómo quedarán tus ediciones. También puedes
   exportarlo.
 
-  ![La vista 3D, la Basílica del Pilar en Zaragoza, a partir de datos de OpenStreetMap](docs/images/pilar-3d.webp)
+  ![La vista 3D: la Basílica del Pilar en Zaragoza, a partir de datos de OpenStreetMap](docs/images/pilar-3d.webp)
 
-  ![La vista 3D, Akihabara, Tokio, a partir de datos de OpenStreetMap](docs/images/tokyo-3d.webp)
+  ![La vista 3D: Akihabara, Tokio, a partir de datos de OpenStreetMap](docs/images/tokyo-3d.webp)
 
 - **Puedes probarlo sin miedo.** Empieza en el servidor de desarrollo de
   OSM, y nada llega a openstreetmap.org hasta que cambias.
@@ -83,7 +82,7 @@ comunidad.
 - **Automatiza lo aburrido.** Cada operación es una acción que puedes
   lanzar desde la línea de comandos (mapache-cli) o desde tus propias macros.
 - **Mapea codo con codo con un agente de IA.** Mapache tiene un servidor MCP.
-  En cuanto conectes tu propio agente de IA, ve lo mismo que tú, el mapa,
+  En cuanto conectes tu propio agente de IA, ve lo mismo que tú: el mapa,
   tu selección y sus problemas. Pregúntale por qué la ruta de autobús
   seleccionada tiene huecos, qué falla en este cruce o qué tiendas de la
   pantalla no tienen horario, para revisarlas en tu próximo paseo. Si
@@ -116,9 +115,11 @@ comunidad.
 
 ## Descarga
 
-Descarga Mapache para macOS, Windows o Linux desde la página de
-[versiones (Releases)](https://github.com/oxcar/mapache/releases). En [Cómo
-empezar](https://oxcar.github.io/mapache/guide/es/getting-started) encontrarás los primeros pasos.
+Descarga Mapache para macOS, Windows o Linux desde su
+[sitio web](https://oxcar.github.io/mapache/?lang=es); todas las versiones, con sus novedades,
+están en la página de [versiones (Releases)](https://github.com/oxcar/mapache/releases).
+En [Cómo empezar](https://oxcar.github.io/mapache/guide/es/getting-started)
+encontrarás los primeros pasos.
 
 ## Documentación
 

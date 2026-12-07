@@ -2,50 +2,57 @@
 
 [English](../../modules/precision-shapes.md) · Español
 
-Diseña áreas en un plano medido en metros, con lados exactos, vértices
-alineados, simetría y huecos, y después colócalas en el mapa. Actívalo en
-Ajustes → Módulos y pulsa el botón de la brújula en la barra superior (o
-Ctrl+K / ⌘K → **Dibujo de precisión**).
+Diseña áreas sobre una cuadrícula en metros —lados exactos, vértices
+alineados, simetría y huecos— y colócalas después en el mapa. Activa el
+módulo en **Ajustes → Módulos** y pulsa el icono de la brújula en la
+barra superior (o ejecuta `Ctrl+K` / `⌘K` → **Dibujo de precisión**).
 
-![La ventana Dibujo de precisión con un edificio abierto desde el mapa, sus lados y ángulos medidos, y su tamaño y su giro en números](../images/precision-shapes.jpg)
+![La ventana Dibujo de precisión con un edificio abierto desde el mapa: sus lados y ángulos medidos, y su tamaño y giro en números](../images/precision-shapes.jpg)
 
 ## Dibujar
 
-- Añade un rectángulo de A × B o un polígono regular de N lados, o dibuja
-  una forma esquina a esquina, con huecos dentro si los necesitas. Varias
-  formas juntas componen un diseño.
-- Haz clic en un vértice para escribir sus coordenadas, el lado que le
-  sigue y el ángulo interior. Con un doble clic en un lado, añades un
-  vértice.
-- **Nivelar**, **Aplomar** y **Repartir** alinean y espacian los vértices
-  seleccionados. **Reflejar** voltea la forma elegida.
-- También puedes ajustar la forma elegida entera (posición, tamaño, giro,
-  inclinación), como en un programa de dibujo.
-- **Cotas** muestra lados, ángulos y medidas. Con **Simetría**, un vértice
-  y su reflejo se mueven juntos.
-- **Ejes** gira los ejes con los que se miden las formas.
+- **Crear formas**: añade un rectángulo de `A × B`, un polígono regular
+  de `N` lados o dibuja una forma vértice a vértice, con huecos
+  interiores si hace falta (como un patio). Un mismo diseño puede
+  combinar varias formas.
+- **Vértices exactos**: haz clic en cualquier vértice para introducir
+  sus coordenadas, la longitud del lado siguiente y su ángulo interior;
+  haz doble clic sobre un lado para insertar un vértice nuevo.
+- **Alinear y transformar**: selecciona varios vértices y usa
+  **Nivelar** (alinear en horizontal), **Aplomar** (alinear en vertical)
+  o **Repartir** (espaciar por igual); **Reflejar** voltea la forma
+  activa. También puedes ajustar numéricamente la posición, tamaño, giro
+  e inclinación de toda la forma.
+- **Guías y ejes**: **Cotas** muestra longitudes, ángulos y dimensiones
+  generales; **Simetría** mueve vértices simétricos a la vez; **Ejes**
+  gira los ejes de trabajo (al abrir un edificio existente desde el
+  mapa, los ejes se alinean automáticamente con su lado mayor).
 
-La ventana tiene su propio deshacer, con Ctrl+Z / ⌘Z y Ctrl+⇧+Z / ⇧⌘Z cuando el
-puntero está encima de ella.
+La ventana tiene su propio historial de deshacer (`Ctrl+Z` / `⌘Z` y
+`Ctrl+⇧+Z` / `⇧⌘Z` mientras el puntero esté sobre ella).
 
 ## Calcar
 
-**Debajo** pone las imágenes del mapa bajo el plano de trabajo. Con
-**Foto…** puedes poner también un plano tuyo para calcarlo. **Calibrar**
-le da a la foto su tamaño real a partir de dos puntos cuya distancia
+**Debajo** muestra las imágenes actuales del mapa bajo el plano de
+trabajo, y **Foto…** carga un plano o croquis propio. Usa **Calibrar**
+para escalar la foto a partir de dos puntos cuya distancia real
 conoces.
 
 ## Colocar y editar áreas en el mapa
 
 **Colocar con un clic en el mapa** o **Colocar en el centro del mapa**
-ponen cada forma en el mapa como una vía cerrada sin etiquetas (o como un
-multipolígono, si tiene huecos). Después eliges qué tipo de cosa es.
+insertan cada forma como una vía cerrada sin etiquetas (o como un
+multipolígono si tiene huecos); después elige su preajuste y etiquetas.
 
-También puedes abrir áreas que ya están en el mapa. Selecciona vías
-cerradas o multipolígonos y pulsa el botón de la brújula. **Devolver al
-mapa** aplica tus cambios a esos mismos objetos, en un solo paso y
-conservando sus etiquetas. **Convertir en diseño nuevo**, en cambio, hace
-que el diseño olvide de dónde vino.
+También puedes perfeccionar áreas que ya están en el mapa: selecciona
+vías cerradas o multipolígonos y pulsa el icono de la brújula para
+abrirlos aquí. **Aplicar de nuevo al mapa** vuelca tus cambios sobre
+esos mismos objetos en un solo paso deshacible conservando todas sus
+etiquetas. **Convertir en diseño nuevo** lo desvincula de los objetos
+originales para poder colocarlo como una forma nueva.
 
-A un área dibujada como una sola vía no se le puede añadir un hueco, así
-que antes conviértela en multipolígono.
+> [!TIP]
+> No se puede añadir un hueco directamente a un área mapeada como una
+> sola vía cerrada; conviértela primero en multipolígono (o desvincúlala
+> como diseño nuevo para que Mapache cree un multipolígono al
+> colocarla).

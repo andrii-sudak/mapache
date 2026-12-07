@@ -3,48 +3,66 @@
 English · [Español](../es/modules/ontologies.md)
 
 > [!NOTE]
-> **Early development.** This module works, but much is still missing and
-> it may change. Check what it does before you upload.
+> **Early development.** This module works, but is still evolving and
+> may change. Check what it does before you upload.
 
-A pack can describe kinds of things (classes, such as Sidewalk ⊂
-Footway) and what each should carry; Mapache checks objects against the
-packs you turn on, in Settings > Packs (see
-[Packs](../checking-and-uploading.md#packs)). This module, turned on in
-Settings > Modules, adds what goes beyond checking: it converts
-ontologies written in OWL + SHACL or JSON Schema into packs, shows an
-object's classes, exports packs, rates accessibility, and makes packs
-from the OSM wiki or the presets.
+Packs can define feature classes (for example, `Sidewalk ⊂ Footway` —
+meaning every sidewalk is a specialized kind of footway) and the tags
+expected for each class. Mapache checks your objects against any packs
+you turn on in **Settings → Packs** (see
+[Packs](../checking-and-uploading.md#packs)).
 
-- **Get ontologies** from the catalog in Settings > Packs (OpenSidewalkMap's pathway
-  ontology, the
-  [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)…),
-  from an address or a file, or make a pack from the OSM wiki or the presets.
-  A pack whose licence isn't open is installed only once you accept it.
-- **Build on a pack** for a project of your own: a pack can extend
-  another (add classes, ask more or less of a class) without copying it,
-  and keeps getting its updates. Settings shows what each pack extends;
-  with both on, the base is checked inside the extension. How to write
-  one: [`packs/README.md`](../../../packs/README.md). A pack
-  added from a file is installed again each time you save that file, so
-  you see each change while you write it.
-- **Check an object**: the **Ontologies** panel shows its classes per pack
-  and what doesn't fit, with the pack's reasons (a missing key, a value out
-  of range, a crossing without kerbs…). It also names classes the
-  object nearly belongs to and the tag each one misses (a footway with
-  no `footway=sidewalk` isn't a sidewalk). For objects you edit, they also
-  appear in the Issues tab, under the pack's name. Fixes are offered only where unambiguous, and
-  nothing is written until you click.
-- **Check an area**: with the [Analysis](analysis.md) module on, its tab
-  measures all data, the view, the selection or what lies inside a
-  boundary: per class, the objects that don't fit, those lacking keys,
-  and the keys at fault. Click a number to select its objects.
-- **Accessibility ratings**: OpenSidewalkMap's pack rates objects for a
-  pedestrian, a wheelchair user, a blind or low-vision pedestrian and an
-  older or reduced-mobility one. View → "Accessibility for" a profile
-  colours ways and points by level. Ratings are never issues.
+Enabling the **Ontologies** module in **Settings → Modules** adds
+everything beyond basic rule checking: converting ontologies written in
+OWL + SHACL or JSON Schema into packs, inspecting an object's classes,
+exporting packs, visualizing accessibility ratings, and generating packs
+from the OSM wiki or presets.
+
+## Getting and extending ontologies
+
+- **Install from the catalog, a URL, or a file**: open **Settings →
+  Packs** to install catalog ontologies (such as OpenSidewalkMap's
+  pathway ontology or the
+  [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)),
+  load one from a URL or local file, or generate a pack from presets or
+  from the OSM wiki (generating from the wiki requires downloading the
+  offline wiki first in **Settings → Tagging → Tagging help**). Packs
+  with non-open licenses require your confirmation before installing.
+- **Extend an existing pack**: tailor a pack for your project without
+  copying it — an extension pack can add classes, tighten or relax
+  requirements on existing classes, and still receive updates from its
+  base pack. **Settings → Packs** shows which pack each extension builds
+  on; when both are enabled, the base runs inside the extension. Any
+  pack loaded from a local file reinstalls automatically each time you
+  save it, so you can see changes immediately while authoring. See
+  [`packs/README.md`](../../../packs/README.md) to write your own.
+
+## Inspecting objects, areas, and accessibility
+
+- **Single objects**: the **Ontologies** panel in the right sidebar
+  shows the selected object's classes in each enabled pack along with
+  any unmet requirements (a missing key, an out-of-range value, a
+  crossing without curbs, etc.). It also highlights *near misses* —
+  classes the object almost qualifies for and the missing tag (for
+  example, a footway without `footway=sidewalk`). For objects you edit,
+  pack findings also appear in the **Issues** tab under the pack's name.
+  Automatic fixes are offered only when unambiguous, and nothing is
+  written until you click.
+- **Whole areas**: with the [Analysis](analysis.md) module enabled, its
+  tab summarizes conformance, completeness, and missing keys per class
+  across all loaded data, the current view, the selection, or a
+  boundary. Click any number to select those objects.
+- **Accessibility ratings**: packs with accessibility profiles (such as
+  OpenSidewalkMap) rate ways and points for pedestrians, wheelchair
+  users, blind or low-vision pedestrians, and older or reduced-mobility
+  pedestrians on a scale from optimal to impassable. Choose a profile
+  under **View → Accessibility for** to color ways and points by rating
+  (dashed where impassable). Ratings are informational and never appear
+  as validator issues.
 
 ![A crossing selected: the Ontologies panel names its class in the pack](../images/ontologies.jpg)
 
-A pack is a target schema: "doesn't fit" isn't "wrong", and no rating is
-no proof that a way is fine. To write a pack, see
+A pack describes a target schema rather than universal OSM law: "doesn't
+fit" doesn't automatically mean "wrong", and an unrated feature is not
+proof that a way is accessible. To write or extend a pack, see
 [`packs/README.md`](../../../packs/README.md).

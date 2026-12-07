@@ -82,7 +82,7 @@ pub fn rating_picker(ui: &mut egui::Ui, rating: &mut Option<(String, String)>) {
         });
     })
     .response
-    .on_hover_text(tr("Zoomed in, ways and points coloured by how this profile is rated (dashed where they can't be passed). Where no rule matches what is mapped nothing is drawn, which isn't proof that it's fine."));
+    .on_hover_text(tr("When zoomed in, ways and points are colored by their rating for this profile (dashed where impassable). Where no rule matches what is mapped, nothing is drawn, which isn't proof that it's fine."));
     let Some((pk, _)) = rating.as_ref() else { return };
     let Some(a) = packs.iter().find(|c| c.id() == pk).and_then(|c| c.assessment.as_ref()) else { return };
     ui.indent("rating_legend", |ui| {

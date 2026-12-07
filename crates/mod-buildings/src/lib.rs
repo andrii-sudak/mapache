@@ -343,7 +343,7 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         map_modes.push(mapache_editor::module::MapMode {
             label: "Paste its 3D tags".into(),
             icon: "paintbrush",
-            hint: "Click buildings or parts to give them this one's levels, heights, roof, colours and materials".into(),
+            hint: "Click buildings or parts to give them this one's levels, heights, roof, colors and materials".into(),
             action: "tool.building_paste_3d".into(),
             anywhere: true,
             start: false,

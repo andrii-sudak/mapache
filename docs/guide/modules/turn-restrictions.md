@@ -2,20 +2,47 @@
 
 English · [Español](../es/modules/turn-restrictions.md)
 
-Shows and edits what is allowed at a junction. Turn it on in Settings →
-Modules, then select a junction node (three roads or more, or one with
-restrictions); selecting a restriction also shows its junction.
+View and edit allowed, forbidden, and mandatory turns at road junctions.
+Enable the module in **Settings → Modules**, then select a junction node
+(where three or more roads meet, or any node that already participates
+in a turn restriction); selecting an existing restriction relation also
+opens its junction.
 
-The **Turns** panel draws the roads around it. Pick the road traffic comes
-from (the round handle at its end), then click a turn: allowed (green) →
-forbidden (red, `no_*`) → the only one (blue, `only_*`) → allowed. Turns
-one-way streets rule out are grey. Changing a turn writes the restriction
-relation, splitting a road that runs through the junction where needed.
+## Editing turns
+
+The **Turns** panel draws a diagram of the roads meeting at the
+junction:
+
+1. **Pick the incoming road**: click the round handle at the end of the
+   road traffic arrives from.
+2. **Cycle each outgoing turn** (including U-turns back onto the same
+   road): click any outgoing arm to cycle it through **allowed** (green)
+   → **forbidden** (red, `no_*`) → **mandatory / only allowed** (blue,
+   `only_*`) → **allowed**.
+
+Turns already ruled out by one-way streets appear in gray. Each change
+creates, updates, or removes the underlying `type=restriction` relation
+and splits any road passing through the junction when needed. If a road
+already has an `only_*` restriction and you re-allow another turn from
+the same incoming road, Mapache automatically converts the remaining
+disallowed turns into individual `no_*` restrictions.
+
+> [!NOTE]
+> The diagram edits single-node junctions (`via` = node). Restrictions
+> that use a `via` way (common across dual carriageways) are listed as
+> existing relations, but must be edited through their relation members.
 
 ![A junction selected: the Turns panel with the way traffic comes from and its turns, one restriction listed](../images/turn-restrictions.jpg)
 
-- Restrictions for some vehicles or hours (`restriction:hgv`,
-  `restriction:conditional`, `except`) are shown but left as they are.
-- On the map, restrictions show as small signs at the junction (red ring:
-  forbidden; blue: the only way; orange: some vehicles or hours).
-- The validator reports broken, unknown or contradicting restrictions.
+## On the map and in the validator
+
+- **Conditional and vehicle-specific restrictions** (`restriction:hgv`,
+  `restriction:conditional`, `except`) are displayed in the panel and
+  preserved untouched.
+- **Map signs**: restrictions appear as small icons at the junction —
+  red ring for forbidden (`no_*`), blue for mandatory (`only_*`), and
+  orange for vehicle- or time-specific restrictions.
+- **Validator checks**: flags broken relations (missing or disconnected
+  `from`/`via`/`to` members), unknown restriction values, contradictory
+  restrictions, and pointless restrictions (forbidding a turn that
+  one-way tags already disallow).

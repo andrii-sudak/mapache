@@ -6,8 +6,8 @@
     "es": "Mapache"
   },
   "description": {
-    "en": "Mapache's own checks on tags, on by default. They move here from the code one by one; for now, the values of color keys (colour, building:colour, roof:colour). And keys holding an address no other pack links (url, contact:email), each with its link.",
-    "es": "Las comprobaciones de etiquetas propias de Mapache, activadas de entrada. Pasan aquí desde el código una a una; por ahora, los valores de las claves de color (colour, building:colour, roof:colour). Y claves que guardan una dirección que ningún otro pack enlaza (url, contact:email), cada una con su enlace."
+    "en": "Mapache's built-in tag checks (including color values on colour, building:colour, and roof:colour) and clickable links for url and contact:email.",
+    "es": "Las comprobaciones de etiquetas propias de Mapache (incluidos los valores de color en colour, building:colour y roof:colour) y enlaces para url y contact:email."
   },
   "version": "3",
   "licence": "CC0-1.0",

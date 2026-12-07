@@ -3,20 +3,22 @@
 ## Use it
 
 The best way to support Mapache is to use it:
-[download it](https://github.com/oxcar/mapache/releases), map with it, and
+[download it](https://oxcar.github.io/mapache/), map with it, and
 open an issue when something goes wrong or could be better.
 
-- **A bug**: what you did, what you expected and what happened; the
-  version (About Mapache), your system, and the data if you can share it
-  (a small `.osm` file, or the place and the objects' ids).
+- **A bug**: what you did, what you expected, and what happened; the
+  version (**Help → About Mapache**, or **Mapache → About Mapache** on
+  macOS), your operating system, and the data if you can share it
+  (a small `.osm` file, or the area and object IDs).
 - **An idea**: what you want to map or do, and what gets in the way today.
 
 ## Translations
 
-The interface's texts are in [`crates/app/locales/`](crates/app/locales/),
-one file per language: `de.po` (German), `es.po` (Spanish), `fr.po`
-(French), `it.po` (Italian), `pt-BR.po` (Brazilian Portuguese), and
-`mapache.pot`, the template with every text in English.
+The interface strings live in [`crates/app/locales/`](crates/app/locales/),
+one file per language: `es.po` (Spanish, complete), plus `de.po`
+(German), `fr.po` (French), `it.po` (Italian), and `pt-BR.po`
+(Brazilian Portuguese), which are partial and in progress. `mapache.pot`
+is the template containing every English string.
 
 - Translate with [Poedit](https://poedit.net) or any text editor: each
   `msgid` is the English text, its `msgstr` the translation.

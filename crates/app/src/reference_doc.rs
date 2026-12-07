@@ -22,7 +22,8 @@ fn actions_markdown() -> String {
     let reach = |x: &str| match x {
         "files" => tr("files").to_string(),
         "network" => tr("network").to_string(),
-        "upload" => tr("upload").to_string(),
+        // TRANSLATORS: noun in the "Reaches" column of the actions table ("files, network, upload").
+        "upload" => crate::i18n::trc("access", "upload").to_string(),
         other => other.to_string(),
     };
     let cell = |s: &str| s.replace('|', "\\|");

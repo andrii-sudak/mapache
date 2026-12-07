@@ -545,10 +545,10 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
     }
     let mut clicked = false;
     ui.horizontal(|ui| {
-        let analyse = icons::with("chart-no-axes-combined", tr("Analyse"));
+        let analyse = icons::with("chart-no-axes-combined", tr("Analyze"));
         let width = ui.available_width() - button_width(ui, &analyse) - ui.spacing().item_spacing.x;
         pick_area(ui, &mut t.area, ds, &l.selection, width);
-        clicked = ui.add_enabled(t.running.is_none(), egui::Button::new(analyse)).on_hover_text(tr("Measure the area; the whole data is checked for issues first")).clicked();
+        clicked = ui.add_enabled(t.running.is_none(), egui::Button::new(analyse)).on_hover_text(tr("Measure the area; all loaded data is checked for issues first")).clicked();
     });
     let packs = mapache_mod_ontology::enabled();
     let packs_key = std::sync::Arc::as_ptr(&packs) as usize;
@@ -620,11 +620,11 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         if t.running.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(crate::theme::hint(tr("Analysing…")));
+                ui.label(crate::theme::hint(tr("Analyzing…")));
             });
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         } else if stale {
-            ui.label(crate::theme::hint(tr("The data, the area or the packs changed, so analyse again")));
+            ui.label(crate::theme::hint(tr("The data, the area or the packs changed, so analyze again")));
         }
     }
     if t.result.is_none() {

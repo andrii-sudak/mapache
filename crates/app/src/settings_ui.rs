@@ -1281,7 +1281,7 @@ fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         if ui.checkbox(&mut on, tr("Suggest what all of OSM uses (taginfo) and warn about outdated tags (OSM wiki)")).changed() {
             out.push(Out::SetTagHints(on));
         }
-        crate::theme::info(ui, tr("Only the keys and values you type are sent; names, addresses and other free text never are. Without it, suggestions come from the open data and the presets."));
+        crate::theme::info(ui, tr("Only the keys and values you type are sent; names, addresses and other free text never are. Without it, suggestions come from the loaded data and the presets."));
     });
     ui.add_space(crate::theme::space::M);
     let off = crate::tag_hints::offline_status();
@@ -1408,7 +1408,7 @@ fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>) {
     }
     match id {
         "sidewalks" => {
-            crate::theme::group_title(ui, tr("Street widths by kind"), Some(tr("On streets without width or lanes tags, sidewalks go half this width plus the distance beyond the kerb from their axis.")));
+            crate::theme::group_title(ui, tr("Street widths by kind"), Some(tr("On streets without width or lanes tags, sidewalks go half this width plus the distance beyond the curb from their axis.")));
             road_widths(ui, st, out);
         }
         "lanes" => {
@@ -1472,7 +1472,7 @@ fn packs(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option
         if let Some((at, id, licence)) = asked.clone() {
             ui.add_space(crate::theme::space::S);
             let said = if licence.is_empty() {
-                trf("{id} doesn't state a licence. Mapache can download it for your own use; it isn't shared.", &[("id", &id)])
+                trf("{id} doesn't state a license. Mapache can download it for your own use; it isn't shared.", &[("id", &id)])
             } else {
                 trf("{id} is under {licence}, which isn't open. Mapache can download it for your own use; it isn't shared.", &[("id", &id), ("licence", &licence)])
             };
@@ -1623,7 +1623,7 @@ fn packs(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option
             }
             if let Some(why) = &p.problem {
                 let c = crate::theme::warning(ui);
-                let text = if p.backup && p.enabled { trf("Its files don't read, so the copy built into Mapache runs: {why}", &[("why", why)]) } else { trf("Not checked: {why}", &[("why", why)]) };
+                let text = if p.backup && p.enabled { trf("Its files couldn't be read, so the built-in copy is used instead: {why}", &[("why", why)]) } else { trf("Not checked: {why}", &[("why", why)]) };
                 ui.label(egui::RichText::new(text).color(c));
             }
             if let Some(v) = &p.newer {
@@ -1658,7 +1658,7 @@ fn packs(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option
     crate::theme::section_after_rule(ui, tr("Catalog"), None, |ui| {
         let state = catalog::refresh_state();
         let running = state == catalog::Refresh::Running;
-        if ui.add_enabled(!running, egui::Button::new(icons::with("refresh-cw", tr("Check for newer"))).small()).on_hover_text(tr("Fetch the newest catalog from Mapache's repository")).clicked() {
+        if ui.add_enabled(!running, egui::Button::new(icons::with("refresh-cw", tr("Check for updates"))).small()).on_hover_text(tr("Fetch the newest catalog from Mapache's repository")).clicked() {
             let ctx = ui.ctx().clone();
             catalog::refresh_in_background(move || ctx.request_repaint());
         }
@@ -1760,7 +1760,7 @@ fn lanes_drawing(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
                 if ui.color_edit_button_srgb(&mut c).changed() {
                     *slot = Some(c);
                 }
-                if slot.is_some() && ui.small_button(tr("Usual colour")).clicked() {
+                if slot.is_some() && ui.small_button(tr("Usual color")).clicked() {
                     *slot = None;
                 }
             });
@@ -1937,7 +1937,7 @@ fn at_start(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         if ui.checkbox(&mut start, tr("The start window")).changed() {
             out.push(Out::SetStartWindow(start));
         }
-        crate::theme::info(ui, tr("Recent files and downloads, picking up where you left off, a tip; also in Help > Start Window. Unsaved edits to recover are offered either way."));
+        crate::theme::info(ui, tr("Recent files and downloads, picking up where you left off, a tip; also in Help → Start Window. Unsaved edits to recover are offered either way."));
     });
 }
 

@@ -2,54 +2,69 @@
 
 English · [Español](es/traces-photos-notes.md)
 
-Bring in what you gathered on the ground and what others reported, and keep
-your whole work in a session file. Photos and notes are layers added from
-Layers → Photos and notes → +.
+Bring in tracks and photos you gathered on the ground alongside notes
+reported by other mappers, and save your entire workspace in a session
+file. Photos and notes are added as layers from **Layers → Photos and
+notes → +**.
 
 ## Traces and photos
 
-- **GPX** files open as reference layers. **Convert to data** (right-click the
-  layer, or the bar of a selected line) copies its lines and points into the
-  data layer as new, simplified ways and nodes, ready to tag. Only with
-  sources whose license allows it in OSM.
-- **Your GPS traces on OpenStreetMap**: Layers → Reference → + → **Your GPS
-  traces…** lists the traces you uploaded (private ones too); **Open** puts
-  one on the map as a reference layer. The first time, Mapache asks you to
-  sign in again to allow reading your traces.
-- **GPS traces in view**: in the same menu, every public trace on
-  OpenStreetMap in the view, together as one reference layer. Traces whose
-  owner made them identifiable show as lines; the rest come as loose dots
-  (OSM sends their points out of order, so no one's route can be read), and
-  still show which streets people walk.
-- **Panoramax photos** and **Mapillary photos** (needs a client token in
-  Settings > Services): click a dot to see the photo. When a source's
-  photos don't load, why shows under its layer until they do. Panoramax
-  photos come from api.panoramax.xyz, the catalog of every Panoramax
-  server; if your network blocks it, give another server (such as
-  explore.panoramax.fr) in Settings > Services > Street photos.
-- **Your photos…**: the JPEGs of a folder, placed by their GPS position and
-  facing their direction.
+- **GPX files**: open a local `.gpx` file via **File → Open**
+  (`Ctrl+O` / `⌘O`) or **Layers → Reference → +** to load it as a
+  reference layer. Choose **Convert to data** (right-click the layer, or
+  use the action bar on a selected track) to copy its tracks and
+  waypoints into the active data layer as simplified ways and nodes
+  ready to tag. Only do this with sources whose license permits OSM
+  inclusion.
+- **Your GPS traces on OpenStreetMap**: **Layers → Reference → + → Your
+  GPS traces…** lists the traces you have uploaded to OSM (including
+  private ones); click **Open** to add one as a reference layer. The
+  first time, Mapache asks you to sign in again with permission to read
+  your traces.
+- **GPS traces in view**: in the same menu, loads all public OSM traces
+  in the current viewport as a single reference layer. Identifiable
+  traces appear as lines; anonymous traces appear as loose dots (OSM
+  shuffles their points to protect privacy), which still show where
+  people walk and ride.
+- **Panoramax photos** and **Mapillary photos** (Mapillary requires a
+  client token in **Settings → Services**): click any dot to inspect
+  the photo. If a source fails to load, the reason appears beneath its
+  layer until it succeeds (open the
+  [log window](getting-started.md#when-something-goes-wrong) from the
+  bottom-left icon to see the exact URL and network error). Panoramax
+  uses `api.panoramax.xyz` (the catalog across all Panoramax instances)
+  by default; if your network blocks it or you prefer a specific
+  instance, enter another server (such as `explore.panoramax.fr` — you
+  can paste a browser URL directly) in **Settings → Services → Street
+  photos**.
+- **Your photos…**: loads all JPEGs from a local folder, placed at
+  their GPS coordinates and oriented along their compass bearing.
 
 ![Panoramax street photos and OSM notes as layers over the data, in the Photos and notes group](images/photos-notes.jpg)
 
 ## OSM notes
 
-The **OSM notes** layer shows the area's notes, grouped under it as **My
-notes**, **Open** and **Resolved**. Signed in with the notes permission, you
-can comment, resolve, reopen and create them (N, or the note button in the
-top bar while the layer is on).
+The **OSM notes** layer displays notes in the current area, grouped
+under **My notes**, **Open**, and **Resolved**. When signed in with the
+notes permission, you can comment on notes, resolve or reopen them, and
+create new ones (press **N**, or click the note button in the top bar
+while the layer is visible).
 
 ## Sessions
 
-**File → Save Session… / Open Session…** (also Ctrl+O / ⌘O) keep the whole work
-in one `.mapache` file, as JOSM's .joz: layers with their edits, imagery, the
-view and the open panels, but not the undo history. **New Session** (File menu)
-starts again from nothing. **Autosave** keeps unsaved edits every minute and
-offers them back after a crash. `.osc` files open as pending edits, ready to
-upload.
+**File → Save Session…** and **Open Session…** (or `Ctrl+O` / `⌘O`)
+store your entire workspace in a single `.mapache` file, similar to
+JOSM's `.joz`: all layers with their pending edits, background imagery,
+map view, and open panels (undo history is not saved). **File → New
+Session** starts from a clean slate.
 
-Quitting (Ctrl+Q / ⌘Q, closing the window, or the Dock, logging out) or
-starting a new session with edits not saved or uploaded asks first: **Save**
-each layer to its file, **Save Session…**, **Review & Upload Changes…**, or go
-on without them. If the system ends Mapache anyway, the edits are autosaved
-once more and offered back next time.
+**Autosave** writes unsaved edits every minute and offers to recover
+them if Mapache closes unexpectedly. `.osc` change files open as
+pending edits ready to review and upload.
+
+If you quit (`Ctrl+Q` / `⌘Q`, closing the window, quitting from the
+Dock, or logging out) or start a new session with unsaved or unuploaded
+edits, Mapache asks how to proceed: **Save** each layer to its file,
+**Save Session…**, **Review & Upload Changes…**, or discard the edits.
+If the system terminates Mapache anyway, your edits are autosaved one
+last time and offered for recovery on next launch.

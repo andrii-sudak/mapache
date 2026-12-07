@@ -2,17 +2,40 @@
 
 English · [Español](../es/modules/brands.md)
 
-Tag brands, operators, transit networks and flags as the [Name Suggestion
-Index](https://nsi.guide) (NSI) has them. Turn it on in Settings → Modules
-→ Brands; the index is downloaded the first time and kept up to date.
+Tag brands, operators, transit networks, and flags consistently using
+the [Name Suggestion Index](https://nsi.guide) (NSI). Enable the module
+in **Settings → Modules** (**Settings → Modules → Brands** shows its
+cache status and lets you refresh the index). On first use, Mapache
+downloads the NSI database and caches it locally for offline use,
+keeping it up to date automatically.
 
-Select a place whose name (or `brand`, `operator`, `network`) matches an
-entry for its kind of place and where it is. The **Brand** panel shows the
-entry, its Wikidata item and the tags it would add (+) or change (~);
-"Apply these tags" sets them. Below, the entries for that kind of place
-there can be searched and picked. Nothing is written until you click.
+## Using the Brand panel
 
-![A bank selected: its brand recognised in the Brand panel, with its Wikidata item, and others to pick from](../images/brands.jpg)
+When you select a single feature of a supported type (such as a bank,
+supermarket, café, fuel station, or bus stop), the **Brand** panel
+appears in the right sidebar:
 
-Tip: the validator's "Brand tags missing" finds places named as an entry
-but lacking some of its tags; its fix adds only the missing ones.
+- **Recognized brand**: if the object's `name`, `brand`, `operator`, or
+  `network` matches an NSI entry for its feature type and location, the
+  panel displays that entry, its Wikidata item, and the exact tags it
+  would add (`+`) or update (`~`). Click **Apply these tags** to apply
+  all of them at once.
+- **Searching local brands**: even on an unnamed object (or when
+  switching brands), use the search list below to browse NSI entries
+  matching that feature type in your area and pick one. Nothing is
+  written until you click.
+
+The **Brand** panel stays hidden when multiple objects are selected or
+when editing a fictional map such as OpenGeofiction (where real-world
+NSI entries do not apply).
+
+![A bank selected: its brand recognized in the Brand panel, with its Wikidata item, and others to pick from](../images/brands.jpg)
+
+## Validator check
+
+> [!TIP]
+> The validator's **Brand tags missing** check flags features whose name
+> matches an NSI entry for that area and type but are missing canonical
+> tags (such as `brand:wikidata`). Unlike **Apply these tags** in the
+> panel (which also updates differing values), the validator's one-click
+> **Fix** only adds missing tags and leaves existing values untouched.

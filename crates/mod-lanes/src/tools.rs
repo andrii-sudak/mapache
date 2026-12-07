@@ -44,7 +44,7 @@ impl Tool for SetLanes {
                 let n: usize = value.ok_or("missing \"value\"")?.parse().map_err(|_| "the count must be a number".to_string())?;
                 if dir == "both_ways" {
                     if n > 1 || l.oneway != 0 {
-                        return Err("A two-way road can have one centre lane".into());
+                        return Err("A two-way road can have one center lane".into());
                     }
                     if n == 0 {
                         l.centre_turns = None;
@@ -763,8 +763,8 @@ impl Tool for SnapKerbs {
         ToolInfo {
             id: "lanes_snap_kerbs",
             icon: "magnet",
-            name: "Snap kerbs to the road's edges",
-            description: "Move the kerbs of a road's crossings along them to its edges, as wide as its lanes (params: way)",
+            name: "Snap curbs to the road's edges",
+            description: "Move the curbs of a road's crossings along them to its edges, as wide as its lanes (params: way)",
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -779,9 +779,9 @@ impl Tool for SnapKerbs {
         let w = mapache_tools::way_param(ds, sel, params, "way", "Select a road")?;
         let moves = kerbs_to_snap(ds, w);
         if moves.is_empty() {
-            return Err("No kerbs to move on this road's crossings".into());
+            return Err("No curbs to move on this road's crossings".into());
         }
-        let mut cmd = Command::new("Snap kerbs to the road's edges");
+        let mut cmd = Command::new("Snap curbs to the road's edges");
         for (n, to) in moves {
             cmd.push(Edit::Coord { node: n, coord: to });
         }

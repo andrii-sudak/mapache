@@ -2,62 +2,81 @@
 
 English · [Español](../es/modules/sidewalks.md)
 
-Map a street's sidewalks and crossings, tagged on the street or drawn as
-ways of their own. Off until turned on in Settings → Modules.
+Map sidewalks, pedestrian crossings, and curbs — either as tags on the
+street or as separate pedestrian ways. Enable the module in **Settings →
+Modules** (default street widths used when a street has no `width` or
+`lanes` tags can be customized in **Settings → Modules → Sidewalks**).
 
 ## A street's sidewalks
 
-Select a street and the panel shows **Sidewalks**: the street seen
-across, left and right as seen along the way. Click a side (or the road,
-for both) and say whether it has a sidewalk (Sidewalk / None / Drawn
-apart / Unknown), its surface, width and state. This writes the street's
-`sidewalk:both|left|right` tags and their `:surface`, `:width` and
-`:smoothness`.
+Select a street to open the **Sidewalks** cross-section panel, shown
+looking along the way's drawn direction (matching its arrows on the
+map). Click the left side, the right side, or the road (for both) to set
+whether a sidewalk exists (**Sidewalk** / **None** / **Drawn apart** /
+**Unknown**) along with its surface, width, and smoothness. This writes
+`sidewalk:both|left|right` and their `:surface`, `:width`, and
+`:smoothness` tags.
 
-A side whose sidewalk is drawn apart lists the sidewalk ways running
-along it: click one to select it. Under each, what this module's checks
-find on it and, with the [Ontologies](ontologies.md) module on, what
-the enabled packs still expect of it (a key lacking, a sidewalk not
-joined to the crossings…).
+When a side is mapped separately, the panel lists the sidewalk ways
+running alongside it — click one to select it. Beneath each, you see
+this module's validator findings and, with the
+[Ontologies](ontologies.md) module enabled, any additional keys expected
+by active packs (such as a missing `surface` or a crossing not joined to
+the sidewalk).
 
-**Create sidewalk way** draws a side's sidewalk as a `footway=sidewalk`
-way, at the **Distance from street** and **Distance from buildings** you
-set; pointing at the button previews it on the map. With **With
-crossings over the streets** it also draws crossings where the sidewalk
-stops, kind left to review.
+**Create sidewalk way** draws a `footway=sidewalk` way at your chosen
+**Distance from street** and **Distance from buildings** (hovering over
+the controls or button previews the geometry on the map). Enable **With
+crossings over the streets** to also generate crossings where the
+sidewalk meets cross streets, with their crossing type left for you to
+review.
 
 ![A street selected: its sidewalks each side in the Sidewalks panel, and the crossings diagram](../images/sidewalks.jpg)
 
 ## Crossings
 
-Select a junction of streets (or a crossing) and **Crossings** shows its
-roads with the crossing over each. Pick one and choose None / Unmarked /
-Marked / Traffic lights, its markings, its kerbs and tactile paving. A
-new crossing is drawn as a `footway=crossing` way across the road with
-`barrier=kerb` nodes at its edges.
+Select a street junction (or an existing crossing) and **Crossings**
+shows each intersecting road with its crossing. Pick an arm and set its
+type (**None** / **Unmarked** / **Marked** / **Traffic lights**),
+markings, curbs, and tactile paving. A new crossing is drawn as a
+`footway=crossing` way across the road with `barrier=kerb` nodes at both
+curbs.
 
-## A sidewalk drawn apart
+## Editing a separate sidewalk
 
-Select it and **Sidewalk** shows how far it is from its street, with
-buttons to move it (keeping its connections), **Free move**, **Parallel
-to the street** and **Split by facades** (one piece per building).
+Select a separately drawn sidewalk to open the **Sidewalk** panel, which
+reports its distance from the street and provides three geometry tools
+that preserve connections to crossings and footways:
+
+- **Free move**: click on the map to shift the entire sidewalk sideways
+  to pass through that point, sliding connected crossings and footways
+  along with it.
+- **Parallel to the street**: evens out the sidewalk's offset along its
+  whole length to match its nearest point to the street.
+- **Split by facades**: splits the sidewalk into one segment per
+  adjacent building facade (handy when surface or width varies along a
+  block).
 
 ## Many streets at once
 
-Select several streets (⇧ + drag a box) and **Create sidewalk ways**
-draws sidewalks on each side not tagged `no`, crossings at the
-junctions and rounded corners: a connected network in one undo step.
-Generated crossings have no kind yet; review them.
+Select multiple streets (`⇧` + drag a box) and click **Create sidewalk
+ways** to generate sidewalks on every side not tagged `no`, crossings at
+junctions, and connected corners — a full pedestrian network in a single
+undoable step. Generated crossings start with no type set so you can
+review each one.
 
 ## Tips
 
-- View tab → **Color sidewalks by surface** shows sidewalks and
-  crossings in their surface's color (magenta: not mapped yet).
-- With a photo layer on, the street's panel lists Mapillary and
-  Panoramax photos within 20 m, to check the sidewalks from street level.
-- Checks flag crossings of unknown kind or without kerbs, and
-  sidewalks without `surface`.
-- Surfaces suggested elsewhere (e.g. an AI classifier such as Deep
-  Pavements, as GeoJSON points with a `surface` property) come in as a
-  reference layer: click its row in Layers to copy that property to the
-  ways nearby that have none.
+- **View → Color sidewalks by surface** tints sidewalks and crossings by
+  their `surface` value (magenta highlights ways with no surface mapped
+  yet).
+- With a street-photo layer enabled, the street panel lists Mapillary
+  and Panoramax photos within 20 m so you can verify surfaces and curbs
+  at street level.
+- Validator checks flag crossings of unknown kind or missing curb nodes,
+  `kerb=*` tagged on ways instead of nodes, disconnected crossing ends,
+  and sidewalks or crossings without `surface`.
+- External surface predictions (such as GeoJSON points with a `surface`
+  property from an AI classifier like Deep Pavements) can be loaded as a
+  reference layer: click its row in **Layers** to copy `surface` onto
+  nearby untagged sidewalks.

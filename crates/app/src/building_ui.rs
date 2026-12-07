@@ -85,7 +85,8 @@ fn label(s: &str) -> String {
         "reed" => tr("Reed"),
         "bamboo" => tr("Bamboo"),
         "copper" => tr("Copper"),
-        "tiles" => tr("Tiles"),
+        // TRANSLATORS: building wall material (ceramic tiles), not map tiles.
+        "tiles" => crate::i18n::trc("building_material", "Tiles"),
         "pebbledash" => tr("Pebbledash"),
         "metal_plates" => tr("Metal plates"),
         "metal_sheet" => tr("Metal sheet"),
@@ -93,13 +94,13 @@ fn label(s: &str) -> String {
         "plastic" => tr("Plastic"),
         "vinyl" => tr("Vinyl"),
         "solar_panels" => tr("Solar panels"),
-        "tyres" => tr("Tyres"),
+        "tyres" => tr("Tires"),
         "masonry" => tr("Masonry"),
         "roof_tiles" => tr("Roof tiles"),
         "tar_paper" => tr("Tar paper"),
         "slate" => tr("Slate"),
         "asbestos" => tr("Asbestos"),
-        "eternit" => tr("Fibre cement"),
+        "eternit" => tr("Fiber cement"),
         "gravel" => tr("Gravel"),
         "grass" => tr("Grass"),
         "plants" => tr("Plants"),
@@ -119,7 +120,7 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
     let shape = f.value("roof:shape");
     let sloped = shape.is_some_and(|s| s != "flat") || f.mixed("roof:shape");
     let body = egui::TextStyle::Body.resolve(ui.style());
-    let labels = [tr("Levels"), tr("Height"), tr("Below ground"), tr("Roof"), tr("Roof levels"), tr("Roof size"), tr("Roof faces"), tr("Ridge"), tr("Starts at level"), tr("Starts at height"), tr("Wall colour"), tr("Roof colour"), tr("Wall material"), tr("Roof material")];
+    let labels = [tr("Levels"), tr("Height"), tr("Below ground"), tr("Roof"), tr("Roof levels"), tr("Roof size"), tr("Roof faces"), tr("Ridge"), tr("Starts at level"), tr("Starts at height"), tr("Wall color"), tr("Roof color"), tr("Wall material"), tr("Roof material")];
     let label_w = labels.iter().map(|t| ui.painter().layout_no_wrap(t.to_string(), body.clone(), Color32::WHITE).size().x).fold(0.0f32, f32::max) + crate::theme::space::M;
     let label_w = label_w.min(ui.available_width() * 0.45);
     let row = |ui: &mut egui::Ui, name: &str, content: &mut dyn FnMut(&mut egui::Ui)| {
@@ -159,8 +160,8 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
         row(ui, tr("Starts at level"), &mut |ui| stepper(ui, f, "building:min_level", out, &set));
         row(ui, tr("Starts at height"), &mut |ui| meters(ui, "min_height", None, out));
     }
-    row(ui, tr("Wall colour"), &mut |ui| swatches(ui, f, "building:colour", out, &set));
-    row(ui, tr("Roof colour"), &mut |ui| swatches(ui, f, "roof:colour", out, &set));
+    row(ui, tr("Wall color"), &mut |ui| swatches(ui, f, "building:colour", out, &set));
+    row(ui, tr("Roof color"), &mut |ui| swatches(ui, f, "roof:colour", out, &set));
     row(ui, tr("Wall material"), &mut |ui| material(ui, f, "building:material", mapache_mod_buildings::WALL_MATERIALS, out, &set));
     row(ui, tr("Roof material"), &mut |ui| material(ui, f, "roof:material", mapache_mod_buildings::ROOF_MATERIALS, out, &set));
     drawing_helps(ui, f, out)

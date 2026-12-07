@@ -2,51 +2,62 @@
 
 English · [Español](es/actions-and-mcp.md)
 
-Everything Mapache does is an action: menus, shortcuts, Ctrl+K / ⌘K, macros,
-`mapache-cli` and AI agents all run the same ones. This page lists the
-tools an AI agent sees and every action. `mapache-cli describe <action>`
-explains one in full. How to connect an agent or run actions is in
-[Automation](automation.md).
+Everything Mapache does is an action: menus, shortcuts, `Ctrl+K` / `⌘K`,
+macros, `mapache-cli`, and AI agents all invoke the same set of actions.
+This page lists the high-level MCP tools an AI agent sees, followed by
+every action in the app. Run `mapache-cli describe <action>` for full
+parameter details. See [Automation](automation.md) for how to connect an
+agent or run actions.
 
-Ctrl+K / ⌘K and the shortcuts leave out the actions only a script has a
-use for: those that answer with data the app shows elsewhere (Get
-objects, Data summary, Your changesets…) and those whose params are
-what they set (the 3D view's camera, layers and options).
+`Ctrl+K` / `⌘K` and keyboard shortcuts omit actions that only make sense
+for scripts: queries that return data already shown elsewhere in the UI
+(*Get objects*, *Data summary*, *Your changesets*…) and actions whose
+parameters define what they configure (the 3D view camera, layers, and
+options).
 
 ## MCP tools
 
 | To | Tools |
 | --- | --- |
-| See and find | `get_view` (the view, the selection, the layers), `search` (objects, in the same syntax as the app), `get_objects` (tags and geometry) |
-| Places and the map | `find_place` (as Ctrl+K / ⌘K), `download` (an area, or a place: only what is inside its boundary), `go_to`, `select`, `frame` (select and show) |
-| Edit | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (the toolbox: split, merge, orthogonalize…), `undo` (only its own edits) |
-| Check | `validate`, `fix_issue`, `analyse` (the analysis module), `changes` (what you will review before uploading) |
-| Anything else | `list_actions`, `describe_action` and `run_action`: every action below |
+| See and find | `get_view` (the view, the selection, the layers), `search` (objects, using the app's query syntax), `get_objects` (tags and geometry) |
+| Places and the map | `find_place` (like `Ctrl+K` / `⌘K`), `download` (an area, or a named place — only what falls inside its boundary), `go_to`, `select`, `frame` (select and zoom to) |
+| Edit | `find_preset`, `apply_preset`, `set_tags`, `add_node`, `add_way`, `run_tool` (geometry and editing tools: split, merge, orthogonalize…), `undo` (only its own edits) |
+| Check | `validate`, `fix_issue`, `analyse` (the Analysis module), `changes` (what you will review before uploading) |
+| Anything else | `list_actions`, `describe_action`, and `run_action`: access to every action below |
 
-It can also read the presets (`mapache://preset/{id}`), the tag
-documentation (`mapache://tag/{tag}`), the validator's checks and the
-ontology packs. Each tool describes itself to the client when it connects.
+Agents can also read presets (`mapache://preset/{id}`), tag
+documentation (`mapache://tag/{tag}`), validator checks, and ontology
+packs. Each tool describes its own schema to the MCP client on connect.
 
 ## What an agent may run
 
-With `run_action` an agent can run any action on this page, within these
-limits:
+With `run_action`, an agent can invoke any action below within these
+guardrails:
 
-- It never uploads: an action that uploads is refused. Only you upload,
-  from the app.
-- An action that opens or saves files or uses the network needs that
-  access; Mapache asks you when it happens (Settings > Automation).
-- It undoes and redoes only its own steps. It can't move through your
-  history (`edit.history_go`), start a new session (`session.reset`),
-  merge layers (`layer.merge`) or close a layer with unsaved edits.
-- A step that changes more than 500 objects waits for your OK.
-- The app's windows (Settings, Review & Upload…) aren't actions: an agent
-  can't open them.
+- **No uploads**: any action that writes back to OSM (`upload` — which
+  covers uploading edits, creating/editing OSM notes, and commenting on
+  or closing changesets) is refused. Only you upload, from the app.
+- **File and network access**: actions that read/write files or use the
+  network require permission; Mapache prompts you when needed
+  (**Settings → Automation**).
+- **Scoped undo and session safety**: an agent can only undo and redo
+  its own steps. It cannot jump through your edit history
+  (`edit.history_go`), start a new session (`session.reset`), merge
+  layers (`layer.merge`), or close a layer with unsaved edits.
+- **Large edit confirmation**: any single step modifying more than 500
+  objects is paused for your approval.
+- **No UI dialogs**: app windows (**Settings**, **Review & Upload**…)
+  are not actions, so an agent cannot open them.
 
 ## Actions
 
-Optional params are in [brackets]; "Reaches" says what an action needs
-besides the open data.
+Optional parameters appear in `[brackets]`. An ellipsis (`…`) in the
+**Params** column marks module actions with richer parameter schemas —
+run `mapache-cli describe <action>` (or `describe_action` over MCP) to
+see every parameter. **Reaches** shows what permissions an action needs
+beyond the currently open data (`files`, `network`, or `upload`).
+Entries under **Panels** are the specialized actions contributed by
+enabled modules.
 
 <!-- actions: written by a test from the actions themselves -->
 
@@ -261,7 +272,7 @@ besides the open data.
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
-| Analyse the data | `analysis.summary` | [`area`] [`issues`] [`compare`] | files (with `compare`) |
+| Analyze the data | `analysis.summary` | [`area`] [`issues`] [`compare`] | files (with `compare`) |
 | Analysis grid | `analysis.grid` | `measure` [`zoom`] [`pack`] [`class`] [`profile`] [`area`] |  |
 | Export the analysis | `analysis.export` | `path` [`format`] [`measure`] [`zoom`] [`pack`] [`class`] [`profile`] [`area`] | files |
 | Coverage gaps | `analysis.coverage` | `heuristic` [`within`] [`layer`] [`query`] [`area`] |  |
@@ -323,7 +334,7 @@ besides the open data.
 | Paste 3D tags | `tool.building_paste_3d` | `…` |  |
 | Set a road's lanes | `tool.lanes_set` | `…` |  |
 | Change lanes from here | `tool.lanes_split` | `…` |  |
-| Snap kerbs to the road's edges | `tool.lanes_snap_kerbs` | `…` |  |
+| Snap curbs to the road's edges | `tool.lanes_snap_kerbs` | `…` |  |
 | Connect lanes | `tool.lanes_connect` | `…` |  |
 | Split the roads here | `tool.lanes_split_junction` | `…` |  |
 | Set opening hours | `tool.hours_set` | `…` |  |

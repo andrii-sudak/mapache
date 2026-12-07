@@ -1,8 +1,12 @@
 # Building Mapache
 
-For building Mapache from source. To use it, download it instead:
-[Getting started](guide/getting-started.md). Mapache is built with Cargo. Everything (fonts, presets,
-styles) goes into the binary, so the editor is a single file.
+This page covers building Mapache from source. If you just want to use
+it, download a prebuilt release instead — see
+[Getting started](guide/getting-started.md).
+
+Mapache is built with Cargo and requires **Rust 1.85 or later** (Rust
+edition 2024). All assets (fonts, icons, presets, styles) are embedded
+into the binary, so the editor is a single executable.
 
 ## Run
 
@@ -24,8 +28,10 @@ scripts/bundle-macos.sh --target x86_64-apple-darwin   # Intel, from Apple silic
 ```
 
 The app is signed ad hoc: on another Mac, open it the first time with
-right click → Open. Finder then opens `.osm`, `.osm.pbf` and `.osc` files
-with Mapache.
+right-click → Open. Finder then opens `.osm`, `.osm.pbf`, and `.osc`
+files with Mapache. Note that `scripts/bundle-macos.sh` generates the
+bundled third-party licenses file, so it requires `cargo-about` (see
+[Licenses file](#licenses-file) below).
 
 ## Linux and Windows
 
@@ -33,27 +39,35 @@ with Mapache.
 cargo build --release -p mapache-app -p mapache-cli
 ```
 
-This builds `mapache` and `mapache-cli` (`.exe` on Windows). The builds
-handed out use `--profile dist` instead (everything optimized and
-stripped: smaller, faster to validate, slower to build), in
-`target/dist/`. On Linux,
-install the X11/Wayland/xkb development packages first
-(`libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev
-libxi-dev libgl1-mesa-dev`). Settings live in `%APPDATA%\Mapache` on
-Windows and `~/.config/mapache` on Linux.
+This builds `mapache` and `mapache-cli` (`.exe` on Windows). Official
+release builds use `--profile dist` instead (fully optimized and
+stripped — smaller and faster to validate, though slower to compile),
+writing binaries to `target/dist/`.
 
-The repository's Build workflow (Actions → Build → Run workflow) builds the
-app for Linux, Windows or macOS, each for x86_64 and arm64; it runs only
-when started by hand.
+On Linux (Debian/Ubuntu), install the X11, Wayland, xkb, and udev
+development packages first:
 
-## OAuth client ids
+```sh
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxi-dev libgl1-mesa-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev libudev-dev pkg-config
+```
 
-Signing in needs the OAuth 2 client id of an app registration on each
-server. The build takes them from `MAPACHE_OSM_CLIENT_ID_LIVE`,
-`MAPACHE_OSM_CLIENT_ID_DEV` and, for the OpenGeofiction module,
-`MAPACHE_OSM_CLIENT_ID_OGF`; a build without one can't sign in to that
-server. Set them in the environment or in an untracked
-`.cargo/config.toml`:
+Settings are stored in `%APPDATA%\Mapache` on Windows and
+`~/.config/mapache` on Linux.
+
+The repository's Build workflow (**Actions → Build → Run workflow**)
+builds the app for Linux, Windows, or macOS (x86_64 and arm64); it runs
+only when triggered manually.
+
+## OAuth client IDs
+
+Signing in requires an OAuth 2 client ID registered on each server. The
+build reads them from `MAPACHE_OSM_CLIENT_ID_LIVE`,
+`MAPACHE_OSM_CLIENT_ID_DEV`, and (for the OpenGeofiction module)
+`MAPACHE_OSM_CLIENT_ID_OGF`. A build compiled without a server's client
+ID cannot sign in to that server. Set them in the environment or in an
+untracked `.cargo/config.toml`:
 
 ```toml
 [env]
@@ -62,27 +76,30 @@ MAPACHE_OSM_CLIENT_ID_DEV = "…"
 MAPACHE_OSM_CLIENT_ID_OGF = "…"
 ```
 
-To register your own: on each server (opengeofiction.net too), My
-Settings → OAuth 2 applications → Register, redirect URI
-`http://127.0.0.1:8765/callback`, permissions "read user preferences",
-"modify the map", "modify notes" and "comment on changesets", not
-confidential.
+To register your own client ID on each server (including
+opengeofiction.net), open **My Settings → OAuth 2 applications →
+Register** with:
+
+- **Redirect URI**: `http://127.0.0.1:8765/callback`
+- **Confidential application**: unchecked (public client)
+- **Permissions**: *read user preferences*, *modify the map*, *modify notes*, and *comment on changesets*
 
 ## Contact in the User-Agent
 
-Set `MAPACHE_CONTACT` when building to add a URL or address where whoever
-distributes that build can be reached:
+Set `MAPACHE_CONTACT` when building to include a contact URL or email
+address for whoever distributes that build:
 
 ```sh
 MAPACHE_CONTACT=https://example.org/mapache cargo build --release -p mapache-app
 ```
 
-The OSM API and Nominatim ask for it, and Wikidata allows more requests
-with it.
+The OSM API and Nominatim ask for a contact in the User-Agent, and
+Wikidata grants higher rate limits when one is present.
 
 ## Licenses file
 
-`scripts/third-party-licenses.sh` writes `THIRD-PARTY-LICENSES.txt`, which
-the macOS bundle and the Linux and Windows builds ship. It needs
-cargo-about (`cargo install cargo-about --locked --features cli`) and stops
-on a crate whose license isn't accepted in `about.toml`.
+`scripts/third-party-licenses.sh` writes `target/THIRD-PARTY-LICENSES.txt`
+by default (pass a custom output path as the first argument), which the
+macOS bundle and the Linux and Windows releases ship. It requires
+`cargo-about` (`cargo install cargo-about --locked --features cli`) and
+stops if any crate's license is not allowed in `about.toml`.

@@ -1536,7 +1536,7 @@ mod lone_crossing_tests {
         let i = crate::Sidewalks.inspect(&ds, &[Prim::Way(way)]).expect("a panel");
         assert!(i.crossings.is_none());
         let zebra = i.buttons.iter().find(|b| b.label == "Zebra / marked").unwrap().clone();
-        assert!(i.buttons.iter().any(|b| b.label == "Kerbs lowered"));
+        assert!(i.buttons.iter().any(|b| b.label == "Curbs lowered"));
         let mut e = mapache_editor::Editor::new();
         e.add_layer(mapache_editor::Layer::new("t", ds, None));
         e.run_id(&zebra.action, zebra.params).unwrap();

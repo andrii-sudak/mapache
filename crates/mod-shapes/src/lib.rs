@@ -119,7 +119,7 @@ pub struct Shapes;
 
 impl Module for Shapes {
     fn info(&self) -> ModuleInfo {
-        ModuleInfo { id: "shapes", name: "Precision shapes", description: "Design areas on a grid in metres (exact sides, lined-up vertices, symmetry, holes), then place them on the map", opt_in: true, early: false }
+        ModuleInfo { id: "shapes", name: "Precision shapes", description: "Design areas on a grid in meters (exact sides, lined-up vertices, symmetry, holes), then place them on the map", opt_in: true, early: false }
     }
 
     fn tools(&self) -> Vec<Box<dyn mapache_tools::Tool>> {

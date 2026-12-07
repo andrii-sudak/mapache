@@ -274,7 +274,7 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
             corner: 0.0,
             setback: mapache_mod_sidewalks::crossings::SETBACK as f32,
             crossings: with_crossings,
-            caption: trf("This street ({w} m) at a corner with one as wide. Dots are nodes and kerbs are orange.", &[("w", &format!("{road:.1}"))]),
+            caption: trf("This street ({w} m) at a corner with one as wide. Dots are nodes and curbs are orange.", &[("w", &format!("{road:.1}"))]),
         },
         focus,
     );
@@ -356,9 +356,9 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
     let form = ui.scope(|ui| {
         ui.label(crate::theme::hint(tr("Sidewalks drawn apart along each selected street, on both sides, joined at the corners.")));
         let mut hot = false;
-        let label_w = label_width(ui, [tr("Distance from kerb"), tr("Distance from buildings"), tr("Sides with no sidewalk info")]);
+        let label_w = label_width(ui, [tr("Distance from curb"), tr("Distance from buildings"), tr("Sides with no sidewalk info")]);
         egui::Grid::new("sidewalks_generate").num_columns(2).min_col_width(label_w).spacing(Vec2::new(crate::theme::space::M, crate::theme::space::XS)).show(ui, |ui| {
-            if meters_cell(ui, &tr("Distance from kerb"), &tr("From each street's kerb (half its width, from width, lanes or else its kind) to the sidewalk's axis"), &mut c.beyond, 1.5, &trf("Back to {v} m", &[("v", &"1.5")]), 0.3..=20.0) {
+            if meters_cell(ui, &tr("Distance from curb"), &tr("From each street's curb (half its width, from width, lanes or else its kind) to the sidewalk's axis"), &mut c.beyond, 1.5, &trf("Back to {v} m", &[("v", &"1.5")]), 0.3..=20.0) {
                 focus = Focus::Beyond;
                 hot = true;
             }
@@ -388,7 +388,7 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
                 corner: 0.0,
                 setback: mapache_mod_sidewalks::crossings::SETBACK as f32,
                 crossings: c.crossings,
-                caption: trf("Two example streets {w} m wide (residential, see Settings). Dots are nodes and orange marks kerbs.", &[("w", &format!("{:.1}", mapache_mod_sidewalks::crossings::kind_width("residential")))]),
+                caption: trf("Two example streets {w} m wide (residential, see Settings). Dots are nodes and orange marks curbs.", &[("w", &format!("{:.1}", mapache_mod_sidewalks::crossings::kind_width("residential")))]),
             },
             shown_focus,
         );
