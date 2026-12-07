@@ -1,18 +1,11 @@
-//! Sidewalks as tags on the road: `sidewalk=both|left|right|no|separate`,
-//! `sidewalk:left|right|both=yes|no|separate`, and per side
-//! `sidewalk:<side>:surface|width|smoothness`. Read in any of the usual
-//! forms, written back in one tidy form: the `sidewalk:<side>=*` keys.
-
 use mapache_core::{DataSet, Prim, WayIdx};
 
-/// What a side has. Unknown: nothing tagged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Presence {
     #[default]
     Unknown,
     Yes,
     No,
-    /// Drawn as its own way (highway=footway + footway=sidewalk).
     Separate,
 }
 
@@ -36,7 +29,6 @@ impl Presence {
     }
 }
 
-/// The attributes kept per side.
 pub const ATTRS: &[&str] = &["surface", "width", "smoothness"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,11 +62,9 @@ pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
 const NAMES: [&str; 2] = ["left", "right"];
 
-/// The two sides of a road, left and right as seen along the way.
 pub fn read(ds: &DataSet, w: WayIdx) -> [Side; 2] {
     let p = Prim::Way(w);
     let tag = |k: &str| ds.tag(p, k);
-    // sidewalk=both|left|right|no|separate|yes
     let plain: [Presence; 2] = match tag("sidewalk") {
         Some("both" | "yes") => [Presence::Yes; 2],
         Some("left") => [Presence::Yes, Presence::No],
@@ -89,7 +79,6 @@ pub fn read(ds: &DataSet, w: WayIdx) -> [Side; 2] {
         let name = NAMES[i];
         side.presence = tag(&format!("sidewalk:{name}")).and_then(Presence::parse).or(both).unwrap_or(plain[i]);
         for &k in ATTRS {
-            // Most specific first: this side, both sides, the plain key.
             let v = tag(&format!("sidewalk:{name}:{k}")).or_else(|| tag(&format!("sidewalk:both:{k}"))).or_else(|| tag(&format!("sidewalk:{k}")));
             side.set_attr(k, v.map(str::to_string));
         }
@@ -97,7 +86,6 @@ pub fn read(ds: &DataSet, w: WayIdx) -> [Side; 2] {
     out
 }
 
-/// Every key `write` may set or remove.
 fn all_keys() -> Vec<String> {
     let mut v = vec!["sidewalk".to_string()];
     for s in ["left", "right", "both"] {
@@ -112,12 +100,6 @@ fn all_keys() -> Vec<String> {
     v
 }
 
-/// The tag changes that make a road say `sides` (None removes a key).
-/// Same on both sides → `sidewalk:both=yes|no|separate` and
-/// `sidewalk:both:<attr>`; else per side (`sidewalk:left=yes`,
-/// `sidewalk:right=no`). Never the plain `sidewalk=*` (discouraged by the
-/// OSM US pedestrian schema; it's read, and replaced when written). Attributes stay only where
-/// there is a sidewalk on the road (a separate one carries its own).
 pub fn write(ds: &DataSet, w: WayIdx, sides: &[Side; 2]) -> Vec<(String, Option<String>)> {
     let p = Prim::Way(w);
     let mut want: Vec<(String, String)> = Vec::new();

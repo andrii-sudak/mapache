@@ -1,6 +1,3 @@
-//! Geometry tools: they move nodes, never change topology (except
-//! Simplify, which removes nodes).
-
 use std::f64::consts::TAU;
 
 use mapache_core::{plane, Command, DataSet, EastNorth, Edit, NodeIdx, Prim, WayIdx};
@@ -9,7 +6,6 @@ use serde_json::Value;
 use crate::util::{centroid, collect_nodes, dist, is_important, signed_area, ways, xy, Local};
 use crate::{param_f64, Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
 
-/// Nodes moved to places in metres of `l`, skipping those that stay.
 fn move_edits(ds: &DataSet, l: &Local, moves: &[(NodeIdx, EastNorth)]) -> Vec<Edit> {
     moves
         .iter()
@@ -17,8 +13,6 @@ fn move_edits(ds: &DataSet, l: &Local, moves: &[(NodeIdx, EastNorth)]) -> Vec<Ed
         .filter(|e| matches!(e, Edit::Coord { node, coord } if ds.coord(*node) != *coord))
         .collect()
 }
-
-// ------------------------------------------------------------------ Move
 
 pub struct Move;
 
@@ -62,11 +56,8 @@ impl Tool for Move {
     }
 }
 
-// --------------------------------------------------------------- Reverse
-
 pub struct Reverse;
 
-/// The other side or way along: `left` ↔ `right`, `forward` ↔ `backward`.
 fn opposite(word: &str) -> Option<&'static str> {
     Some(match word {
         "left" => "right",
@@ -77,18 +68,10 @@ fn opposite(word: &str) -> Option<&'static str> {
     })
 }
 
-/// A key on the reversed way: direction words swapped where they are
-/// parts of the key (`sidewalk:left`, `lanes:forward`,
-/// `cycleway:right:oneway`), never inside a word.
 pub(crate) fn reverse_key(k: &str) -> String {
     k.split(':').map(|part| opposite(part).unwrap_or(part)).collect::<Vec<_>>().join(":")
 }
 
-/// A value on the reversed way (like JOSM's ReverseWayTagCorrector,
-/// reduced to the common cases): only a whole value that is a direction
-/// word (`sidewalk=left`, `direction=forward`) or an incline. Free text
-/// (`name=Bright Street`) and `turn:lanes` (said as travelled, which a
-/// reversed way doesn't change) are left alone.
 pub(crate) fn reverse_value(k: &str, v: &str) -> String {
     if k.starts_with("turn") {
         return v.to_string();
@@ -140,8 +123,6 @@ impl Tool for Reverse {
             let tags = ds.make_tags(pairs.iter());
             cmd.push(Edit::Tags { prim: Prim::Way(w), tags });
         }
-        // Routes driving them forward now drive them backward (one member
-        // list per relation, for all the reversed ways in it).
         let mut rels: Vec<_> = ws.iter().flat_map(|&w| ds.relations_of(Prim::Way(w)).to_vec()).collect();
         rels.sort_unstable();
         rels.dedup();
@@ -162,8 +143,6 @@ impl Tool for Reverse {
         Ok(Output::new(cmd))
     }
 }
-
-// ------------------------------------------------------------ Align line
 
 pub struct AlignLine;
 
@@ -192,7 +171,6 @@ impl Tool for AlignLine {
         let l = Local::around(ds, &nodes);
         let ps: Vec<EastNorth> = nodes.iter().map(|&n| l.en(ds, n)).collect();
         let c = centroid(&ps);
-        // Principal axis of the point cloud.
         let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
         for p in &ps {
             let (dx, dy) = (p.x - c.x, p.y - c.y);
@@ -216,14 +194,8 @@ impl Tool for AlignLine {
     }
 }
 
-// ------------------------------------------------------- Perpendicular
-
-/// Two ways selected: the first stays, the second turns (as a whole, the
-/// least it can) to stand square to it.
 pub struct Perpendicular;
 
-/// The ways selected, in the order they were picked: the fixed one and
-/// the one to turn, else why not.
 fn perpendicular_pair(ds: &DataSet, sel: &[Prim]) -> Result<(WayIdx, WayIdx), String> {
     let ws = ways(sel);
     if ws.len() != 2 || sel.len() != 2 {
@@ -269,8 +241,6 @@ impl Tool for Perpendicular {
         let local = Local::around(ds, &[an.as_slice(), bn.as_slice()].concat());
         let en = |ds: &DataSet, n: NodeIdx| local.en(ds, n);
         let pa: Vec<EastNorth> = an.iter().map(|&n| en(ds, n)).collect();
-        // Where it turns: the node they share, else the second's end
-        // nearest the first.
         let near_a = |p: EastNorth| -> (f64, usize) {
             pa.windows(2)
                 .enumerate()
@@ -286,17 +256,13 @@ impl Tool for Perpendicular {
             }
         };
         let o = en(ds, pivot);
-        // The first's direction there: its segment nearest the pivot.
         let k = near_a(o).1;
         let ref_angle = (pa[k + 1].y - pa[k].y).atan2(pa[k + 1].x - pa[k].x);
-        // The second's direction: from the pivot to its node furthest
-        // away (its overall line, whichever end it turns around).
         let far = bn.iter().map(|&n| en(ds, n)).max_by(|p, q| dist(*p, o).total_cmp(&dist(*q, o))).unwrap_or(o);
         if dist(far, o) < 1e-12 {
             return Err("The second way has no length".into());
         }
         let cur = (far.y - o.y).atan2(far.x - o.x);
-        // The nearest of the two square directions.
         let wrap = |x: f64| (x + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI;
         let turn = [ref_angle + TAU / 4.0, ref_angle - TAU / 4.0].into_iter().map(|t| wrap(t - cur)).min_by(|x, y| x.abs().total_cmp(&y.abs())).unwrap_or(0.0);
         let moves: Vec<(NodeIdx, EastNorth)> = bn
@@ -312,8 +278,6 @@ impl Tool for Perpendicular {
         Ok(Output::new(cmd))
     }
 }
-
-// ---------------------------------------------------------- Align circle
 
 pub struct AlignCircle;
 
@@ -338,7 +302,6 @@ impl Tool for AlignCircle {
     }
     fn run(&self, ds: &mut DataSet, sel: &[Prim], _: &Value) -> Result<Output, String> {
         self.check(ds, sel)?;
-        // One closed way keeps its node order; otherwise order by angle.
         let ws = ways(sel);
         let (nodes, ordered) = match ws.as_slice() {
             [w] if sel.len() == 1 && ds.way(*w).is_closed() => (ds.way(*w).ring().to_vec(), true),
@@ -371,14 +334,8 @@ impl Tool for AlignCircle {
     }
 }
 
-// --------------------------------------------------------- Orthogonalize
-
 pub struct Orthogonalize;
 
-/// Square the corners of a ring or polyline. Edges are classified as
-/// parallel to the dominant axis (H) or perpendicular to it (V); each run
-/// of same-class edges becomes a straight line at the mean position of its
-/// vertices, and corners take x from their V run and y from their H run.
 const MAX_DEVIATION_DEG: f64 = 20.0;
 
 fn orthogonalize(ps: &[EastNorth], closed: bool) -> Result<Vec<EastNorth>, String> {
@@ -388,7 +345,6 @@ fn orthogonalize(ps: &[EastNorth], closed: bool) -> Result<Vec<EastNorth>, Strin
         return Err("Too few nodes".into());
     }
     let e = |i: usize| (ps[i], ps[(i + 1) % n]);
-    // Dominant direction: average of 4θ weighted by length (θ mod 90°).
     let (mut sc, mut ss) = (0.0, 0.0);
     for i in 0..edges {
         let (a, b) = e(i);
@@ -414,8 +370,6 @@ fn orthogonalize(ps: &[EastNorth], closed: bool) -> Result<Vec<EastNorth>, Strin
             (b.0 - a.0).abs() >= (b.1 - a.1).abs()
         })
         .collect();
-    // Refuse shapes that are not roughly rectilinear (curves, 45° corners):
-    // squaring them would distort them, as JOSM also refuses.
     for i in 0..edges {
         let (a, b) = (local[i], local[(i + 1) % n]);
         let (dx, dy) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
@@ -427,10 +381,8 @@ fn orthogonalize(ps: &[EastNorth], closed: bool) -> Result<Vec<EastNorth>, Strin
     if horizontal.iter().all(|&h| h) || horizontal.iter().all(|&h| !h) {
         return Err("The shape has no corners to square".into());
     }
-    // Group consecutive same-class edges into runs.
     let mut run_of = vec![0usize; edges];
     let start = if closed {
-        // Start at an edge whose class differs from its predecessor.
         (0..edges).find(|&i| horizontal[i] != horizontal[(i + edges - 1) % edges]).unwrap_or(0)
     } else {
         0
@@ -445,7 +397,6 @@ fn orthogonalize(ps: &[EastNorth], closed: bool) -> Result<Vec<EastNorth>, Strin
         runs[r].1.push(i);
         run_of[i] = r;
     }
-    // Run value: mean y (H) or mean x (V) of all its vertices.
     let value: Vec<f64> = runs
         .iter()
         .map(|(h, es)| {
@@ -529,8 +480,6 @@ impl Tool for Orthogonalize {
     }
 }
 
-// -------------------------------------------------------------- Simplify
-
 pub struct Simplify;
 
 impl Tool for Simplify {
@@ -567,11 +516,9 @@ impl Tool for Simplify {
             }
             let l = Local::around(ds, &nodes);
             let ps: Vec<[f64; 2]> = nodes.iter().map(|&n| xy(l.en(ds, n))).collect();
-            // Tagged or shared nodes stay; the line is simplified between them.
             let mut keep: Vec<bool> = nodes.iter().map(|&n| is_important(ds, n, w)).collect();
             plane::simplify(&ps, tol_m, &mut keep);
             let closed = ds.way(w).is_closed();
-            // A closed way keeps at least 3 distinct nodes.
             if closed && keep.iter().filter(|&&k| k).count() < 4 {
                 continue;
             }
@@ -612,10 +559,6 @@ mod tests {
 
     #[test]
     fn sizes_and_angles_are_true_on_the_ground() {
-        // Far from the equator and near it: moved 10 m north and 10 m
-        // east is 10 m on the ellipsoid; a squared building turned 45° has
-        // right angles there (the map's projection would give 9.94 m north
-        // at 19°, and such corners off by a fifth of a degree).
         for lat in [0.0, 19.4326, 60.17] {
             let mut b = B::new();
             let p = b.point(lat, 10.0);
@@ -643,9 +586,6 @@ mod tests {
 
     #[test]
     fn perpendicular_turns_the_second_around_the_shared_node() {
-        // A street east, a side street leaving its middle at 70°: it turns
-        // to 90° around the node they share, keeping its length; the first
-        // stays.
         let mut b = B::new();
         let (a, m, c) = (b.point(0.0, 0.0), b.point(0.0, 0.001), b.point(0.0, 0.002));
         let tip = b.point(0.0009, 0.001 + 0.0009 / 70f64.to_radians().tan());
@@ -657,15 +597,12 @@ mod tests {
         assert!(square(&ds, (a, c), (m, tip)).abs() < 1e-4);
         assert!(((en(&ds, tip).x - en(&ds, m).x).hypot(en(&ds, tip).y - en(&ds, m).y) - len).abs() < 1e-3 * len, "keeps its length");
         assert_eq!(en(&ds, a), before, "the first stays");
-        // Picked the other way round, the first turns instead.
         let r = Perpendicular.run(&mut ds, &[w(w2), w(w1)], &Value::Null).unwrap();
         assert!(r.command.edits.iter().all(|e| matches!(e, Edit::Coord { node, .. } if *node == a || *node == c)), "only the street's own nodes move");
     }
 
     #[test]
     fn perpendicular_apart_turns_around_the_nearest_end() {
-        // Two lines not touching: the second turns around its end nearest
-        // the first, which stays where it is.
         let mut b = B::new();
         let (a, c) = (b.point(0.0, 0.0), b.point(0.0, 0.002));
         let (p, q) = (b.point(0.0002, 0.001), b.point(0.001, 0.0016));
@@ -755,13 +692,10 @@ mod tests {
         apply(&mut ds, &Reverse, &[w(w1)]);
         assert_eq!(ds.way(w1).nodes, vec![c, a]);
         assert_eq!(ds.tag(w(w1), "sidewalk:right"), Some("yes"));
-        // A turn arrow is said as travelled: the lanes go the other way
-        // along the way, still turning left.
         assert_eq!(ds.tag(w(w1), "turn:lanes:backward"), Some("left|through"));
         assert_eq!(ds.tag(w(w1), "cycleway:left:oneway"), Some("no"));
         assert_eq!(ds.tag(w(w1), "parking"), Some("right"));
         assert_eq!(ds.tag(w(w1), "incline"), Some("-8%"));
-        // Words inside text and keys stay.
         assert_eq!(ds.tag(w(w1), "name"), Some("Bright Street"));
         assert_eq!(ds.tag(w(w1), "note"), Some("turn left at the end"));
         assert_eq!(ds.tag(w(w1), "brightness"), Some("forwarded"));

@@ -1,8 +1,3 @@
-//! Packs built on the user's machine from what Mapache already reads:
-//! the OSM wiki (its offline copy) and the presets in use. They describe
-//! OSM's own practice, so their checks are gentle: information, never
-//! required keys.
-
 use std::collections::BTreeMap;
 
 use mapache_io::wiki_pack;
@@ -13,12 +8,6 @@ use crate::pack::{Class, Constraint, Geometry, Implies, Need, Pack, PropertyRef,
 pub const WIKI_ID: &str = "osm-wiki";
 pub const PRESETS_ID: &str = "presets";
 
-/// A class per wiki page of a key or tag that says where it goes or what
-/// it implies; a tag's class is its key's child, so the tag's page
-/// answers first, as the wiki check does. "Implies" become rules. "Often
-/// used with" is left out: it lists what many objects never need (a
-/// footway's `covered`, `maxheight`), so as expected keys it would report
-/// nearly every object; the tag table offers it instead ("Often with").
 pub fn from_wiki(w: &wiki_pack::Pack) -> Pack {
     let mut entries: Vec<(&String, &wiki_pack::Entry)> = w.entries.iter().filter(|(_, e)| e.on.is_some() || !e.implies.is_empty()).collect();
     entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -26,13 +15,10 @@ pub fn from_wiki(w: &wiki_pack::Pack) -> Pack {
     let mut rules = Vec::new();
     let class_of = |tag: &str, e: Option<&wiki_pack::Entry>| -> Class {
         let parent = tag.split_once('=').map(|(k, _)| k.to_string());
-        // The validator's wiki check already says when a tag is on a
-        // geometry its page doesn't list.
         let mut c = Class { id: tag.to_string(), label: Text(BTreeMap::from([("en".to_string(), tag.to_string())])), conditions: vec![tag.to_string()], parent, same_as: Some("wiki_geometry".into()), ..Default::default() };
         if let Some(e) = e {
             c.description = Text(e.desc.clone());
             if let Some([node, way, area, relation]) = e.on {
-                // A closed way is a way too.
                 for (on, gs) in [(node, &[Geometry::Point, Geometry::Vertex][..]), (way, &[Geometry::Line, Geometry::Area][..]), (area, &[Geometry::Area][..]), (relation, &[Geometry::Relation][..])] {
                     for g in gs {
                         if on && !c.geometry.contains(g) {
@@ -54,12 +40,11 @@ pub fn from_wiki(w: &wiki_pack::Pack) -> Pack {
             rules.push(Rule { implies: Some(Implies { class: tag.to_string(), tags: implied }), ..Default::default() });
         }
     }
-    // Keys of tags whose key has no page of its own: a bare parent.
     let keys: Vec<String> = classes.keys().filter_map(|t| t.split_once('=').map(|(k, _)| k.to_string())).collect();
     for k in keys {
         classes.entry(k.clone()).or_insert_with(|| class_of(&k, None));
     }
-    Pack {
+    let mut pack = Pack {
         format: FORMAT.into(),
         id: WIKI_ID.into(),
         name: Text(BTreeMap::from([("en".to_string(), "OSM wiki".to_string()), ("es".to_string(), "Wiki de OSM".to_string())])),
@@ -71,12 +56,11 @@ pub fn from_wiki(w: &wiki_pack::Pack) -> Pack {
         classes: classes.into_values().collect(),
         rules,
         ..Default::default()
-    }
+    };
+    pack.name_rules();
+    pack
 }
 
-/// A class per preset with tags: its tags as conditions, its geometry,
-/// its fields as optional keys with their kind, options (as suggestions)
-/// and pattern. "amenity/restaurant" is the child of "amenity".
 pub fn from_presets(idx: &PresetIndex) -> Pack {
     let mut classes: Vec<Class> = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
@@ -106,8 +90,6 @@ pub fn from_presets(idx: &PresetIndex) -> Pack {
                 let options = matches!(f.kind, FieldKind::Combo | FieldKind::Radio | FieldKind::MultiCombo) && !f.options.is_empty();
                 let c = Constraint {
                     need: Some(Need::Optional),
-                    // A yes/no field takes other values in OSM (limited…):
-                    // suggestions, as combo options are.
                     kind: if f.kind == FieldKind::Check { None } else { kind },
                     values: options.then(|| f.options.clone()),
                     open: options.then_some(true),
@@ -128,13 +110,11 @@ pub fn from_presets(idx: &PresetIndex) -> Pack {
                     mapache_presets::Geometry::Relation => Geometry::Relation,
                 }).collect(),
                 properties: props,
-                // The validator says it already (from these very presets).
                 same_as: Some("mismatched_geometry".into()),
                 ..Default::default()
             });
         }
     }
-    // The nearest preset up the id's path is the parent.
     let known: std::collections::BTreeSet<String> = classes.iter().map(|c| c.id.clone()).collect();
     for c in &mut classes {
         let mut id = c.id.as_str();
@@ -162,7 +142,7 @@ pub fn from_presets(idx: &PresetIndex) -> Pack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::tests::B;
+    use mapache_packs::testkit::B;
     use crate::compile::Compiled;
     use mapache_core::Prim;
 
@@ -184,13 +164,12 @@ mod tests {
         let line = b.way(&[("natural", "tree")]);
         let point = b.node(&[("oneway", "yes")]);
         let geometry = |q: Prim| crate::checks::evaluate(&c, &b.0.ds, q, "en").1.iter().any(|f| f.code == "onto_geometry");
-        // The validator's wiki_geometry says it already: not twice…
+        mapache_packs::checks::set_stands_in(mapache_validator::stands_in);
         assert!(!geometry(line) && !geometry(Prim::Node(point)));
-        // …unless that check is off.
-        mapache_validator::set_disabled(["wiki_geometry".to_string()]);
+        mapache_validator::set_check_settings(Some([("wiki_geometry".to_string(), mapache_validator::CheckSetting { off: Some(true), severity: None })].into()));
         assert!(geometry(line), "a tree as a line");
         assert!(geometry(Prim::Node(point)), "oneway on a point");
-        mapache_validator::set_disabled(Vec::new());
+        mapache_validator::set_check_settings(None);
         let road = b.way(&[("highway", "motorway"), ("oneway", "yes")]);
         let (_, found) = crate::checks::evaluate(&c, &b.0.ds, road, "en");
         assert!(found.iter().any(|f| f.code == "onto_implied" && f.key.as_deref() == Some("oneway")));
@@ -198,7 +177,7 @@ mod tests {
 
     #[test]
     fn presets_pack() {
-        let idx = PresetIndex::builtin();
+        let idx = PresetIndex::new(mapache_packs::manage::bundled_presets("en"));
         let p = from_presets(&idx);
         p.validate().unwrap();
         assert!(p.classes.len() > 500);

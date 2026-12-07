@@ -1,28 +1,18 @@
-//! A junction: the roads around a node (arms), the turn restrictions
-//! through it, and what each turn is (allowed, forbidden, the only one…).
-
 use mapache_core::{highway, DataSet, NodeIdx, Prim, RelIdx, WayIdx};
 use mapache_editor::module::TurnState;
 use mapache_tools::split::is_restriction;
 
-/// Roads restrictions are about: those cars drive on, and tracks.
 pub fn is_road(ds: &DataSet, w: WayIdx) -> bool {
     highway::is_car_road(ds, w) || highway::is_road_of(ds, w, &["track"])
 }
 
-/// 1: only along the way, -1: only against it, 0: both (the reading
-/// every module shares).
 pub use mapache_core::highway::oneway;
 
-/// One road leaving the junction.
 #[derive(Clone, Debug)]
 pub struct Arm {
     pub way: WayIdx,
-    /// The next node along it from the junction.
     pub next: NodeIdx,
-    /// Degrees clockwise from north, as seen from the junction.
     pub bearing: f64,
-    /// Traffic can arrive along it / leave along it.
     pub enter: bool,
     pub exit: bool,
 }
@@ -36,7 +26,6 @@ impl Arm {
 pub use mapache_core::highway::road_label as label;
 
 fn bearing_along(ds: &DataSet, n: NodeIdx, path: &[NodeIdx]) -> f64 {
-    // A point some metres along, so a tiny first segment doesn't decide.
     let o = ds.coord(n);
     let mut target = ds.coord(path[0]);
     for &m in path {
@@ -48,9 +37,6 @@ fn bearing_along(ds: &DataSet, n: NodeIdx, path: &[NodeIdx]) -> f64 {
     mapache_core::geodesy::bearing(o, target)
 }
 
-/// The nodes of way `w` on from its position `i`, along it and against
-/// it (the node at `i` not in them); a closed way goes round to `i` again
-/// (not reaching it).
 pub fn onward(ds: &DataSet, w: WayIdx, i: usize) -> (Vec<NodeIdx>, Vec<NodeIdx>) {
     let ns = &ds.way(w).nodes;
     if ds.way(w).is_closed() {
@@ -61,7 +47,6 @@ pub fn onward(ds: &DataSet, w: WayIdx, i: usize) -> (Vec<NodeIdx>, Vec<NodeIdx>)
     }
 }
 
-/// The nodes along arm `a` of node `n`, from `n` outwards.
 pub fn arm_path(ds: &DataSet, n: NodeIdx, a: &Arm) -> Vec<NodeIdx> {
     let ns = &ds.way(a.way).nodes;
     let len = if ds.way(a.way).is_closed() { ns.len() - 1 } else { ns.len() };
@@ -76,7 +61,6 @@ pub fn arm_path(ds: &DataSet, n: NodeIdx, a: &Arm) -> Vec<NodeIdx> {
     vec![n, a.next]
 }
 
-/// The roads around node `n`, clockwise from north.
 pub fn arms(ds: &DataSet, n: NodeIdx) -> Vec<Arm> {
     let mut ways = ds.parent_ways(n);
     ways.sort_unstable();
@@ -87,7 +71,6 @@ pub fn arms(ds: &DataSet, n: NodeIdx) -> Vec<Arm> {
         let len = if ds.way(w).is_closed() { ns.len() - 1 } else { ns.len() };
         let ow = oneway(ds, w);
         for i in (0..len).filter(|&i| ns[i] == n) {
-            // Along the way (forward) and against it (backward).
             let (fwd, back) = onward(ds, w, i);
             if !fwd.is_empty() {
                 out.push(Arm { way: w, next: fwd[0], bearing: bearing_along(ds, n, &fwd), enter: ow != 1, exit: ow != -1 });
@@ -101,7 +84,6 @@ pub fn arms(ds: &DataSet, n: NodeIdx) -> Vec<Arm> {
     out
 }
 
-/// left, right, straight or u (going in along `from`, out along `to`).
 pub fn kind(arms: &[Arm], from: usize, to: usize) -> &'static str {
     if from == to {
         return "u";
@@ -122,7 +104,6 @@ pub fn kind(arms: &[Arm], from: usize, to: usize) -> &'static str {
     }
 }
 
-/// The OSM value for a turn: no_left_turn, only_straight_on…
 pub fn value(no: bool, kind: &str) -> String {
     let what = match kind {
         "left" => "left_turn",
@@ -137,21 +118,16 @@ pub fn value(no: bool, kind: &str) -> String {
 pub enum Rule {
     No,
     Only,
-    /// no_entry / no_exit / something unknown.
     Other,
 }
 
-/// A turn restriction with its via at this junction's node.
 #[derive(Clone, Debug)]
 pub struct Restriction {
     pub rel: RelIdx,
     pub from: Vec<WayIdx>,
     pub to: Vec<WayIdx>,
-    /// Its `restriction` value; None when only restriction:hgv=… or
-    /// restriction:conditional=… say something.
     pub value: Option<String>,
     pub rule: Rule,
-    /// For some vehicles or hours only, or with exceptions ("except bus").
     pub detail: Option<String>,
 }
 
@@ -165,7 +141,6 @@ fn rule_of(v: &str) -> Rule {
     }
 }
 
-/// Restrictions whose via is node `n`.
 pub fn restrictions(ds: &DataSet, n: NodeIdx) -> Vec<Restriction> {
     let mut out = Vec::new();
     for &r in ds.relations_of(Prim::Node(n)) {
@@ -179,7 +154,6 @@ pub fn restrictions(ds: &DataSet, n: NodeIdx) -> Vec<Restriction> {
         }
         let ways = |role: &str| ds.way_members(r, role);
         let main = ds.tag(rp, "restriction").map(str::to_string);
-        // restriction:hgv=…, restriction:conditional=no_left_turn @ (…)
         let partial: Vec<String> = ds
             .tag_pairs(rp)
             .filter(|(k, _)| k.starts_with("restriction:"))
@@ -205,16 +179,13 @@ pub fn restrictions(ds: &DataSet, n: NodeIdx) -> Vec<Restriction> {
     out
 }
 
-/// One turn's state and the restrictions behind it.
 #[derive(Clone, Debug)]
 pub struct TurnInfo {
     pub from: usize,
     pub to: usize,
     pub kind: &'static str,
     pub state: TurnState,
-    /// Plain restrictions (for every vehicle, always) deciding it.
     pub by: Vec<RelIdx>,
-    /// Restrictions about it for some vehicles or hours.
     pub partial: Vec<String>,
 }
 
@@ -225,7 +196,6 @@ pub struct Analysis {
     pub turns: Vec<TurnInfo>,
 }
 
-/// Is restriction `x` about traffic coming in along arm `a` (its from)?
 fn from_arm(x: &Restriction, a: &Arm) -> bool {
     x.from.contains(&a.way)
 }
@@ -234,8 +204,6 @@ fn to_arm(x: &Restriction, a: &Arm) -> bool {
     x.to.contains(&a.way)
 }
 
-/// Whether a plain restriction applies to everyone always: a
-/// `restriction` value and no exceptions.
 fn plain(x: &Restriction) -> bool {
     x.value.is_some() && x.detail.is_none()
 }
@@ -280,8 +248,6 @@ pub fn analyze(ds: &DataSet, n: NodeIdx) -> Analysis {
     Analysis { node: n, arms, restrictions, turns }
 }
 
-/// Whether a node is worth a junction panel: three roads or more, or
-/// restrictions through it.
 pub fn is_junction(ds: &DataSet, n: NodeIdx) -> bool {
     ds.relations_of(Prim::Node(n)).iter().any(|&r| is_restriction(ds, r)) || arms(ds, n).len() >= 3
 }

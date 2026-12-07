@@ -1,12 +1,3 @@
-//! JOSM-compatible remote control: the "Edit in JOSM" links of
-//! openstreetmap.org, Osmose, MapRoulette and other tools send HTTP requests
-//! to 127.0.0.1:8111. Mapache answers the same commands, so those links
-//! open in it (when JOSM isn't holding the port).
-//!
-//! The server only reads requests and answers right away; each command
-//! goes to the app, which carries it out on its next frame.
-//! https://josm.openstreetmap.de/wiki/Help/RemoteControlCommands
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -20,47 +11,25 @@ use mapache_core::{BBox, LatLon, OsmId};
 use mapache_io::url::decode_form;
 
 pub const PORT: u16 = 8111;
-/// The protocol version JOSM reports; tools check it.
 const PROTOCOL: (u32, u32) = (1, 13);
-/// A client that sends nothing (or too slowly) is let go after this.
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// The longest request line read (a long `select=` list fits).
 const MAX_LINE: usize = 64 * 1024;
-/// The most header bytes read (browsers send a few kilobytes).
 const MAX_HEADERS: usize = 32 * 1024;
-/// Connections served at once; more are closed right away.
 const MAX_CONNECTIONS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Download the area (unless `zoom_only`), frame it, select objects.
-    /// `server`: the key of the server whose data the link means
-    /// ([`server_of`]).
     LoadAndZoom { bbox: BBox, select: Vec<OsmId>, zoom_only: bool, new_layer: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
-    /// Download these objects (from `server`, as above) and select them;
-    /// relations with their members unless `relation_members=false` (JOSM
-    /// asks for them; Mapache always brought them), the ways and relations
-    /// that use them with `referrers=true`.
     LoadObject { ids: Vec<OsmId>, new_layer: bool, members: bool, referrers: bool, add_tags: Vec<(String, String)>, changeset: ChangesetHints, server: String },
-    /// Open OSM data from a URL. `read_only` (`upload_policy=never` or
-    /// `layer_locked`, as the Tasking Manager sends a task's boundary):
-    /// a reference layer, named `name`. `origin`: the site that asked.
     Import { url: String, new_layer: bool, name: Option<String>, read_only: bool, origin: Option<String> },
     AddNode { at: LatLon, tags: Vec<(String, String)> },
     AddWay { points: Vec<LatLon>, tags: Vec<(String, String)> },
     Imagery { title: String, url: String, kind: String },
-    /// Imagery by its editor-layer-index id (`EsriWorldImagery`), as the
-    /// Tasking Manager names a project's imagery.
     ImageryId { id: String },
     OpenFile { path: String },
 }
 
 impl Command {
-    /// What the request would change or open, said for the user to allow
-    /// it first; None for what only shows and downloads (as JOSM, which
-    /// confirms adding tags and keeps the rest of these off by default).
-    /// Any web page can send these: without asking, a page could edit
-    /// the data being worked on, which the next upload would carry.
     pub fn needs_consent(&self) -> Option<String> {
         use crate::i18n::{tr, trf};
         let tag_list = |tags: &[(String, String)]| tags.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ");
@@ -69,7 +38,6 @@ impl Command {
                 let objects = select.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
                 trf("Add the tags {tags} to {objects}", &[("tags", &tag_list(add_tags)), ("objects", &objects)])
             }
-            // A source from the vetted catalog, as the user could pick it.
             Command::LoadAndZoom { .. } | Command::LoadObject { .. } | Command::ImageryId { .. } => return None,
             Command::Import { url, read_only: true, name, .. } => trf("Show {name} from {url}, read only", &[("name", &name.as_deref().unwrap_or("")), ("url", url)]),
             Command::Import { url, .. } => trf("Open data from {url}", &[("url", url)]),
@@ -90,8 +58,6 @@ fn i18n_points(n: usize) -> String {
     crate::i18n::trn("Add a way of {n} point", "Add a way of {n} points", n)
 }
 
-/// The changeset comment a tool suggests for the upload (its suggested
-/// source is left out: the user writes the source).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChangesetHints {
     pub comment: Option<String>,
@@ -99,12 +65,10 @@ pub struct ChangesetHints {
 
 pub struct Remote {
     rx: Receiver<Command>,
-    /// Off: requests get a refusal (the port stays ours until restart).
     enabled: Arc<AtomicBool>,
 }
 
 impl Remote {
-    /// Listen on 127.0.0.1:8111; Err when the port is taken (JOSM running).
     pub fn start(ctx: egui::Context) -> Result<Self, String> {
         let listener = TcpListener::bind(("127.0.0.1", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
         let (tx, rx) = channel();
@@ -113,7 +77,6 @@ impl Remote {
         let busy = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                // Too many at once: this one is closed unanswered.
                 let Some(slot) = Slot::take(&busy, MAX_CONNECTIONS) else { continue };
                 let (tx, ctx, on) = (tx.clone(), ctx.clone(), on.load(Ordering::Relaxed));
                 std::thread::spawn(move || {
@@ -129,19 +92,16 @@ impl Remote {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
-    /// Commands received since the last call.
     pub fn take(&self) -> Vec<Command> {
         self.rx.try_iter().collect()
     }
 }
 
-/// One of the connections served at once; given back when dropped.
 struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
     fn take(busy: &Arc<AtomicUsize>, max: usize) -> Option<Slot> {
         let slot = Slot(busy.clone());
-        // Over the limit: dropping it gives the place back.
         (busy.fetch_add(1, Ordering::AcqRel) < max).then_some(slot)
     }
 }
@@ -152,7 +112,6 @@ impl Drop for Slot {
     }
 }
 
-/// A line of at most `max` bytes (its end included); longer is an error.
 fn read_line_capped(r: &mut impl BufRead, max: usize) -> std::io::Result<String> {
     let mut buf = Vec::new();
     r.take(max as u64 + 1).read_until(b'\n', &mut buf)?;
@@ -162,9 +121,6 @@ fn read_line_capped(r: &mut impl BufRead, max: usize) -> std::io::Result<String>
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// The request's target (`/load_and_zoom?…`) and the site that sent it
-/// (its `Origin`, else its `Referer`); other headers are read past.
-/// A request line or headers too long are refused.
 fn read_request(r: &mut impl BufRead) -> std::io::Result<(String, Option<String>)> {
     let line = read_line_capped(r, MAX_LINE)?;
     let mut left = MAX_HEADERS;
@@ -179,7 +135,6 @@ fn read_request(r: &mut impl BufRead) -> std::io::Result<(String, Option<String>
             let v = v.trim().to_string();
             match k.trim().to_ascii_lowercase().as_str() {
                 "origin" if v != "null" => origin = Some(v),
-                // Its scheme and host only.
                 "referer" => referer = v.splitn(4, '/').take(3).collect::<Vec<_>>().join("/").into(),
                 _ => {}
             }
@@ -219,7 +174,6 @@ fn serve(mut stream: TcpStream, tx: &Sender<Command>, ctx: &egui::Context, enabl
 
 enum Reply {
     Text(String),
-    /// A JSONP answer: `callback({...})`.
     Script(String),
     Command(Command),
 }
@@ -229,14 +183,6 @@ fn handle(target: &str) -> Result<Reply, String> {
     handle_from(target, None)
 }
 
-/// The server whose data a link from `origin` means: the one in the
-/// table whose sites sent it; from the sites of a module that is off,
-/// `module-off:<its id>` (another map's, not to load); from any other site
-/// openstreetmap.org (itself, Osmose, MapRoulette, the Tasking Manager…).
-/// Empty when the request didn't say where it came from: websites built on
-/// openstreetmap-website send links without Origin, and some browsers
-/// without Referer to 127.0.0.1, so the app decides (the mode in use, or
-/// asking).
 fn server_of(origin: Option<&str>) -> String {
     let Some(origin) = origin else { return String::new() };
     if let Some(s) = mapache_io::osm_auth::Server::of_site(origin) {
@@ -249,7 +195,6 @@ fn server_of(origin: Option<&str>) -> String {
 }
 
 impl Command {
-    /// The same link, for the server `key` names.
     pub fn with_server(self, key: &str) -> Command {
         match self {
             Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, .. } => Command::LoadAndZoom { bbox, select, zoom_only, new_layer, add_tags, changeset, server: key.to_string() },
@@ -259,7 +204,6 @@ impl Command {
     }
 }
 
-/// How `server_of` says a link is from the sites of a module that is off.
 pub const MODULE_OFF: &str = "module-off:";
 
 fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
@@ -285,8 +229,6 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
                 PROTOCOL.1,
                 env!("MAPACHE_VERSION")
             );
-            // JSONP (the Tasking Manager asks `jsonp=checkJOSM`): only a
-            // plain function name is echoed back.
             return Ok(match get("jsonp").filter(|f| f.len() <= 64 && f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.')) {
                 Some(f) => Reply::Script(format!("{f}({json})")),
                 None => Reply::Text(json),
@@ -358,12 +300,10 @@ fn handle_from(target: &str, origin: Option<&str>) -> Result<Reply, String> {
     Ok(Reply::Command(cmd))
 }
 
-/// "n123,w45,r6" (also "node123", "way45"; `OsmId::parse_list`).
 fn parse_ids(s: &str) -> Vec<OsmId> {
     OsmId::parse_list(s).0
 }
 
-/// "key=value|key2=value2".
 fn parse_tags(s: &str) -> Vec<(String, String)> {
     s.split('|')
         .filter_map(|kv| {
@@ -372,7 +312,6 @@ fn parse_tags(s: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -388,7 +327,6 @@ mod tests {
 
     #[test]
     fn a_task_boundary_from_the_tasking_manager() {
-        // As the Tasking Manager's JOSM button sends it.
         let t = "/import?new_layer=true&layer_name=Boundary+for+task%3A+1+of+TM+Project+%2317232+-+Do+not+edit+or+upload&layer_locked=true&download_policy=never&upload_policy=never&url=https%3A%2F%2Ftasking-manager-production-api.hotosm.org%2Fapi%2Fv2%2Fprojects%2F17232%2Ftasks%2Fqueries%2Fxml%2F%3Ftasks%3D1";
         let Ok(Reply::Command(Command::Import { url, name, read_only, origin, .. })) = handle_from(t, Some("https://tasks.hotosm.org")) else { panic!() };
         assert!(read_only);
@@ -396,7 +334,6 @@ mod tests {
         assert_eq!(url, "https://tasking-manager-production-api.hotosm.org/api/v2/projects/17232/tasks/queries/xml/?tasks=1");
         assert_eq!(origin.as_deref(), Some("https://tasks.hotosm.org"));
         assert!(!matches!(cmd("/import?url=https%3A%2F%2Fexample.org%2Fa.osm"), Command::Import { read_only: true, .. }));
-        // Its check for an editor (JSONP) and the project's imagery by id.
         assert!(matches!(handle("/version?jsonp=checkJOSM"), Ok(Reply::Script(t)) if t.starts_with("checkJOSM({") && t.ends_with("})")));
         assert!(matches!(handle("/version?jsonp=alert(1)"), Ok(Reply::Text(_))));
         let c = cmd("/imagery?id=EsriWorldImagery");
@@ -408,10 +345,8 @@ mod tests {
 
     #[test]
     fn requests_that_change_data_need_consent() {
-        // Showing and downloading: carried out at once.
         assert!(cmd("/load_and_zoom?left=1&right=2&top=2&bottom=1&select=n1").needs_consent().is_none());
         assert!(cmd("/load_object?objects=w12").needs_consent().is_none());
-        // Changing data or opening things: asked first.
         for t in [
             "/load_and_zoom?left=1&right=2&top=2&bottom=1&select=n1&addtags=fixme=x",
             "/zoom?left=1&right=2&top=2&bottom=1&select=w5&addtags=name=X",
@@ -450,8 +385,6 @@ mod tests {
         assert!(matches!(cmd("/load_object?objects=r3&relation_members=false&referrers=true"), Command::LoadObject { members: false, referrers: true, .. }));
     }
 
-    /// A link from a server's own sites means its data; from any other
-    /// site, openstreetmap.org's.
     #[test]
     fn links_mean_the_data_of_the_site_that_sent_them() {
         let mut fic = mapache_io::osm_auth::ServerInfo::new("fic-remote", "Fictionland", "https://fic-remote.example.org", "fic-remote");
@@ -466,11 +399,9 @@ mod tests {
         for other in [Some("https://www.openstreetmap.org"), Some("https://osmose.openstreetmap.fr"), Some("https://notfic-remote.example.org")] {
             assert_eq!(server(other), "live", "{other:?}");
         }
-        // Not said where from: for the app to decide.
         assert_eq!(server(None), "");
         let Ok(Reply::Command(Command::LoadObject { server: object_server, .. })) = handle_from("/load_object?objects=n1", Some("https://fic-remote.example.org")) else { panic!() };
         assert_eq!(object_server, "fic-remote");
-        // Its module off: still not openstreetmap.org's, said so.
         mapache_io::osm_auth::set_servers("test-remote", Vec::new());
         mapache_io::osm_auth::set_sites("test-remote", "Fiction", vec!["fic-remote.example.org".into()]);
         assert_eq!(server(Some("https://fic-remote.example.org")), format!("{MODULE_OFF}test-remote"));
@@ -487,7 +418,6 @@ mod tests {
     fn requests_have_bounds() {
         let ok = "GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         assert_eq!(read_request(&mut std::io::Cursor::new(ok)).unwrap().0, "/version");
-        // An endless request line or endless headers are refused, not read on.
         let long = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MAX_LINE));
         assert!(read_request(&mut std::io::Cursor::new(long)).is_err());
         let many = format!("GET / HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(MAX_HEADERS / 8 + 1));
@@ -513,7 +443,6 @@ mod tests {
         let (stream, _) = listener.accept().unwrap();
         let (tx, _rx) = channel();
         let t = std::time::Instant::now();
-        // The client never sends a thing: the server gives up on it.
         assert!(serve(stream, &tx, &egui::Context::default(), true, Duration::from_millis(200)).is_err());
         assert!(t.elapsed() < Duration::from_secs(3));
     }

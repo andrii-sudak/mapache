@@ -1,13 +1,3 @@
-//! Autosave and crash recovery. Layers with pending OSM changes are
-//! written every minute (once editing pauses) as JOSM-style .osm files,
-//! which keep new, modified and deleted objects, next to a small JSON
-//! with the layer's name and source. A clean exit removes them; at start,
-//! files left by a session that is no longer running are offered back.
-//!
-//! The writing happens on a thread of its own, from a copy of the layers'
-//! objects (`DataSet::copy_for_writing`), so a big layer doesn't stop the
-//! interface; one write at a time.
-
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -18,33 +8,26 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use crate::i18n::{tr, trf};
 
-/// Interval (MAPACHE_AUTOSAVE_SECS overrides it, for tests).
 fn every() -> Duration {
     Duration::from_secs(std::env::var("MAPACHE_AUTOSAVE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60))
 }
-/// Bigger layers (country extracts) are not autosaved: writing them takes
-/// seconds and they are usually opened from a file anyway.
 const MAX_NODES: usize = 3_000_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Meta {
     pub name: String,
-    /// Where the layer came from (opened file), if anywhere.
     pub source: Option<PathBuf>,
     pub changes: usize,
-    /// Seconds since the Unix epoch.
     pub saved: u64,
     pub pid: u32,
 }
 
-/// An autosave that can be recovered.
 #[derive(Clone, Debug)]
 pub struct Found {
     pub osm: PathBuf,
     pub meta: Meta,
 }
 
-/// One layer to write: its uid, data generation, objects and description.
 struct Snapshot {
     uid: u64,
     generation: u64,
@@ -52,20 +35,15 @@ struct Snapshot {
     meta: Meta,
 }
 
-/// A write on its way: each layer's uid, generation and how it went.
 struct Running {
     handle: JoinHandle<Vec<(u64, u64, Result<(), String>)>>,
-    /// Layers saved, uploaded or closed meanwhile: their files go again
-    /// once it's done.
     forgotten: Vec<u64>,
 }
 
 pub struct Autosave {
     last_run: Instant,
-    /// Layer uid → data generation last written.
     written: FxHashMap<u64, u64>,
     pub disabled: bool,
-    /// Where the files go (None: no config folder).
     dir: Option<PathBuf>,
     running: Option<Running>,
 }
@@ -106,9 +84,6 @@ impl Autosave {
         Autosave { last_run: Instant::now(), written: FxHashMap::default(), disabled, dir, running: None }
     }
 
-    /// Start writing what needs writing, if it's time, and take in a
-    /// write that has finished. `idle`: editing has paused. Returns an
-    /// error message to show, if any.
     pub fn tick(&mut self, editor: &Editor, idle: bool) -> Option<String> {
         let err = self.finish(false);
         if self.disabled || self.running.is_some() || !idle || self.last_run.elapsed() < every() {
@@ -117,9 +92,6 @@ impl Autosave {
         self.write(editor, err)
     }
 
-    /// Write now what changed since the last write, and wait for it: when
-    /// the app quits without its edits saved (the system quitting it),
-    /// so that the last minute isn't lost.
     pub fn flush(&mut self, editor: &Editor) -> Option<String> {
         let err = self.finish(true);
         if self.disabled {
@@ -129,11 +101,9 @@ impl Autosave {
         self.finish(true).or(err)
     }
 
-    /// Start writing the layers changed since the last write.
     fn write(&mut self, editor: &Editor, err: Option<String>) -> Option<String> {
         self.last_run = Instant::now();
         let live: Vec<u64> = editor.layers().iter().map(|l| l.uid).collect();
-        // Layers closed since: their files go.
         let gone: Vec<u64> = self.written.keys().copied().filter(|u| !live.contains(u)).collect();
         for uid in gone {
             self.forget(uid);
@@ -143,7 +113,6 @@ impl Autosave {
             if self.written.get(&l.uid) == Some(&l.ds.generation()) {
                 continue;
             }
-            // Saved to its own .osm: that file already holds everything.
             if !l.is_dirty() && l.path.as_ref().is_some_and(|p| mapache_io::is_osm_xml(p)) {
                 self.forget(l.uid);
                 continue;
@@ -185,8 +154,6 @@ impl Autosave {
         err
     }
 
-    /// Take in the write on its way when it's done (or, with `wait`,
-    /// once it is).
     fn finish(&mut self, wait: bool) -> Option<String> {
         if !wait && !self.running.as_ref().is_some_and(|r| r.handle.is_finished()) {
             return None;
@@ -209,7 +176,6 @@ impl Autosave {
         err
     }
 
-    /// The layer was saved, uploaded or closed: drop its autosave.
     pub fn forget(&mut self, uid: u64) {
         self.written.remove(&uid);
         self.remove_files(uid);
@@ -226,7 +192,6 @@ impl Autosave {
         }
     }
 
-    /// Clean exit: nothing to recover (a write on its way ends first).
     pub fn clear_own(&mut self) {
         let _ = self.finish(true);
         let uids: Vec<u64> = self.written.keys().copied().collect();
@@ -244,7 +209,6 @@ fn write(dir: &Path, s: &Snapshot) -> Result<(), String> {
     mapache_io::atomic::write_bytes(&json, mapache_io::atomic::Keep::Durable, meta.as_bytes())
 }
 
-/// Autosaves left by sessions that are no longer running, newest first.
 pub fn recoverable() -> Vec<Found> {
     let Some(d) = dir() else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(&d) else { return Vec::new() };
@@ -267,7 +231,6 @@ pub fn discard(f: &Found) {
     let _ = std::fs::remove_file(f.osm.with_extension("json"));
 }
 
-/// "3 min ago", "yesterday 18:20"-ish, without a time zone database.
 pub fn ago(saved: u64) -> String {
     let now = crate::cache::now();
     let s = now.saturating_sub(saved);
@@ -315,8 +278,6 @@ mod tests {
         let uid = ed.layer().unwrap().uid;
         let mut a = Autosave::in_dir(Some(d.clone()), false);
         let (osm, json) = files_in(&d, uid);
-        // While a write is on its way (however long it takes), no second
-        // one starts.
         let (go, wait) = std::sync::mpsc::channel::<()>();
         a.running = Some(Running { handle: std::thread::spawn(move || wait.recv().map_or_else(|_| Vec::new(), |_| Vec::new())), forgotten: Vec::new() });
         a.last_run -= every();
@@ -325,7 +286,6 @@ mod tests {
         go.send(()).unwrap();
         assert_eq!(a.finish(true), None);
         assert!(!osm.exists() && a.written.is_empty());
-        // Then this layer's.
         a.last_run -= every();
         assert_eq!(a.tick(&ed, true), None);
         assert!(a.running.is_some());
@@ -334,11 +294,9 @@ mod tests {
         assert_eq!(back.live_counts(), (2, 1, 1));
         assert!(std::fs::read_to_string(&json).unwrap().contains("\"work\""));
         assert_eq!(a.written.get(&uid), Some(&ed.layer().unwrap().ds.generation()));
-        // Written already: nothing to do until the data changes.
         a.last_run -= every();
         let _ = a.tick(&ed, true);
         assert!(a.running.is_none());
-        // A layer saved while its write was on the way leaves no file.
         a.written.clear();
         a.last_run -= every();
         let _ = a.tick(&ed, true);

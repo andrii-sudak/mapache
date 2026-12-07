@@ -1,40 +1,22 @@
-//! Coverage gaps: places where something is probably not mapped yet,
-//! found by simple rules. Each is a place to check, never an issue: a
-//! residential area may have no buildings on purpose, a reference layer
-//! may be out of date. Nothing is added or changed.
-
 use mapache_core::geodesy::{grown, segment_distance};
 use mapache_core::{BBox, DataSet, LatLon, Prim};
 use mapache_io::vector::{Feature, Geometry};
 use mapache_mod_ontology::spatial;
 
-/// The rules.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heuristic {
-    /// `landuse=residential` areas with no building in them.
     EmptyResidential,
-    /// Buildings without an address (on them or on a point inside),
-    /// within `within` metres of a named street.
     BuildingsWithoutAddress { within: f64 },
-    /// Named streets with no address within `within` metres.
     StreetsWithoutAddresses { within: f64 },
-    /// Streets with a side nothing says of: no sidewalk tag for it and
-    /// no sidewalk drawn along it (as the sidewalks module reads both).
     StreetsWithoutSidewalks,
-    /// Features of a reference layer with no OSM object matching `query`
-    /// within `within` metres (inside, for areas).
     Reference { layer: usize, query: String, within: f64 },
 }
 
-/// A place to check.
 #[derive(Clone, Debug)]
 pub struct Candidate {
-    /// Where to look.
     pub at: LatLon,
     pub bbox: BBox,
-    /// The OSM objects it is about (none for a reference feature).
     pub prims: Vec<Prim>,
-    /// The reference feature (layer, feature), for a comparison.
     pub feature: Option<(usize, usize)>,
 }
 
@@ -54,7 +36,6 @@ fn candidate(ds: &DataSet, p: Prim) -> Option<Candidate> {
     Some(Candidate { at: ds.point_of(p)?, bbox: spatial::bbox(ds, p)?, prims: vec![p], feature: None })
 }
 
-/// A reference feature's segments (points as zero-length ones).
 fn feature_segments(f: &Feature) -> Vec<(LatLon, LatLon)> {
     let mut v = Vec::new();
     for g in &f.parts {
@@ -80,9 +61,6 @@ fn feature_bbox(f: &Feature) -> Option<BBox> {
     Some(b).filter(|b| !b.is_empty())
 }
 
-/// Whether an OSM object answers a reference feature: for an area, an
-/// object whose place is inside it; for anything, an object whose shape
-/// comes within `within` metres.
 fn answers(ds: &DataSet, f: &Feature, p: Prim, within: f64) -> bool {
     if let Some(q) = ds.point_of(p)
         && f.contains(q)
@@ -95,15 +73,10 @@ fn answers(ds: &DataSet, f: &Feature, p: Prim, within: f64) -> bool {
     if pts.iter().any(|&q| near_pt(q)) {
         return true;
     }
-    // The feature's points near the object's segments (a long way past a
-    // small point feature).
     let own: Vec<(LatLon, LatLon)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
     segs.iter().any(|&(a, _)| own.iter().any(|&(c, d)| segment_distance(a, c, d) <= within))
 }
 
-/// Places to check among `objects`; for a reference comparison, the
-/// layer's features that touch the box of `objects` (outside it, the data
-/// says nothing either way).
 pub fn find(ds: &DataSet, objects: &[Prim], h: &Heuristic, references: &[mapache_editor::ReferenceLayer]) -> Result<Vec<Candidate>, String> {
     let mut out = Vec::new();
     match h {
@@ -118,7 +91,6 @@ pub fn find(ds: &DataSet, objects: &[Prim], h: &Heuristic, references: &[mapache
         }
         Heuristic::BuildingsWithoutAddress { within } => {
             for &p in objects.iter().filter(|&&p| is_building(ds, p) && !has_address(ds, p)) {
-                // An address point inside counts.
                 let Some(b) = spatial::bbox(ds, p) else { continue };
                 if matches!(p, Prim::Way(_) | Prim::Relation(_)) && ds.nodes_in(&b).into_iter().any(|n| has_address(ds, Prim::Node(n)) && spatial::contains(ds, p, ds.coord(n))) {
                     continue;
@@ -182,7 +154,6 @@ mod tests {
     use super::*;
     use mapache_core::NodeIdx;
 
-    /// The core test builder, with ways made from their points.
     struct B(mapache_core::testkit::Builder);
     impl B {
         fn node(&mut self, lat: f64, lon: f64, tags: &[(&str, &str)]) -> NodeIdx {
@@ -207,8 +178,6 @@ mod tests {
         let empty = b.way(&square(40.0, -3.0, 0.002), true, &[("landuse", "residential")]);
         let built = b.way(&square(40.01, -3.0, 0.002), true, &[("landuse", "residential")]);
         b.way(&square(40.0105, -2.9995, 0.0002), true, &[("building", "yes")]);
-        // A named street with a building beside it, one with an address
-        // point inside, and a far one.
         let street = b.way(&[(40.02, -3.0), (40.02, -2.998)], false, &[("highway", "residential"), ("name", "Mayor")]);
         let bare = b.way(&square(40.0201, -2.9995, 0.0001), true, &[("building", "house")]);
         let with_point = b.way(&square(40.0201, -2.9990, 0.0001), true, &[("building", "house")]);
@@ -238,11 +207,9 @@ mod tests {
         let bare = street(&mut b, 40.00, &[]);
         let _tagged = street(&mut b, 40.01, &[("sidewalk", "both")]);
         let one_side = street(&mut b, 40.02, &[("sidewalk:left", "yes")]);
-        // Nothing tagged, a sidewalk drawn along each side (~6 m away).
         let _drawn = street(&mut b, 40.03, &[]);
         b.way(&[(40.030055, -3.0), (40.030055, -2.998)], false, &[("highway", "footway"), ("footway", "sidewalk")]);
         b.way(&[(40.029945, -3.0), (40.029945, -2.998)], false, &[("highway", "footway"), ("footway", "sidewalk")]);
-        // A driveway isn't expected to have sidewalks.
         b.way(&[(40.04, -3.0), (40.04, -2.998)], false, &[("highway", "service")]);
         b.0.ds.finish_load();
         let ds = &b.0.ds;
@@ -255,7 +222,6 @@ mod tests {
     fn reference_layer() {
         let mut b = B(mapache_core::testkit::Builder::new());
         b.way(&square(40.0, -3.0, 0.0002), true, &[("building", "yes")]);
-        // Something mapped up to the second footprint, so the data covers it.
         b.way(&[(40.0, -3.001), (40.012, -3.001)], false, &[("highway", "residential")]);
         b.0.ds.finish_load();
         let poly = |lat: f64, lon: f64| Feature { parts: vec![Geometry::Polygon(vec![square(lat, lon, 0.0002).into_iter().map(|(a, b)| LatLon::from_degrees(a, b)).collect()])], properties: vec![] };

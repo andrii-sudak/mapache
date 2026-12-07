@@ -1,15 +1,3 @@
-//! Uploading changes: open a changeset, send the osmChange as diff
-//! uploads, close the changeset, and return the server's id mapping.
-//!
-//! Up to [`PART`] changes go in one diff upload, which the server applies
-//! whole or not at all, so a failure leaves the local data as it was
-//! (ready to retry or to fix a conflict). More go in parts of that size,
-//! as JOSM does: the ids the server gives new objects in one part are
-//! written into the next, and a changeset holds at most [`MAX_CHANGESET`]
-//! changes, so larger uploads open more. If a part fails, the parts
-//! before it are on the server: their results come back with the error,
-//! to be applied, and the rest stays pending.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -18,7 +6,6 @@ use mapache_core::{Changes, DataSet, UploadResult};
 use crate::osm_auth::{authed_agent, Server};
 use crate::osm_xml::esc;
 
-/// Changeset tags: comment, source, created_by…
 pub type Tags = Vec<(String, String)>;
 
 pub fn changeset_xml(tags: &Tags) -> String {
@@ -30,9 +17,6 @@ pub fn changeset_xml(tags: &Tags) -> String {
     s
 }
 
-/// The tags every changeset carries besides the user's.
-/// `base` with `extra` tags added; an extra tag with a key `base` has
-/// replaces it, one with an empty key or value is left out.
 pub fn with_extra(mut base: Tags, extra: &[(String, String)]) -> Tags {
     for (k, v) in extra {
         let (k, v) = (k.trim(), v.trim());
@@ -47,9 +31,6 @@ pub fn with_extra(mut base: Tags, extra: &[(String, String)]) -> Tags {
     base
 }
 
-/// The changeset's tags: who made it, the comment, the source if any,
-/// and `review_requested=yes` when the mapper asks for a review (as JOSM's
-/// "I would like someone to review my edits").
 pub fn default_tags(comment: &str, source: &str, review: bool) -> Tags {
     let mut t = vec![("created_by".to_string(), format!("Mapache {}", crate::api::version())), ("comment".to_string(), comment.trim().to_string())];
     if !source.trim().is_empty() {
@@ -67,14 +48,10 @@ struct Client<'a> {
     agent: ureq::Agent,
 }
 
-/// A refusal from the API, with what to do about it.
 fn explain(status: u16, body: &str) -> String {
     let body = body.trim().chars().take(400).collect::<String>();
     match status {
         401 | 403 => format!("the server refused the sign-in ({status}): sign in again. {body}"),
-        // The API's 409s are version conflicts, except this one ("The
-        // changeset 123 was closed at …"): nothing to resolve, so it must
-        // not start with "conflict" (the app then checks for conflicts).
         409 if body.contains("was closed at") => format!("the changeset was closed on the server (open too long, or full); upload again to use a new one. ({body})"),
         409 => format!("conflict: someone else changed these objects since you downloaded them; resolve the conflicts and upload again. ({body})"),
         412 => format!("the data refers to objects that are missing or still used elsewhere: {body}"),
@@ -84,8 +61,6 @@ fn explain(status: u16, body: &str) -> String {
 }
 
 impl Client<'_> {
-    /// The status and body of the answer; Err when there was none (the
-    /// request may or may not have reached the server).
     fn send_status(&self, method: &str, path: &str, body: Option<String>) -> Result<(u16, String), String> {
         let url = format!("{}{path}", self.server.api());
         let auth = format!("Bearer {}", self.token);
@@ -119,13 +94,6 @@ impl Client<'_> {
         }
     }
 
-    /// Send one part of the upload. When its answer is lost (a timeout, a
-    /// dropped connection, an unreadable answer) the server may have
-    /// applied it all the same (a diff upload is all or nothing): what the
-    /// changeset holds tells, and gives the results back; sending it again
-    /// otherwise would create its new objects twice. When that can't be
-    /// told, the error is `Unsure`: no upload may follow until it is
-    /// checked ([`check`]).
     fn upload_part(&self, changeset: u64, xml: String, known: &[(mapache_core::OsmType, i64)]) -> Result<Vec<UploadResult>, PartError> {
         let path = format!("/changeset/{changeset}/upload");
         let lost = match self.send_status("POST", &path, Some(xml.clone())) {
@@ -146,26 +114,17 @@ impl Client<'_> {
 
 enum PartError {
     Failed(String),
-    /// The answer was lost and the changeset doesn't tell.
     Unsure(String),
 }
 
-/// An upload part whose fate isn't known: sent to `changeset` on the
-/// server at `server` (its web address), its answer lost, and the
-/// changeset's content not telling whether it took it. Kept until checked
-/// ([`check`]): uploading again meanwhile may create objects twice.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Unsure {
     pub server: String,
     pub changeset: u64,
-    /// The osmChange sent.
     pub sent: String,
-    /// Ids the server gave new objects in earlier parts ("n9001").
     pub known: Vec<String>,
 }
 
-/// Look at an unsure part's changeset again: whether it took the part
-/// (with the results to apply), didn't, or still can't be told.
 pub fn check(server: &Server, token: &str, u: &Unsure) -> Result<crate::osmchange::Recovered, String> {
     let c = Client { server, token, agent: authed_agent() };
     let known: Vec<_> = u.known.iter().filter_map(|s| s.parse::<mapache_core::OsmId>().ok()).map(|o| (o.kind, o.id)).collect();
@@ -173,40 +132,24 @@ pub fn check(server: &Server, token: &str, u: &Unsure) -> Result<crate::osmchang
     crate::osmchange::recover(&u.sent, &held, &known)
 }
 
-/// Changes sent in one diff upload; more are sent in parts this size.
 pub const PART: usize = 1000;
 
-/// Changes the OSM API takes in one changeset (its capabilities'
-/// `changesets maximum_elements`).
 pub const MAX_CHANGESET: usize = 10_000;
 
-/// What happened, for the record and for applying to the data.
 #[derive(Debug)]
 pub struct Uploaded {
-    /// The changesets used, in order (more than one past [`MAX_CHANGESET`]).
     pub changesets: Vec<u64>,
-    /// The server's answer for everything it took: apply it even when
-    /// `error` says the upload stopped halfway.
     pub results: Vec<UploadResult>,
-    /// Why the upload stopped before the end; the changes not in
-    /// `results` are still to upload.
     pub error: Option<String>,
-    /// The part it stopped at, when its fate isn't known: keep it, and
-    /// refuse uploads until it is checked.
     pub unsure: Option<Unsure>,
 }
 
-/// Where an upload goes: a new changeset (the default), or one of the
-/// mapper's that is still open, with how many changes it has already;
-/// and whether to leave the (last) changeset open afterwards, to add more
-/// to it later.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Target {
     pub into: Option<(u64, usize)>,
     pub keep_open: bool,
 }
 
-/// Upload all changes. Blocks; run it off the UI thread.
 pub fn upload(server: &Server, token: &str, ds: &DataSet, changes: &Changes, tags: &Tags, target: Target) -> Result<Uploaded, String> {
     if changes.is_empty() {
         return Err("nothing to upload".into());
@@ -214,8 +157,6 @@ pub fn upload(server: &Server, token: &str, ds: &DataSet, changes: &Changes, tag
     upload_prepared(server, token, &prepare(ds, changes), tags, target, &mut |_, _| {})
 }
 
-/// The osmChange to send, taken from the data now (cheap, needs it) so
-/// the network part can run on another thread without it.
 pub struct Prepared(Vec<crate::osmchange::Element>);
 
 impl Prepared {
@@ -231,9 +172,6 @@ pub fn prepare(ds: &DataSet, changes: &Changes) -> Prepared {
     Prepared(crate::osmchange::elements(ds, changes))
 }
 
-/// Network part of an upload. `progress` hears (changes sent, total)
-/// after each part. An error before anything was applied is an `Err`;
-/// one after is in [`Uploaded::error`], with the results so far.
 pub fn upload_prepared(server: &Server, token: &str, osc: &Prepared, tags: &Tags, target: Target, progress: &mut dyn FnMut(usize, usize)) -> Result<Uploaded, String> {
     upload_in_parts(server, token, osc, tags, target, PART, MAX_CHANGESET, progress)
 }
@@ -244,16 +182,11 @@ fn upload_in_parts(server: &Server, token: &str, osc: &Prepared, tags: &Tags, ta
     let elements = &osc.0;
     let total = elements.len();
     let mut up = Uploaded { changesets: Vec::new(), results: Vec::new(), error: None, unsure: None };
-    // New objects' ids from earlier parts, to write in later ones.
     let mut ids: HashMap<(mapache_core::OsmType, i64), i64> = HashMap::new();
-    // An error before anything was applied is an Err, unless a part's
-    // fate is unknown: that must reach the caller to be kept.
     let stop = |mut up: Uploaded, e: String| if up.results.is_empty() && up.unsure.is_none() { Err(e) } else { up.error = Some(e); Ok(up) };
     let mut start = 0;
     let mut into = target.into;
     while start < total {
-        // An open changeset of the mapper's first (with the room it has
-        // left), then new ones.
         let (id, room, created) = match into.take() {
             Some((id, used)) if used < max_changeset => (id, max_changeset - used, false),
             _ => match c.send("PUT", "/changeset/create", Some(changeset_xml(tags))).and_then(|t| t.trim().parse().map_err(|_| "the server did not return a changeset id".to_string())) {
@@ -290,10 +223,6 @@ fn upload_in_parts(server: &Server, token: &str, osc: &Prepared, tags: &Tags, ta
                             e
                         }
                     };
-                    // Close one opened here even when the upload failed, so
-                    // it doesn't linger open for an hour (a failed close is
-                    // harmless: it times out); the mapper's own open one,
-                    // or one to keep open, stays.
                     if created && !target.keep_open {
                         let _ = c.send("PUT", &format!("/changeset/{id}/close"), None);
                     }
@@ -301,7 +230,6 @@ fn upload_in_parts(server: &Server, token: &str, osc: &Prepared, tags: &Tags, ta
                 }
             }
         }
-        // The last one stays open when asked (to add more to it later).
         if !(target.keep_open && start >= total) {
             let _ = c.send("PUT", &format!("/changeset/{id}/close"), None);
         }
@@ -309,7 +237,6 @@ fn upload_in_parts(server: &Server, token: &str, osc: &Prepared, tags: &Tags, ta
     Ok(up)
 }
 
-/// Seconds the UI should allow a large upload before giving up.
 pub const TIMEOUT: Duration = Duration::from_secs(600);
 
 #[cfg(test)]
@@ -325,14 +252,12 @@ pub(crate) mod tests {
         assert!(!changeset_xml(&default_tags("x", " ", false)).contains("source"));
         assert!(!changeset_xml(&default_tags("x", "", false)).contains("review_requested"));
         assert!(changeset_xml(&default_tags("x", "", true)).contains(r#"<tag k="review_requested" v="yes"/>"#));
-        // Extra tags: added, replacing one with the same key, blanks left out.
         let t = with_extra(default_tags("x", "survey", false), &[("hashtags".into(), "#maptime".into()), ("source".into(), "Esri".into()), ("".into(), "v".into()), ("k".into(), " ".into())]);
         assert_eq!(t.iter().filter(|(k, _)| k == "source").map(|(_, v)| v.as_str()).collect::<Vec<_>>(), ["Esri"]);
         assert!(t.contains(&("hashtags".into(), "#maptime".into())));
         assert_eq!(t.len(), 4);
     }
 
-    /// A fake API on localhost answering create, upload and close.
     pub(crate) fn fake_api(answers: Vec<(u16, String)>) -> (Server, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -358,8 +283,6 @@ pub(crate) mod tests {
                 let mut b = vec![0; len];
                 r.read_exact(&mut b).unwrap();
                 seen.push(format!("{}\n{}", line.trim(), String::from_utf8_lossy(&b)));
-                // Status 0: the request is read, the connection dropped
-                // without an answer (a lost upload answer).
                 if status == 0 {
                     continue;
                 }
@@ -398,7 +321,6 @@ pub(crate) mod tests {
     #[test]
     fn a_lost_answer_is_recovered_from_the_changeset() {
         use mapache_core::{LatLon, Prim};
-        // A new bench and a new way through it and node 5 (modified).
         let mut ds = DataSet::new();
         let five = ds.load_node(mapache_core::Meta { id: 5, version: 3, ..Default::default() }, Default::default(), LatLon::from_degrees(1.0, 2.001));
         ds.finish_load();
@@ -410,8 +332,6 @@ pub(crate) mod tests {
         ds.apply_all(vec![ds.create_edit(Prim::Way(w)), mapache_core::Edit::WayNodes { way: w, nodes: vec![n, five] }]);
         ds.apply_all(vec![mapache_core::Edit::Coord { node: five, coord: LatLon::from_degrees(1.0, 2.002) }]);
 
-        // What the changeset holds: another mapper's node with the same
-        // tags elsewhere is not ours.
         let held = r#"<osmChange version="0.6"><create>
             <node id="900" version="1" lat="3" lon="4" changeset="42"><tag k="amenity" v="bench"/></node>
             <node id="901" version="1" lat="1.0000000" lon="2.0000000" changeset="42"><tag k="amenity" v="bench"/></node>
@@ -427,7 +347,6 @@ pub(crate) mod tests {
 
         let seen = h.join().unwrap();
         assert!(seen[2].starts_with("GET /api/0.6/changeset/42/download"), "{}", seen[2]);
-        // Not there: safe to retry, said as the plain error.
         let (server, _h) = fake_api(vec![(200, "43".into()), (0, String::new()), (200, "<osmChange version=\"0.6\"/>".into()), (200, String::new())]);
         let mut ds2 = DataSet::new();
         let m = ds2.alloc_node(LatLon::from_degrees(1.0, 2.0));
@@ -436,8 +355,6 @@ pub(crate) mod tests {
         assert!(!err.contains("isn't known"), "{err}");
     }
 
-    /// The changeset holds something like the part, not all of it: the
-    /// upload stops with the part kept as unsure, and a later check tells.
     #[test]
     fn a_lost_answer_that_cant_be_told_is_kept() {
         use mapache_core::{LatLon, Prim};
@@ -446,7 +363,6 @@ pub(crate) mod tests {
             let n = ds.alloc_node(LatLon::from_degrees(1.0, lon));
             ds.apply_all(vec![ds.create_edit(Prim::Node(n))]);
         }
-        // One of the two new nodes is there: can't tell.
         let half = r#"<osmChange version="0.6"><create><node id="901" version="1" lat="1.0000000" lon="2.0000000" changeset="42"/></create></osmChange>"#;
         let (server, h) = fake_api(vec![(200, "42".into()), (0, String::new()), (200, half.into()), (200, String::new())]);
         let up = upload(&server, "T", &ds, &ds.changes(), &default_tags("x", "", false), Target::default()).unwrap();
@@ -455,7 +371,6 @@ pub(crate) mod tests {
         assert_eq!((u.changeset, u.server.as_str()), (42, server.web.as_str()));
         assert!(u.sent.contains("<create>"));
         h.join().unwrap();
-        // Checked later: the whole part is there now.
         let all = r#"<osmChange version="0.6"><create><node id="901" version="1" lat="1.0000000" lon="2.0000000" changeset="42"/><node id="902" version="1" lat="1.0000000" lon="2.1000000" changeset="42"/></create></osmChange>"#;
         let (server2, _h) = fake_api(vec![(200, all.into())]);
         match check(&server2, "T", &u).unwrap() {
@@ -476,9 +391,6 @@ pub(crate) mod tests {
         assert!(!ds.changes().is_empty(), "local data untouched");
     }
 
-    /// Five new nodes and a way through them, uploaded two at a time with
-    /// changesets of four: later parts use the ids earlier ones got, and a
-    /// second changeset opens.
     #[test]
     fn large_uploads_go_in_parts() {
         use mapache_core::{Edit, LatLon, Prim};
@@ -522,8 +434,6 @@ pub(crate) mod tests {
         assert_eq!(ds.find_way(200), Some(w));
     }
 
-    /// A part refused after others went through: their results come back
-    /// with the error, the rest stays to upload.
     #[test]
     fn a_failed_part_keeps_what_went_through() {
         use mapache_core::{LatLon, Prim};
@@ -544,8 +454,6 @@ pub(crate) mod tests {
         assert!(h.join().unwrap()[3].starts_with("PUT /api/0.6/changeset/5/close"));
     }
 
-    /// Into an open changeset with room for one more: no create; the next
-    /// part opens a new one, which stays open as asked.
     #[test]
     fn into_an_open_changeset_and_left_open() {
         use mapache_core::{LatLon, Prim};

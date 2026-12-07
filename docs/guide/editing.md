@@ -21,6 +21,33 @@ coordinates (`19.43, -99.13`), tag queries (`highway=residential name~mayor`)
 and ids (`w123`, or an openstreetmap.org address; one not loaded opens
 **Download Objects** with it).
 
+### Tag queries
+
+The same language selects in the command bar, in **Select by tags**, in
+the map filters, in your own rules and in a pack's conditions. Terms
+separated by spaces must all hold; ` | ` or `OR` between them are
+alternatives.
+
+| Term | Matches |
+| --- | --- |
+| `building`, `-name` | has the key / lacks it |
+| `highway=residential`, `highway=*` | that value / any value |
+| `highway=footway\|path` | one of these values |
+| `name!=Main`, `name~main` | another value or none / a value containing it (any case) |
+| `surface!=asphalt\|concrete` | none of these values, or no value |
+| `name!~main`, `ref!~/^A/` | no value containing it / matching it (or no value) |
+| `ref~/^A-?\d+$/`, `ref~/^a/i` | a value matching a regular expression (`i`: any case) |
+| `maxspeed>100`, `width<=1.2m`, `\|incline\|>8%` | numbers compared, in the unit written (no space before it) |
+| `type:way`, `closed`, `untagged` | a kind of object / a closed way / no tags at all |
+| `only:type,name` | no keys but these |
+| `in:way`, `in:relation`, `in:type=route`, `-in:way` | a node of a way / a member of a relation (of one where that holds) / not so |
+| `modified`, `new` | edited here / created here |
+
+Values with spaces go in quotes (`name="Main Street"`); a quoted value
+is taken as it is (`turn:lanes="left|through"` is one value). A regular
+expression may hold spaces (`name~/  /` finds double spaces): it ends at
+a `/` followed by a space or the end.
+
 ## Selecting and moving around
 
 | Gesture | Effect |
@@ -31,6 +58,7 @@ and ids (`w123`, or an openstreetmap.org address; one not loaded opens
 | ⇧ + drag / Alt + drag (⌥ on macOS) on empty | Box select adding to the selection / lasso select |
 | Right or middle drag, Space + drag, arrow keys | Pan |
 | Wheel, two-finger scroll, pinch | Zoom at the cursor (two fingers can pan instead, see below) |
+| + / − (= too) | Zoom in / out one level on the middle of the map |
 | F / Home / Z | Frame the selection / all data / a rectangle you drag |
 | Right click | Radial menu with the tools for what is under the pointer (a tool's name shows beside it; a click elsewhere, moving the map or Esc closes it) |
 
@@ -41,6 +69,12 @@ still selects. Two fingers on a trackpad can move the map too, instead of
 zooming; then you zoom by pinching, or with Ctrl / ⌘ + scroll. The first time
 two fingers zoom the map, Mapache offers this at the bottom of the map. Without
 data, or with the layer hidden, a drag always moves the map.
+
+Scrolling moves or zooms the map the way your system scrolls (on macOS,
+System Settings > Trackpad > Natural scrolling). **Reverse the direction
+on the map**, in the same place, turns it the other way for the map
+alone, with two fingers, a wheel or Ctrl / ⌘ + scroll; pinching isn't
+reversed.
 
 ## Drawing
 
@@ -103,8 +137,11 @@ data, or with the layer hidden, a drag always moves the map.
 
 **Copy and paste:** Ctrl+C / ⌘C copies the selected objects and their tags;
 Ctrl+V / ⌘V pastes them as new objects at the pointer, Ctrl+Alt+V / ⌥⌘V where
-they were (to move data between layers), Ctrl+⇧+V / ⇧⌘V only the tags onto the
-selection.
+they were (to move data between layers). Ctrl+⇧+C / ⇧⌘C copies only the tags
+(those the selected objects share), and Ctrl+⇧+V / ⇧⌘V pastes them onto the
+selection; the Tags section has a button for each. Tags copied in another
+program as `key=value` lines paste the same way. Pasting adds the tags and
+replaces the value of a key the object already has; it removes none.
 
 ## Tools
 
@@ -123,7 +160,10 @@ selection.
   outline. If the merge would do more than add tags (values that change,
   another type, new issues from the active validation rules around it), it
   asks first. A point or a way can be merged; a node of a way or a relation
-  can't, but anything can be merged into.
+  can't, but anything can be merged into. A point already on
+  openstreetmap.org merged into a newly drawn outline isn't deleted: it
+  becomes the outline's corner nearest to it, without its tags, so its
+  history goes on.
 
 They are in the tool column, the radial menu, the Tools menu and Ctrl+K / ⌘K.
 Those with settings run at once with the last values; the **Adjust** panel
@@ -158,6 +198,9 @@ under the scale bar changes them and redoes the tool live.
   go through it (Shift to select along), Alt / ⌥ + arrows move the
   selected members, Ctrl+Alt / ⌥⌘ + arrows to the top or the bottom,
   Delete removes them, Enter edits the role and Esc clears the selection.
+- To reorder, drag a member in the list to where it goes (a line shows
+  where); dragging one of the selected members moves them all, together.
+  Near the panel's edge the list scrolls; Esc cancels.
 - To build a relation on the map, turn on the pointer button in the
   Members header: each click on an object adds it and each click on a
   member takes it out. A new member goes after the member picked in the

@@ -1,13 +1,3 @@
-//! Just enough map projection support for reference layers and imagery:
-//! the projected coordinate systems found in most shapefiles (given by
-//! their `.prj`, ESRI WKT) and WMS servers (by EPSG code), both ways:
-//! projected meters ↔ WGS84 degrees.
-//!
-//! Supported: geographic (lat/lon), Web Mercator, Transverse Mercator
-//! (all UTM zones and many national grids) and Lambert Conformal Conic
-//! 2SP/1SP (e.g. INEGI's Mexico LCC). Datums are treated as WGS84, which
-//! is right within ~1 m for WGS84/NAD83/ITRF/SIRGAS; others are refused.
-
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,11 +19,9 @@ pub struct Params {
     pub fn_: f64,
     pub sp1: f64,
     pub sp2: f64,
-    /// Meters per unit of the projected coordinates.
     pub unit: f64,
 }
 
-/// `NAME["text",num,num...]` entries anywhere in a WKT string.
 fn entries<'a>(wkt: &'a str, name: &str) -> Vec<(String, Vec<f64>)> {
     let mut out = Vec::new();
     let upper = wkt.to_ascii_uppercase();
@@ -59,7 +47,6 @@ fn param(wkt: &str, names: &[&str]) -> Option<f64> {
     })
 }
 
-/// Parse an ESRI/OGC WKT coordinate system.
 pub fn parse_wkt(wkt: &str) -> Result<Crs, String> {
     let up = wkt.to_ascii_uppercase();
     if up.contains("1927") || up.contains("ED50") || up.contains("_1950") {
@@ -71,7 +58,6 @@ pub fn parse_wkt(wkt: &str) -> Result<Crs, String> {
     let projection = entries(wkt, "PROJECTION").first().map(|(n, _)| n.to_ascii_lowercase()).unwrap_or_default();
     let spheroid = entries(wkt, "SPHEROID").into_iter().next().or_else(|| entries(wkt, "ELLIPSOID").into_iter().next());
     let (a, inv_f) = spheroid.map(|(_, v)| (v.first().copied().unwrap_or(6_378_137.0), v.get(1).copied().unwrap_or(298.257_223_563))).unwrap_or((6_378_137.0, 298.257_223_563));
-    // The projected unit is the last UNIT in a PROJCS.
     let unit = entries(wkt, "UNIT").last().and_then(|(_, v)| v.first().copied()).unwrap_or(1.0);
     let p = Params {
         a,
@@ -96,7 +82,6 @@ pub fn parse_wkt(wkt: &str) -> Result<Crs, String> {
     }
 }
 
-/// GRS 1980 (ETRS89, NAD83, ITRF, SIRGAS, GDA…): as WGS84 within a meter.
 const GRS80: (f64, f64) = (6_378_137.0, 298.257_222_101);
 const WGS84: (f64, f64) = (6_378_137.0, 298.257_223_563);
 
@@ -104,7 +89,6 @@ fn tm(e: (f64, f64), lon0: f64, k0: f64, fe: f64, fn_: f64) -> Crs {
     Crs::TransverseMercator(Params { a: e.0, inv_f: e.1, lat0: 0.0, lon0, k0, fe, fn_, sp1: f64::NAN, sp2: f64::NAN, unit: 1.0 })
 }
 
-/// UTM zone `z` (north, or south with its 10 000 km false northing).
 fn utm(e: (f64, f64), z: u32, south: bool) -> Crs {
     tm(e, z as f64 * 6.0 - 183.0, 0.9996, 500_000.0, if south { 10_000_000.0 } else { 0.0 })
 }
@@ -113,10 +97,6 @@ fn lcc(e: (f64, f64), lat0: f64, lon0: f64, sp1: f64, sp2: f64, fe: f64, fn_: f6
     Crs::LambertConic(Params { a: e.0, inv_f: e.1, lat0, lon0, k0: 1.0, fe, fn_, sp1, sp2, unit: 1.0 })
 }
 
-/// A coordinate system by its EPSG code ("EPSG:25830", "CRS:84", or the
-/// number), for the ones WMS servers commonly offer: geographic, Web
-/// Mercator, UTM (WGS84, ETRS89, NAD83, Mexico ITRF2008, GDA), and some
-/// national grids. None when not supported (or on an old datum).
 pub fn from_epsg(code: &str) -> Option<Crs> {
     let c = code.trim().to_ascii_uppercase();
     if c == "CRS:84" || c == "OGC:CRS84" {
@@ -124,21 +104,16 @@ pub fn from_epsg(code: &str) -> Option<Crs> {
     }
     let n: u32 = c.strip_prefix("EPSG:").unwrap_or(&c).parse().ok()?;
     Some(match n {
-        // Geographic: WGS84, ETRS89, NAD83, SIRGAS 2000, Mexico ITRF2008,
-        // GDA94, GDA2020, NZGD2000, RGF93, SWEREF99.
         4326 | 4258 | 4269 | 4674 | 6365 | 4283 | 7844 | 4167 | 4171 | 4619 => Crs::Geographic,
         3857 | 900913 | 3785 | 102100 | 102113 => Crs::WebMercator,
         32601..=32660 => utm(WGS84, n - 32600, false),
         32701..=32760 => utm(WGS84, n - 32700, true),
         25828..=25838 => utm(GRS80, n - 25800, false),
         26901..=26923 => utm(GRS80, n - 26900, false),
-        // Mexico ITRF2008 / UTM zones 11N–16N, and its LCC (INEGI).
         6366..=6371 => utm(GRS80, n - 6355, false),
         6372 => lcc(GRS80, 12.0, -102.0, 17.5, 29.5, 2_500_000.0, 0.0),
-        // GDA94 / MGA zones 48–58, GDA2020 / MGA zones 46–59.
         28348..=28358 => utm(GRS80, n - 28300, true),
         7846..=7859 => utm(GRS80, n - 7800, true),
-        // RGF93 / Lambert-93 (France), SWEREF99 TM, NZTM2000.
         2154 => lcc(GRS80, 46.5, 3.0, 49.0, 44.0, 700_000.0, 6_600_000.0),
         3006 => tm(GRS80, 15.0, 0.9996, 500_000.0, 0.0),
         2193 => tm(GRS80, 173.0, 0.9996, 1_600_000.0, 10_000_000.0),
@@ -147,7 +122,6 @@ pub fn from_epsg(code: &str) -> Option<Crs> {
 }
 
 impl Crs {
-    /// (lat, lon) degrees → projected (x, y) in layer units.
     pub fn from_latlon(&self, lat: f64, lon: f64) -> (f64, f64) {
         match self {
             Crs::Geographic => (lon, lat),
@@ -166,7 +140,6 @@ impl Crs {
         }
     }
 
-    /// Projected (x, y) in layer units → (lat, lon) degrees.
     pub fn to_latlon(&self, x: f64, y: f64) -> (f64, f64) {
         match self {
             Crs::Geographic => (y, x),
@@ -182,7 +155,6 @@ fn eccentricity_sq(p: &Params) -> f64 {
     2.0 * f - f * f
 }
 
-/// Meridian arc length (Snyder 3-21).
 fn meridian(a: f64, e2: f64, phi: f64) -> f64 {
     let (e4, e6) = (e2 * e2, e2 * e2 * e2);
     a * ((1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0) * phi
@@ -191,7 +163,6 @@ fn meridian(a: f64, e2: f64, phi: f64) -> f64 {
         - (35.0 * e6 / 3072.0) * (6.0 * phi).sin())
 }
 
-/// Transverse Mercator inverse (Snyder 8-18 .. 8-25).
 fn tm_inverse(p: &Params, x: f64, y: f64) -> (f64, f64) {
     let (a, k0) = (p.a, p.k0);
     let e2 = eccentricity_sq(p);
@@ -221,7 +192,6 @@ fn tm_inverse(p: &Params, x: f64, y: f64) -> (f64, f64) {
     (lat.to_degrees(), lon.to_degrees())
 }
 
-/// Transverse Mercator forward (Snyder 8-5 .. 8-10).
 fn tm_forward(p: &Params, lat: f64, lon: f64) -> (f64, f64) {
     let (a, k0) = (p.a, p.k0);
     let e2 = eccentricity_sq(p);
@@ -238,7 +208,6 @@ fn tm_forward(p: &Params, lat: f64, lon: f64) -> (f64, f64) {
     (x, y)
 }
 
-/// The constants of a Lambert Conformal Conic: n, F, ρ0, k0 and t(φ).
 fn lcc_setup(p: &Params) -> (f64, f64, f64, f64, impl Fn(f64) -> f64) {
     let e2 = eccentricity_sq(p);
     let e = e2.sqrt();
@@ -253,7 +222,6 @@ fn lcc_setup(p: &Params) -> (f64, f64, f64, f64, impl Fn(f64) -> f64) {
     (n, f, rho0, k0, t)
 }
 
-/// Lambert Conformal Conic forward (Snyder 15-1 .. 15-4).
 fn lcc_forward(p: &Params, lat: f64, lon: f64) -> (f64, f64) {
     let (n, f, rho0, k0, t) = lcc_setup(p);
     let rho = p.a * k0 * f * t(lat.to_radians()).powf(n);
@@ -261,8 +229,6 @@ fn lcc_forward(p: &Params, lat: f64, lon: f64) -> (f64, f64) {
     (rho * theta.sin() + p.fe, rho0 - rho * theta.cos() + p.fn_)
 }
 
-/// Lambert Conformal Conic inverse (Snyder 15-*), 2SP, or 1SP when the
-/// standard parallels are missing.
 fn lcc_inverse(p: &Params, x: f64, y: f64) -> (f64, f64) {
     let e2 = eccentricity_sq(p);
     let e = e2.sqrt();
@@ -294,12 +260,10 @@ mod tests {
 
     const UTM14N: &str = r#"PROJCS["WGS_1984_UTM_Zone_14N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-99.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]"#;
 
-    // INEGI's "Mexico ITRF2008 / LCC" (EPSG:6372).
     const MX_LCC: &str = r#"PROJCS["MEXICO_ITRF_2008_LCC",GEOGCS["GCS_ITRF_2008",DATUM["D_ITRF_2008",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic"],PARAMETER["False_Easting",2500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-102.0],PARAMETER["Standard_Parallel_1",17.5],PARAMETER["Standard_Parallel_2",29.5],PARAMETER["Latitude_Of_Origin",12.0],UNIT["Meter",1.0]]"#;
 
     #[test]
     fn utm_inverse_matches_reference() {
-        // Reference from PROJ: `cs2cs EPSG:4326 EPSG:32614` of 19.4326, -99.1332.
         let crs = parse_wkt(UTM14N).unwrap();
         let (lat, lon) = crs.to_latlon(486_017.3309, 2_148_700.2198);
         assert!((lat - 19.4326).abs() < 1e-7 && (lon + 99.1332).abs() < 1e-7, "{lat} {lon}");
@@ -307,23 +271,19 @@ mod tests {
 
     #[test]
     fn lcc_inverse_matches_reference() {
-        // At the projection origin the inverse must give (lat0, lon0).
         let crs = parse_wkt(MX_LCC).unwrap();
         let (lat, lon) = crs.to_latlon(2_500_000.0, 0.0);
         assert!((lat - 12.0).abs() < 1e-7 && (lon + 102.0).abs() < 1e-7, "{lat} {lon}");
-        // Reference from PROJ: `cs2cs EPSG:4326 EPSG:6372` of 19.4326, -99.1332.
         let (lat, lon) = crs.to_latlon(2_800_163.3258, 829_057.5194);
         assert!((lat - 19.4326).abs() < 1e-7 && (lon + 99.1332).abs() < 1e-7, "{lat} {lon}");
     }
 
     #[test]
     fn forward_matches_reference_and_inverse() {
-        // The same references from PROJ, the other way.
         let (x, y) = parse_wkt(UTM14N).unwrap().from_latlon(19.4326, -99.1332);
         assert!((x - 486_017.3309).abs() < 0.01 && (y - 2_148_700.2198).abs() < 0.01, "{x} {y}");
         let (x, y) = from_epsg("EPSG:6372").unwrap().from_latlon(19.4326, -99.1332);
         assert!((x - 2_800_163.3258).abs() < 0.01 && (y - 829_057.5194).abs() < 0.01, "{x} {y}");
-        // Round trips through every kind.
         for code in ["EPSG:4326", "EPSG:3857", "EPSG:25830", "EPSG:32719", "EPSG:2154", "EPSG:6369", "EPSG:2193", "EPSG:7856"] {
             let crs = from_epsg(code).unwrap();
             let (lat, lon) = match code {
@@ -338,7 +298,6 @@ mod tests {
             let (la, lo) = crs.to_latlon(x, y);
             assert!((la - lat).abs() < 1e-7 && (lo - lon).abs() < 1e-7, "{code}: {la} {lo}");
         }
-        // Paris in Lambert-93, near its published value.
         let (x, y) = from_epsg("2154").unwrap().from_latlon(48.8566, 2.3522);
         assert!((x - 652_000.0).abs() < 2_000.0 && (y - 6_862_000.0).abs() < 2_000.0, "{x} {y}");
         assert!(from_epsg("EPSG:27700").is_none(), "old datum, not offered");

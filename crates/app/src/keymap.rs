@@ -1,9 +1,3 @@
-//! Keyboard shortcuts: one per command, defaults from the actions, tools,
-//! app commands and menus (or JOSM's, for those coming from it: the
-//! preset `keymap_preset`), overridden by the user's settings. Everything
-//! that shows or handles a shortcut (keys, the macOS menu bar, the search
-//! palette, tool bars) reads it from here.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
 
@@ -12,7 +6,6 @@ use mapache_editor::Editor;
 
 use crate::palette::APP_COMMANDS;
 
-/// A command that can have a shortcut.
 #[derive(Clone, Debug)]
 pub struct Binding {
     pub id: String,
@@ -22,15 +15,10 @@ pub struct Binding {
     pub default: Option<String>,
 }
 
-/// Extra fixed shortcuts (not shown, not configurable): a second key some
-/// keyboards or habits need. Active while the command keeps its default.
-const ALIASES: &[(&str, &str)] = &[("Backspace", "tool.delete")];
+const ALIASES: &[(&str, &str)] = &[("Backspace", "tool.delete"), ("Equals", "view.zoom_in")];
 
-/// Shortcuts the macOS menu bar shows for commands whose own default is
-/// a plain key (menus can only bind combinations with Cmd).
 const MENU_ACCELERATORS: &[(&str, &str)] = &[("view.zoom_data", "Cmd+0"), ("view.zoom_selection", "Cmd+E"), ("app.download_area", "Cmd+Shift+D")];
 
-/// Commands only reachable from menus.
 const MENU_COMMANDS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("ui.palette", "Command palette", "View", "command", Some("Cmd+K")),
     ("app.review", "Review & upload changes", "File", "cloud-upload", Some("Cmd+Shift+U")),
@@ -43,13 +31,6 @@ const MENU_COMMANDS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("layer.close", "Close layer", "Layers", "x", Some("Cmd+W")),
 ];
 
-/// JOSM's default shortcuts (josm.openstreetmap.de/wiki/Shortcuts, its
-/// Ctrl as Cmd) for the commands both editors have, where they differ
-/// from Mapache's; None: a key JOSM gives to something else, freed. The
-/// rest are alike already: C combine, M merge, O circle, P split, Q
-/// orthogonalize, R reverse, G unglue, L line, Shift+Y simplify, B
-/// buildings, Delete, Escape, Cmd+Z, Cmd+N/O/S. Written as [`format`]
-/// writes them (Cmd, Alt, Shift, then the key), so they compare as text.
 const JOSM: &[(&str, Option<&str>)] = &[
     ("tool.create_multipolygon", Some("Cmd+B")),
     ("ui.toggle_left", None),
@@ -79,14 +60,12 @@ const JOSM: &[(&str, Option<&str>)] = &[
     ("app.changesets", Some("Cmd+Alt+C")),
     ("app.download_object", Some("Cmd+Shift+O")),
     ("app.open_reference", None),
-    // The key left of 1 (`, §, ², ^ by keyboard).
     ("app.cycle_imagery", Some("Backtick")),
 ];
 
 pub fn parse(s: &str) -> Option<KeyboardShortcut> {
     let mut mods = Modifiers::NONE;
     let mut key = None;
-    // "Cmd++" style is not used; "," and "\\" are plain key names.
     for part in s.split('+') {
         match part {
             "Cmd" | "Ctrl" => mods = mods | Modifiers::COMMAND,
@@ -98,7 +77,6 @@ pub fn parse(s: &str) -> Option<KeyboardShortcut> {
     key.map(|k| KeyboardShortcut::new(mods, k))
 }
 
-/// "Cmd+Shift+K" for a pressed combination.
 pub fn format(mods: Modifiers, key: Key) -> String {
     let mut s = String::new();
     if mods.command || mods.mac_cmd || mods.ctrl {
@@ -121,19 +99,22 @@ pub struct Keymap {
 
 static CURRENT: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
 
-/// A command's key as texts show it, as the keymap has it now (⌘⇧U on
-/// macOS, Ctrl+Shift+U elsewhere); `fallback` when it has none.
 pub fn shown(id: &str, fallback: &str) -> String {
     crate::icons::shortcut(&display(id).unwrap_or_else(|| fallback.to_string()))
 }
 
-/// The shortcut to show for a command (as configured), if any.
+pub fn with_key(name: &str, id: &str) -> String {
+    match display(id) {
+        Some(k) => format!("{name}  {}", crate::icons::shortcut(&k)),
+        None => name.to_string(),
+    }
+}
+
 pub fn display(id: &str) -> Option<String> {
     CURRENT.read().ok()?.as_ref()?.get(id).cloned()
 }
 
 impl Keymap {
-    /// `preset`: whose defaults ("josm", else Mapache's).
     pub fn new(editor: &Editor, overrides: BTreeMap<String, String>, preset: &str) -> Self {
         let mut bindings: Vec<Binding> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -143,15 +124,19 @@ impl Keymap {
             }
         };
         for c in APP_COMMANDS {
-            let category = if c.id.starts_with("view.") || c.id.starts_with("ui.") { "View" } else { "File" };
+            let category = if c.id.starts_with("view.") || c.id.starts_with("ui.") {
+                "View"
+            } else if matches!(c.id, "app.copy" | "app.paste" | "app.paste_in_place" | "app.copy_tags" | "app.paste_tags" | "app.replace_tags") {
+                "Edit"
+            } else {
+                "File"
+            };
             add(Binding { id: c.id.into(), name: c.name.into(), category: category.into(), icon: c.icon.into(), default: c.shortcut.map(Into::into) });
         }
         for (id, name, category, icon, default) in MENU_COMMANDS {
             add(Binding { id: (*id).into(), name: (*name).into(), category: (*category).into(), icon: (*icon).into(), default: default.map(Into::into) });
         }
         for a in editor.actions() {
-            // Actions that need typed parameters can't run from a key, nor
-            // those only scripts give anything to.
             if a.params.iter().any(|p| p.required) || a.scripts_only || matches!(a.id.as_str(), "file.open" | "file.save" | "layer.close") {
                 continue;
             }
@@ -184,7 +169,6 @@ impl Keymap {
         self.bindings.iter().find(|b| b.id == id).and_then(|b| b.default.clone())
     }
 
-    /// The configured shortcut of a command.
     pub fn get(&self, id: &str) -> Option<String> {
         match self.overrides.get(id) {
             Some(s) if s.is_empty() => None,
@@ -197,14 +181,11 @@ impl Keymap {
         !self.overrides.contains_key(id)
     }
 
-    /// The command already using a shortcut, other than `except`.
     pub fn owner(&self, shortcut: &str, except: &str) -> Option<&Binding> {
         let k = parse(shortcut)?;
         self.bindings.iter().find(|b| b.id != except && self.get(&b.id).and_then(|s| parse(&s)) == Some(k))
     }
 
-    /// Bind `shortcut` (None: unbind) to `id`; a command that had it loses
-    /// it. Returns the name of that command.
     pub fn set(&mut self, id: &str, shortcut: Option<String>) -> Option<String> {
         let mut taken = None;
         if let Some(s) = &shortcut {
@@ -233,7 +214,6 @@ impl Keymap {
         self.publish();
     }
 
-    /// Shortcut a menu item shows natively (macOS: only Cmd combinations).
     pub fn menu_accelerator(&self, id: &str) -> Option<String> {
         match self.get(id) {
             Some(s) if s.contains("Cmd") => Some(s),
@@ -243,8 +223,6 @@ impl Keymap {
         }
     }
 
-    /// What the app itself listens for. `menu_ids`: commands in the
-    /// native menu bar, whose Cmd shortcuts the system delivers instead.
     pub fn key_bindings(&self, menu_ids: &[String]) -> Vec<(KeyboardShortcut, String)> {
         let mut out: Vec<(KeyboardShortcut, String)> = Vec::new();
         for b in &self.bindings {
@@ -270,7 +248,6 @@ impl Keymap {
                 }
             }
         }
-        // More modifiers first, so Shift+Y is not taken by Y.
         out.sort_by_key(|(k, _)| std::cmp::Reverse(k.modifiers.shift as u8 + k.modifiers.command as u8 + k.modifiers.alt as u8));
         out
     }
@@ -281,17 +258,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zoom_keys_with_equals_too() {
+        let ed = Editor::new();
+        let mut k = Keymap::new(&ed, BTreeMap::new(), "mapache");
+        assert_eq!((k.get("view.zoom_in").as_deref(), k.get("view.zoom_out").as_deref()), (Some("Plus"), Some("Minus")));
+        let on = |k: &Keymap, key: Key| k.key_bindings(&[]).into_iter().any(|(s, id)| s.logical_key == key && id == "view.zoom_in");
+        assert!(on(&k, Key::Plus) && on(&k, Key::Equals));
+        k.set("view.zoom_in", Some("I".into()));
+        assert!(!on(&k, Key::Equals));
+    }
+
+    #[test]
     fn overrides_conflicts_and_reset() {
         let ed = Editor::new();
         let mut k = Keymap::new(&ed, BTreeMap::new(), "mapache");
         assert_eq!(k.get("view.zoom_selection").as_deref(), Some("F"));
         assert_eq!(k.get("tool.orthogonalize").as_deref(), Some("Q"));
-        // Taking Q for zoom unbinds orthogonalize.
         let taken = k.set("view.zoom_selection", Some("Q".into()));
         assert!(taken.is_some());
         assert_eq!(k.get("tool.orthogonalize"), None);
         assert_eq!(display("view.zoom_selection").as_deref(), Some("Q"));
-        // Back to the default removes the override.
         k.set("view.zoom_selection", Some("F".into()));
         assert!(k.is_default("view.zoom_selection"));
         k.reset_all();
@@ -301,10 +287,8 @@ mod tests {
         assert_eq!(parse("Cmd+,").map(|s| s.logical_key), Some(Key::Comma));
     }
 
-    /// The presets of default shortcuts (`keymap_preset`).
     const PRESETS: &[&str] = &["mapache", "josm"];
 
-    /// Every command with every module on, in a preset.
     fn all(preset: &str) -> Keymap {
         let mut ed = Editor::new();
         for m in mapache_modules::all() {
@@ -313,8 +297,6 @@ mod tests {
         Keymap::new(&ed, BTreeMap::new(), preset)
     }
 
-    /// JOSM's keys where they differ, Mapache's where they agree, and in
-    /// either preset no key for two commands.
     #[test]
     fn the_josm_preset() {
         let k = all("josm");
@@ -337,7 +319,6 @@ mod tests {
                 }
             }
         }
-        // Mapache's again: its own keys.
         assert_eq!(all("mapache").get("tool.create_multipolygon").as_deref(), Some("Shift+M"));
     }
 }

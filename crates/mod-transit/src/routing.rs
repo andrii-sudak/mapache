@@ -1,8 +1,3 @@
-//! Finding the way between two points of a route over the loaded streets,
-//! and turning a path into route members: whole ways, split where the path
-//! turns off in their middle (the pieces also take the original's place in
-//! every other relation, in the order each route drives them).
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -11,34 +6,24 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::route::{self, Dir};
 
-/// A stretch of a path along one way: the way and its nodes in travel order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stretch {
     pub way: WayIdx,
     pub nodes: Vec<NodeIdx>,
 }
 
-/// The shortest drivable path from `start` to a node where `goal` holds,
-/// no longer than `max_m`. Stretches in travel order (empty: start is a goal).
 pub fn shortest(ds: &DataSet, mode: &str, start: NodeIdx, goal: &dyn Fn(NodeIdx) -> bool, max_m: f64) -> Option<Vec<Stretch>> {
     shortest_from(ds, mode, &[(start, 0.0)], goal, max_m)
 }
 
-/// The shortest path from any of `starts` (each with a cost to begin
-/// there) to a node where `goal` holds.
 pub fn shortest_from(ds: &DataSet, mode: &str, starts: &[(NodeIdx, f64)], goal: &dyn Fn(NodeIdx) -> bool, max_m: f64) -> Option<Vec<Stretch>> {
     search(ds, mode, starts, goal, &|_| false, max_m, false)
 }
 
-/// The shortest path from any of `starts` to a goal, never through a node
-/// where `avoid` holds (unless it is a goal).
 pub fn shortest_avoiding(ds: &DataSet, mode: &str, starts: &[(NodeIdx, f64)], goal: &dyn Fn(NodeIdx) -> bool, avoid: &dyn Fn(NodeIdx) -> bool, max_m: f64) -> Option<Vec<Stretch>> {
     search(ds, mode, starts, goal, avoid, max_m, false)
 }
 
-/// The shortest path from a node where `goal` holds to any of `ends`
-/// (each with a cost to end there), never through a node where `avoid`
-/// holds, searched backwards from the ends. Stretches in travel order.
 pub fn shortest_to(ds: &DataSet, mode: &str, ends: &[(NodeIdx, f64)], goal: &dyn Fn(NodeIdx) -> bool, avoid: &dyn Fn(NodeIdx) -> bool, max_m: f64) -> Option<Vec<Stretch>> {
     let mut path = search(ds, mode, ends, goal, avoid, max_m, true)?;
     path.reverse();
@@ -48,11 +33,8 @@ pub fn shortest_to(ds: &DataSet, mode: &str, ends: &[(NodeIdx, f64)], goal: &dyn
     Some(path)
 }
 
-/// Dijkstra from `starts`; `back`: against the driving sense (the path
-/// comes out from the goal back to a start, nodes in that order).
 fn search(ds: &DataSet, mode: &str, starts: &[(NodeIdx, f64)], goal: &dyn Fn(NodeIdx) -> bool, avoid: &dyn Fn(NodeIdx) -> bool, max_m: f64, back: bool) -> Option<Vec<Stretch>> {
     let mut dist: FxHashMap<NodeIdx, f64> = FxHashMap::default();
-    // How each node was reached: (previous node, way).
     let mut prev: FxHashMap<NodeIdx, (NodeIdx, WayIdx)> = FxHashMap::default();
     let mut heap = BinaryHeap::new();
     let mut drivable: FxHashMap<(WayIdx, bool), bool> = FxHashMap::default();
@@ -100,7 +82,6 @@ fn search(ds: &DataSet, mode: &str, starts: &[(NodeIdx, f64)], goal: &dyn Fn(Nod
         }
     }
     let end = found?;
-    // Walk back, then group the steps by way.
     let mut steps: Vec<(NodeIdx, NodeIdx, WayIdx)> = Vec::new();
     let mut cur = end;
     while let Some(&(p, w)) = prev.get(&cur) {
@@ -118,14 +99,10 @@ fn search(ds: &DataSet, mode: &str, starts: &[(NodeIdx, f64)], goal: &dyn Fn(Nod
     Some(out)
 }
 
-/// Builds one command: ways split where needed, and every relation's new
-/// member list (the route's own and those holding a split way).
 pub struct Planner<'a> {
     ds: &'a mut DataSet,
     pub cmd: Command,
-    /// Working member lists: (member, its position before any change).
     members: FxHashMap<RelIdx, Vec<(Member, Option<usize>)>>,
-    /// Ways split so far: their pieces, in the original's node order.
     split: FxHashMap<WayIdx, Vec<(WayIdx, Vec<NodeIdx>)>>,
 }
 
@@ -143,8 +120,6 @@ impl<'a> Planner<'a> {
         self.members.entry(r).or_insert_with(|| ds.relation(r).members.iter().enumerate().map(|(i, m)| (*m, Some(i))).collect())
     }
 
-    /// Split `w` at these nodes (inner ones; ends are ignored). The first
-    /// piece keeps the way's id. Fails on a way already split here.
     fn split_way(&mut self, w: WayIdx, at: &FxHashSet<NodeIdx>) -> Result<Vec<(WayIdx, Vec<NodeIdx>)>, String> {
         if self.split.contains_key(&w) {
             return Err("a way would be split twice; fill the gaps one at a time".into());
@@ -153,9 +128,6 @@ impl<'a> Planner<'a> {
         if pieces.len() < 2 {
             return Ok(pieces);
         }
-        // Every relation with the way gets the pieces in its place; a route
-        // driving it backwards, last piece first; a restriction's or lane
-        // connectivity's from/to only the piece at its via.
         let rels: Vec<RelIdx> = self.ds.relations_of(Prim::Way(w)).to_vec();
         for r in rels {
             let backwards: FxHashSet<usize> = if route::is_route(self.ds, r) {
@@ -191,8 +163,6 @@ impl<'a> Planner<'a> {
         Ok(pieces)
     }
 
-    /// The ways (whole, or pieces of split ones) that make up a stretch, in
-    /// travel order.
     pub fn take(&mut self, s: &Stretch) -> Result<Vec<WayIdx>, String> {
         let w = s.way;
         if self.ds.way(w).is_closed() {
@@ -204,7 +174,6 @@ impl<'a> Planner<'a> {
             Some(p) => p.clone(),
             None => self.split_way(w, &at)?,
         };
-        // The pieces between a and b.
         let pos = |n: NodeIdx| pieces.iter().position(|p| p.1[0] == n).or_else(|| pieces.iter().position(|p| *p.1.last().unwrap() == n).map(|i| i + 1));
         let (Some(pa), Some(pb)) = (pos(a), pos(b)) else {
             return Err("a way would be split twice; fill the gaps one at a time".into());
@@ -217,8 +186,6 @@ impl<'a> Planner<'a> {
         Ok(ids)
     }
 
-    /// Put ways into route `r` right after the member that was at `after`
-    /// (and after the pieces it was split into); None: at the end.
     pub fn insert(&mut self, r: RelIdx, after: Option<usize>, ways: &[WayIdx]) {
         let role = self.ds.intern("");
         let new: Vec<(Member, Option<usize>)> = ways.iter().map(|&w| (Member { prim: Prim::Way(w), role }, None)).collect();
@@ -230,14 +197,10 @@ impl<'a> Planner<'a> {
         list.splice(at..at, new);
     }
 
-    /// Drop from route `r` the pieces of the member at `orig` other than
-    /// `keep`.
     pub fn keep_piece(&mut self, r: RelIdx, orig: usize, keep: WayIdx) {
         self.members_mut(r).retain(|x| x.1 != Some(orig) || x.0.prim == Prim::Way(keep));
     }
 
-    /// Insert a member at a position of the original list (before the
-    /// member that was there).
     pub fn insert_member(&mut self, r: RelIdx, before: usize, m: Member) {
         let list = self.members_mut(r);
         let at = list.iter().position(|x| x.1.is_some_and(|i| i >= before)).unwrap_or(list.len());
@@ -264,18 +227,14 @@ impl<'a> Planner<'a> {
         self.split_way(w, &[at].into_iter().collect())
     }
 
-    /// Split `w` at these nodes (inner ones) for every relation holding it.
     pub fn split_at(&mut self, w: WayIdx, at: &[NodeIdx]) -> Result<Vec<(WayIdx, Vec<NodeIdx>)>, String> {
         self.split_way(w, &at.iter().copied().collect())
     }
 
-    /// Keep in route `r` only the members for which `keep` holds.
     pub fn retain(&mut self, r: RelIdx, keep: impl Fn(&Member) -> bool) {
         self.members_mut(r).retain(|x| keep(&x.0));
     }
 
-    /// Put ways into route `r` right after (or before) the way member
-    /// `anchor` (as it is now, maybe a piece of a split way).
     pub fn insert_by(&mut self, r: RelIdx, anchor: WayIdx, after: bool, ways: &[WayIdx]) {
         let role = self.ds.intern("");
         let new: Vec<(Member, Option<usize>)> = ways.iter().map(|&w| (Member { prim: Prim::Way(w), role }, None)).collect();
@@ -285,8 +244,6 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// How far a path may go to close a gap: a detour of a few times the
-/// straight distance, at least a kilometre.
 pub fn reach(a: LatLon, b: LatLon) -> f64 {
     (route::dist_m(a, b) * 4.0).max(1000.0)
 }

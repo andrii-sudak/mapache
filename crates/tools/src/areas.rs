@@ -1,6 +1,3 @@
-//! Area tools: join overlapping areas into one outline, and split an area
-//! in two (JOSM's Join overlapping areas and Split object).
-
 use mapache_core::geo::ground_scale;
 use mapache_core::plane;
 use mapache_core::{Command, DataSet, EastNorth, Edit, Member, NodeIdx, Prim, RelIdx, WayIdx};
@@ -10,17 +7,12 @@ use serde_json::Value;
 use crate::util::{dist, en, nodes, signed_area, to_ll, ways, xy};
 use crate::{Category, Output, Tool, ToolInfo};
 
-/// Where segments a–b and c–d meet, their ends included: t along a–b, u
-/// along c–d, and the point (the caller leaves out those at corners).
 fn crossing(a: EastNorth, b: EastNorth, c: EastNorth, d: EastNorth) -> Option<(f64, f64, EastNorth)> {
     let (t, u) = plane::line_crossing(xy(a), xy(b), xy(c), xy(d)).filter(|(t, u)| (0.0..=1.0).contains(t) && (0.0..=1.0).contains(u))?;
     let [x, y] = plane::along(xy(a), xy(b), t);
     Some((t, u, EastNorth::new(x, y)))
 }
 
-
-/// Ways (and their nodes) that only the given ones use: what goes when
-/// they do. A node stays if tagged, in a relation, or in another way.
 fn orphans(ds: &DataSet, gone_ways: &FxHashSet<WayIdx>, candidates: impl IntoIterator<Item = NodeIdx>, kept: &FxHashSet<NodeIdx>) -> Vec<NodeIdx> {
     let mut out: Vec<NodeIdx> = candidates
         .into_iter()
@@ -32,23 +24,14 @@ fn orphans(ds: &DataSet, gone_ways: &FxHashSet<WayIdx>, candidates: impl IntoIte
     out
 }
 
-// ------------------------------------------------------------ Join areas
-
-/// Join areas that overlap or touch into one: the outline around them,
-/// with nodes added where their edges cross; holes left between them make
-/// a multipolygon.
 pub struct JoinAreas;
 
 impl JoinAreas {
-    /// The areas, and the multipolygon whose outer rings they are, if
-    /// they are.
     fn areas(ds: &DataSet, sel: &[Prim]) -> Result<(Vec<WayIdx>, Option<RelIdx>), String> {
         let ws = ways(sel);
         if ws.len() < 2 || ws.len() != sel.len() || ws.iter().any(|&w| !ds.way(w).is_closed() || ds.way(w).nodes.len() < 4) {
             return Err("Select two areas or more (closed ways)".into());
         }
-        // Outer rings of one multipolygon join within it; areas outside
-        // any join as themselves; not a mix.
         let mp_of = |w: WayIdx| -> Option<RelIdx> { ds.relations_of(Prim::Way(w)).iter().copied().find(|&r| mapache_core::multipolygon::is_multipolygon(ds, r)) };
         let mps: Vec<Option<RelIdx>> = ws.iter().map(|&w| mp_of(w)).collect();
         let mp = match mps[0] {
@@ -92,8 +75,6 @@ impl Tool for JoinAreas {
         let mut pos: FxHashMap<NodeIdx, EastNorth> = rings.iter().flatten().map(|&n| (n, en(ds, n))).collect();
         let near = 0.05 / ground_scale(ds.coord(rings[0][0]).lat());
 
-        // Different nodes on the same spot (corners drawn twice) count as
-        // one: the first ring's.
         let mut alias: FxHashMap<NodeIdx, NodeIdx> = FxHashMap::default();
         for i in 0..rings.len() {
             for j in i + 1..rings.len() {
@@ -118,9 +99,7 @@ impl Tool for JoinAreas {
                 r.pop();
             }
         }
-        // Nodes to put into each ring's edges: (ring, edge) → (t, node).
         let mut add: FxHashMap<(usize, usize), Vec<(f64, NodeIdx)>> = FxHashMap::default();
-        // A node of one ring lying on another's edge goes into that edge.
         for (i, ri) in rings.iter().enumerate() {
             for (j, rj) in rings.iter().enumerate() {
                 if i == j {
@@ -144,7 +123,6 @@ impl Tool for JoinAreas {
                 }
             }
         }
-        // Edges that cross: a new node, shared.
         for i in 0..rings.len() {
             for j in i + 1..rings.len() {
                 let (ri, rj) = (&rings[i], &rings[j]);
@@ -157,7 +135,6 @@ impl Tool for JoinAreas {
                         }
                         let (pa, pb, pc, pd) = (pos[&a], pos[&b], pos[&c], pos[&d]);
                         let Some((t, u, p)) = crossing(pa, pb, pc, pd) else { continue };
-                        // At (or next to) a vertex: the touching pass took it.
                         if [pa, pb, pc, pd].iter().any(|&q| dist(p, q) <= near) {
                             continue;
                         }
@@ -182,8 +159,6 @@ impl Tool for JoinAreas {
             *r = out;
         }
 
-        // The outline: edges with the joined area on one side only,
-        // turned so it lies on their left.
         let shapes: Vec<Vec<[f64; 2]>> = rings.iter().map(|r| r.iter().map(|n| xy(pos[n])).collect()).collect();
         let covered = |p: EastNorth| shapes.iter().any(|s| plane::ring_contains(s, xy(p)));
         let step = near.min(0.02);
@@ -238,8 +213,6 @@ impl Tool for JoinAreas {
         let mut select = vec![Prim::Way(kept)];
         let tag_set = ds.make_tags(tags.iter());
         let gone: FxHashSet<WayIdx> = ws.iter().copied().filter(|&w| w != kept).collect();
-        // Relations the joined ways were in: the kept way takes their
-        // place (once); holes of a multipolygon's rings join it as inner.
         let inner_role = ds.intern("inner");
         let mut rels: Vec<RelIdx> = gone.iter().flat_map(|&w| ds.relations_of(Prim::Way(w)).to_vec()).collect();
         rels.extend(mp);
@@ -278,8 +251,6 @@ impl Tool for JoinAreas {
         } else if holes.is_empty() {
             cmd.push(Edit::Tags { prim: Prim::Way(kept), tags: tag_set });
         } else {
-            // Holes between the areas: a multipolygon with the tags, its
-            // rings plain.
             cmd.push(Edit::Tags { prim: Prim::Way(kept), tags: mapache_core::Tags::default() });
             let (outer_role, inner_role) = (ds.intern("outer"), ds.intern("inner"));
             let mut members = vec![Member { prim: Prim::Way(kept), role: outer_role }];
@@ -300,7 +271,6 @@ impl Tool for JoinAreas {
         for &w in &gone {
             cmd.push(ds.delete_edit(Prim::Way(w)));
         }
-        // Nodes left inside: gone with the old outlines.
         let used: FxHashSet<NodeIdx> = outer.iter().chain(holes.iter().flatten()).copied().collect();
         let mut all_gone = gone.clone();
         all_gone.insert(kept);
@@ -311,14 +281,8 @@ impl Tool for JoinAreas {
     }
 }
 
-// ------------------------------------------------------------ Split area
-
-/// Split an area in two: along the straight line between two of its
-/// nodes, or along a way drawn across it from edge to edge.
 pub struct SplitArea;
 
-/// The area, where the cut starts and ends on it, and the nodes in between
-/// (none for a straight cut); the cutting way when there is one.
 struct Cut {
     area: WayIdx,
     from: NodeIdx,
@@ -389,7 +353,6 @@ impl Tool for SplitArea {
         let cut = Self::plan(ds, sel)?;
         let r = ds.way(cut.area).ring().to_vec();
         let (i, j) = (r.iter().position(|&n| n == cut.from).unwrap(), r.iter().position(|&n| n == cut.to).unwrap());
-        // from → to along the outline one way, to → from the other way.
         let walk = |s: usize, e: usize| -> Vec<NodeIdx> {
             let mut v = vec![r[s]];
             let mut k = s;
@@ -405,14 +368,12 @@ impl Tool for SplitArea {
         let mut two = walk(j, i);
         two.extend(cut.between.iter());
         two.push(cut.to);
-        // The original keeps the larger part (and its history).
         let area = |c: &[NodeIdx]| signed_area(&c.iter().map(|&n| en(ds, n)).collect::<Vec<_>>()).abs();
         let (big, small) = if area(&one) >= area(&two) { (one, two) } else { (two, one) };
         let mut cmd = Command::new("Split area");
         cmd.push(Edit::WayNodes { way: cut.area, nodes: big });
         let nw = cmd.add_way(ds, small);
         cmd.push(Edit::Tags { prim: Prim::Way(nw), tags: mapache_core::Tags::from(ds.tags(Prim::Way(cut.area))) });
-        // A plain way drawn to cut with goes; one with tags (a wall…) stays.
         if let Some(l) = cut.line.filter(|&l| ds.tags(Prim::Way(l)).is_empty() && ds.relations_of(Prim::Way(l)).is_empty()) {
             cmd.push(ds.delete_edit(Prim::Way(l)));
         }
@@ -438,7 +399,6 @@ mod tests {
         }
     }
 
-    /// A square of side `s` degrees with its lower left corner at (lat, lon).
     fn square(b: &mut B, lat: f64, lon: f64, s: f64, tags: &[(&str, &str)]) -> WayIdx {
         let c = [b.point(lat, lon), b.point(lat, lon + s), b.point(lat + s, lon + s), b.point(lat + s, lon)];
         b.way(&[c[0], c[1], c[2], c[3], c[0]], tags)
@@ -452,14 +412,11 @@ mod tests {
         let mut ds = b.done();
         let sel = run_on(&JoinAreas, &mut ds, &[w(a), w(c)]);
         let Prim::Way(kept) = sel[0] else { panic!() };
-        // Two crossings added; the corner inside each square dropped:
-        // 4 + 4 + 2 - 2 = 8 corners.
         assert_eq!(ds.way(kept).nodes.len(), 9, "{:?}", ds.way(kept).nodes);
         assert!(ds.way(kept).is_closed());
         assert_eq!(ds.tag(Prim::Way(kept), "name"), Some("Parque"));
         let other = if kept == a { c } else { a };
         assert!(!ds.is_live(Prim::Way(other)));
-        // The union's area: 2 squares minus their overlap (a quarter).
         let ps: Vec<EastNorth> = ds.way(kept).nodes[..8].iter().map(|&x| en(&ds, x)).collect();
         let one: Vec<EastNorth> = [(0.0, 0.0), (0.0, 0.001), (0.001, 0.001), (0.001, 0.0)].iter().map(|&(la, lo)| mapache_core::LatLon::from_degrees(la, lo).project()).collect();
         let ratio = signed_area(&ps).abs() / signed_area(&one).abs();
@@ -485,7 +442,6 @@ mod tests {
     #[test]
     fn a_ring_of_areas_makes_a_multipolygon_with_the_hole() {
         let mut b = B::new();
-        // Four bars around an empty middle.
         let bars = [
             square_bar(&mut b, 0.0, 0.0, 0.0003, 0.001),
             square_bar(&mut b, 0.0007, 0.0, 0.0003, 0.001),
@@ -545,7 +501,6 @@ mod tests {
         let shared: FxHashSet<_> = ds.way(big).nodes.iter().filter(|x| ds.way(small).nodes.contains(x)).collect();
         assert_eq!(shared.len(), 2, "they share the cut");
 
-        // Across the big part with a drawn way of three nodes.
         let mut b2 = B::new();
         let c: Vec<NodeIdx> = [(0.0, 0.0), (0.0, 0.002), (0.001, 0.002), (0.001, 0.0)].iter().map(|&(la, lo)| b2.point(la, lo)).collect();
         let (top, bottom, inner) = (b2.point(0.001, 0.001), b2.point(0.0, 0.001), b2.point(0.0005, 0.0012));

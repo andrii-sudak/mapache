@@ -1,8 +1,4 @@
-//! The analysis module through the CLI: the catalog's Mapping basics as
-//! profiles, an area measured, and the objects lacking a key listed.
-
 mod common;
-
 
 use serde_json::{json, Value};
 
@@ -27,8 +23,8 @@ fn summary_and_missing() {
     let file = dir.join("in.osm");
     std::fs::write(&file, OSM).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.install", "params": { "id": "analysis-basics" } }),
-        json!({ "id": 2, "action": "ontology.enable", "params": { "id": "analysis-basics", "on": true } }),
+        json!({ "id": 1, "action": "pack.install", "params": { "id": "analysis-basics" } }),
+        json!({ "id": 2, "action": "pack.enable", "params": { "id": "analysis-basics", "on": true } }),
         json!({ "id": 3, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 4, "action": "analysis.summary" }),
         json!({ "id": 5, "action": "analysis.missing", "params": { "pack": "analysis-basics", "class": "shop", "key": "opening_hours" } }),
@@ -38,7 +34,7 @@ fn summary_and_missing() {
         json!({ "id": 9, "action": "analysis.export", "params": { "path": dir.join("grid.geojson"), "measure": "objects", "zoom": 15 } }),
         json!({ "id": 10, "action": "analysis.export", "params": { "path": dir.join("keys.csv") } }),
         json!({ "id": 11, "action": "analysis.export", "params": { "path": dir.join("all.json"), "measure": "untagged" } }),
-        json!({ "id": 12, "action": "ontology.get", "params": { "id": "analysis-basics" } }),
+        json!({ "id": 12, "action": "pack.get", "params": { "id": "analysis-basics" } }),
     ];
     let a = common::serve(&dir, &lines);
     for x in &a[..7] {
@@ -54,17 +50,12 @@ fn summary_and_missing() {
     assert_eq!(shop["completeness"], 0.5);
     let street = s["profiles"].as_array().unwrap().iter().find(|p| p["class"] == "street").cloned().unwrap();
     assert_eq!(street["complete"], 0, "no name");
-    // The packs' conformance with it, their findings on data nobody
-    // edited counted as issues.
     let c = s["conformance"]["classes"].as_array().unwrap().iter().find(|p| p["class"] == "shop").cloned().unwrap();
     assert_eq!((c["objects"].as_u64(), c["fitting"].as_u64()), (Some(2), Some(2)), "expected keys are information: both fit");
     assert!(s["issues"].as_array().unwrap().iter().any(|i| i["code"] == "onto_expected"), "{s}");
     assert_eq!(a[4]["ok"]["ids"], json!(["n2"]));
-    // A box around the shops only.
     assert_eq!(a[5]["ok"]["objects"], 2);
     assert_eq!(a[5]["ok"]["issues"], json!([]), "issues left out");
-    // The grid: the shops and the street share a z17 tile; incomplete keys
-    // per cell (shops: 1 of 4 missing; the street: its name).
     let cells = a[6]["ok"]["cells"].as_array().unwrap();
     assert!(!cells.is_empty() && cells.iter().all(|c| c["tile"].as_str().unwrap().starts_with("17/")), "{}", a[6]);
     let total: u64 = cells.iter().map(|c| c["behind"].as_u64().unwrap()).sum();
@@ -73,12 +64,10 @@ fn summary_and_missing() {
     for x in &a[8..] {
         assert!(x.get("error").is_none(), "{x}");
     }
-    // The pack as Mapache reads it.
     assert!(a[11]["ok"]["classes"].as_array().is_some_and(|c| !c.is_empty()), "{}", a[11]);
     let geo: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("grid.geojson")).unwrap()).unwrap();
     assert_eq!(geo["type"], "FeatureCollection");
     assert_eq!(geo["features"][0]["geometry"]["type"], "Polygon");
-    // The data sits on 0°, 0°, a corner of tiles: count over every cell.
     let n: u64 = geo["features"].as_array().unwrap().iter().map(|f| f["properties"]["objects"].as_u64().unwrap()).sum();
     assert_eq!(n, 4, "every object in some cell, once");
     let csv = std::fs::read_to_string(dir.join("keys.csv")).unwrap();
@@ -92,9 +81,6 @@ fn summary_and_missing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A residential area with nothing in it, a named street with one
-/// building without an address, and a reference layer of two buildings,
-/// one of them mapped.
 const GAPS: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
 <osm version="0.6">
   <node id="1" version="1" lat="0.0" lon="0.0"/>
@@ -133,7 +119,6 @@ fn coverage_gaps() {
         json!({ "id": 7, "action": "analysis.coverage", "params": { "heuristic": "reference", "layer": 3, "query": "building" } }),
         json!({ "id": 8, "action": "analysis.coverage", "params": { "heuristic": "guess" } }),
         json!({ "id": 9, "action": "analysis.grid", "params": { "measure": "editors" } }),
-        // Inside the residential area: nothing; inside a street: refused.
         json!({ "id": 10, "action": "analysis.coverage", "params": { "heuristic": "buildings_without_address", "area": { "inside": "w10" } } }),
         json!({ "id": 11, "action": "analysis.summary", "params": { "area": { "inside": "w11" }, "issues": false } }),
     ];
@@ -144,13 +129,11 @@ fn coverage_gaps() {
     assert_eq!(a[2]["ok"]["places"][0]["ids"], json!(["w10"]), "{}", a[2]);
     assert_eq!(a[3]["ok"]["places"][0]["ids"], json!(["w12"]), "{}", a[3]);
     assert_eq!(a[4]["ok"]["places"][0]["ids"], json!(["w11"]), "{}", a[4]);
-    // The second footprint has no building at it.
     assert_eq!(a[5]["ok"]["count"], 1, "{}", a[5]);
     assert_eq!(a[5]["ok"]["places"][0]["feature"], json!({ "layer": 0, "feature": 1 }));
     assert_eq!(a[5]["ok"]["places"][0]["ids"], json!([]));
     assert!(a[6].get("error").is_some(), "no such layer");
     assert!(a[7].get("error").is_some(), "unknown heuristic");
-    // No editors recorded in the file: no cell.
     assert!(a[8].get("error").is_none(), "{}", a[8]);
     assert_eq!(a[9]["ok"]["count"], 0, "{}", a[9]);
     assert!(a[10]["error"].as_str().is_some_and(|e| e.contains("not an area")), "{}", a[10]);

@@ -1,36 +1,24 @@
-//! The Imagery Offset Database (offsets.textual.ru, JOSM's plugin of the
-//! same name): offsets other mappers measured for an imagery somewhere,
-//! to line it up the same way. Read only.
-
-
 use serde_json::Value;
-
 
 pub const SERVER: &str = "https://offsets.textual.ru";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offset {
     pub id: String,
-    /// Where it was measured (the true place)…
     pub lat: f64,
     pub lon: f64,
-    /// …and where the imagery shows that place.
     pub imlat: f64,
     pub imlon: f64,
     pub author: String,
     pub description: String,
     pub date: String,
-    /// Why it was withdrawn, if it was.
     pub deprecated: Option<String>,
     pub min_zoom: u8,
     pub max_zoom: u8,
-    /// The imagery it is for, as the database names it ("bing", an
-    /// address without its scheme and tile part).
     pub imagery: String,
 }
 
 impl Offset {
-    /// The shift to give the imagery, in meters east and north.
     pub fn meters(&self) -> (f64, f64) {
         let (north, east) = mapache_core::geodesy::degree_lengths(self.lat);
         ((self.lon - self.imlon) * east, (self.lat - self.imlat) * north)
@@ -69,17 +57,11 @@ pub fn parse(json: &str) -> Result<Vec<Offset>, String> {
         .collect())
 }
 
-/// Offsets within `radius_km` of a point (all imagery). Blocks.
 pub fn near(lat: f64, lon: f64, radius_km: u32) -> Result<Vec<Offset>, String> {
-    // The radius must be a whole number of kilometers.
     let url = format!("{SERVER}/get?lat={lat:.6}&lon={lon:.6}&radius={}&format=json", radius_km.max(1));
     parse(&crate::http::get_text_with(crate::http::brief_agent(), &url, 10 << 20, "offsets")?)
 }
 
-/// How the database names an imagery: "bing" for Bing, else its address
-/// without the scheme, a mirror or placeholder first label, the query and
-/// the tile part ("arcgisonline.com/arcgis/rest/services/world_imagery/
-/// mapserver/tile"), lower case.
 pub fn imagery_id(url: &str, bing: bool) -> String {
     let u = url.to_ascii_lowercase();
     if bing || u.contains("virtualearth.net") || u.contains("tiles.bing") {
@@ -102,8 +84,6 @@ pub fn imagery_id(url: &str, bing: bool) -> String {
     format!("{}{path}", labels.join("."))
 }
 
-/// Whether an offset is for this imagery (its id, either way a prefix of
-/// the other).
 pub fn same_imagery(offset: &Offset, id: &str) -> bool {
     let a = offset.imagery.to_ascii_lowercase();
     !a.is_empty() && (a == id || id.starts_with(&a) || a.starts_with(id))

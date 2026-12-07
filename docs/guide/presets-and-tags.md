@@ -3,8 +3,8 @@
 English · [Español](es/presets-and-tags.md)
 
 Presets give each kind of feature a name and a form, so you can tag a café or
-a bus stop without remembering its keys. All of iD's presets and fields are
-built in.
+a bus stop without remembering its keys. All of iD's presets and fields come
+with Mapache, as a pack (**iD's presets**, in Settings > Packs).
 
 ## Presets
 
@@ -24,14 +24,23 @@ first.
 The fields help with common cases: yes/no lists (payment types, fuels…) as
 chips with "+ Add"; names in each language with "+ Language"; Wikidata fields
 that search Wikidata and show the item by its label; "Today" on date fields.
+Fields for an id in another service (a Panoramax picture, an Instagram
+account) link to it with **Open**, or say when a value doesn't look like
+one. A key that holds several values gets a link for each (`panoramax=a;b`:
+**Open 1**, **Open 2**), and `panoramax:1`, `panoramax:2`… show under the
+field with theirs. A key no field shows gets its line under its row in the
+Tags table.
 
 The panel's sections (Fields, Tags, Member of, Members and the modules'
 panels) fold with a click on their title. To change their order, drag
 one by the grip at the right of its title; the order is kept.
 
-**JOSM presets:** Settings > Tagging > Presets adds a JOSM tagging presets file (`.xml`,
-from a file or an address) or a Mapache pack (`.json`); each pack can be
-turned off or removed.
+**JOSM presets:** presets come from the packs turned on in Settings >
+Packs (iD's by default), and Settings > Tagging > Presets lists them. To
+add a JOSM tagging presets file (`.xml`, like those on the JOSM wiki),
+use **Add a file…** or the address field in Settings > Packs, under
+Other packs: it becomes a pack, turned on, with its texts in each
+language the file has. Turn it off or remove it there, like any pack.
 
 ## Tags and the tag wiki
 

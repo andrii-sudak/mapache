@@ -1,6 +1,3 @@
-//! A wiki pack built from taginfo's wiki database (MAPACHE_TAGINFO_WIKI_DB
-//! = taginfo-wiki.db): `cargo test -p mapache-io --test wiki_pack_db -- --ignored`.
-
 use std::path::Path;
 
 use mapache_io::wiki_pack::read_db;
@@ -23,7 +20,6 @@ fn taginfo_wiki_db() {
     let n = p.entries.values().filter(|e| outdated(e.status.as_deref())).count();
     let with = p.entries.values().filter(|e| outdated(e.status.as_deref()) && !e.replaced_by.is_empty()).count();
     eprintln!("{n} outdated, {with} with a replacement");
-    // Where tags go, what they imply and go with.
     assert_eq!(p.geometry("highway", Some("motorway")), Some([false, true, false, false]));
     assert_eq!(p.geometry("natural", Some("tree")), Some([true, false, false, false]));
     assert!(p.implies("highway", Some("motorway")).iter().any(|t| t == "oneway=yes"));

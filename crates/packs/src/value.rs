@@ -1,103 +1,11 @@
-//! Values read for comparing only, never written back: numbers in the
-//! pack's unit (`2 m`, `200 cm` → 2 m; `5%` → 0.05), yes/no, dates, ids.
-//! What a value says in the data stays as the mapper typed it.
-
 use std::sync::OnceLock;
 
 use regex::Regex;
 
 use crate::pack::{Constraint, ValueType};
 
-/// A unit numbers are compared in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unit {
-    /// Metres (`m`, `cm`, `mm`, `km`, `ft`, `'`, `"`, `mi`, `nmi`).
-    Metre,
-    /// Kilometres per hour (`km/h`, `mph`, `knots`).
-    Kmh,
-    /// Tonnes (`t`, `kg`, `lbs`, `st`).
-    Tonne,
-    /// A ratio (`5%` → 0.05; a bare number as is).
-    Ratio,
-    /// Degrees (`°`, `deg`).
-    Degree,
-}
+pub use mapache_core::value::{number, threshold, Unit};
 
-impl Unit {
-    pub fn parse(s: &str) -> Option<Unit> {
-        Some(match s.trim() {
-            "m" => Unit::Metre,
-            "km/h" => Unit::Kmh,
-            "t" => Unit::Tonne,
-            "ratio" | "%" => Unit::Ratio,
-            "deg" | "°" | "degree" => Unit::Degree,
-            _ => return None,
-        })
-    }
-
-    /// The factor that turns a suffix into this unit (None: a suffix of
-    /// another kind).
-    fn factor(self, suffix: &str) -> Option<f64> {
-        Some(match (self, suffix) {
-            (Unit::Metre, "" | "m") => 1.0,
-            (Unit::Metre, "cm") => 0.01,
-            (Unit::Metre, "mm") => 0.001,
-            (Unit::Metre, "km") => 1000.0,
-            (Unit::Metre, "ft" | "'") => 0.3048,
-            (Unit::Metre, "in" | "\"") => 0.0254,
-            (Unit::Metre, "mi") => 1609.344,
-            (Unit::Metre, "nmi") => 1852.0,
-            (Unit::Kmh, "" | "km/h") => 1.0,
-            (Unit::Kmh, "mph") => 1.609344,
-            (Unit::Kmh, "knots") => 1.852,
-            (Unit::Tonne, "" | "t") => 1.0,
-            (Unit::Tonne, "kg") => 0.001,
-            (Unit::Tonne, "lbs") => 0.000_453_592_37,
-            (Unit::Tonne, "st") => 0.907_184_74,
-            (Unit::Ratio, "") => 1.0,
-            (Unit::Ratio, "%") => 0.01,
-            (Unit::Degree, "" | "°" | "deg") => 1.0,
-            _ => return None,
-        })
-    }
-}
-
-/// A number with an optional unit, as OSM writes them: `2`, `2.5 m`,
-/// `200cm`, `-3`, `5%`, and feet and inches (`6'6"`). None when it isn't
-/// one (`2,5`, `wide`) or its unit is of another kind.
-pub fn number(value: &str, unit: Option<Unit>) -> Option<f64> {
-    static NUM: OnceLock<Regex> = OnceLock::new();
-    static FEET: OnceLock<Regex> = OnceLock::new();
-    let v = value.trim();
-    if unit == Some(Unit::Metre) {
-        let feet = FEET.get_or_init(|| Regex::new(r#"^(\d+)'\s*(\d+(?:\.\d+)?)"$"#).unwrap());
-        if let Some(c) = feet.captures(v) {
-            let f: f64 = c[1].parse().ok()?;
-            let i: f64 = c[2].parse().ok()?;
-            return Some(f * 0.3048 + i * 0.0254);
-        }
-    }
-    let re = NUM.get_or_init(|| Regex::new(r#"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([a-z/°%'"]*)$"#).unwrap());
-    let c = re.captures(v)?;
-    let n: f64 = c[1].parse().ok()?;
-    let suffix = &c[2];
-    match unit {
-        Some(u) => Some(n * u.factor(suffix)?),
-        None if suffix.is_empty() => Some(n),
-        None => None,
-    }
-}
-
-/// A threshold written with its unit (`8%`, `0.03 m`, `30 km/h`, `5`):
-/// the number in that unit's terms, and the unit values are read in.
-pub fn threshold(s: &str) -> Option<(f64, Option<Unit>)> {
-    if let Some(n) = number(s, None) {
-        return Some((n, None));
-    }
-    [Unit::Ratio, Unit::Metre, Unit::Kmh, Unit::Tonne, Unit::Degree].into_iter().find_map(|u| number(s, Some(u)).map(|n| (n, Some(u))))
-}
-
-/// Whether a value is of a type (`list` and `text` take anything).
 pub fn fits_type(value: &str, kind: ValueType, unit: Option<Unit>) -> bool {
     static DATE: OnceLock<Regex> = OnceLock::new();
     let v = value.trim();
@@ -114,21 +22,14 @@ pub fn fits_type(value: &str, kind: ValueType, unit: Option<Unit>) -> bool {
     }
 }
 
-/// What's wrong with one value under a constraint, if anything.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Problem {
-    /// Not one of the listed values; `close` is a listed one it differs
-    /// from only in case or spaces; `open`: the list is a suggestion.
     NotListed { close: Option<String>, open: bool },
-    /// Not of the type (or not readable in the unit).
     Type,
-    /// Below min or over max (the number read, in the pack's unit).
     Range(f64),
-    /// Doesn't match the pattern.
     Pattern,
 }
 
-/// The constraint compiled: its pattern ready.
 #[derive(Clone, Debug)]
 pub struct ValueRule {
     pub kind: Option<ValueType>,
@@ -153,12 +54,10 @@ impl ValueRule {
         }
     }
 
-    /// Says nothing about values.
     pub fn is_empty(&self) -> bool {
         self.kind.is_none() && self.values.is_none() && self.min.is_none() && self.max.is_none() && self.pattern.is_none()
     }
 
-    /// The problems of a value: each item of a list checked.
     pub fn check(&self, value: &str) -> Vec<(String, Problem)> {
         if self.kind == Some(ValueType::List) {
             value.split(';').map(str::trim).filter(|s| !s.is_empty()).flat_map(|item| self.check_one(item).map(|p| (item.to_string(), p))).collect()
@@ -169,8 +68,6 @@ impl ValueRule {
 
     fn check_one(&self, value: &str) -> Option<Problem> {
         let v = value.trim();
-        // A listed value is right whatever the type says (`up` for an
-        // incline in percent).
         if let Some(list) = &self.values {
             if list.iter().any(|x| x == v) {
                 return None;

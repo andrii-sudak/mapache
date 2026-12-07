@@ -1,32 +1,19 @@
-//! Place search with Nominatim: the one of the server in use
-//! ([`set_endpoint`]; OpenStreetMap's for its servers).
-//!
-//! Its usage policy: an identifying User-Agent, at most one request per
-//! second, and no search-as-you-type. Callers search on explicit request
-//! only; `search` enforces the rate itself.
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mapache_core::{BBox, LatLon};
 use serde_json::Value;
 
-
 pub const NOMINATIM: &str = "https://nominatim.openstreetmap.org/search";
 
-/// Where searches go: the Nominatim with the places of the server in use
-/// (`Server::nominatim`); None: that server has none, and searching says
-/// so (another world's places would be of no use, invariant U10).
 static ENDPOINT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 static ENDPOINT_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The Nominatim to search, as the server in use says.
 pub fn set_endpoint(url: Option<String>) {
     *ENDPOINT.write().unwrap_or_else(|e| e.into_inner()) = url;
     ENDPOINT_SET.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Nominatim searched: as set, else OpenStreetMap's.
 pub fn endpoint() -> Option<String> {
     if !ENDPOINT_SET.load(std::sync::atomic::Ordering::Relaxed) {
         return Some(NOMINATIM.to_string());
@@ -37,19 +24,14 @@ pub fn endpoint() -> Option<String> {
 #[derive(Clone, Debug)]
 pub struct Place {
     pub name: String,
-    /// "city", "park", "road"…
     pub kind: String,
     pub at: LatLon,
     pub bbox: Option<BBox>,
-    /// The OSM object it is, as n123, w45 or r6, when Nominatim says.
     pub osm: Option<String>,
-    /// Its outline's outer rings, when asked for and it has one (a
-    /// boundary, an area), simplified.
     pub area: Vec<Vec<LatLon>>,
 }
 
 impl Place {
-    /// As actions answer: name, kind, lat, lon, bbox, id.
     pub fn to_json(&self) -> Value {
         serde_json::json!({
             "name": self.name, "kind": self.kind,
@@ -61,14 +43,10 @@ impl Place {
     }
 }
 
-
-/// Search places by name. Blocks (call it off the UI thread).
 pub fn search(query: &str) -> Result<Vec<Place>, String> {
     search_with(query, false)
 }
 
-/// `search`, with each place's outline when `outline` (simplified to
-/// about 5 m).
 pub fn search_with(query: &str, outline: bool) -> Result<Vec<Place>, String> {
     let base = endpoint().ok_or("place search isn't available on the server in use, because it has no Nominatim")?;
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -94,7 +72,6 @@ pub fn parse(body: &str) -> Result<Vec<Place>, String> {
         .flatten()
         .filter_map(|p| {
             let at = LatLon::from_degrees(num(&p["lat"])?, num(&p["lon"])?);
-            // boundingbox: [south, north, west, east] as strings.
             let bbox = p["boundingbox"].as_array().and_then(|b| {
                 let v: Vec<f64> = b.iter().filter_map(num).collect();
                 (v.len() == 4).then(|| BBox::from_degrees(v[0], v[2], v[1], v[3]))
@@ -116,7 +93,6 @@ pub fn parse(body: &str) -> Result<Vec<Place>, String> {
         .collect())
 }
 
-/// A GeoJSON Polygon's or MultiPolygon's outer rings (empty for others).
 fn outer_rings(g: &Value) -> Vec<Vec<LatLon>> {
     let ring = |r: &Value| -> Vec<LatLon> { r.as_array().into_iter().flatten().filter_map(|p| Some(LatLon::from_degrees(p.get(1)?.as_f64()?, p.get(0)?.as_f64()?))).collect() };
     let polys: Vec<&Value> = match g["type"].as_str() {
@@ -127,7 +103,6 @@ fn outer_rings(g: &Value) -> Vec<Vec<LatLon>> {
     polys.iter().filter_map(|p| p.get(0)).map(ring).filter(|r| r.len() >= 3).collect()
 }
 
-/// "19.43, -99.13" or "19.43 -99.13" → a coordinate, if the text is one.
 pub fn parse_coordinates(s: &str) -> Option<LatLon> {
     let parts: Vec<f64> = s
         .split(|c: char| c == ',' || c.is_whitespace())

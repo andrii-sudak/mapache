@@ -12,6 +12,7 @@ mapache-io.workspace = true
 mapache-presets.workspace = true
 mapache-tools.workspace = true
 mapache-validator.workspace = true
+mapache-packs.workspace = true
 mapache-editor.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,3 +26,4 @@ quick-xml.workspace = true
 
 [dev-dependencies]
 mapache-core = { workspace = true, features = ["testkit"] }
+mapache-packs = { workspace = true, features = ["testkit"] }

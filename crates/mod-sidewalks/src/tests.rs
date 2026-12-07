@@ -12,7 +12,6 @@ fn ds_with(road: &[(&str, &str)], extra: Option<(f64, &[(&str, &str)])>) -> (Dat
         id += 1;
         ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon))
     };
-    // A street running east.
     let a = node(&mut ds, 0.0, 0.0);
     let b = node(&mut ds, 0.0, 0.001);
     let t = ds.make_tags(road.iter().copied());
@@ -27,7 +26,6 @@ fn ds_with(road: &[(&str, &str)], extra: Option<(f64, &[(&str, &str)])>) -> (Dat
     (ds, w)
 }
 
-/// Metres north of the equator on the ground (south: negative).
 fn north_m(p: LatLon) -> f64 {
     mapache_core::geodesy::distance(p, LatLon::from_degrees(0.0, p.lon())).copysign(p.lat())
 }
@@ -54,7 +52,6 @@ fn road_widths_as_tagged() {
 #[test]
 fn which_ways_may_have_sidewalks() {
     let cases: &[(&[(&str, &str)], bool, bool)] = &[
-        // (tags, profile, generated)
         (&[("highway", "residential")], true, true),
         (&[("highway", "trunk")], true, true),
         (&[("highway", "service")], true, false),
@@ -113,7 +110,6 @@ fn describing_a_side_means_it_has_one() {
 
 #[test]
 fn finds_a_separate_sidewalk_alongside() {
-    // A sidewalk ~6 m north of an eastbound street: its left.
     let (ds, w) = ds_with(&[("highway", "residential")], Some((0.000055, &[("highway", "footway"), ("footway", "sidewalk")])));
     assert_eq!(crate::separate_nearby(&ds, w), [true, false]);
     let [left, right] = crate::separate_ways(&ds, w);
@@ -129,9 +125,6 @@ fn finds_a_separate_sidewalk_alongside() {
 
 #[test]
 fn sidewalks_alongside_far_from_the_equator() {
-    // At 60° a projected meter is half a meter on the ground: a sidewalk
-    // 20 m east of a northbound street (its right) is within 25 m, one
-    // 30 m away isn't.
     let near = |east: f64| {
         let mut ds = DataSet::new();
         let lat: f64 = 60.0;
@@ -153,8 +146,6 @@ fn sidewalks_alongside_far_from_the_equator() {
 
 #[test]
 fn loose_crossing_end_far_from_the_equator() {
-    // At 65°: a crossing ending 2.5 m west of a northbound sidewalk (where
-    // a degree of longitude is under half what it is at the equator).
     let mut ds = DataSet::new();
     let lat: f64 = 65.0;
     let lon_m = 1.0 / (111_320.0 * lat.to_radians().cos());
@@ -177,8 +168,6 @@ fn loose_crossing_end_far_from_the_equator() {
 
 #[test]
 fn offset_line_over_a_repeated_node() {
-    // A straight street east with its middle node twice: the line stays
-    // 5 m off all along (no spike where the zero-length piece is).
     let pts: Vec<LatLon> = [0.0, 0.0005, 0.0005, 0.001].iter().map(|&lon| LatLon::from_degrees(0.0, lon)).collect();
     let line = crate::draw::offset_line(&pts, 5.0);
     assert_eq!(line.len(), 4);
@@ -186,7 +175,6 @@ fn offset_line_over_a_repeated_node() {
         let north = north_m(p);
         assert!((north - 5.0).abs() < 0.01, "{north}");
     }
-    // Repeated at the start too.
     let pts: Vec<LatLon> = [0.0, 0.0, 0.001].iter().map(|&lon| LatLon::from_degrees(0.0, lon)).collect();
     for p in crate::draw::offset_line(&pts, 5.0) {
         assert!((north_m(p) - 5.0).abs() < 0.01);
@@ -195,9 +183,6 @@ fn offset_line_over_a_repeated_node() {
 
 #[test]
 fn offset_line_at_its_width_on_the_ground() {
-    // A street 150 m long heading 35° in Mexico City and at 60° north:
-    // the line 5 m to its left is 5 m away on the ellipsoid, square to it
-    // (to the centimetre the data keeps).
     use mapache_core::geodesy::{direct, distance, inverse};
     for lat in [19.4326, 60.17] {
         let a = LatLon::from_degrees(lat, -99.13);
@@ -216,8 +201,6 @@ fn offset_line_at_its_width_on_the_ground() {
 #[test]
 fn a_sidewalk_moved_by_metres_far_from_the_equator() {
     use crate::shift::{street_beside, ShiftSidewalk};
-    // At 60° north: a street running east, a sidewalk ~11 m north of it,
-    // moved 2 m further: every node 2 m north on the ground.
     let lat = 60.0;
     let mut ds = DataSet::new();
     let node = |ds: &mut DataSet, id: i64, lat: f64, lon: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
@@ -244,8 +227,6 @@ mod crossing_tests {
     use super::*;
     use crate::crossings::{self, SetCrossing};
 
-    /// A crossroads of two residential streets running through the middle
-    /// node, and a separate sidewalk along the north side of the east arm.
     fn crossroads(sidewalk: bool) -> (DataSet, NodeIdx) {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -259,7 +240,6 @@ mod crossing_tests {
         ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t.clone(), vec![n, c, s]);
         ds.load_way(Meta { id: 101, version: 1, ..Default::default() }, t, vec![w, c, e]);
         if sidewalk {
-            // 4.5 m north of the east–west street: where a crossing's end lands.
             let a = node(&mut ds, 0.0000407, 0.00002);
             let b = node(&mut ds, 0.0000407, 0.0009);
             let t = ds.make_tags([("highway", "footway"), ("footway", "sidewalk")]);
@@ -271,8 +251,6 @@ mod crossing_tests {
 
     #[test]
     fn traffic_signals_on_the_crossing_node_stay() {
-        // Signals and crossing on one node (valid, common): changing or
-        // taking away the crossing leaves the signals.
         let (mut ds, c) = crossroads(false);
         let arm = east_arm(&ds, c);
         run(&mut ds, c, &arm, "type", Some("marked"));
@@ -294,14 +272,12 @@ mod crossing_tests {
         let (mut ds, c) = crossroads(false);
         let arm = east_arm(&ds, c);
         run(&mut ds, c, &arm, "type", Some("marked"));
-        // With the id it had before the crossing's node went into the street.
         run(&mut ds, c, &arm, "kerb", Some("raised"));
         let now = east_arm(&ds, c);
         assert_ne!(now, arm, "the crossing's node is now next along the street");
         let p = crossings::panel(&ds, c);
         let a = p.arms.iter().find(|a| a.id == now).unwrap();
         assert_eq!(a.kerb, "raised");
-        // And with the new one.
         run(&mut ds, c, &now, "kerb", Some("lowered"));
         let p = crossings::panel(&ds, c);
         assert_eq!(p.arms.iter().find(|a| a.id == now).unwrap().kerb, "lowered");
@@ -309,9 +285,6 @@ mod crossing_tests {
 
     #[test]
     fn a_crossing_tagged_only_with_signals_and_markings() {
-        // No crossing=*, only crossing:signals and crossing:markings (as
-        // many are tagged): its kind is known, and setting its markings
-        // doesn't add crossing=marked against the signals.
         let (mut ds, c) = crossroads(false);
         let arm = east_arm(&ds, c);
         run(&mut ds, c, &arm, "type", Some("traffic_signals"));
@@ -347,7 +320,6 @@ mod crossing_tests {
         let (mut ds, c) = crossroads(false);
         let arm = east_arm(&ds, c);
         run(&mut ds, c, &arm, "type", Some("marked"));
-        // The arm's next node is now the crossing's: its id changed.
         let arm = east_arm(&ds, c);
         let p = crossings::panel(&ds, c);
         let a = p.arms.iter().find(|a| a.id == arm).unwrap();
@@ -363,10 +335,8 @@ mod crossing_tests {
         assert!(ds.way(ds.find_way(101).unwrap()).nodes.contains(&f.node), "on the road");
         let kerbs = [nodes[1], nodes[3]];
         assert!(kerbs.iter().all(|&k| ds.tag(Prim::Node(k), "barrier") == Some("kerb")), "two kerbs (OpenSidewalkMap: at least 2)");
-        // Clear of the crossing street (6 m wide: past its 3 m half, +2).
         let d = crossings::meters(ds.coord(c), ds.coord(f.node));
         assert!((4.5..6.0).contains(&d), "{d}");
-        // Kerbs at the road's edges: 3 m from its middle.
         let k = crossings::meters(ds.coord(f.node), ds.coord(nodes[1]));
         assert!((k - 3.0).abs() < 0.1, "{k}");
         run(&mut ds, c, &arm, "kerb", Some("lowered"));
@@ -374,10 +344,8 @@ mod crossing_tests {
         assert!(kerbs.iter().all(|&k| ds.tag(Prim::Node(k), "kerb") == Some("lowered") && ds.tag(Prim::Node(k), "tactile_paving") == Some("yes")));
         run(&mut ds, c, &arm, "kerb", Some("no"));
         assert!(kerbs.iter().all(|&k| ds.tag(Prim::Node(k), "kerb") == Some("no")));
-        // Markings said apart: the kind follows where it would contradict.
         run(&mut ds, c, &arm, "markings", Some("zebra"));
         assert_eq!((ds.tag(wp, "crossing"), ds.tag(wp, "crossing:markings")), (Some("marked"), Some("zebra")));
-        // Or where it says nothing yet (a generated crossing: unknown).
         for m in ["lines", "ladder"] {
             for p in [wp, Prim::Node(f.node)] {
                 let t = ds.tags_with(p, &[("crossing", Some("unknown"))]);
@@ -394,14 +362,12 @@ mod crossing_tests {
         run(&mut ds, c, &arm, "markings", Some("no"));
         assert_eq!(ds.tag(Prim::Node(f.node), "crossing"), Some("unmarked"));
         run(&mut ds, c, &arm, "markings", Some("lines"));
-        // Signals: crossing:signals too; the markings stay as said.
         run(&mut ds, c, &arm, "type", Some("traffic_signals"));
         for p in [wp, Prim::Node(f.node)] {
             assert_eq!((ds.tag(p, "crossing"), ds.tag(p, "crossing:signals"), ds.tag(p, "crossing:markings")), (Some("traffic_signals"), Some("yes"), Some("lines")));
         }
         run(&mut ds, c, &arm, "type", Some("unmarked"));
         assert_eq!((ds.tag(wp, "crossing:signals"), ds.tag(wp, "crossing:markings")), (Some("no"), Some("no")));
-        // Removing leaves the streets as they were.
         run(&mut ds, c, &arm, "type", None);
         assert!(!ds.is_live(wp));
         assert!(kerbs.iter().all(|&k| !ds.is_live(Prim::Node(k))));
@@ -428,8 +394,6 @@ mod draw_tests {
 
     #[test]
     fn draws_a_sidewalk_apart_clear_of_the_junction() {
-        // An eastbound street from a junction (with a north–south street)
-        // to a dead end.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -446,28 +410,22 @@ mod draw_tests {
         ds.finish_load();
         let out = DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w100", "side": "left", "crossings": false })).unwrap();
         ds.apply_all(out.command.edits);
-        // The street says it's drawn apart; its surface moved to the way.
         assert_eq!(ds.tag(Prim::Way(street), "sidewalk:left"), Some("separate"));
         assert_eq!(ds.tag(Prim::Way(street), "sidewalk:left:surface"), None);
         let sidewalk = (0..ds.way_count()).map(|i| mapache_core::WayIdx(i as u32)).find(|&w| ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).unwrap();
         assert_eq!(ds.tag(Prim::Way(sidewalk), "surface"), Some("concrete"));
         let ns = &ds.way(sidewalk).nodes;
         let (a, b) = (ds.coord(ns[0]), ds.coord(*ns.last().unwrap()));
-        // North of the street (its left), half of 6 m + 1.5 m away.
         assert!((crossings::meters(LatLon::from_degrees(0.0, a.lon()), a) - 4.5).abs() < 0.1 && a.lat() > 0.0);
-        // Starts clear of the tertiary (4 m half width + 1.5), runs to the dead end.
         let start = crossings::meters(LatLon::from_degrees(a.lat(), 0.0), a);
         assert!((start - 5.5).abs() < 0.2, "{start}");
         assert!((b.lon() - 0.001).abs() < 1e-6, "to the dead end");
-        // Drawing again changes nothing on that side.
         let out = DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w100", "side": "left" })).unwrap();
         assert!(out.command.is_empty());
     }
 
     #[test]
     fn takes_in_a_crossing_end() {
-        // The crossroads from the crossing tests: a crossing over the east
-        // arm, then the east arm's north sidewalk drawn apart.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -499,8 +457,6 @@ mod draw_cross_tests {
     use super::*;
     use crate::draw::DrawSidewalk;
 
-    /// An eastbound street with a side street joining from the north half
-    /// way, and a driveway (service) going north further on.
     #[test]
     fn leaves_a_gap_for_a_side_street_and_shares_a_node_with_a_driveway() {
         let mut ds = DataSet::new();
@@ -526,11 +482,9 @@ mod draw_cross_tests {
         ds.apply_all(out.command.edits);
         let sidewalks: Vec<WayIdx> = (0..ds.way_count()).map(|i| WayIdx(i as u32)).filter(|&w| ds.is_live(Prim::Way(w)) && ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).collect();
         assert_eq!(sidewalks.len(), 2, "split by the side street");
-        // The driveway now shares a node with one of them.
         let dn = &ds.way(drive).nodes;
         assert_eq!(dn.len(), 3);
         assert!(sidewalks.iter().any(|&s| ds.way(s).nodes.contains(&dn[1])));
-        // Validator: nothing crosses without a node.
         let issues = mapache_validator::validate(&ds, mapache_validator::Scope::All);
         assert!(!issues.iter().any(|i| i.code == "crossing_ways"), "{:?}", issues.iter().map(|i| (&i.code, &i.detail)).collect::<Vec<_>>());
     }
@@ -540,8 +494,6 @@ mod generate_tests {
     use super::*;
     use crate::generate::Generate;
 
-    /// A 3×3 grid of residential streets ~110 m apart (two blocks each
-    /// way), each street one way through the junctions.
     pub(super) fn grid() -> DataSet {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -571,7 +523,6 @@ mod generate_tests {
         assert!(ds.ways_of(NodeIdx(0)).count() <= 2, "the tool leaves the data as it was");
         ds.apply_all(out.command.edits);
         let live = |f: &str| (0..ds.way_count()).map(|i| WayIdx(i as u32)).filter(|&w| ds.is_live(Prim::Way(w)) && ds.tag(Prim::Way(w), "footway") == Some(f)).count();
-        // Junctions with ≥3 arms: 4 T's (3) + 1 cross (4) = 16 crossings.
         assert_eq!(live("crossing"), 16);
         assert!(live("sidewalk") >= 20);
         let issues = mapache_validator::validate(&ds, mapache_validator::Scope::All);
@@ -595,7 +546,6 @@ mod generate_tests {
             })
             .collect();
         assert!(bad.is_empty(), "{bad:?}");
-        // Every street now says its sidewalks are drawn apart.
         for i in 0..ds.way_count() {
             let w = WayIdx(i as u32);
             if ds.tag(Prim::Way(w), "highway") == Some("residential") {
@@ -611,9 +561,6 @@ mod covered_tests {
 
     #[test]
     fn a_corners_crossings_share_their_end() {
-        // The grid's junctions: the crossings over two streets end at the
-        // same corner, on one node (not two a few centimeters apart,
-        // joined by a sliver of sidewalk).
         let mut ds = super::generate_tests::grid();
         let all: Vec<Prim> = (0..ds.way_count()).map(|i| Prim::Way(WayIdx(i as u32))).collect();
         let out = Generate.run(&mut ds, &all, &json!({ "beyond_kerb": 2.0 })).unwrap();
@@ -635,10 +582,6 @@ mod covered_tests {
 
     #[test]
     fn a_block_with_its_sidewalk_drawn_leaves_the_others_to_draw() {
-        // An eastbound street 220 m long cut at 110 m by one going north;
-        // a sidewalk already drawn 8 m north along the first block only.
-        // Generating: the second block's north side still gets one, the
-        // first block's doesn't get a second.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, x: f64, y: f64| -> NodeIdx {
@@ -658,7 +601,6 @@ mod covered_tests {
         let before = ds.way_count();
         let out = Generate.run(&mut ds, &[], &json!({ "ways": ["w100", "w101"] })).unwrap();
         ds.apply_all(out.command.edits);
-        // New sidewalks north of the street, by their middle's x.
         let north: Vec<f64> = (before..ds.way_count())
             .map(|i| WayIdx(i as u32))
             .filter(|&w| ds.is_live(Prim::Way(w)) && ds.tag(Prim::Way(w), "footway") == Some("sidewalk"))
@@ -693,8 +635,6 @@ mod check_tests {
 
     #[test]
     fn flags_what_opensidewalkmap_flags() {
-        // A sidewalk with kerb=* and no surface; a crossing over the street
-        // without kind or kerbs; crossing=zebra on a plain node.
         let (mut ds, _) = ds_with(&[("highway", "residential"), ("sidewalk", "both")], Some((0.000055, &[("highway", "footway"), ("footway", "sidewalk"), ("kerb", "lowered")])));
         let _ = &mut ds;
         let c = codes(&ds);
@@ -742,8 +682,6 @@ mod building_tests {
 
     #[test]
     fn keeps_out_of_a_building_close_to_the_street() {
-        // An eastbound street; a building whose front lies 4 m north of its
-        // axis (where the sidewalk's axis would be 4.5 m), 30–60 m along.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -765,8 +703,6 @@ mod building_tests {
         ds.apply_all(out.command.edits);
         let sw = (0..ds.way_count()).map(|i| WayIdx(i as u32)).find(|&w| ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).unwrap();
         let ys: Vec<f64> = ds.way(sw).nodes.iter().map(|&n| north_m(ds.coord(n))).collect();
-        // Closer to the street all along (one distance: straight), never
-        // under half the street + 0.5 (3.5 m).
         assert!(ys.iter().all(|&y| y >= 3.49 && y <= 3.6), "{ys:?}");
         assert!(ys.iter().all(|&y| (y - ys[0]).abs() < 0.01), "straight: {ys:?}");
         let issues = mapache_validator::validate(&ds, mapache_validator::Scope::All);
@@ -780,8 +716,6 @@ mod straight_tests {
 
     #[test]
     fn asked_far_out_it_stays_straight_short_of_the_buildings() {
-        // An eastbound street, buildings with fronts 9 m and 11 m north of
-        // its axis, a gap between them; asked 12 m out.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -804,7 +738,6 @@ mod straight_tests {
         ds.apply_all(out.command.edits);
         let sw = (0..ds.way_count()).map(|i| WayIdx(i as u32)).find(|&w| ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).unwrap();
         let ys: Vec<f64> = ds.way(sw).nodes.iter().map(|&n| north_m(ds.coord(n))).collect();
-        // One line, 0.5 m short of the nearer front (9 m): about 8.5 m.
         assert!(ys.iter().all(|&y| (y - ys[0]).abs() < 0.01), "straight: {ys:?}");
         assert!(ys[0] <= 8.51 && ys[0] > 8.2, "{ys:?}");
     }
@@ -816,10 +749,6 @@ mod per_block_tests {
 
     #[test]
     fn crossings_go_where_the_sidewalks_run() {
-        // Two blocks of an eastbound street cut by a street going north;
-        // a building front 9 m north along the first block; asked 12 m
-        // out on the left, with crossings: each sidewalk straight, its
-        // crossing's end in line with it (no bend to reach it).
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -850,10 +779,6 @@ mod per_block_tests {
 
     #[test]
     fn each_block_straight_at_its_own_distance() {
-        // An eastbound street (0–120 m), a street going north from its
-        // middle; a building front 9 m north along the first block, 14 m
-        // along the second (and 9 m again at the far end of the second, a
-        // block's buildings at different depths); asked 12 m out.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -881,13 +806,10 @@ mod per_block_tests {
         let ys = |w: WayIdx| -> Vec<(f64, f64)> { ds.way(w).nodes.iter().map(|&n| (ds.coord(n).lon() / m, north_m(ds.coord(n)))).collect() };
         for w in ways {
             let p = ys(w);
-            // Straight: one distance along the block.
             assert!(p.iter().all(|q| (q.1 - p[0].1).abs() < 0.01), "{p:?}");
             if p[0].0 < 60.0 {
-                // 0.5 m short of the 9 m front (25 cm steps).
                 assert!((8.2..=8.51).contains(&p[0].1), "{p:?}");
             } else {
-                // Short of the nearer front of that block (13 m).
                 assert!((12.0..=12.0).contains(&p[0].1.round()), "{p:?}");
             }
         }
@@ -895,11 +817,6 @@ mod per_block_tests {
 
     #[test]
     fn a_step_between_blocks_does_not_widen_the_cut() {
-        // The two blocks' sidewalks at different distances (a building
-        // front 9 m out along the first only), so the line steps sideways
-        // at the junction, along the street going north (almost square to
-        // ours, as found in Mexico City): the cut stays the corner's, not
-        // that of a street met almost head-on.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, lat: f64, lon: f64| -> NodeIdx {
@@ -926,8 +843,6 @@ mod per_block_tests {
             .map(|w| ds.way(w).nodes.iter().map(|&n| ds.coord(n).lon() / m).collect())
             .collect();
         assert_eq!(xs.len(), 2, "{xs:?}");
-        // Each piece stops within a few meters of the street going north
-        // (half its width, the sidewalk's, a corner), on either side.
         for p in &xs {
             let near = p.iter().map(|x| (x - 60.0).abs()).fold(f64::MAX, f64::min);
             assert!((3.0..8.0).contains(&near), "{xs:?}");
@@ -941,9 +856,6 @@ mod bent_block_tests {
 
     #[test]
     fn a_bent_block_keeps_its_distance_along_the_bend() {
-        // A street east 60 m, then 60 m north-east (a bend, no street
-        // meeting it); a building 9 m off the first part; asked 12 m out on
-        // the left: the whole block at about 8.5 m, following the bend.
         let mut ds = DataSet::new();
         let mut id = 0;
         let mut node = |ds: &mut DataSet, x: f64, y: f64| -> NodeIdx {
@@ -961,7 +873,6 @@ mod bent_block_tests {
         let out = DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w100", "side": "left", "offset": 12.0 })).unwrap();
         ds.apply_all(out.command.edits);
         let sw = (0..ds.way_count()).map(|i| WayIdx(i as u32)).find(|&w| ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).unwrap();
-        // Every node of it as far from the street (its nearest point).
         let ground = mapache_core::geodesy::Flat::at(0.0, 0.0);
         let xy = |n: NodeIdx| {
             let [x, y] = ground.to_xy(ds.coord(n));
@@ -995,7 +906,6 @@ mod offset_tests {
         let sw = (0..ds.way_count()).map(|i| WayIdx(i as u32)).find(|&w| ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).unwrap();
         let y = north_m(ds.coord(ds.way(sw).nodes[0]));
         assert!((y + 7.0).abs() < 0.01, "7 m south (right of an eastbound street): {y}");
-        // Never inside the road: at least its half width + 0.3.
         let (mut ds, _) = ds_with(&[("highway", "residential")], None);
         let out = DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w100", "side": "left", "offset": 1.0 })).unwrap();
         ds.apply_all(out.command.edits);
@@ -1009,8 +919,6 @@ mod one_street_tests {
     use super::*;
     use crate::draw::DrawSidewalk;
 
-    /// Draw the north side of the east–west street, then the east side of
-    /// the north–south one: their pieces in the north-east corner join.
     #[test]
     fn a_street_drawn_after_another_joins_it_at_the_corner() {
         let (mut ds, c) = super::crossing_tests_support::crossroads();
@@ -1018,13 +926,9 @@ mod one_street_tests {
             let out = DrawSidewalk.run(ds, &[], &json!({ "way": way, "side": side })).unwrap();
             ds.apply_all(out.command.edits);
         };
-        // w101 runs west→east: its left is north. w100 runs north→south:
-        // its left is east.
         run(&mut ds, "w101", "left");
         run(&mut ds, "w100", "left");
         let sidewalks: Vec<WayIdx> = (0..ds.way_count()).map(|i| WayIdx(i as u32)).filter(|&w| ds.is_live(Prim::Way(w)) && ds.tag(Prim::Way(w), "footway") == Some("sidewalk")).collect();
-        // The north-east pieces of each are connected: sharing a node, or
-        // through a corner piece.
         let cc = ds.coord(c);
         let ne = |w: WayIdx| ds.way(w).nodes.iter().all(|&n| { let p = ds.coord(n); p.lat() > cc.lat() && p.lon() > cc.lon() });
         let pieces: Vec<WayIdx> = sidewalks.iter().copied().filter(|&w| ne(w)).collect();
@@ -1042,13 +946,9 @@ mod with_crossings_tests {
     use super::*;
     use crate::draw::DrawSidewalk;
 
-    /// One street drawn alone: crossings over the streets meeting it on
-    /// that side join its pieces into one connected path.
     #[test]
     fn a_lone_street_comes_out_connected() {
         let (mut ds, _) = super::crossing_tests_support::crossroads();
-        // w101 runs west→east through the middle; its left (north) side
-        // meets the north arm of w100.
         let out = DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w101", "side": "left" })).unwrap();
         ds.apply_all(out.command.edits);
         let live = |f: &str| (0..ds.way_count()).map(|i| WayIdx(i as u32)).filter(|&w| ds.is_live(Prim::Way(w)) && ds.tag(Prim::Way(w), "footway") == Some(f)).collect::<Vec<_>>();
@@ -1067,8 +967,6 @@ mod trial_tests {
     use super::*;
     use crate::draw::DrawSidewalk;
 
-    /// Tools that try steps leave no trace: same generation, no changes
-    /// reported (else previews recompute every frame and maps redraw).
     #[test]
     fn computing_a_command_changes_nothing_visible() {
         let (mut ds, _) = super::crossing_tests_support::crossroads();
@@ -1084,8 +982,6 @@ mod trial_tests {
 mod pick_tests {
     use super::*;
 
-    /// After generating, every node of the new ways is found where it is
-    /// (else it can't be clicked on the map).
     #[test]
     fn generated_nodes_are_findable() {
         let (mut ds, _) = super::crossing_tests_support::crossroads();
@@ -1112,8 +1008,6 @@ mod pick_tests {
 mod spacing_tests {
     use super::*;
 
-    /// No two nodes of generated ways closer than half a meter (they
-    /// couldn't be clicked one by one).
     #[test]
     fn generated_nodes_are_apart() {
         let (mut ds, _) = super::crossing_tests_support::crossroads();
@@ -1141,8 +1035,6 @@ mod advanced_tests {
     use super::*;
     use crate::generate::Generate;
 
-    /// Two streets in a T, the stem `stem` degrees of latitude long (a
-    /// dead end).
     fn tee(stem: f64) -> DataSet {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -1172,7 +1064,6 @@ mod advanced_tests {
 
     #[test]
     fn short_dead_ends_left_out() {
-        // A 22 m stem: with the limit at 30 m it gets no sidewalks.
         let all = generate(0.0002, json!({ "ways": ["w100", "w101"] }));
         let fewer = generate(0.0002, json!({ "ways": ["w100", "w101"], "min_dead_end": 30.0 }));
         assert!(count(&fewer, "sidewalk") < count(&all, "sidewalk"));
@@ -1181,8 +1072,6 @@ mod advanced_tests {
 
     #[test]
     fn no_crossings_over_short_stretches() {
-        // The street's arms are 110 m, the stem's 55 m: a 60 m minimum
-        // leaves out the stem's crossing.
         let all = generate(0.0005, json!({ "ways": ["w100", "w101"] }));
         let some = generate(0.0005, json!({ "ways": ["w100", "w101"], "min_stretch": 60.0 }));
         assert_eq!(count(&all, "crossing"), 3);
@@ -1191,7 +1080,6 @@ mod advanced_tests {
 
     #[test]
     fn crossings_set_back_as_asked() {
-        // How far from the junction the crossing over the stem is.
         let dist = |setback: f64| {
             let ds = generate(0.0005, json!({ "ways": ["w100", "w101"], "crossing_setback": setback }));
             let j = ds.coord(ds.way(ds.find_way(100).unwrap()).nodes[1]);
@@ -1227,8 +1115,6 @@ mod corner_tests {
         ds
     }
 
-    /// Sidewalk nodes `within` meters of a junction's sidewalk corner point
-    /// (axis 3 + 1.5 m from each street's axis).
     fn near_corner(ds: &DataSet, within: f64) -> usize {
         let c = LatLon::from_degrees(0.001 + 4.5 / 110_540.0, 0.001 + 4.5 / 111_320.0);
         let mut n: Vec<NodeIdx> = (0..ds.way_count())
@@ -1257,7 +1143,6 @@ mod slant_tests {
     use crate::draw::DrawSidewalk;
     use crate::generate::Generate;
 
-    /// Two residential streets crossing at 68° (bearings 45° and 157°).
     fn slant() -> DataSet {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -1297,8 +1182,6 @@ mod slant_tests {
     }
 }
 
-/// Junctions built in local meters, generated or drawn, and checked for
-/// what goes wrong in them (after an independent review's harness).
 mod scenario_tests {
     use super::*;
     use crate::crossings::{local, meters, offset, road_width};
@@ -1317,7 +1200,6 @@ mod scenario_tests {
         (d * r.sin(), d * r.cos())
     }
 
-    /// Ways as (osm id, tags, points in meters); equal points share a node.
     fn build(ways: &[(i64, &[(&str, &str)], Vec<(f64, f64)>)]) -> DataSet {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -1378,7 +1260,6 @@ mod scenario_tests {
             .fold(f64::MAX, f64::min)
     }
 
-    /// What's wrong after generating or drawing.
     fn problems(ds: &DataSet) -> Vec<String> {
         problems_with(ds, 0.4)
     }
@@ -1445,7 +1326,6 @@ mod scenario_tests {
         let (g, live) = (ds.generation(), ways(&ds).count());
         assert!(DrawSidewalk.run(&mut ds, &[], &json!({ "way": "w2", "side": "both" })).is_err());
         assert_eq!((ds.generation(), ways(&ds).count()), (g, live));
-        // Among others it's left out, and the rest is fine.
         let mut ds2 = build(&[(1, RES, vec![(-100.0, 0.0), (0.0, 0.0), (100.0, 0.0)]), (2, RES, vec![(0.0, 0.0), (0.0, 50.0), (50.0, 50.0), (50.0, 0.1), (0.0, 0.0)]), (3, RES, vec![(0.0, 0.0), (0.0, -80.0)])]);
         generate(&mut ds2, &["w1", "w2", "w3"], json!({}));
         assert_eq!(ds2.tag(Prim::Way(ds2.find_way(2).unwrap()), "sidewalk:both"), None);
@@ -1475,10 +1355,6 @@ mod scenario_tests {
 
     #[test]
     fn far_out_at_a_slant_the_sidewalks_reach_their_crossings() {
-        // One street's sidewalks asked far from it, at junctions at a
-        // slant: each piece ends at its crossing, none left loose. (Not
-        // at 15°: a crossing turns at most 50° off square, its ends then
-        // off the sidewalk's line.)
         for b in [30.0, 45.0, 60.0, 120.0, 135.0, 150.0] {
             for offset in [6.0, 10.0, 14.0] {
                 let mut ds = build(&[(1, RES, vec![(-100.0, 0.0), (0.0, 0.0), (100.0, 0.0)]), (2, RES, vec![polar(b + 180.0, 80.0), (0.0, 0.0), polar(b, 80.0)])]);
@@ -1505,10 +1381,6 @@ mod scenario_tests {
 
     #[test]
     fn generated_far_out_keeps_off_the_corner_buildings() {
-        // A crossroads with a building in each corner, its fronts 7 m
-        // from both axes; sidewalks asked 8 m past the kerbs (11 m out):
-        // sidewalks and crossings all stay out of the buildings (moved in
-        // toward the streets, the crossings too).
         let bld: &[(&str, &str)] = &[("building", "yes")];
         let mut spec: Vec<(i64, &[(&str, &str)], Vec<(f64, f64)>)> = vec![(1, RES, vec![(-100.0, 0.0), (0.0, 0.0), (100.0, 0.0)]), (2, RES, vec![(0.0, -100.0), (0.0, 0.0), (0.0, 100.0)])];
         for (k, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
@@ -1538,7 +1410,6 @@ mod scenario_tests {
         let all: Vec<Prim> = (0..ds.way_count()).map(|i| Prim::Way(WayIdx(i as u32))).collect();
         let out = Generate.run(&mut ds, &all, &json!({})).unwrap();
         ds.apply_all(out.command.edits);
-        // (grid() isn't at o(): only what doesn't need local meters.)
         let bad: Vec<_> = mapache_validator::validate(&ds, mapache_validator::Scope::All).into_iter().filter(|i| ["crossing_ways", "disconnected_way"].contains(&i.code)).map(|i| i.code).collect();
         assert!(bad.is_empty(), "{bad:?}");
         let loose = footways(&ds, "sidewalk").flat_map(|w| [ds.way(w).nodes[0], *ds.way(w).nodes.last().unwrap()]).filter(|&e| ds.parent_ways(e).len() == 1).count();
@@ -1550,8 +1421,6 @@ mod scenario_tests {
         let svc: &[(&str, &str)] = &[("highway", "service"), ("service", "driveway")];
         let mut ds = build(&[(1, RES, vec![(-100.0, 0.0), (0.0, 0.0), (100.0, 0.0)]), (2, RES, vec![(0.0, 80.0), (0.0, 0.0)]), (3, svc, vec![(0.0, 0.0), polar(45.0, 40.0)])]);
         generate(&mut ds, &["w1", "w2"], json!({}));
-        // (The corner's 0.7 m piece shares a node with the driveway in
-        // its middle.)
         let p = problems_with(&ds, 0.3);
         assert!(p.is_empty(), "{p:?}");
     }
@@ -1607,8 +1476,6 @@ mod loose_crossing_tests {
 
     #[test]
     fn a_crossing_end_short_of_the_sidewalk_is_flagged_and_fixed() {
-        // A sidewalk running east at y≈0, a crossing coming from the south
-        // whose end stops 1.5 m short of it.
         let mut ds = DataSet::new();
         let o = LatLon::from_degrees(0.0, 0.0);
         let mut id = 0;
@@ -1627,7 +1494,6 @@ mod loose_crossing_tests {
         crate::checks::check(&ds, Prim::Way(ds.find_way(2).unwrap()), &mut issues);
         let i = issues.iter().find(|i| i.code == "sw_crossing_loose").expect("flagged");
         let fix = i.fix.clone().expect("with a fix");
-        // The fix through the editor joins it.
         let mut e = mapache_editor::Editor::new();
         e.add_layer(mapache_editor::Layer::new("t", ds, None));
         e.run_id(&fix.action, fix.params).unwrap();
@@ -1683,8 +1549,6 @@ mod lone_crossing_tests {
 #[test]
 fn a_sidewalk_moved_sideways_keeps_its_crossing() {
     use crate::shift::{street_beside, ShiftSidewalk};
-    // The street runs east along lat 0; a sidewalk ~11 m north of it, and
-    // a crossing from its middle node straight down across the street.
     let mut ds = DataSet::new();
     let node = |ds: &mut DataSet, id: i64, lat: f64, lon: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
     let (a, b) = (node(&mut ds, 1, 0.0, 0.0), node(&mut ds, 2, 0.0, 0.001));
@@ -1699,15 +1563,12 @@ fn a_sidewalk_moved_sideways_keeps_its_crossing() {
     ds.finish_load();
     let (_, dist, _) = street_beside(&ds, sw).unwrap();
     assert!((dist - 11.1).abs() < 0.2, "{dist}");
-    // 2 m further from the street: north.
     let out = ShiftSidewalk.run(&mut ds, &[], &json!({ "way": "w200", "by": 2.0 })).unwrap();
     ds.apply_all(out.command.edits);
     let (_, after, _) = street_beside(&ds, sw).unwrap();
     assert!((after - dist - 2.0).abs() < 0.01, "{after}");
-    // Its crossing node slid along the crossing: still above its other end.
     assert!((ds.coord(s2).lon() - 0.0005).abs() < 1e-9);
     assert!(ds.way(ds.find_way(300).unwrap()).nodes.contains(&s2));
-    // Put where clicked: 1 m south of it now.
     let at = ds.coord(s2).lat() - 1.0 / mapache_core::geodesy::degree_lengths(0.0).0;
     let out = ShiftSidewalk.run(&mut ds, &[], &json!({ "way": "w200", "at": [at, 0.0005] })).unwrap();
     ds.apply_all(out.command.edits);
@@ -1718,8 +1579,6 @@ fn a_sidewalk_moved_sideways_keeps_its_crossing() {
 #[test]
 fn a_sidewalk_made_parallel_to_its_street() {
     use crate::shift::{street_beside, ParallelSidewalk};
-    // The street runs east along lat 0; a sidewalk ~11 m north at its west
-    // end, ~16.7 m at its east end, with a crossing from its middle node.
     let mut ds = DataSet::new();
     let node = |ds: &mut DataSet, id: i64, lat: f64, lon: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
     let (a, b) = (node(&mut ds, 1, 0.0, -0.0002), node(&mut ds, 2, 0.0, 0.0012));
@@ -1735,13 +1594,10 @@ fn a_sidewalk_made_parallel_to_its_street() {
     assert!(street_beside(&ds, sw).is_some());
     let out = ParallelSidewalk.run(&mut ds, &[], &json!({ "way": "w200" })).unwrap();
     ds.apply_all(out.command.edits);
-    // All at the nearest one's distance; it didn't move.
     for n in [s1, s2, s3] {
         assert!((ds.coord(n).lat() - 0.0001).abs() < 1e-9, "{}", ds.coord(n).lat());
     }
-    // The crossing node slid along the crossing.
     assert!((ds.coord(s2).lon() - 0.0005).abs() < 1e-9);
-    // Already parallel: nothing to do.
     let out = ParallelSidewalk.run(&mut ds, &[], &json!({ "way": "w200" })).unwrap();
     assert!(out.command.edits.is_empty());
 }
@@ -1751,13 +1607,8 @@ mod facade_tests {
     use crate::facades::{cuts, SplitFacades, MIN_LENGTH, REACH};
 
     const M_LAT: f64 = 1.0 / 110_574.0;
-    // Metres per degree at the equator (WGS84).
     const M_LON: f64 = 1.0 / 111_319.490_793;
 
-    /// A sidewalk 60 m long running east (nodes at 0, 30, 44.6 and 60 m,
-    /// in a foot route), its street 5 m south. North of it: buildings A
-    /// (5–20 m) and B (20–35 m) sharing a wall, a gap, C (45–55 m); one
-    /// hidden behind B, one across the street.
     fn block() -> DataSet {
         let mut ds = DataSet::new();
         let mut id = 0;
@@ -1771,12 +1622,10 @@ mod facade_tests {
         let r: Vec<NodeIdx> = [-10.0, 70.0].iter().map(|&x| node(&mut ds, x, -5.0)).collect();
         let t = ds.make_tags([("highway", "residential")]);
         ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, r);
-        // A and B share their wall's nodes.
         let wall = [node(&mut ds, 20.0, 2.0), node(&mut ds, 20.0, 12.0)];
         let mut building = |ds: &mut DataSet, wid: i64, x0: f64, x1: f64, y0: f64, y1: f64, shared: Option<(usize, NodeIdx, NodeIdx)>| {
             let mut c = vec![node(ds, x0, y0), node(ds, x1, y0), node(ds, x1, y1), node(ds, x0, y1)];
             if let Some((k, a, b)) = shared {
-                // The wall's south node, then its north one.
                 c[k] = a;
                 c[if k == 0 { 3 } else { 2 }] = b;
             }
@@ -1800,16 +1649,11 @@ mod facade_tests {
         let sw = ds.find_way(200).unwrap();
         let c = cuts(&ds, sw, REACH, MIN_LENGTH);
         let at: Vec<f64> = c.iter().map(|c| c.along).collect();
-        // Before A, A, B (at the shared wall), the gap, C, after C; the
-        // building behind B and the one across the street don't count.
         assert_eq!(at.len(), 5, "{at:?}");
         for (got, want) in at.iter().zip([5.0, 20.0, 35.0, 44.6, 55.0]) {
             assert!((got - want).abs() < 0.05, "{at:?}");
         }
-        // The gap's end falls 0.4 m from a node: that node is the cut.
         assert_eq!(c[3].node, Some(ds.way(sw).nodes[2]));
-        // Each cut shows why: the facades' corner in front of it (A's
-        // south-west corner, the shared wall's foot, C's south-east).
         let xy = |p: LatLon| (p.lon() / M_LON, p.lat() / M_LAT);
         for (k, want) in [(0, (5.0, 2.0)), (1, (20.0, 2.0)), (4, (55.0, 3.0))] {
             let got = xy(c[k].facade.unwrap());
@@ -1825,14 +1669,12 @@ mod facade_tests {
             assert_eq!(tags.len(), 3, "the sidewalk's tags, nothing more: {tags:?}");
             assert_eq!(ds.tag(Prim::Way(p), "surface"), Some("paving_stones"));
         }
-        // End to end, in order, and in the route in that order.
         for w in pieces.windows(2) {
             assert_eq!(ds.way(w[0]).nodes.last(), ds.way(w[1]).nodes.first());
         }
         let r = ds.find_relation(400).unwrap();
         let members: Vec<Prim> = ds.relation(r).members.iter().map(|m| m.prim).collect();
         assert_eq!(members, pieces.iter().map(|&w| Prim::Way(w)).collect::<Vec<_>>());
-        // Once split, each piece faces one facade.
         assert!(pieces.iter().all(|&p| cuts(&ds, p, REACH, MIN_LENGTH).is_empty()));
     }
 
@@ -1840,10 +1682,8 @@ mod facade_tests {
     fn one_facade_all_along_is_nothing_to_split() {
         let mut ds = block();
         let sw = ds.find_way(200).unwrap();
-        // Only within 1.5 m: no facade reaches it.
         assert!(cuts(&ds, sw, 1.5, MIN_LENGTH).is_empty());
         assert!(SplitFacades.run(&mut ds, &[], &json!({ "way": "w200", "reach": 1.5 })).err().unwrap().contains("nothing to split"));
-        // A street is no sidewalk.
         assert!(SplitFacades.run(&mut ds, &[], &json!({ "way": "w100" })).is_err());
     }
 
@@ -1851,8 +1691,6 @@ mod facade_tests {
     fn short_stretches_go_to_their_neighbours() {
         let ds = block();
         let sw = ds.find_way(200).unwrap();
-        // Pieces of 11 m at least: the 5 m ends and the 9.6 m gap join
-        // their neighbours.
         let at: Vec<f64> = cuts(&ds, sw, REACH, 11.0).iter().map(|c| c.along).collect();
         assert_eq!(at.len(), 2, "{at:?}");
         assert!((at[0] - 20.0).abs() < 0.05, "{at:?}");
@@ -1864,8 +1702,6 @@ mod facade_tests {
         let ins = crate::sidewalk_inspector(&ds, ds.find_way(200).unwrap());
         let b = ins.buttons.iter().find(|b| b.action == "tool.sidewalk_split_facades").unwrap();
         assert!(b.enabled);
-        // Shown only while the pointer is on the button: a stroke across
-        // the sidewalk (running east) at each cut.
         use mapache_editor::module::Mark;
         assert!(ins.marks.is_empty());
         assert_eq!(b.marks.len(), 5);

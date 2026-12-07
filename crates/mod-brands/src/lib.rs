@@ -1,22 +1,3 @@
-//! Brands module (opt-in): the Name Suggestion Index's brands, operators,
-//! transit networks and flags, offered for places. A place whose name (or
-//! operator, network…) is an entry's, for its kind of place and where it
-//! is, shows that entry and the tags it would set, applied when the user
-//! asks; a place of a kind the index knows offers its entries there to
-//! pick from. The validator points out places that lack some of their
-//! entry's tags, with a fix that only adds them.
-//!
-//! The index is downloaded on use (`data`), not shipped; where each entry
-//! exists comes from country-coder's borders (`mapache_core::borders`,
-//! shipped; location sets in `places`). The app loads it in the
-//! background (`set_index`); the CLI reads the cached copy on first use
-//! (`load_lazily_from`).
-//!
-//! Where things are: the download (`data`: jsDelivr, major version 9,
-//! cached a week), entries by kind of place and name (`index`), location
-//! sets (`places`), the `brand_set` tool and the `brand_tags` check. The
-//! app draws the panel (`brands_ui.rs`).
-
 pub mod checks;
 pub mod data;
 pub mod index;
@@ -34,9 +15,7 @@ pub use index::Index;
 pub struct Brands;
 
 static INDEX: RwLock<Option<Arc<Index>>> = RwLock::new(None);
-/// What the index is doing while it isn't there.
 static STATUS: RwLock<String> = RwLock::new(String::new());
-/// A cache folder to read the index from on first use.
 static LAZY: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn set_index(index: Arc<Index>) {
@@ -45,7 +24,6 @@ pub fn set_index(index: Arc<Index>) {
     }
 }
 
-/// The index, when loaded (or, after `load_lazily_from`, once read).
 pub fn index() -> Option<Arc<Index>> {
     if let Some(i) = INDEX.read().ok().and_then(|i| i.clone()) {
         return Some(i);
@@ -74,8 +52,6 @@ fn status() -> String {
     STATUS.read().map(|s| s.clone()).unwrap_or_default()
 }
 
-/// Read the index from this cache folder the first time it is needed
-/// (if it has been downloaded there).
 pub fn load_lazily_from(dir: PathBuf) {
     if data::cached(&dir)
         && let Ok(mut l) = LAZY.lock()
@@ -84,20 +60,15 @@ pub fn load_lazily_from(dir: PathBuf) {
     }
 }
 
-/// Keys of the places the index is mostly about: while it loads, these
-/// get the panel saying so.
 const LIKELY: &[&str] = &["shop", "amenity", "craft", "office", "healthcare", "tourism", "leisure"];
 
 fn choice(it: &index::Item) -> BrandChoice {
     BrandChoice { id: it.id.clone(), name: it.name.clone(), kind: it.kind.label().into(), wikidata: it.wikidata().map(str::to_string) }
 }
 
-/// The panel for one selected place.
 pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     let [p] = sel else { return None };
     let p = *p;
-    // Real brands belong on a map of real places (ADR 0027): elsewhere,
-    // for a place that might have one, why there are none.
     if !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
         if !LIKELY.iter().any(|k| ds.tag(p, k).is_some()) {
             return None;
@@ -119,8 +90,6 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         }
         Some(idx) => {
             let matched = idx.matches(ds, p).into_iter().next();
-            // Nothing to offer where it is (a kind with brands only in
-            // other countries): no panel, rather than an empty one.
             let options = idx.options(ds, p);
             if matched.is_none() && options.is_empty() {
                 return None;
@@ -170,7 +139,6 @@ mod tests {
     use mapache_tools::Tool;
     use serde_json::json;
 
-    /// The test index for every test here (they share the global).
     fn with_index() {
         set_index(Arc::new(test_index()));
     }
@@ -179,7 +147,6 @@ mod tests {
     fn no_panel_where_its_kind_has_no_brands() {
         with_index();
         let mut ds = DataSet::new();
-        // Government offices: the index has one, in Spain only.
         let madrid = node(&mut ds, 40.42, -3.70, &[("office", "government")]);
         let mexico = node(&mut ds, 19.43, -99.13, &[("office", "government")]);
         assert!(inspect(&ds, &[madrid]).is_some());
@@ -195,7 +162,6 @@ mod tests {
         ds.server = Some("https://fic-brands.example.org".into());
         let shop = node(&mut ds, 40.42, -3.70, &[("shop", "supermarket"), ("name", "MERCADONA")]);
         let bench = node(&mut ds, 40.42, -3.70, &[("amenity", "bench")]);
-        // The panel says why, without suggestions; nothing for a bench.
         let i = inspect(&ds, &[shop]).unwrap();
         assert!(i.brand.is_none() && i.rows.len() == 1);
         assert!(inspect(&ds, &[bench]).is_some(), "a place that might have one says so too");
@@ -203,7 +169,6 @@ mod tests {
         ds2.server = ds.server.clone();
         let tree = node(&mut ds2, 40.42, -3.70, &[("natural", "tree")]);
         assert!(inspect(&ds2, &[tree]).is_none());
-        // And the validator doesn't ask for its tags.
         let mut issues = Vec::new();
         checks::check(&ds, shop, &mut issues);
         assert!(issues.is_empty());
@@ -224,7 +189,6 @@ mod tests {
         let f = inspect(&ds, &[unnamed]).unwrap().brand.unwrap();
         assert!(f.matched.is_none() && f.options.len() == 2);
 
-        // The validator: missing tags, and a fix adding only those.
         let mut issues = Vec::new();
         checks::check(&ds, shop, &mut issues);
         assert_eq!(issues.len(), 1);
@@ -236,7 +200,6 @@ mod tests {
         let mut issues = Vec::new();
         checks::check(&ds, shop, &mut issues);
         assert!(issues.is_empty());
-        // Picked in the panel: every tag of it.
         let out = tools::SetBrand.run(&mut ds, &[unnamed], &json!({ "id": "lidl-5866c3" })).unwrap();
         ds.apply_all(out.command.edits);
         assert_eq!(ds.tag(unnamed, "name"), Some("Lidl"));

@@ -1,10 +1,3 @@
-//! The module's actions: `shapes.editor` opens the window (with a design
-//! to start from), `shapes.edit` opens areas of the map in it. They only
-//! ask the app to show it (`ActionOutput::show`); without a window (the
-//! CLI) they answer with what it would open, which `tool.shape_apply`
-//! takes back.
-
-
 use mapache_editor::module::{ActionContext, ActionOutput};
 use mapache_editor::ActionSpec;
 use serde_json::{json, Value};
@@ -37,7 +30,6 @@ pub fn run(id: &str, params: &Value, cx: &ActionContext) -> Result<ActionOutput,
         "shapes.edit" => {
             let ds = cx.ds.ok_or("no layer")?;
             let sel = mapache_tools::prims_param(ds, cx.selection, params, "ids")?;
-            // In axes given (opened again after it was put back).
             let axes = match (mapache_tools::latlon_param(params, "at")?, params.get("rotation").and_then(Value::as_f64)) {
                 (Some(a), Some(r)) => Some((a, r)),
                 _ => None,

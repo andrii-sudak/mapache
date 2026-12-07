@@ -1,39 +1,35 @@
-//! The pack format, `mapache-ontology/1`: what a pack says, read from
-//! JSON and checked for consistency (`Pack::parse`). Every field of the
-//! format is read here, graph rules included, though some only take
-//! effect elsewhere.
-//!
-//! Unknown top-level fields are kept and ignored, so later versions of
-//! the format (assessments) can add some without breaking this reader.
-
 use std::collections::BTreeMap;
 
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The format this reader takes.
-pub const FORMAT: &str = "mapache-ontology/1";
+pub const FORMAT: &str = "mapache-pack/1";
+pub const OLD_FORMAT: &str = "mapache-ontology/1";
 
-/// Text in several languages (`{"en": "Sidewalk", "es": "Acera"}`), or a
-/// plain string taken as English.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(from = "TextIn")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Text(pub BTreeMap<String, String>);
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum TextIn {
-    One(String),
-    Many(BTreeMap<String, String>),
-}
-
-impl From<TextIn> for Text {
-    fn from(t: TextIn) -> Self {
-        match t {
-            TextIn::One(s) => Text(BTreeMap::from([("en".to_string(), s)])),
-            TextIn::Many(m) => Text(m),
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Text;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a text, or one per language")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Text, E> {
+                Ok(Text(BTreeMap::from([("en".to_string(), s.to_string())])))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Text, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((k, v)) = m.next_entry::<String, String>()? {
+                    out.insert(k, v);
+                }
+                Ok(Text(out))
+            }
         }
+        d.deserialize_any(V)
     }
 }
 
@@ -42,13 +38,11 @@ impl Text {
         self.0.values().all(|s| s.trim().is_empty())
     }
 
-    /// In this language, else English, else any.
     pub fn get(&self, lang: &str) -> Option<&str> {
         self.0.get(lang).or_else(|| self.0.get("en")).or_else(|| self.0.values().next()).map(String::as_str)
     }
 }
 
-/// The kinds of object a class can be, as `mapache_presets::Geometry`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Geometry {
@@ -80,14 +74,10 @@ impl Geometry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Need {
-    /// Absent: a warning.
     Required,
-    /// Absent: information.
     Expected,
     Optional,
-    /// Present: information ("may be fine, check").
     Suspicious,
-    /// Present: a warning.
     Forbidden,
 }
 
@@ -97,14 +87,10 @@ pub enum ValueType {
     Text,
     Number,
     Integer,
-    /// yes or no.
     Boolean,
-    /// ISO 8601, partial allowed (2024, 2024-05, 2024-05-17).
     Date,
     Url,
-    /// A Wikidata item id (Q42).
     Wikidata,
-    /// `;`-separated, each item checked.
     List,
 }
 
@@ -117,26 +103,16 @@ pub enum Severity {
     Info,
 }
 
-/// ISO 19157 data quality elements, to group what packs find.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Element {
-    /// Completeness: data missing (a required key absent).
     Omission,
-    /// Completeness: data in excess (a key that doesn't belong).
     Commission,
-    /// Logical consistency: the conceptual schema's rules (geometry,
-    /// disjoint classes).
     ConceptualConsistency,
-    /// Logical consistency: values within their domain (ranges, types).
     DomainConsistency,
-    /// Logical consistency: how things connect.
     TopologicalConsistency,
-    /// Thematic accuracy: attributes that aren't numbers, right or wrong.
     NonQuantitativeAttribute,
-    /// Thematic accuracy: classified as the right class.
     ClassificationCorrectness,
-    /// Temporal quality: still valid (not too old).
     TemporalValidity,
 }
 
@@ -155,23 +131,16 @@ impl Element {
     }
 }
 
-/// A value to replace and the tags suggested instead (the key itself is
-/// removed unless they set it).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Replacement {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub reason: Text,
-    /// A validator or module check that covers this value: while it is
-    /// on, this replacement is skipped (two fixes for one value, maybe
-    /// undoing each other, become one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as: Option<String>,
 }
 
-/// What a class says about one key. Every field is optional so a child
-/// class can change only some of its parent's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Constraint {
@@ -179,17 +148,14 @@ pub struct Constraint {
     pub need: Option<Need>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Text>,
-    /// Value → what to use instead.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub replace: BTreeMap<String, Replacement>,
-    /// For a forbidden key: the key its value belongs in (the fix moves it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ValueType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
-    /// The values are suggestions: others are only information.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,22 +164,17 @@ pub struct Constraint {
     pub max: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
-    /// A regular expression the whole value matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element: Option<Element>,
-    /// The module check this one duplicates (`sw_surface`): skipped while
-    /// that check runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as: Option<String>,
 }
 
 impl Constraint {
-    /// This one with `over`'s fields where it sets them (a child over its
-    /// parent).
     pub fn merged(&self, over: &Constraint) -> Constraint {
         let mut replace = self.replace.clone();
         replace.extend(over.replace.clone());
@@ -236,7 +197,6 @@ impl Constraint {
     }
 }
 
-/// A key's constraint in a class: its own, or a shared property's id.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PropertyRef {
@@ -254,24 +214,16 @@ pub struct Class {
     pub description: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// Only a parent: never matched itself.
     #[serde(rename = "abstract", default, skip_serializing_if = "std::ops::Not::not")]
     pub is_abstract: bool,
-    /// Conditions, all of them: `k=v`, `k=v1|v2`, `k` (present), `-k`
-    /// (absent). A class also needs its parents' conditions.
     #[serde(rename = "match", default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<String>,
-    /// Empty: its parent's, or any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub geometry: Vec<Geometry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, PropertyRef>,
-    /// Keys it doesn't list are reported.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
-    /// The check (a module's or the validator's own) that already says
-    /// when its tags are on the wrong geometry: its geometry finding is
-    /// skipped while that check runs (else its parent's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as: Option<String>,
 }
@@ -290,7 +242,6 @@ pub struct OlderThan {
     pub years: f64,
 }
 
-/// Where a way's nodes of a class must be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum At {
@@ -326,8 +277,6 @@ pub struct Connected {
     pub to: Vec<String>,
 }
 
-/// An object of the class lies inside an area of the other (a closed way
-/// or a multipolygon): its position, or a way's middle.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inside {
@@ -335,8 +284,6 @@ pub struct Inside {
     pub area_class: String,
 }
 
-/// An object of the class lies within `within` metres of an object of
-/// the other, sharing no node needed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Near {
@@ -345,15 +292,9 @@ pub struct Near {
     pub within: f64,
 }
 
-/// How usable objects are for kinds of people (accessibility), as rules
-/// that rate them: per profile, a level (0: no rule matched the data
-/// there is, not "fine") and whether it can't be passed at all. Rating,
-/// not conformance: it never makes issues.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assessments {
-    /// The levels' names and colours (default: 0–4 from "no issue
-    /// detected" to "critical").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<Level>,
     pub profiles: Vec<Profile>,
@@ -369,7 +310,6 @@ pub struct Level {
     pub label: Text,
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub description: Text,
-    /// `#rrggbb`.
     pub colour: String,
 }
 
@@ -397,24 +337,16 @@ pub struct AssessRule {
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub description: Text,
-    /// How sure the rule is, 0–100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<u8>,
-    /// Only objects of this class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
-    /// Conditions on the object, all of them (the `match` syntax, with
-    /// comparisons: `|incline|>8%`).
     #[serde(rename = "when", default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<String>,
-    /// Conditions one of its nodes meets, all on that node (a crossing's
-    /// kerb: `kerb=flush` + `tactile_paving=no`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_when: Vec<String>,
-    /// Per profile id, what it means for them.
     #[serde(default)]
     pub effects: BTreeMap<String, Effect>,
-    /// In a pack that extends another: drops the base's rule with this id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
 }
@@ -429,35 +361,35 @@ pub struct Effect {
     pub impassable: bool,
 }
 
-/// A rule: exactly one of its kinds, with what any rule may carry.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
-    /// Names it, so a pack that extends this one can replace or drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// In a pack that extends another: drops the base's rule with this id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
-    /// An object can't be of both classes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disjoint: Option<[String; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implies: Option<Implies>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than: Option<OlderThan>,
-    /// Graph rules: how objects of classes connect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nodes_of: Option<NodesOf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<On>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected: Option<Connected>,
-    /// Spatial rules: where objects lie, sharing no node needed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inside: Option<Inside>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<Near>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub say: Option<Text>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<RuleFix>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Text>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -468,12 +400,31 @@ pub struct Rule {
     pub same_as: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RuleFix {
+    #[serde(default, skip_serializing_if = "Text::is_empty")]
+    pub label: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<BTreeMap<String, Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub params: serde_json::Value,
+}
+
+pub fn fix_action_allowed(action: &str) -> bool {
+    ["edit.", "tool.", "relation."].iter().any(|p| action.starts_with(p)) && !["edit.batch", "edit.undo", "edit.redo", "edit.history_go", "tool.purge"].contains(&action)
+}
+
 impl Rule {
-    fn kinds(&self) -> usize {
-        [self.disjoint.is_some(), self.implies.is_some(), self.older_than.is_some(), self.nodes_of.is_some(), self.on.is_some(), self.connected.is_some(), self.inside.is_some(), self.near.is_some()].iter().filter(|b| **b).count()
+    pub fn is_refinement(&self) -> bool {
+        self.id.is_some() && !self.off && self.kinds() == 0 && self.severity.is_some() && self.say.is_none() && self.fix.is_none() && self.reason.is_none() && self.element.is_none() && self.same_as.is_none()
     }
 
-    /// The classes it names.
+    fn kinds(&self) -> usize {
+        [self.disjoint.is_some(), self.implies.is_some(), self.older_than.is_some(), self.nodes_of.is_some(), self.on.is_some(), self.connected.is_some(), self.inside.is_some(), self.near.is_some(), self.when.is_some()].iter().filter(|b| **b).count()
+    }
+
     fn classes(&self) -> Vec<&str> {
         let mut v: Vec<&str> = Vec::new();
         if let Some(d) = &self.disjoint {
@@ -514,64 +465,131 @@ pub struct Pack {
     pub version: String,
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub description: Text,
-    /// SPDX id or text.
     #[serde(default)]
     pub licence: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub attribution: String,
-    /// Where the original comes from.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub homepage: String,
-    /// Its ontology's IRI (the `owl:Ontology` node's), by which another
-    /// ontology's `owl:imports` names it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub iri: String,
-    /// The pack this one builds on, by id or ontology IRI (`extend`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    /// Its ontology's `owl:imports`: one that is an installed pack's IRI
-    /// is its base when `extends` doesn't say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<Class>,
-    /// Shared property definitions classes refer to by id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, Constraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assessments: Option<Assessments>,
-    /// Fields of later versions: kept, not used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<crate::presets::Preset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::presets::Field>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deprecated: Vec<crate::presets::Deprecation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mapcss: Vec<MapcssFile>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub checks: BTreeMap<String, CheckSetting>,
+    #[serde(skip)]
+    pub presets_of: Option<crate::presets::PresetsOf>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
 
-/// A pack id names a folder (`io::url::safe_id`).
-pub use mapache_io::url::safe_id;
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+}
+
+impl CheckSetting {
+    pub fn merged(&self, over: &CheckSetting) -> CheckSetting {
+        CheckSetting { off: over.off.or(self.off), severity: over.severity.or(self.severity) }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.off.is_none() && self.severity.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapcssFile {
+    pub file: String,
+    pub rules: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub severity: BTreeMap<String, Severity>,
+    #[serde(skip)]
+    pub text: String,
+}
+
+pub use mapache_core::text::safe_id;
 
 impl Pack {
-    /// Read a pack and check it holds together.
     pub fn parse(text: &str) -> Result<Pack, String> {
-        let pack: Pack = serde_json::from_str(text).map_err(|e| format!("not an ontology pack: {e}"))?;
+        let pack: Pack = serde_json::from_str(text).map_err(|e| format!("not a pack: {e}"))?;
         pack.validate()?;
         Ok(pack)
     }
 
-    /// The problems that keep it from being used, all of them. A pack
-    /// that extends another may name what its base has (classes, shared
-    /// properties, profiles): those are checked once it is resolved over
-    /// its base (`extend::resolve`).
+    pub fn name_rules(&mut self) {
+        self.format = FORMAT.to_string();
+        let mut taken: FxHashSet<String> = self.rules.iter().filter_map(|r| r.id.clone()).collect();
+        for (i, r) in self.rules.iter_mut().enumerate() {
+            if r.id.is_some() {
+                continue;
+            }
+            let kind = [
+                (r.disjoint.is_some(), "disjoint"),
+                (r.implies.is_some(), "implies"),
+                (r.older_than.is_some(), "older_than"),
+                (r.nodes_of.is_some(), "nodes_of"),
+                (r.on.is_some(), "on"),
+                (r.connected.is_some(), "connected"),
+                (r.inside.is_some(), "inside"),
+                (r.near.is_some(), "near"),
+            ]
+            .into_iter()
+            .find_map(|(is, k)| is.then_some(k));
+            let base = match kind {
+                Some(k) => std::iter::once(k).chain(r.classes().into_iter().take(2)).collect::<Vec<_>>().join("-"),
+                None => format!("when-{}", i + 1),
+            };
+            let mut id = base.clone();
+            let mut n = 2;
+            while taken.contains(&id) {
+                id = format!("{base}-{n}");
+                n += 1;
+            }
+            taken.insert(id.clone());
+            r.id = Some(id);
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let mut errs: Vec<String> = Vec::new();
         let open = self.extends.is_some() || !self.imports.is_empty();
-        if self.format != FORMAT {
+        if self.format != FORMAT && self.format != OLD_FORMAT {
             errs.push(format!("format \"{}\" isn't {FORMAT}", self.format));
         }
         if !safe_id(&self.id) {
             errs.push(format!("bad pack id {:?} (letters, digits, -, _ and .)", self.id));
+        }
+        errs.extend(crate::presets::problems(self, open));
+        for m in &self.mapcss {
+            if !m.file.strip_prefix("mapcss/").and_then(|f| f.strip_suffix(".mapcss")).is_some_and(safe_id) {
+                errs.push(format!("mapcss file {:?} isn't mapcss/<name>.mapcss", m.file));
+            }
         }
         let mut ids: FxHashSet<&str> = FxHashSet::default();
         for c in &self.classes {
@@ -602,7 +620,6 @@ impl Pack {
         for (id, con) in &self.properties {
             check_constraint(&format!("property {id}"), con, &mut errs);
         }
-        // Parents can't loop.
         for c in &self.classes {
             let mut seen = FxHashSet::default();
             let mut at = Some(c);
@@ -621,14 +638,26 @@ impl Pack {
             {
                 errs.push(format!("rule {id} is defined twice"));
             }
+            if r.id.is_none() && self.format == FORMAT {
+                errs.push(format!("rule {}: an id, which {FORMAT} asks of every rule", i + 1));
+            }
             if r.off {
                 if r.id.is_none() {
                     errs.push(format!("rule {}: off needs the id of the base's rule to drop", i + 1));
                 }
                 continue;
             }
+            if open && r.is_refinement() {
+                continue;
+            }
             if r.kinds() != 1 {
-                errs.push(format!("rule {}: one of disjoint, implies, older_than, nodes_of, on, connected, inside, near", i + 1));
+                errs.push(format!("rule {}: one of disjoint, implies, older_than, nodes_of, on, connected, inside, near, when", i + 1));
+            }
+            if let Some(when) = &r.when {
+                let name = r.id.clone().unwrap_or_else(|| (i + 1).to_string());
+                check_plain_rule(&name, when, r, &mut errs);
+            } else if r.say.is_some() || r.fix.is_some() {
+                errs.push(format!("rule {}: say and fix go with when", i + 1));
             }
             for c in r.classes() {
                 if !open && !ids.contains(c) {
@@ -694,6 +723,50 @@ impl Pack {
     }
 }
 
+fn check_plain_rule(name: &str, when: &str, r: &Rule, errs: &mut Vec<String>) {
+    use crate::template::{Filled, Texts};
+    let terms = match mapache_core::query::Query::parse(when) {
+        Ok(q) => q.groups().iter().map(Vec::len).min().unwrap_or(0),
+        Err(e) => return errs.push(format!("rule {name}: {e}")),
+    };
+    let mut named: Vec<usize> = Vec::new();
+    match r.say.as_ref().filter(|t| !t.is_empty()).map(Texts::parse) {
+        None => errs.push(format!("rule {name}: when needs say, the message")),
+        Some(Err(e)) => errs.push(format!("rule {name}: say: {e}")),
+        Some(Ok(t)) => named.extend(t.terms()),
+    }
+    if let Some(f) = &r.fix {
+        match Texts::parse(&f.label) {
+            Ok(t) => named.extend(t.terms()),
+            Err(e) => errs.push(format!("rule {name}: fix label: {e}")),
+        }
+        let params = match (&f.tags, &f.action) {
+            (Some(tags), None) => Some(serde_json::json!({ "tags": tags })),
+            (None, Some(a)) if !fix_action_allowed(a) => {
+                errs.push(format!("rule {name}: a fix can't run {a} (only actions that edit the data: edit., tool., relation.)"));
+                None
+            }
+            (None, Some(_)) if f.label.is_empty() => {
+                errs.push(format!("rule {name}: a fix with an action needs a label"));
+                None
+            }
+            (None, Some(_)) => Some(f.params.clone()),
+            _ => {
+                errs.push(format!("rule {name}: a fix has tags or an action, one of them"));
+                None
+            }
+        };
+        match params.as_ref().map(Filled::parse) {
+            Some(Ok(p)) => named.extend(p.terms()),
+            Some(Err(e)) => errs.push(format!("rule {name}: fix: {e}")),
+            None => {}
+        }
+    }
+    if let Some(n) = named.into_iter().find(|&n| n >= terms) {
+        errs.push(format!("rule {name}: {{{n}.…}} names no term of the query (it has {terms})"));
+    }
+}
+
 fn check_constraint(at: &str, c: &Constraint, errs: &mut Vec<String>) {
     if let Some(p) = &c.pattern
         && let Err(e) = regex::Regex::new(&format!("^(?:{p})$"))
@@ -721,36 +794,7 @@ fn check_constraint(at: &str, c: &Constraint, errs: &mut Vec<String>) {
 pub(crate) mod tests {
     use super::*;
 
-    /// The spec's example pack.
-    pub const EXAMPLE: &str = r#"{
-      "format": "mapache-ontology/1",
-      "id": "example-pedestrian",
-      "name": { "en": "Pedestrian example", "es": "Ejemplo peatonal" },
-      "version": "0.1",
-      "licence": "CC0-1.0",
-      "classes": [
-        { "id": "edge", "abstract": true, "geometry": ["line"],
-          "properties": { "surface": { "need": "expected", "values": ["asphalt", "concrete", "paving_stones"], "open": true },
-                          "width": { "type": "number", "unit": "m", "min": 0, "max": 50 } } },
-        { "id": "sidewalk", "parent": "edge", "label": { "en": "Sidewalk", "es": "Acera" },
-          "match": ["highway=footway", "footway=sidewalk"],
-          "properties": { "surface": { "need": "required" },
-                          "kerb": { "need": "forbidden", "reason": { "en": "kerbs are points where the sidewalk meets the road" } },
-                          "name": { "need": "suspicious", "reason": { "en": "most sidewalks have no name of their own" } } } },
-        { "id": "crossing", "parent": "edge", "label": { "en": "Crossing", "es": "Cruce" },
-          "match": ["highway=footway", "footway=crossing"],
-          "properties": { "crossing": { "replace": { "zebra": { "tags": ["crossing=uncontrolled", "crossing:markings=zebra"] } } } } },
-        { "id": "curb_ramp", "geometry": ["vertex", "point"], "label": { "en": "Curb ramp", "es": "Bordillo rebajado" },
-          "match": ["barrier=kerb", "kerb=lowered"],
-          "properties": { "tactile_paving": { "need": "expected", "values": ["yes", "no", "contrasted", "primitive"] } } }
-      ],
-      "rules": [
-        { "disjoint": ["sidewalk", "curb_ramp"] },
-        { "nodes_of": { "class": "crossing", "node_class": "curb_ramp", "min": 2, "at": "ends" } },
-        { "older_than": { "class": "sidewalk", "years": 5 } }
-      ],
-      "later_version": { "later": true }
-    }"#;
+    pub use crate::testkit::EXAMPLE;
 
     #[test]
     fn reads_the_example() {
@@ -760,7 +804,6 @@ pub(crate) mod tests {
         assert_eq!(p.name.get("fr"), Some("Pedestrian example"));
         assert!(p.other.contains_key("later_version"), "unknown fields kept");
         assert_eq!(p.rules[1].nodes_of.as_ref().unwrap().at, At::Ends);
-        // Written and read again: the same.
         let again = Pack::parse(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(again, p);
     }

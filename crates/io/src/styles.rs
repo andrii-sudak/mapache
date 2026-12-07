@@ -1,19 +1,11 @@
-//! JOSM's catalog of map paint styles, and installing one: a MapCSS file,
-//! or a zip with the file and its images, into a folder of its own.
-
 use std::path::{Path, PathBuf};
 
-
-/// JOSM's list of styles (the same JOSM's preferences show).
 pub const CATALOG_URL: &str = "https://josm.openstreetmap.de/styles";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CatalogEntry {
-    /// File name as listed ("mapnik.mapcss", "…zip").
     pub file: String,
     pub url: String,
-    /// Fields: title, description, author, version, link, and translated
-    /// ones ("es.title").
     pub fields: Vec<(String, String)>,
 }
 
@@ -21,21 +13,17 @@ impl CatalogEntry {
     pub fn get(&self, k: &str) -> Option<&str> {
         self.fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.as_str())
     }
-    /// A field in a language, else the plain one.
     pub fn get_in(&self, k: &str, lang: &str) -> Option<&str> {
         self.get(&format!("{lang}.{k}")).or_else(|| self.get(k))
     }
     pub fn title(&self, lang: &str) -> &str {
         self.get_in("title", lang).unwrap_or(&self.file)
     }
-    /// A folder name for it.
     pub fn id(&self) -> String {
         crate::url::file_slug(&self.file, &[".zip", ".mapcss"], "style")
     }
 }
 
-/// Parse the catalog: a line "file;url" per style, then its fields
-/// indented ("\ttitle: …").
 pub fn parse_catalog(text: &str) -> Vec<CatalogEntry> {
     let mut out: Vec<CatalogEntry> = Vec::new();
     for line in text.lines() {
@@ -58,21 +46,15 @@ pub fn fetch_catalog() -> Result<Vec<CatalogEntry>, String> {
     Ok(parse_catalog(&text))
 }
 
-/// Download a style into `dir` (made or emptied): a zip is unpacked as it
-/// is. Returns the main MapCSS file (relative to `dir`).
 pub fn install(url: &str, dir: &Path) -> Result<PathBuf, String> {
     let bytes = crate::http::get_bytes(url, 64 << 20, "download failed")?;
     install_bytes(&bytes, dir)
 }
 
-/// What a style's zip may unpack to: per file, in all, and how many files
-/// (the largest in JOSM's catalog are a few MB). A zip can unpack to far
-/// more than its own size.
 const MAX_FILE: u64 = 32 << 20;
 const MAX_TOTAL: u64 = 256 << 20;
 const MAX_FILES: usize = 20_000;
 
-/// Install a downloaded style (a MapCSS file or a zip) into `dir`.
 fn install_bytes(bytes: &[u8], dir: &Path) -> Result<PathBuf, String> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
@@ -106,7 +88,6 @@ fn unzip(bytes: &[u8], dir: &Path) -> Result<(), String> {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         let mut out = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
-        // Counted as unpacked: the sizes the zip states can lie.
         let n = std::io::copy(&mut std::io::Read::take(f, MAX_FILE + 1), &mut out).map_err(|e| e.to_string())?;
         total += n;
         if n > MAX_FILE || total > MAX_TOTAL {
@@ -116,7 +97,6 @@ fn unzip(bytes: &[u8], dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The style's MapCSS file in its folder: the shallowest .mapcss.
 pub fn main_file(dir: &Path) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -134,8 +114,6 @@ pub fn main_file(dir: &Path) -> Option<PathBuf> {
     found.into_iter().next().map(|p| p.strip_prefix(dir).map(Path::to_path_buf).unwrap_or(p))
 }
 
-/// The images that came with a style (png, jpg, svg), by their path relative
-/// to the MapCSS file's folder, for icon-image.
 pub fn images(dir: &Path, main: &Path) -> Vec<(String, Vec<u8>)> {
     let base = dir.join(main).parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf());
     let mut out = Vec::new();
@@ -187,7 +165,6 @@ mod tests {
         let ok = zip_of(&[("s/main.mapcss", b"way { width: 2; }"), ("s/icons/a.svg", b"<svg/>")]);
         assert_eq!(install_bytes(&ok, &dir).unwrap(), Path::new("s/main.mapcss"));
         assert!(dir.join("s/icons/a.svg").exists());
-        // A few kB that unpack past the limit for one file.
         let big = vec![0u8; MAX_FILE as usize + 1];
         let bomb = zip_of(&[("main.mapcss", b"node {}"), ("huge.png", &big)]);
         assert!(bomb.len() < 1 << 20);
@@ -195,5 +172,4 @@ mod tests {
         assert!(e.contains("too much"), "{e}");
         assert!(!dir.exists(), "nothing left half unpacked");
     }
-
 }

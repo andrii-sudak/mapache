@@ -1,14 +1,5 @@
-//! New orders of a relation's members, for the members list's actions on
-//! a selection of members: each gives the order (`order[k]` is the old
-//! position of the member that goes to `k`), so the action applies it and
-//! the list follows its selection with `positions`.
-
 use mapache_core::{DataSet, Member};
 
-/// The members at `sel` moved one place up (`up`) or down: each block of
-/// selected members swaps with the member next to it, the room between
-/// blocks kept (JOSM). `None` when a block is at that end already, or
-/// nothing is selected.
 pub fn shifted(n: usize, sel: &[usize], up: bool) -> Option<Vec<usize>> {
     let mut picked = vec![false; n];
     for &i in sel.iter().filter(|&&i| i < n) {
@@ -19,8 +10,6 @@ pub fn shifted(n: usize, sel: &[usize], up: bool) -> Option<Vec<usize>> {
         return None;
     }
     let mut order: Vec<usize> = (0..n).collect();
-    // Up: a selected member past an unselected one swaps with it, from the
-    // top down, so a block moves whole; down, the same from the bottom up.
     let steps: Box<dyn Iterator<Item = usize>> = if up { Box::new(1..n) } else { Box::new((0..n - 1).rev()) };
     for i in steps {
         let j = if up { i - 1 } else { i + 1 };
@@ -32,10 +21,6 @@ pub fn shifted(n: usize, sel: &[usize], up: bool) -> Option<Vec<usize>> {
     Some(order)
 }
 
-/// The members at `sel` (all of them when empty) in the opposite order,
-/// each into a slot of the ones reversed. Stops and platforms (PTv2 roles)
-/// go among their own slots and the rest among theirs, so a route's stops
-/// stay in front of its ways.
 pub fn reversed(ds: &DataSet, members: &[Member], sel: &[usize]) -> Vec<usize> {
     let n = members.len();
     let slots: Vec<usize> = if sel.is_empty() {
@@ -56,8 +41,6 @@ pub fn reversed(ds: &DataSet, members: &[Member], sel: &[usize]) -> Vec<usize> {
     order
 }
 
-/// The members at `sel` at the top (`top`) or the bottom, in their order;
-/// the others after (or before) them, in theirs.
 pub fn to_end(n: usize, sel: &[usize], top: bool) -> Vec<usize> {
     let mut picked = vec![false; n];
     for &i in sel.iter().filter(|&&i| i < n) {
@@ -67,12 +50,21 @@ pub fn to_end(n: usize, sel: &[usize], top: bool) -> Vec<usize> {
     if top { [chosen, rest].concat() } else { [rest, chosen].concat() }
 }
 
-/// The members in a new order.
+pub fn moved_to(n: usize, sel: &[usize], to: usize) -> Vec<usize> {
+    let mut picked = vec![false; n];
+    for &i in sel.iter().filter(|&&i| i < n) {
+        picked[i] = true;
+    }
+    let (chosen, mut rest): (Vec<usize>, Vec<usize>) = (0..n).partition(|&i| picked[i]);
+    let to = to.min(rest.len());
+    rest.splice(to..to, chosen);
+    rest
+}
+
 pub fn apply(members: &[Member], order: &[usize]) -> Vec<Member> {
     order.iter().map(|&i| members[i]).collect()
 }
 
-/// Where each member went: `at[old] = new`.
 pub fn positions(order: &[usize]) -> Vec<usize> {
     let mut at = vec![0; order.len()];
     for (new, &old) in order.iter().enumerate() {
@@ -87,8 +79,14 @@ mod tests {
     use mapache_core::Prim;
 
     #[test]
+    fn moved_together_to_a_place_of_the_rest() {
+        assert_eq!(moved_to(5, &[3, 1], 2), [0, 2, 1, 3, 4]);
+        assert_eq!(moved_to(3, &[0], 9), [1, 2, 0]);
+        assert_eq!(moved_to(3, &[1], 1), [0, 1, 2], "where it was");
+    }
+
+    #[test]
     fn blocks_move_one_place_keeping_the_room_between() {
-        // Members 0..6, selected 1 and 3-4: up, each block past the member above.
         assert_eq!(shifted(6, &[1, 3, 4], true), Some(vec![1, 0, 3, 4, 2, 5]));
         assert_eq!(shifted(6, &[1, 3, 4], false), Some(vec![0, 2, 1, 5, 3, 4]));
         assert_eq!(shifted(6, &[0, 3], true), None, "a block at the top already");
@@ -116,7 +114,6 @@ mod tests {
         let all = reversed(&ds, members, &[]);
         assert_eq!(all, [1, 0, 5, 4, 3, 2], "stops first still, roles kept with their members");
         assert_eq!(ds.str(apply(members, &all)[3].role), "forward");
-        // Some, not together: each takes another's slot.
         assert_eq!(reversed(&ds, members, &[2, 5]), [0, 1, 5, 3, 4, 2]);
     }
 }

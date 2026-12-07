@@ -1,9 +1,3 @@
-//! The start window: shown when the app opens (unless turned off), and
-//! from Help > Start Window. Edits a session that ended badly left
-//! unsaved, picking up the last work again, recent files and downloads,
-//! and a tip. Not modal: the map works behind it, and it
-//! closes once something starts.
-
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -13,39 +7,25 @@ use crate::autosave;
 use crate::i18n::{tr, trf, trn, trnf};
 use crate::{icons, theme};
 
-/// What the window asks of the app.
 pub enum StartOut {
-    /// Recover the autosaves ticked; discard them.
     Recover,
     Discard,
-    /// Open a file or a session.
     Open(PathBuf),
-    /// Take one out of the recent files; all of them.
     Forget(PathBuf),
     ClearRecent,
-    /// Ask for a recent download again.
     Download(RecentDownload),
-    /// Open again what was open when the app last closed.
     Resume,
     ShowAtStart(bool),
-    /// Settings at that section.
     Settings(&'static str),
     Url(String),
 }
 
-/// What it shows.
 pub struct StartState<'a> {
-    /// The version, as About says it.
     pub version: String,
-    /// A version opened for the first time: its release page.
     pub new_version: Option<String>,
-    /// A newer version out (GitHub says so): its release page.
     pub available: Option<String>,
-    /// Not asking about newer versions: a link to the setting.
     pub updates_off: bool,
-    /// Uploads go to the development server: its address.
     pub dev_server: Option<String>,
-    /// Another map's mode (ADR 0028): its name and site.
     pub mode: Option<(String, String)>,
     pub recover: &'a mut Vec<(autosave::Found, bool)>,
     pub recent: &'a [Recent],
@@ -56,9 +36,7 @@ pub struct StartState<'a> {
 
 pub struct StartWindow {
     pub open: bool,
-    /// The tip shown (it goes round the list).
     pub tip: usize,
-    /// The app icon beside the version, once loaded.
     logo: Option<egui::TextureHandle>,
 }
 
@@ -84,7 +62,6 @@ impl StartWindow {
             .default_width(theme::ROW * 26.0)
             .show(ctx, |ui| {
                 ui.set_width(theme::ROW * 26.0);
-                // Blocks a group apart, as settings' groups.
                 let logo = self.logo.get_or_insert_with(|| ui.ctx().load_texture("start_logo", crate::icons::logo(96), egui::TextureOptions::LINEAR)).clone();
                 header(ui, &st, &logo, &mut out);
                 if !st.recover.is_empty() {
@@ -96,31 +73,24 @@ impl StartWindow {
                     resume(ui, last, &mut out);
                 }
                 theme::group_gap(ui);
-                // Two lists side by side, a line between them with
-                // space::L on each side (as between groups).
                 ui.spacing_mut().item_spacing.x = theme::space::L * 2.0;
                 let lists = ui.scope(|ui| {
                     ui.columns(2, |cols| {
                         for c in cols.iter_mut() {
                             c.spacing_mut().item_spacing.x = theme::space::M;
                         }
-                        // Left-aligned text (columns justify it, spreading the letters).
                         cols[0].with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| recent_files(ui, st.recent, &mut out));
                         cols[1].with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| recent_downloads(ui, st.downloads, &mut out));
                     });
                 });
-                // A line down the middle of the room between them, as the
-                // lines between groups.
                 let r = lists.response.rect;
                 ui.painter().vline(r.center().x, r.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
                 ui.spacing_mut().item_spacing.x = theme::space::M;
-                // The tip has its own border: room above it, no line.
                 ui.add_space(theme::space::L);
                 self.tip_box(ui);
                 theme::group_gap(ui);
                 footer(ui, st.show_at_start, &mut out);
             });
-        // Something started (not just a setting or a link): it gives way.
         let started = out.iter().any(|o| matches!(o, StartOut::Recover | StartOut::Open(_) | StartOut::Download(_) | StartOut::Resume));
         if !open || started {
             self.open = false;
@@ -147,9 +117,6 @@ impl StartWindow {
     }
 }
 
-/// The app icon and the version; on the right, a newer version out,
-/// else what's new in this one (opened for the first time), else (not
-/// asking) the way to be told of newer ones.
 fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &mut Vec<StartOut>) {
     let release = |v: &str| StartOut::Url(format!("https://github.com/oxcar/mapache/releases/tag/v{v}"));
     ui.horizontal(|ui| {
@@ -189,7 +156,6 @@ fn header(ui: &mut egui::Ui, st: &StartState, logo: &egui::TextureHandle, out: &
     }
 }
 
-/// A block's title, as a group's (`theme::group_title`), with its icon.
 fn section(ui: &mut egui::Ui, icon: &str, title: &str) {
     ui.label(theme::strong(icons::with(icon, title), theme::size::TITLE));
     ui.add_space(theme::space::M);
@@ -232,7 +198,6 @@ fn resume(ui: &mut egui::Ui, last: &LastWork, out: &mut Vec<StartOut>) {
     });
 }
 
-/// A file's icon by its kind.
 fn file_icon(path: &std::path::Path) -> &'static str {
     let name = path.to_string_lossy().to_lowercase();
     if name.ends_with(".mapache") {
@@ -321,7 +286,6 @@ fn footer(ui: &mut egui::Ui, show: bool, out: &mut Vec<StartOut>) {
     });
 }
 
-/// The user guide's first page, in the app's language where there is one.
 pub fn guide_url() -> String {
     let page = if crate::i18n::current() == "es" { "es/getting-started.md" } else { "getting-started.md" };
     format!("https://github.com/oxcar/mapache/blob/main/docs/guide/{page}")

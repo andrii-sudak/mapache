@@ -3,14 +3,6 @@ fn main() {
     emit_client_ids();
 }
 
-/// The OAuth 2 client ids of an app registration on openstreetmap.org and
-/// on the development server, built in from MAPACHE_OSM_CLIENT_ID_LIVE and
-/// MAPACHE_OSM_CLIENT_ID_DEV so users don't register the app themselves.
-/// They aren't secrets (a public client with PKCE), but they stay out of
-/// the code: CI takes them from repository variables, a machine from its
-/// environment or an untracked `.cargo/config.toml` ([env]). Unset or
-/// empty: that build can't sign in there. Only the characters an id has
-/// are kept.
 fn emit_client_ids() {
     for server in ["LIVE", "DEV"] {
         let var = format!("MAPACHE_OSM_CLIENT_ID_{server}");
@@ -20,11 +12,6 @@ fn emit_client_ids() {
     }
 }
 
-/// MAPACHE_CONTACT (a URL or address where whoever builds Mapache can be
-/// reached) goes in the User-Agent: Wikimedia gives clients that say how
-/// to reach them a higher rate limit, and Nominatim and the OSM API ask
-/// for it. Parentheses and control characters are dropped (they would
-/// break the header). Unset: no contact.
 fn emit_contact() {
     println!("cargo:rerun-if-env-changed=MAPACHE_CONTACT");
     let contact: String = std::env::var("MAPACHE_CONTACT").unwrap_or_default().chars().filter(|c| !c.is_control() && !matches!(c, '(' | ')')).collect();

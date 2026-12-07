@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 
 use super::*;
 
-/// A backend that records the calls and answers from a table.
 #[derive(Default)]
 struct Fake {
     calls: Vec<(String, Value)>,
@@ -41,10 +40,8 @@ fn initialize_negotiates_and_learns_the_client() {
     assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
     assert!(r["result"]["capabilities"]["tools"].is_object());
     assert_eq!(b.client.as_deref(), Some("some-agent"));
-    // A version not known: ours.
     let r = rpc(&mut b, "initialize", json!({ "protocolVersion": "1999-01-01" }));
     assert!(VERSIONS.contains(&r["result"]["protocolVersion"].as_str().unwrap()));
-    // Notifications get no answer.
     assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut b).is_none());
     assert_eq!(rpc(&mut b, "nothing", json!({}))["error"]["code"], -32601);
 }
@@ -70,10 +67,8 @@ fn a_tool_runs_its_actions() {
     assert_eq!(r["result"]["structuredContent"]["mode"], "own");
     assert_eq!(b.calls[0], ("data.query".to_string(), json!({ "query": "amenity=bench", "limit": 200 })));
     assert_eq!(b.calls[1], ("selection.set".to_string(), json!({ "ids": ["n1", "w2"] })));
-    // Per-object tags.
     rpc(&mut b, "tools/call", json!({ "name": "set_tags", "arguments": { "changes": { "n1": { "bench": "yes" } } } }));
     assert_eq!(b.calls.last().unwrap().0, "edit.set_tags_each");
-    // A tool by id, its objects selected first.
     rpc(&mut b, "tools/call", json!({ "name": "run_tool", "arguments": { "tool": "orthogonalize", "ids": ["w2"] } }));
     let n = b.calls.len();
     assert_eq!((b.calls[n - 2].0.as_str(), b.calls[n - 1].0.as_str()), ("selection.set", "tool.orthogonalize"));
@@ -114,8 +109,8 @@ fn resources_are_read_through_actions() {
     assert_eq!(b.calls.last().unwrap(), &("preset.get".to_string(), json!({ "id": "amenity/bench" })));
     rpc(&mut b, "resources/read", json!({ "uri": "mapache://tag/surface=paving_stones" }));
     assert_eq!(b.calls.last().unwrap(), &("tag.wiki_card".to_string(), json!({ "key": "surface", "value": "paving_stones" })));
-    rpc(&mut b, "resources/read", json!({ "uri": "mapache://ontology/oswm" }));
-    assert_eq!(b.calls.last().unwrap(), &("ontology.get".to_string(), json!({ "id": "oswm" })));
+    rpc(&mut b, "resources/read", json!({ "uri": "mapache://pack/oswm" }));
+    assert_eq!(b.calls.last().unwrap(), &("pack.get".to_string(), json!({ "id": "oswm" })));
     assert!(rpc(&mut b, "resources/read", json!({ "uri": "mapache://nothing" }))["error"].is_object());
 }
 
@@ -131,7 +126,6 @@ fn serve_answers_line_by_line() {
     assert_eq!(lines[1]["error"]["code"], -32700);
 }
 
-/// A buffer the server writes to from its threads.
 #[derive(Clone, Default)]
 struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -146,8 +140,6 @@ impl std::io::Write for Shared {
 }
 
 impl Shared {
-    /// The lines written so far: whole ones only (a line is written in
-    /// pieces, maybe while this reads).
     fn lines(&self) -> Vec<Value> {
         let text = String::from_utf8(self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()).unwrap();
         let whole = &text[..text.rfind('\n').map_or(0, |i| i + 1)];
@@ -155,7 +147,6 @@ impl Shared {
     }
 }
 
-/// A backend whose app announces a change of view.
 struct Announcing(Option<std::sync::mpsc::Receiver<Value>>, Vec<(String, Value)>);
 
 impl Backend for Announcing {
@@ -183,7 +174,6 @@ fn view_changes_are_announced_to_subscribers() {
     let out = Shared::default();
     serve(sub.as_bytes(), out.clone(), &mut b).unwrap();
     assert_eq!(b.1, [("app.subscribe".to_string(), json!({ "on": true }))]);
-    // The forwarder runs on its own thread: wait for its line.
     let t0 = std::time::Instant::now();
     while out.lines().len() < 2 && t0.elapsed() < std::time::Duration::from_secs(2) {
         std::thread::yield_now();
@@ -193,7 +183,6 @@ fn view_changes_are_announced_to_subscribers() {
     assert!(lines.iter().any(|l| l["id"] == 2 && l["result"] == json!({})));
 }
 
-/// A fake app: checks the token, answers one call, then closes.
 #[test]
 fn the_bridge_relays_to_the_app_and_falls_back_when_it_closes() {
     use std::io::{BufRead, BufReader, Write};
@@ -211,7 +200,6 @@ fn the_bridge_relays_to_the_app_and_falls_back_when_it_closes() {
         writeln!(w, "{}", json!({ "ok": true })).unwrap();
         let call: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
         writeln!(w, "{}", json!({ "id": call["id"], "ok": { "ran": call["action"], "in": "app" } })).unwrap();
-        // Then the app closes.
     });
     let mut b = bridge::Switching::new(dir.clone(), Fake::default());
     b.hello("an-agent");
@@ -220,10 +208,8 @@ fn the_bridge_relays_to_the_app_and_falls_back_when_it_closes() {
     app.join().unwrap();
     assert!(b.run("data.info", json!({})).unwrap_err().contains("Mapache was closed"));
     assert_eq!(b.mode(), "own");
-    // The file is stale now (nothing listens): the session of its own.
     assert_eq!(b.run("data.info", json!({})).unwrap(), json!({ "ran": "data.info" }));
     assert_eq!(b.own.calls.len(), 1);
-    // A wrong token is refused.
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     std::fs::write(dir.join(bridge::FILE), json!({ "port": port, "token": "other" }).to_string()).unwrap();

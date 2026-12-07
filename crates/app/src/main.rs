@@ -1,7 +1,3 @@
-//! Mapache desktop app. A thin client of `mapache-editor`: it draws the
-//! session state and turns every gesture, button and key into an action.
-
-// A release build on Windows opens no console window behind the app.
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod autosave;
@@ -52,9 +48,7 @@ mod download_object_ui;
 mod remote;
 mod agent;
 
-/// What an agent asks for that runs as a background task (as when the
-/// user does it), answered when it ends.
-const AGENT_TASKS: &[&str] = &["file.open", "reference.open", "osm.download", "osm.update", "osm.download_referrers", "osm.download_object", "osm.update_areas", "relation.download_members", "osm.download_query", "osm.download_along", "osm.download_polygon", "osm.conflicts", "validator.get_josm_rules", "ontology.install"];
+const AGENT_TASKS: &[&str] = &["file.open", "reference.open", "osm.download", "osm.update", "osm.download_referrers", "osm.download_object", "osm.update_areas", "relation.download_members", "osm.download_query", "osm.download_along", "osm.download_polygon", "osm.conflicts", "validator.get_josm_rules", "pack.install", "pack.restore"];
 mod review;
 mod session;
 mod settings_ui;
@@ -90,12 +84,8 @@ use palette::{Palette, Pick};
 use props::Props;
 use crate::i18n::{tr, tr_msg, trf, trn, trnf};
 
-/// Mapache is in beta: About Mapache says so beside the version (the
-/// User-Agent and the changesets' `created_by` keep the bare version).
-/// False when it leaves the beta.
 const BETA: bool = true;
 
-/// The version as About Mapache shows it: "2026.11.29 (beta)".
 fn version_label() -> String {
     let v = env!("MAPACHE_VERSION");
     if BETA { trf("{v} (beta)", &[("v", &v)]) } else { v.to_string() }
@@ -103,16 +93,12 @@ fn version_label() -> String {
 
 fn main() -> eframe::Result {
     mapache_io::api::set_version(env!("MAPACHE_VERSION"));
-    // Old macOS versions pass a "-psn_…" process id when launched from Finder.
     let files: Vec<PathBuf> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).map(PathBuf::from).collect();
     #[cfg(target_os = "macos")]
     {
         macos_open::name_the_app();
         macos_open::install();
     }
-    // The window's size and place, panel widths, where dialogs were left and
-    // which sections were folded come back next time (eframe keeps them in
-    // the config folder). Scripted screenshots start from the defaults.
     let shot = std::env::var_os("MAPACHE_SCREENSHOT").is_some();
     let state = mapache_editor::config::dir().map(|d| d.join(if shot { "window-shot.ron" } else { "window.ron" }));
     if let (true, Some(f)) = (shot, &state) {
@@ -121,9 +107,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Mapache",
         eframe::NativeOptions {
-            // The first title is also the name the macOS menu bar shows when
-            // run outside the app bundle; the window's own title follows
-            // (update_title).
             viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("Mapache").with_icon(icons::window_icon()),
             renderer: eframe::Renderer::Wgpu,
             persist_window: !shot,
@@ -134,7 +117,6 @@ fn main() -> eframe::Result {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             theme::apply(&cc.egui_ctx);
             if std::env::var_os("MAPACHE_SCREENSHOT").is_some() {
-                // Scripted shots: no fade-ins, windows are captured as they end up.
                 cc.egui_ctx.all_styles_mut(|s| s.animation_time = 0.0);
             }
             Ok(Box::new(App::new(files, cc.egui_ctx.clone())))
@@ -142,35 +124,24 @@ fn main() -> eframe::Result {
     )
 }
 
-/// A background job (see `loader`).
 enum Job {
     Open(PathBuf),
     Reference(PathBuf, loader::RefMeta),
-    /// A download action's network part (`Editor::plan_download`).
     Download(mapache_editor::download::Download),
-    SignIn(mapache_io::osm_auth::Server, String, String),
-    /// Changes to send (`Editor::plan_upload`).
+    SignIn(mapache_io::osm_auth::Server, String, String, Option<mapache_editor::Account>),
     Upload(mapache_editor::upload::Upload),
     Conflicts(String, Vec<(mapache_core::OsmType, i64, u32)>),
     History(mapache_core::OsmId),
-    /// OSM data at a URL (remote control).
     Import(String),
-    /// A read-only layer at a URL (remote control, `upload_policy=never`).
     ImportReference(String, loader::RefMeta),
     JosmRules,
-    /// A rule file from a web address.
-    RulesUrl(String),
-    /// A JOSM style: url, folder id, title.
     InstallStyle(String, String, String),
-    /// Reopen an autosave as the layer it was.
     Recover(autosave::Found),
 }
 
-/// Reference layer formats (everything else opens as OSM data).
 const REFERENCE_EXTS: &[&str] = &["geojson", "json", "kml", "kmz", "shp", "gpx"];
 
 impl Job {
-    /// Open a file as OSM data or as a reference layer, by extension.
     fn for_path(p: PathBuf) -> Job {
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         if REFERENCE_EXTS.contains(&ext.as_str()) {
@@ -181,94 +152,55 @@ impl Job {
     }
 }
 
-/// A Mapache session file (.mapache)?
+fn could_be_tag(k: &str, v: &str) -> bool {
+    !k.contains(char::is_whitespace) && !k.contains("://") && !v.is_empty() && k.chars().count() <= 255 && v.chars().count() <= 255
+}
+
 fn is_session(p: &std::path::Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mapache"))
 }
 
 struct App {
-    /// MAPACHE_TIMING: scale and frame time in the status bar.
     timing: bool,
-    /// The map style before switching to wireframe (View menu toggle).
     before_wireframe: Option<String>,
-    /// The changeset manager window.
     changesets: changesets_ui::ChangesetsWindow,
-    /// Whether the active layer has changes to upload (for Review &
-    /// Upload and the like), kept per layer and data generation.
     to_upload: throttle::Throttled<(u64, u64), bool>,
-    /// The tools that apply to the selection (ids), for the layer, data
-    /// generation, selection and tools they were checked with: the column
-    /// and the radial menu ask every frame, a check can take a while.
     applicable: std::cell::RefCell<Option<(ApplicableKey, Vec<&'static str>)>>,
-    /// Buildings in 3D (buildings module).
     view3d: view3d::View3d,
-    /// The precision shapes window (shapes module), and whether to open
-    /// again what was just put back on the map.
     shapes_win: shapes_ui::ShapesWindow,
     shapes_reopen: bool,
-    /// A check turned off from the Issues tab: kept in the settings once
-    /// its call has run (a script's or an agent's last only the session).
     checks_from_issues: bool,
-    /// Between the top bar and the status bar (last drawn): where a
-    /// maximized window goes.
     room_top: f32,
     room_bottom: f32,
     editor: Editor,
     map: MapView,
     props: Props,
     palette: Palette,
-    /// What the app listens for (derived from `keys`).
     keymap: Vec<(KeyboardShortcut, String)>,
     keys: keymap::Keymap,
     settings_win: settings_ui::SettingsWindow,
-    /// Tool under the cursor last frame (contextual bar, radial, palette).
     hovered_tool: Option<String>,
-    /// What the radial menu was shown for (selection, view): it closes
-    /// when they change (radial::closes).
     radial_shown: Option<radial::Shown>,
     preview: Option<((String, Vec<Prim>, u64), Result<Command, String>)>,
-    /// The panel's or map mode's call the preview was made for (to draw
-    /// again when it changes after the panels).
     preview_asked: Option<String>,
-    /// A widget had the keyboard last frame (Escape there leaves the
-    /// field; it doesn't clear the selection too).
     had_focus: bool,
-    /// The widget with the keyboard, and whether anything was typed in it
-    /// since it got it: ⌘Z in a field nothing was typed in (one left
-    /// focused after a tag was added) undoes on the map, not in the field.
     focus_seen: Option<egui::Id>,
     typed_in_field: bool,
-    /// While a module's map mode is on: how many commands were done when it
-    /// started (Backspace undoes back to there, no further).
     map_mode_base: Option<usize>,
-    /// Settings changed while a value is being dragged: written to disk
-    /// once the button is let go.
     settings_unsaved: bool,
     status: (String, Instant),
-    /// Placing a note moves an existing one's pin (Esc keeps it where it
-    /// is), not a new note.
     note_pin: bool,
-    /// Objects in the active layer (by layer uid and data generation).
     counts: throttle::Throttled<Option<(u64, u64)>, (usize, usize, usize)>,
-    /// Side panels, each shown or hidden on its own (⌘B, ⌥⌘B).
     show_left: bool,
     show_right: bool,
     outliner: outliner::Outliner,
     review: review::ReviewPanel,
     settings: mapache_editor::config::Settings,
-    /// The empty layer made at start (`add_start_layer`), while it is
-    /// still empty: it goes when another layer comes.
     start_layer: Option<u64>,
-    /// A new session began: the start layer is made once the editor is
-    /// empty.
     start_layer_due: bool,
     zoom_pending: bool,
-    /// A session just set the view: loads finishing after it (its
-    /// reference layers) don't move it. Cleared by the next open.
     keep_view: bool,
-    /// Area to frame once the map has a size (zooming needs the canvas).
     zoom_target: Option<BBox>,
-    /// Frame the whole world once the map has a size (the start view).
     show_world: bool,
     debug: debug::Debug,
     menus: Vec<menus::Menu>,
@@ -276,159 +208,87 @@ struct App {
     native_menu: menus::native::NativeMenu,
     show_about: bool,
     licenses: licenses_ui::Licenses,
-    /// Save Steps as Macro… and Run Macro… (Automation menu).
     script_save: scripts_ui::SaveWindow,
     script_run: scripts_ui::RunWindow,
-    /// Your GPS traces (Layers → Reference → +).
     traces: traces_ui::TracesWindow,
-    /// Calls whose network part runs on a thread (`Editor::prefetch`):
-    /// run with what it gives once it ends.
     fetching: Vec<(String, loader::Pending<Result<Value, String>>)>,
-    /// Metres on each side when downloading along a line.
     along_width: f64,
     imagery: imagery::Imagery,
     loading: Option<loader::Loading>,
-    /// The layer (uid) the job loading was asked for on, if any: its
-    /// result goes there, not to whichever layer is active by then.
     loading_for: Option<u64>,
-    /// Background jobs waiting for the current one to finish, each with
-    /// the layer it was asked for on.
     open_queue: Vec<(Job, Option<u64>)>,
-    /// Editor view version the map's look reflects.
     view_version: u64,
-    /// Parsed styles by name or path.
     styles: rustc_hash::FxHashMap<String, std::sync::Arc<mapache_render::mapcss::Style>>,
-    /// Installed style layers: rules used and skipped.
     style_stats: rustc_hash::FxHashMap<String, (usize, usize)>,
-    /// The options each installed style offers.
     style_options: rustc_hash::FxHashMap<String, Vec<mapache_render::mapcss::StyleSetting>>,
     autosave: autosave::Autosave,
-    /// Per data layer (its uid): the imagery shown while it was edited, in
-    /// the order first seen, offered as the changeset's source; and the
-    /// history length last seen (a download changes the data, not it).
     imagery_used: std::collections::HashMap<u64, (usize, Vec<String>)>,
     history_win: history_ui::HistoryWindow,
     photos: photos::Photos,
-    /// Server picked in the download bar ("live" or "dev"); None: the
-    /// configured one.
     download_from: Option<String>,
-    /// JOSM-compatible remote control (port 8111), if it could listen.
     remote: Option<remote::Remote>,
-    /// AI agents' connections (`mapache-cli mcp`), unless turned off.
     agents: Option<agent::Agents>,
-    /// Another Mapache window serves agents: when this one last looked
-    /// (it takes over once that one closes).
     agents_elsewhere: Option<Instant>,
-    /// Why remote control isn't listening (port taken), for Settings.
     remote_error: Option<String>,
-    /// What to do once a remote control download is in: select these
-    /// objects (and frame them), add these tags to them.
     remote_after: Option<(Vec<mapache_core::OsmId>, Vec<(String, String)>, bool)>,
-    /// Remote requests waiting for the user to allow them (see
-    /// `remote::Command::needs_consent`), oldest first.
     remote_pending: Vec<remote::Command>,
-    /// Imagery asked for by id (remote control), waiting for the catalog.
     remote_imagery: Vec<String>,
-    /// The brand index loading (brands module): started once the module
-    /// is on; its version, or why not.
     brands: Option<loader::Pending<Result<String, String>>>,
     brands_started: bool,
-    /// An ontology being installed in the background: its result.
-    onto_install: Option<loader::Pending<Result<Value, String>>>,
-    /// Wikidata items of edited objects being looked up for the
-    /// validator (`mapache_editor::wikidata_facts`).
+    pack_install: Option<loader::Pending<Result<Value, String>>>,
+    pack_install_url: Option<String>,
+    tag_clipboard: Option<String>,
+    tag_clipboard_read: bool,
+    pack_defaults: Option<loader::Pending<Result<Vec<String>, String>>>,
     wikidata_facts: Option<std::sync::mpsc::Receiver<()>>,
-    /// "Download with a query" window.
     query_win: query_ui::QueryWindow,
     object_win: download_object_ui::ObjectWindow,
     replace_win: replace_ui::ReplaceWindow,
-    /// Wiki cards for keys and tags.
     wiki: wiki_ui::Wiki,
-    /// JOSM's style catalog.
     style_catalog: styles_ui::StyleCatalog,
-    /// Parameters last used per tool (id → JSON params).
     tool_params: rustc_hash::FxHashMap<String, Value>,
-    /// The last tool run with parameters, for the Adjust panel.
     last_tool: Option<LastTool>,
-    /// Where the contextual tools are this frame (the Adjust panel goes
-    /// beside them).
     tool_bar_rect: Option<egui::Rect>,
-    /// Where each of the column's tools is (by id), as of the last frame:
-    /// the Adjust panel lines up with its tool.
     tool_rects: Vec<(String, egui::Rect)>,
-    /// The session file open or last saved (the window's title names it).
     session_path: Option<PathBuf>,
-    /// The window's title as last set (sent again only when it changes).
     title: String,
-    /// The accounts signed in, on every server, in the order added (one
-    /// of each the default); the editor knows them all (`editor.accounts`).
     accounts: Vec<mapache_editor::Account>,
     notes: notes_ui::Notes,
-    /// Quitting with unsaved changes: asking / confirmed.
     quit_asking: bool,
     quit_confirmed: bool,
-    /// Quit asked during an upload: close once it has finished.
     quit_after_upload: bool,
-    /// A new session was asked for with unsaved edits: asking.
     reset_asking: bool,
-    /// Merge into, checked first: the call (forced on yes) and what it
-    /// would do besides adding tags.
     merge_asking: Option<(ActionCall, mapache_editor::MergeReport)>,
-    /// A change of mode waiting for the user (ADR 0027): to another
-    /// world's server, which starts a new session.
     mode_change: Option<ModeChange>,
-    /// A remote control link that didn't say which map it is for, while
-    /// another map can be used: asked.
     link_choice: Option<remote::Command>,
-    /// The start window (and the tip it shows).
     start: start_ui::StartWindow,
-    /// This version, opened for the first time (the start window says
-    /// what's new).
     new_version: Option<String>,
-    /// The newest version out, as GitHub says (Settings > General >
-    /// Updates), when it said so, and its answer on the way.
     latest_version: Option<String>,
     updates_asked: Option<std::time::Instant>,
     updates_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
-    /// The downloads asked for since the session started, for picking the
-    /// work up again next time.
     session_downloads: Vec<mapache_editor::config::RecentDownload>,
-    /// Autosaves from a crashed session, offered at start.
     recover: Vec<(autosave::Found, bool)>,
-    /// Autosaves being reopened, by file.
     recovering: Vec<autosave::Found>,
-    /// Last data change, to validate once editing pauses.
     data_changed_at: Instant,
     ctx: egui::Context,
 }
 
-/// The optional modules this build has.
-/// Every command id in the menus.
 fn menu_ids(menus: &[menus::Menu]) -> Vec<String> {
     menus.iter().flat_map(|m| &m.entries).filter_map(|e| if let menus::Entry::Item { id, .. } = e { Some(id.clone()) } else { None }).chain(["app.settings".to_string()]).collect()
 }
 
-/// A tool as the column and the radial menu show it: id, name, key, icon.
 type ToolEntry = (String, String, Option<String>, &'static str);
-/// What the tools that apply were checked against: the layer, its data
-/// generation, the selection and how many tools there were.
 type ApplicableKey = (u64, u64, Vec<mapache_core::Prim>, usize);
 
-
-/// A change of mode asked for (ADR 0027): to the server `to` (a key),
-/// said to the user once confirmed, a module to turn off after it (the
-/// one whose server it leaves), and a link of that world to carry out.
 #[derive(Clone, Debug)]
 struct ModeChange {
     to: String,
     confirmed: bool,
     then_off: Option<String>,
-    /// A remote control link of that world, carried out once in it.
     then_link: Option<remote::Command>,
 }
 
 impl App {
-    /// Point icons follow the settings (on, groups, the user's rules).
     fn apply_poi_settings(&mut self) {
         let s = &self.settings;
         self.map.poi.on = !s.poi_icons_off;
@@ -439,21 +299,18 @@ impl App {
         self.outliner.poi_hidden = self.map.poi.hidden.clone();
     }
 
-    /// Save the settings; a failure says so in the status bar.
     fn save_settings(&mut self) {
         if let Err(e) = self.settings.save() {
             self.set_status(trf("⚠ settings not saved ({e})", &[("e", &e)]));
         }
     }
 
-    /// Checks or rules changed: save, and validate again.
     fn after_rules_change(&mut self) {
         self.save_settings();
         self.editor.invalidate_issues();
         self.data_changed_at = Instant::now();
     }
 
-    /// After a keymap change: rebind keys and menus, and save.
     fn apply_keys(&mut self) {
         self.menus = menus::spec(&self.editor, &self.keys);
         #[cfg(target_os = "macos")]
@@ -467,26 +324,17 @@ impl App {
 
     fn new(files: Vec<PathBuf>, ctx: egui::Context) -> Self {
         let opened_with_files = !files.is_empty();
-        let mut editor = Editor::new();
         let settings = mapache_editor::config::Settings::load();
-        // Every module, each as the user left it (opt-in ones off until
-        // turned on), with the settings they read.
-        mapache_modules::register(&mut editor, &settings, mapache_modules::chosen(&settings));
-        // Their background maps, with the built-in ones.
-        imagery::set_from_modules(&editor.module_imagery());
-        // Interface language: the setting, else the system's (with the
-        // user's preset packs, read in it).
         i18n::set(i18n::resolve(&settings.language));
+        let mut editor = Editor::for_user(i18n::current());
+        mapache_modules::register(&mut editor, &settings, mapache_modules::chosen(&settings));
+        imagery::set_from_modules(&editor.module_imagery());
         editor.set_language(i18n::current());
-        editor.load_user_presets();
         let keys = keymap::Keymap::new(&editor, settings.keymap.clone(), &settings.keymap_preset);
         let menus = menus::spec(&editor, &keys);
-        // On macOS the system menu bar owns the Cmd shortcuts.
         #[cfg(target_os = "macos")]
         let native_menu = menus::native::NativeMenu::install(&menus, ctx.clone());
         theme::set_theme(&ctx, &settings.ui_theme);
-        // The highlight is black for now (a color chosen before is kept in
-        // the settings, unused).
         theme::set_colors(&ctx, None, theme::parse_hex(&settings.link_color));
         let keymap = keys.key_bindings(&menu_ids(&menus));
 
@@ -562,7 +410,11 @@ impl App {
             remote_imagery: Vec::new(),
             brands: None,
             brands_started: false,
-            onto_install: None,
+            pack_install: None,
+            pack_install_url: None,
+            tag_clipboard: None,
+            tag_clipboard_read: false,
+            pack_defaults: None,
             wikidata_facts: None,
             tool_params: Default::default(),
             query_win: Default::default(),
@@ -604,13 +456,7 @@ impl App {
         app.accounts = mapache_editor::config::load_accounts();
         app.sync_account();
         app.photos.mapillary_token = app.settings.mapillary_token.clone();
-        // The user's checks: what is off, their own rules (written out, so
-        // the rule file always matches the settings).
         app.editor.ignored = app.settings.ignored_issues.iter().cloned().collect();
-        if !app.settings.my_rules.is_empty() {
-            let _ = mapache_editor::config::write_my_rules(&app.settings.my_rules);
-        }
-        mapache_editor::config::load_rule_files();
         if !app.autosave.disabled && (app.debug.screenshot.is_none() || std::env::var_os("MAPACHE_SHOW_RECOVERY").is_some()) {
             app.recover = autosave::recoverable().into_iter().map(|f| (f, true)).collect();
         }
@@ -629,17 +475,13 @@ impl App {
         app.map.grid_opacity = f32::from(app.outliner.analysis.heatmap_opacity) / 100.0;
         app.map.drag_pans = app.settings.empty_drag == "pan";
         app.map.pad_pans = app.settings.trackpad_scroll == "pan";
-        // UI checks (MAPACHE_PAD_ZOOMED=1): as if two fingers had zoomed.
+        app.map.scroll_reversed = app.settings.scroll_reversed;
         app.map.pad_zoomed = std::env::var_os("MAPACHE_PAD_ZOOMED").is_some();
-        // UI checks (MAPACHE_MODE_CHANGE=dev, a server's key): as if it had
-        // been chosen in Settings > Services, its change of mode asked.
         if let Ok(k) = std::env::var("MAPACHE_MODE_CHANGE")
             && app.changes_mode(&k)
         {
             app.mode_change = Some(ModeChange { to: k, confirmed: false, then_off: None, then_link: None });
         }
-        // The start window: unless turned off, or the app opened with
-        // files, or for a scripted run (MAPACHE_TAB=start shows it there).
         let scripted = std::env::var_os("MAPACHE_SCREENSHOT").is_some() || std::env::var_os("MAPACHE_ACTIONS").is_some();
         let start = std::env::var("MAPACHE_TAB").is_ok_and(|t| t == "start") || (!app.settings.start_window_off && !opened_with_files && !scripted);
         app.start = start_ui::StartWindow::new(start, app.settings.tip_next);
@@ -648,15 +490,12 @@ impl App {
             app.new_version = (!app.settings.seen_version.is_empty()).then(|| version.clone());
         }
         if start || app.settings.seen_version != version {
-            // The next tip next time; this version seen.
             app.settings.tip_next = app.settings.tip_next.wrapping_add(usize::from(start));
             app.settings.seen_version = version;
             if !scripted {
                 app.save_settings();
             }
         }
-        // A newer version out: only when the user asked for it, and for
-        // the start window. MAPACHE_LATEST: as if GitHub said that one.
         if let Ok(v) = std::env::var("MAPACHE_LATEST") {
             app.latest_version = Some(v);
         } else if start && !scripted && app.settings.check_updates {
@@ -670,8 +509,6 @@ impl App {
         mapache_editor::wikidata_facts::install();
         theme::load_folds(app.settings.open_sections.clone());
         theme::load_prefs(app.settings.panel_prefs.clone());
-        // Remote control: not in scripted screenshot runs (they'd fight over
-        // the port) unless asked.
         if app.debug.screenshot.is_none() || std::env::var_os("MAPACHE_REMOTE").is_some() {
             match remote::Remote::start(ctx.clone()) {
                 Ok(r) => {
@@ -681,23 +518,17 @@ impl App {
                 Err(e) => app.remote_error = Some(e),
             }
         }
-        // AI agents: the bridge for `mapache-cli mcp` (a random port; the
-        // token in the config folder).
         if app.settings.view3d_reach > 0 {
             app.view3d.reach = app.settings.view3d_reach.clamp(500, 3000);
         }
         app.view3d.separate = app.settings.view3d_window;
         app.view3d.window_rect = app.settings.view3d_window_rect;
-        // Always listening: turned off, agents hear so and why.
         app.start_agents(&ctx);
-        // Background imagery to start with (OpenStreetMap Carto unless the
-        // settings choose another or none).
         app.imagery.keys = app.settings.imagery_keys.clone();
         app.imagery.custom = app.settings.custom_imagery.clone();
         app.add_start_imagery();
         app.add_start_layer();
         app.sync_look();
-        // Sessions named on the command line (Finder's come as events).
         for p in files.into_iter().filter(|p| is_session(p)) {
             app.open_session(p);
         }
@@ -705,7 +536,6 @@ impl App {
         app
     }
 
-    /// An installed JOSM style (parsed once), with its images.
     fn style_layer(&mut self, id: &str) -> Option<std::sync::Arc<mapache_render::mapcss::Style>> {
         let key = format!("layer:{id}");
         if let Some(s) = self.styles.get(&key) {
@@ -731,14 +561,12 @@ impl App {
         }
     }
 
-    /// Restyle the map (the style layers changed).
     fn restyle(&mut self) {
         self.styles.retain(|k, _| !k.contains('|'));
         self.view_version = self.view_version.wrapping_add(1_000_000);
         self.sync_look();
     }
 
-    /// Styles with zoom ranges follow the zoom level.
     fn sync_zoom(&mut self) {
         let z = self.map.look.style.uses_zoom.then(|| mapache_render::mapcss::zoom_of(self.map.scale));
         if z != self.map.look.zoom {
@@ -748,8 +576,6 @@ impl App {
         }
     }
 
-    /// Bring the map's style and filters in line with the editor's view,
-    /// and remember them.
     fn sync_look(&mut self) {
         if self.view_version == self.editor.view.version {
             return;
@@ -764,7 +590,6 @@ impl App {
                     "light" => Ok(mapache_render::mapcss::Style::light()),
                     "wireframe" => Ok(mapache_render::mapcss::Style::wireframe()),
                     path => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}")).and_then(|src| mapache_render::mapcss::Style::parse(&src).map_err(|e| format!("{path}: {e}"))).map(|s| {
-                        // Images next to the file, and the user's options.
                         let file = std::path::Path::new(path);
                         let images = match (file.parent(), file.file_name()) {
                             (Some(dir), Some(name)) => mapache_io::styles::images(dir, std::path::Path::new(name)).into_iter().collect(),
@@ -790,8 +615,6 @@ impl App {
                 self.map.look.style.clone()
             }
         };
-        // JOSM styles on top, in order (not over the wireframe: it is
-        // the bare geometry).
         self.map.wireframe = name == "wireframe";
         let layers: Vec<String> = if self.map.wireframe { Vec::new() } else { self.settings.style_layers.iter().filter(|l| l.enabled).map(|l| l.id.clone()).collect() };
         let style = if layers.is_empty() {
@@ -820,8 +643,6 @@ impl App {
         self.loading.as_ref().is_some_and(|l| l.is_upload())
     }
 
-    /// The editor knows every account; a pick in the Review panel of one
-    /// no longer signed in there goes.
     fn sync_account(&mut self) {
         self.editor.accounts = self.accounts.clone();
         for chosen in [&mut self.review.upload_as, &mut self.notes.as_user] {
@@ -835,49 +656,47 @@ impl App {
         self.sign_in_for(server, mapache_io::osm_auth::SCOPES.to_string());
     }
 
-    /// Sign in through the browser with `scopes`, through Mapache's own
-    /// app registration on the server.
     fn sign_in_for(&mut self, server: mapache_io::osm_auth::Server, scopes: String) {
+        self.sign_in_job(server, scopes, None);
+    }
+
+    fn sign_in_job(&mut self, server: mapache_io::osm_auth::Server, scopes: String, want: Option<mapache_editor::Account>) {
         match mapache_io::osm_auth::client_id(&server) {
             None => self.set_status(trf("⚠ This build can't sign in to the {server}, because it was built without an app registration there", &[("server", &tr(&server.name))])),
             Some(id) => {
-                self.queue_job(Job::SignIn(server, id.to_string(), scopes));
+                self.queue_job(Job::SignIn(server, id.to_string(), scopes, want));
                 self.set_status(tr("Allow Mapache in the browser").into());
             }
         }
     }
 
     fn sign_out(&mut self, a: &mapache_editor::Account) {
-        self.accounts.retain(|x| !x.same_as(a));
-        self.sync_account();
-        match mapache_editor::config::remove_account(a) {
-            Ok(()) => self.set_status(trf("Signed out of {user}", &[("user", &a.user)])),
+        match mapache_editor::config::sign_out_account(a) {
+            Ok(()) => {
+                self.accounts = mapache_editor::config::load_accounts();
+                self.set_status(trf("Signed out of {user}", &[("user", &a.user)]));
+            }
             Err(e) => self.warn(e),
         }
+        self.sync_account();
     }
 
-    /// The account `user` on the server at `web`, if signed in there.
     fn account_named(&self, web: &str, user: &str) -> Option<mapache_editor::Account> {
         self.accounts.iter().find(|a| a.server == web && a.user == user).cloned()
     }
 
-    /// The configured server's default account, if signed in there.
     fn account(&self) -> Option<mapache_editor::Account> {
         self.editor.account(None).ok()
     }
 
-    /// The account uploads go as: the one picked in the Review panel, else
-    /// the default.
     fn upload_account(&self) -> Option<mapache_editor::Account> {
         self.editor.account(self.review.upload_as.as_deref()).ok()
     }
 
-    /// Compare local edits with the server, in the background.
     fn check_conflicts(&mut self) {
         self.check_conflicts_of(self.editor.layer().map(|l| l.uid));
     }
 
-    /// Compare the edits of layer `target` with the server.
     fn check_conflicts_of(&mut self, target: Option<u64>) {
         let Some(uid) = target else { return };
         if let Some((api, objs)) = self.editor.with_layer(uid, |ed| ed.conflict_query()).flatten() {
@@ -889,9 +708,6 @@ impl App {
         }
     }
 
-    /// Apply what a background job brought to the layer it was asked
-    /// for (whichever is active now); when that layer is closed, nothing
-    /// is applied, and the status says so.
     fn on_target<R>(&mut self, target: Option<u64>, f: impl FnOnce(&mut Editor) -> R) -> Option<R> {
         let r = target.and_then(|uid| self.editor.with_layer(uid, f));
         if r.is_none() {
@@ -901,14 +717,10 @@ impl App {
     }
 
     fn start_upload(&mut self) {
-        // One job at a time: an update or a download still on its way
-        // would change the data being uploaded.
         if self.loading.is_some() || !self.open_queue.is_empty() {
             self.set_status(tr("⚠ Wait for the download or task in progress to finish before uploading").into());
             return;
         }
-        // The review's choices as `osm.upload`'s params: the editor checks
-        // and prepares them as for a script.
         if self.upload_account().is_none() {
             self.set_status(tr("⚠ Sign in first").into());
             return;
@@ -941,12 +753,7 @@ impl App {
             self.set_status(tr("⚠ Wait for the upload to finish").into());
             return;
         }
-        // Long actions run in the background (same parameters as the editor
-        // actions, so scripts and the UI stay interchangeable).
         match call.action.as_str() {
-            // Merge into (issue #50): the object to merge into is picked
-            // on the map; then what the merge changes besides adding tags
-            // is asked first (merge_guard).
             "tool.merge_into" => {
                 match (self.editor.check("tool.merge_into"), self.editor.selection()) {
                     (Ok(()), [from]) => self.props.start_merge_into(*from),
@@ -977,11 +784,7 @@ impl App {
                     }
                 }
             }
-            // Unsaved edits: ask first. Then the app forgets what belonged
-            // to the session too, and the editor empties.
             "session.reset" => {
-                // Ask first whenever something is open (not only unsaved
-                // edits); scripts pass "force".
                 let open = !self.editor.layers().is_empty() || !self.editor.references().is_empty() || !self.photos.layers.is_empty() || self.notes.enabled;
                 if !call.params["force"].as_bool().unwrap_or(false) && open {
                     self.reset_asking = true;
@@ -990,10 +793,6 @@ impl App {
                 self.reset_app_session();
                 call.params = json!({ "force": true });
             }
-            // A layer with unsaved edits: ask first, however the close
-            // came (the Outliner's trash, the menu, Cmd+W, the palette).
-            // The dialog's yes comes back with "force", kept out of the
-            // journal.
             "layer.close" => {
                 let force = call.params.as_object_mut().and_then(|p| p.remove("force")).and_then(|v| v.as_bool()).unwrap_or(false);
                 let i = call.params.get("index").and_then(Value::as_u64).map(|i| i as usize).or(self.editor.active_index());
@@ -1002,13 +801,9 @@ impl App {
                     return;
                 }
             }
-            // Downloads: planned by the editor (params checked, what the
-            // selection gives made explicit), fetched on the loader
-            // thread, applied and journaled when they come back.
             id if mapache_editor::download::DOWNLOADS.contains(&id) => {
                 let mut params = call.params.clone();
                 let area = matches!(id, "osm.download" | "osm.download_polygon" | "osm.download_along");
-                // The Download Area bar's pick of a server, for this one.
                 if area && params.get("server").is_none() {
                     if let Some(s) = &self.download_from {
                         params["server"] = json!(s);
@@ -1032,8 +827,6 @@ impl App {
                 }
                 return;
             }
-            // The user's geotagged photos: {"path"} of a folder (else one
-            // is asked for).
             "photos.add_folder" => {
                 let dir = call.params.get("path").and_then(Value::as_str).map(PathBuf::from).or_else(|| rfd::FileDialog::new().set_title(tr("Folder with geotagged photos")).pick_folder());
                 if let Some(d) = dir {
@@ -1041,7 +834,6 @@ impl App {
                 }
                 return;
             }
-            // Sessions are the app's (imagery, view): {"path"}.
             "session.save" | "session.open" => {
                 match call.params.get("path").and_then(Value::as_str).map(PathBuf::from) {
                     Some(p) if call.action == "session.save" => self.save_session(p),
@@ -1050,8 +842,6 @@ impl App {
                 }
                 return;
             }
-            // Frame some places: {"points": [[lat, lon], …]}, with at least
-            // "meters" (default 80) around them so close ones keep context.
             "view.fit" => {
                 let mut b = mapache_core::BBox::EMPTY;
                 for p in call.params["points"].as_array().into_iter().flatten() {
@@ -1064,14 +854,10 @@ impl App {
                     self.map.zoom_to(b);
                     let side = self.map.rect.width().min(self.map.rect.height()).max(1.0) as f64;
                     self.map.scale = self.map.scale.max(meters / side);
-                    // This framing wins over one still pending from a load.
                     self.view_set();
                 }
                 return;
             }
-            // A script from a file: run at once when named (a script, an
-            // agent), else picked and shown first (what it does and
-            // reaches), to run or not.
             "app.run_script" => {
                 let named = call.params.get("path").and_then(Value::as_str).map(PathBuf::from);
                 let path = named.clone().or_else(|| rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file());
@@ -1092,16 +878,11 @@ impl App {
                 }
                 return;
             }
-            // Settings, at a section ("modules", "map"…).
-            // From the palette or a key (JOSM's Validate): the Issues tab,
-            // which validates as the data changes. Scripts get the list.
             "data.validate" if call.params.is_null() => {
                 self.outliner.tab = outliner::Tab::Issues;
                 self.show_left = true;
                 return;
             }
-            // A place given: the map goes there. None (the palette, a key
-            // as JOSM's Jump to position): the palette, to type it in.
             "view.go_to" => {
                 if call.params.get("bbox").is_none() && call.params.get("lat").is_none() {
                     self.palette.open_with("");
@@ -1117,7 +898,6 @@ impl App {
                 }
                 return;
             }
-            // In the background, with progress in Settings.
             "tag.wiki_offline" => {
                 let remove = call.params["remove"].as_bool().unwrap_or(false);
                 tag_hints::offline_action(&self.ctx, remove);
@@ -1126,7 +906,6 @@ impl App {
                 }
                 return;
             }
-            // The app shows a card instead of answering with data.
             "tag.wiki" => {
                 let key = call.params["key"].as_str().unwrap_or_default().to_string();
                 let value = call.params["value"].as_str().map(str::to_string);
@@ -1134,8 +913,6 @@ impl App {
                 self.wiki.show(&ctx, &key, value.as_deref());
                 return;
             }
-            // The app's own commands (from a panel, a script, the debug
-            // hooks): no parameters.
             id if id.starts_with("app.") || id.starts_with("ui.") || (id.starts_with("view.") && self.editor.action(id).is_none()) => {
                 let id = id.to_string();
                 self.run_app_command(&id);
@@ -1143,8 +920,6 @@ impl App {
             }
             _ => {}
         }
-        // Tools with parameters run with the values last used, and can be
-        // adjusted afterwards (the "Adjust" panel).
         let tool = call.action.strip_prefix("tool.").map(str::to_string).filter(|id| self.editor.tool(id).is_some_and(|t| !t.info().params.is_empty()));
         if let Some(id) = &tool {
             if call.params.is_null() {
@@ -1165,7 +940,6 @@ impl App {
                 if call.action == "tool.shape_apply" {
                     self.shapes_reopen = true;
                 }
-                // Untagged: the fix is a choice, the feature types offered.
                 if call.action == "issue.fix" && v["choose_type"].as_bool() == Some(true) {
                     self.show_right = true;
                     self.props.open_type_search();
@@ -1174,9 +948,6 @@ impl App {
                     let file = std::path::Path::new(v["path"].as_str().unwrap_or("")).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                     self.set_status(i18n::trnf("Exported {n} triangle to {file}", "Exported {n} triangles to {file}", v["triangles"].as_u64().unwrap_or(0) as usize, &[("file", &file)]));
                 }
-                if call.action == "preset.add_pack" {
-                    self.set_status(i18n::trnf("{n} preset from {name}", "{n} presets from {name}", v["presets"].as_u64().unwrap_or(0) as usize, &[("name", &v["name"].as_str().unwrap_or(""))]));
-                }
                 if is_open {
                     self.zoom_pending = true;
                     self.keep_view = false;
@@ -1184,7 +955,6 @@ impl App {
                     self.set_status(trf("Opened in {s} s", &[("s", &format!("{secs:.1}"))]));
                 }
                 let _ = is_goto;
-                // Recently used presets, wherever they were applied from.
                 if let Some(id) = preset_used {
                     self.props.note_used(&id);
                     self.settings.recent_presets = self.props.recent.clone();
@@ -1200,11 +970,8 @@ impl App {
         }
     }
 
-    /// The "Adjust" panel of the last tool run: its parameters, live. A
-    /// change undoes the tool and runs it again on the same selection.
     fn adjust_panel(&mut self, ctx: &egui::Context) {
         let Some(last) = &self.last_tool else { return };
-        // Only while that run is still the last step of the active layer.
         let current = self.editor.layer().is_some_and(|l| l.uid == last.layer && l.history.len_done() == last.step);
         let Some(tool) = self.editor.tool(&last.id).filter(|_| current) else {
             self.last_tool = None;
@@ -1214,8 +981,6 @@ impl App {
         let mut params = last.params.clone();
         let mut changed = false;
         let mut close = false;
-        // Beside the contextual tools, at the height of its own (else at
-        // the top, under the scale bar).
         let top = self.map_top_left();
         let at = self.tool_rects.iter().find(|(id, _)| *id == last.id).map(|(_, r)| r.top() - theme::MARGIN);
         let pos = last.at.unwrap_or(match self.tool_bar_rect {
@@ -1237,7 +1002,6 @@ impl App {
                             mapache_tools::ParamKind::Number { default, min, max, unit } => {
                                 let mut v = params.get(spec.name).and_then(Value::as_f64).unwrap_or(default);
                                 let speed = ((max - min) / 400.0).max(0.01);
-                                // A round step about a hundredth of the range.
                                 let step = 10f64.powf(((max - min) / 100.0).max(0.01).log10().floor());
                                 if ui.add(crate::theme::Number::new(&mut v).step(step).range(min..=max).speed(speed).suffix(format!(" {unit}"))).changed() {
                                     params[spec.name] = json!(v);
@@ -1252,7 +1016,6 @@ impl App {
                                 }
                             }
                             mapache_tools::ParamKind::Text { default } => {
-                                // Applied when left (Enter or another field).
                                 let id = egui::Id::unique(("adjust_text", spec.name));
                                 let shown = params.get(spec.name).and_then(Value::as_str).unwrap_or(default).to_string();
                                 let width = crate::theme::ROW * 6.0;
@@ -1296,7 +1059,6 @@ impl App {
         }
     }
 
-    /// Open a file in the background (progress card, UI stays live).
     fn open_file(&mut self, path: PathBuf) {
         self.remember_file(&path);
         self.start.open = false;
@@ -1306,12 +1068,10 @@ impl App {
         self.queue_job(Job::for_path(path));
     }
 
-    /// Queue a job asked for on the active layer.
     fn queue_job(&mut self, job: Job) {
         self.queue_job_for(job, self.editor.layer().map(|l| l.uid));
     }
 
-    /// Queue a job whose result goes to layer `target` (by uid).
     fn queue_job_for(&mut self, job: Job, target: Option<u64>) {
         self.open_queue.push((job, target));
         self.start_next_load();
@@ -1329,13 +1089,12 @@ impl App {
             Job::Reference(p, meta) => loader::Loading::reference(p, meta, ctx),
             Job::ImportReference(url, meta) => loader::Loading::import_reference(url, meta, ctx),
             Job::Download(d) => loader::Loading::download(d, ctx),
-            Job::SignIn(server, client_id, scopes) => loader::Loading::sign_in(server, client_id, scopes, ctx),
+            Job::SignIn(server, client_id, scopes, want) => loader::Loading::sign_in(server, client_id, scopes, want, ctx),
             Job::Upload(u) => loader::Loading::upload(u, ctx),
             Job::Conflicts(api, objs) => loader::Loading::conflicts(api, objs, ctx),
             Job::History(id) => loader::Loading::history(self.editor.detached("osm.history", &json!({ "id": id.to_string() })), id, ctx),
             Job::Import(url) => loader::Loading::import(url, ctx),
             Job::JosmRules => loader::Loading::josm_rules(ctx),
-            Job::RulesUrl(url) => loader::Loading::rules_url(url, ctx),
             Job::InstallStyle(url, id, title) => loader::Loading::install_style(url, id, title, ctx),
             Job::Recover(found) => {
                 let path = found.osm.clone();
@@ -1345,9 +1104,6 @@ impl App {
         });
     }
 
-    /// Stop what is loading. Let go right away: a request waiting on the
-    /// server can't be interrupted, so its thread finishes on its own and
-    /// its result is dropped (it would arrive on a closed channel).
     fn cancel_loading(&mut self) {
         let Some(l) = self.loading.take() else { return };
         l.progress.cancel();
@@ -1362,13 +1118,11 @@ impl App {
     fn poll_loading(&mut self) {
         let Some(l) = &self.loading else { return };
         let Some(result) = l.poll() else { return };
-        // A query that failed goes back to its window, with why.
         if let (Some(q), Err(e)) = (&l.query, &result)
             && e != "cancelled"
         {
             self.query_win.show_failed(q, e);
         }
-        // Objects the Download objects window asked for: back to it.
         let for_window = l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting();
         if let (true, Err(e)) = (for_window, &result) {
             self.object_win.failed(&i18n::tr_msg(e));
@@ -1378,8 +1132,6 @@ impl App {
         match result {
             Ok(loader::Done::Opened(done)) => {
                 let recovered = self.recovering.iter().position(|f| f.osm == done.path).map(|i| self.recovering.remove(i));
-                // Data of the other mode doesn't open (ADR 0027); an
-                // autosave of it stays, to recover in that mode.
                 if let Err(e) = self.editor.open_loaded(done.path, done.ds, done.stats, done.millis) {
                     self.warn(i18n::tr_msg(&e));
                     self.start_next_load();
@@ -1389,7 +1141,6 @@ impl App {
                     self.map.adopt_scene(uid, done.scene, done.updates);
                 }
                 if let Some(f) = recovered {
-                    // Back to what it was: its name and source, unsaved.
                     if let Some(l) = self.editor.layer_mut() {
                         l.name = f.meta.name.clone();
                         l.path = f.meta.source.clone().filter(|p| p.is_file());
@@ -1403,7 +1154,6 @@ impl App {
                     return;
                 }
                 self.zoom_pending = true;
-                // The counts are next to it in the status bar already.
                 self.set_status(trf("Opened in {s} s", &[("s", &format!("{:.1}", done.millis as f64 / 1000.0))]));
             }
             Ok(loader::Done::Fetched { call, journal, fetched }) => {
@@ -1413,8 +1163,6 @@ impl App {
                     Fetched::Data { ds, source, millis, .. } => (true, ds.bounds.first().copied(), Some((source.clone(), *millis))),
                     _ => (false, None, None),
                 };
-                // New data goes to the active layer (or a new one); what
-                // updates a layer goes to the one it was asked for.
                 let applied = if data { Some(self.editor.apply_download(fetched)) } else { self.on_target(target, |ed| ed.apply_download(fetched)) };
                 self.handle_events();
                 let mut value = serde_json::Value::Null;
@@ -1431,19 +1179,15 @@ impl App {
                     self.object_win.finished(&value);
                 }
                 if !had_layer && bounds.is_some() {
-                    // First data: frame the downloaded area.
                     self.zoom_target = bounds;
                 }
                 if let Some((source, millis)) = source {
-                    // The editor's message already has the counts; add the source.
                     let msg = std::mem::take(&mut self.status.0);
                     self.set_status(trf("{msg} · from {source} in {secs} s", &[("msg", &msg), ("source", &tr(&source)), ("secs", &format!("{:.1}", millis as f64 / 1000.0))]));
                 }
                 if let Some((ids, tags, frame)) = self.remote_after.take() {
                     self.remote_select(ids, tags, frame);
                 } else if call.action == "osm.download_object" && value["downloaded"].as_array().is_none_or(|d| !d.is_empty()) {
-                    // Objects asked for by id: selected (the editor did) and
-                    // framed, if any came (the window says which didn't).
                     self.zoom_to_selection();
                 }
             }
@@ -1466,51 +1210,57 @@ impl App {
                     None => self.set_status(i18n::trnf("{name}: {n} feature · click a line or polygon to download the OSM data along or inside it", "{name}: {n} features · click a line or polygon to download the OSM data along or inside it", n, &[("name", &name)])),
                 }
             }
-            Ok(loader::Done::SignedIn(account)) => {
-                let msg = if account.can("allow_write_notes") {
-                    trf("Signed in as {user} (map and notes)", &[("user", &account.user)])
-                } else {
-                    trf("Signed in as {user}", &[("user", &account.user)])
-                };
-                self.notes.error = None;
-                match mapache_editor::config::save_account(&account) {
-                    Err(e) => {
-                        self.set_status(trf("⚠ signed in, but the account could not be saved: {e}", &[("e", &e)]));
-                        self.accounts.retain(|a| !a.same_as(&account));
-                        self.accounts.push(account);
+            Ok(loader::Done::SignedIn(account, wanted)) => {
+                'signed: {
+                    if let Some(want) = wanted.clone().filter(|w| !w.same_as(&account)) {
+                        let key = mapache_io::osm_auth::Server::known().into_iter().find(|s| s.web == want.server).map(|s| s.key()).unwrap_or_default();
+                        self.set_status(trf("⚠ The browser signed in as {got}, not {user}. Sign out of the site, then sign in again", &[("got", &account.user), ("user", &want.user)]));
+                        self.settings_win.sign_in_mismatch = Some((key, want.user, account.user));
+                        break 'signed;
                     }
-                    Ok(new) => {
-                        self.accounts = mapache_editor::config::load_accounts();
-                        let default = mapache_editor::default_account(&self.accounts, &account.server).map(|a| a.user.clone()).unwrap_or_default();
-                        self.set_status(if !new {
-                            trf("Signed in again as {user} (to add another account, sign out of the site in the browser first)", &[("user", &account.user)])
-                        } else if default != account.user {
-                            trf("Added {user}. Uploads still go as {default} unless you pick {user} in Review & Upload", &[("user", &account.user), ("default", &default)])
-                        } else {
-                            msg
-                        });
+                    let waiting = wanted.is_none() && mapache_editor::default_account(&self.accounts, &account.server).is_some_and(|d| !d.signed_in() && !d.same_as(&account));
+                    let msg = if account.can("allow_write_notes") {
+                        trf("Signed in as {user} (map and notes)", &[("user", &account.user)])
+                    } else {
+                        trf("Signed in as {user}", &[("user", &account.user)])
+                    };
+                    self.notes.error = None;
+                    match mapache_editor::config::save_account(&account) {
+                        Err(e) => {
+                            self.set_status(trf("⚠ signed in, but the account could not be saved: {e}", &[("e", &e)]));
+                            self.accounts.retain(|a| !a.same_as(&account));
+                            self.accounts.push(account);
+                        }
+                        Ok(new) => {
+                            if waiting && let Err(e) = mapache_editor::config::make_default_account(&account) {
+                                self.warn(e);
+                            }
+                            self.accounts = mapache_editor::config::load_accounts();
+                            let default = mapache_editor::default_account(&self.accounts, &account.server).map(|a| a.user.clone()).unwrap_or_default();
+                            self.set_status(if !new && wanted.is_none() {
+                                trf("Signed in again as {user} (to add another account, sign out of the site in the browser first)", &[("user", &account.user)])
+                            } else if default != account.user {
+                                trf("Signed in as {user}. Uploads still go as {default} unless you pick {user} in Review & Upload", &[("user", &account.user), ("default", &default)])
+                            } else {
+                                msg
+                            });
+                        }
                     }
+                    self.sync_account();
                 }
-                self.sync_account();
             }
             Ok(loader::Done::Uploaded { total, sent, server }) => {
                 let unsure = sent.unsure.clone();
-                // The layer uploaded gets its new ids and versions (and an
-                // unsure part is noted: uploads stop until checked).
                 let done = self.on_target(target, |ed| {
                     let o = ed.upload_done(total, sent, &server);
                     (o, ed.layer().is_some_and(|l| !l.ds.has_changes_to_upload()))
                 });
                 if let Some((outcome, clean)) = done {
-                    // Autosave keeps what's still pending; nothing is after a
-                    // whole upload.
                     if let (true, Some(uid)) = (clean, target) {
                         self.autosave.forget(uid);
-                        // The next changeset starts afresh.
                         self.imagery_used.remove(&uid);
                     }
                     self.review.last_changesets = outcome.changesets.iter().map(|id| (*id, mapache_io::url::changeset_page(&server, id))).collect();
-                    // Their counts (and open ones) changed.
                     if let Some(a) = self.upload_account() {
                         self.changesets.refresh(&self.editor, &self.ctx, &a.server(), &a.user);
                     }
@@ -1528,8 +1278,6 @@ impl App {
                 } else if let Some(u) = unsure
                     && let Err(e) = mapache_editor::config::keep_unsure(u)
                 {
-                    // Its layer is gone, but uploads still stop until
-                    // that part is checked.
                     self.set_status(trf("⚠ settings not saved ({e})", &[("e", &e)]));
                 }
             }
@@ -1543,9 +1291,9 @@ impl App {
                 self.set_status(trf("Style {title} draws {rules} rules ({skipped} not supported)", &[("title", &title), ("rules", &rules), ("skipped", &skipped)]));
                 self.save_settings();
             }
-            Ok(loader::Done::Rules(files, rules, skipped)) => {
-                self.set_status(trf("{rules} validator rules from {files} files ({skipped} use unsupported MapCSS and are skipped)", &[("rules", &rules), ("files", &files), ("skipped", &skipped)]));
-                self.data_changed_at = Instant::now();
+            Ok(loader::Done::JosmRules(rules, mapcss)) => {
+                self.set_status(trf("JOSM's rules are a pack: {rules} rules, and {mapcss} more run as MapCSS (Settings → Packs)", &[("rules", &rules), ("mapcss", &mapcss)]));
+                self.after_rules_change();
                 self.editor.validate(mapache_validator::Scope::Changes);
             }
             Ok(loader::Done::History(id, versions)) => {
@@ -1569,7 +1317,6 @@ impl App {
             Err(e) if e == "cancelled" => self.set_status(tr("Cancelled").into()),
             Err(e) => self.warn(e),
         }
-        // Drain editor messages now so the status keeps the latest one.
         self.handle_events();
         self.start_next_load();
     }
@@ -1584,9 +1331,6 @@ impl App {
         }
     }
 
-    /// Where a download comes from: the action's "server" param, else the
-    /// one picked in the download bar, else the configured server.
-    /// Where panels at the map's top left start: under the scale bar.
     fn map_top_left(&self) -> egui::Pos2 {
         let r = self.map.scale_rect;
         let top = if r.is_positive() { r.bottom() + theme::space::S } else { self.map.rect.top() + theme::MARGIN };
@@ -1597,10 +1341,6 @@ impl App {
         params.get("server").and_then(Value::as_str).or(self.download_from.as_deref()).and_then(mapache_io::osm_auth::Server::from_key).unwrap_or_else(|| self.settings.download_server())
     }
 
-    /// Carry out a remote control request (an "Edit in JOSM" link). The
-    /// links point at the data of the server whose sites sent them
-    /// (openstreetmap.org's from any other), so downloads come from there,
-    /// into a layer of their own unless the active one is from there too.
     fn remote_command(&mut self, c: remote::Command, ctx: &egui::Context) {
         use remote::Command as C;
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1608,10 +1348,6 @@ impl App {
         if let C::LoadAndZoom { server, .. } | C::LoadObject { server, .. } = &c
             && server.is_empty()
         {
-            // Not said where from: the map in use's when it isn't
-            // OpenStreetMap's (its site sent it, most likely); in normal
-            // mode OpenStreetMap's, unless a module adds another map: then
-            // asked which.
             let here = self.editor.server.clone();
             let others = mapache_io::osm_auth::Server::known().into_iter().any(|s| s.world() != mapache_io::osm_auth::OSM_WORLD);
             if here.world() != mapache_io::osm_auth::OSM_WORLD {
@@ -1624,16 +1360,11 @@ impl App {
             return self.remote_command(c.with_server("live"), ctx);
         }
         if let C::LoadAndZoom { server, .. } | C::LoadObject { server, .. } = &c {
-            // From the sites of a map whose module is off: not loaded.
             if let Some(module) = server.strip_prefix(remote::MODULE_OFF) {
                 let name = self.editor.modules().find(|(m, _)| m.id == module).map(|(m, _)| tr(m.name).to_string()).unwrap_or_default();
                 self.warn(trf("This link is from {map}. Turn on its module in Settings > Modules to edit there", &[("map", &name)]));
                 return;
             }
-            // Another world's: its mode, asked first; the link once in it.
-            // Back to OpenStreetMap's, the development server stays the one
-            // in use (U1): the link downloads from openstreetmap.org into
-            // its own layer, as always.
             if self.changes_mode(server) {
                 let osm = mapache_io::osm_auth::Server::from_key(server).is_some_and(|s| s.world() == mapache_io::osm_auth::OSM_WORLD);
                 let to = if osm { "dev".to_string() } else { server.clone() };
@@ -1689,69 +1420,88 @@ impl App {
         }
     }
 
-    /// Install an ontology on a thread of its own (a download mustn't hold
-    /// the window); `poll_ontology_install` takes the result.
-    fn install_ontology(&mut self, params: Value) {
+    fn install_pack(&mut self, params: Value) {
+        self.pack_install_url = params["url"].as_str().map(str::to_string);
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.ctx.clone();
-        match mapache_mod_ontology::install_in_background(params, move |r| {
-            let _ = tx.send(r);
+        match mapache_packs::manage::install_in_background(params, move |r| {
+            let _ = tx.send(r.map(|d| d.value));
             ctx.request_repaint();
         }) {
-            Ok(()) => self.onto_install = Some(rx.into()),
+            Ok(()) => self.pack_install = Some(rx.into()),
             Err(e) => self.warn(e),
         }
     }
 
-    /// Packs installed from files on this computer are installed again
-    /// when their file changes (someone writing a pack sees each save),
-    /// one at a time, while nothing else is being installed.
-    fn follow_ontology_files(&mut self, ctx: &egui::Context) {
-        if !self.editor.modules().any(|(m, on)| m.id == "ontology" && on) {
+    fn follow_pack_files(&mut self, ctx: &egui::Context) {
+        if self.pack_install.is_some() || mapache_packs::manage::installing().is_some() {
             return;
         }
-        if self.onto_install.is_some() || mapache_mod_ontology::installing().is_some() {
-            return;
-        }
-        let s = mapache_mod_ontology::changed_sources();
+        let s = mapache_packs::manage::changed_sources();
         if s.watching {
-            // A save in another program wakes nothing here.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         if let Some(params) = s.changed.into_iter().next() {
-            self.install_ontology(params);
+            self.install_pack(params);
         }
     }
 
-    fn poll_ontology_install(&mut self) {
-        let Some(rx) = &self.onto_install else { return };
-        let Some(r) = rx.take() else { return };
-        self.onto_install = None;
-        match r {
-            Ok(v) => {
-                let id = v["id"].as_str().unwrap_or_default().to_string();
-                let n = v["classes"].as_u64().unwrap_or(0) as usize;
-                let skipped = v["report"].as_array().map_or(0, Vec::len);
-                let mut msg = if v["reloaded"] == true {
-                    i18n::trnf("{id} reloaded, with {n} class", "{id} reloaded, with {n} classes", n, &[("id", &id)])
-                } else {
-                    i18n::trnf("{id} installed, with {n} class", "{id} installed, with {n} classes", n, &[("id", &id)])
-                };
-                if skipped > 0 {
-                    msg = format!("{msg} · {}", i18n::trn("{n} thing its conversion didn't understand", "{n} things its conversion didn't understand", skipped));
-                }
-                self.set_status(msg);
-                // An update of a pack that is on changes what is checked.
+    fn keep_default_packs(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.pack_defaults {
+            let Some(r) = rx.take() else { return };
+            self.pack_defaults = None;
+            if r.is_ok_and(|ids| !ids.is_empty()) {
+                self.editor.packs_changed();
                 self.editor.invalidate_issues();
                 self.props.refresh_inspectors();
             }
-            Err(e) => self.warn(e),
+        }
+        if !mapache_packs::manage::defaults_due() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c = ctx.clone();
+        mapache_packs::manage::keep_defaults_in_background(move |r| {
+            let _ = tx.send(r);
+            c.request_repaint();
+        });
+        self.pack_defaults = Some(rx.into());
+        ctx.request_repaint_after(std::time::Duration::from_secs(601));
+    }
+
+    fn poll_pack_install(&mut self) {
+        let Some(rx) = &self.pack_install else { return };
+        let Some(r) = rx.take() else { return };
+        self.pack_install = None;
+        match r {
+            Ok(v) => {
+                let id = v["id"].as_str().unwrap_or_default().to_string();
+                let classes = v["classes"].as_u64().unwrap_or(0) as usize;
+                let rules = v["rules"].as_u64().unwrap_or(0) as usize;
+                let skipped = v["report"].as_array().map_or(0, Vec::len);
+                let reloaded = v["reloaded"] == true;
+                let mut msg = match (classes, reloaded) {
+                    _ if v["restored"] == true => i18n::trf("{id} restored", &[("id", &id)]),
+                    (0, true) => i18n::trnf("{id} reloaded, with {n} rule", "{id} reloaded, with {n} rules", rules, &[("id", &id)]),
+                    (0, false) => i18n::trnf("{id} installed, with {n} rule", "{id} installed, with {n} rules", rules, &[("id", &id)]),
+                    (n, true) => i18n::trnf("{id} reloaded, with {n} class", "{id} reloaded, with {n} classes", n, &[("id", &id)]),
+                    (n, false) => i18n::trnf("{id} installed, with {n} class", "{id} installed, with {n} classes", n, &[("id", &id)]),
+                };
+                if skipped > 0 {
+                    msg = format!("{msg} · {}", i18n::trn("{n} note on its conversion", "{n} notes on its conversion", skipped));
+                }
+                self.set_status(msg);
+                self.editor.packs_changed();
+                self.editor.invalidate_issues();
+                self.props.refresh_inspectors();
+            }
+            Err(e) => match (self.pack_install_url.take(), mapache_packs::manage::needs_acceptance_of(&e)) {
+                (Some(url), Some((id, licence))) => self.settings_win.ask_licence(url, id, licence),
+                _ => self.warn(e),
+            },
         }
     }
 
-    /// The brand index: downloaded (when a week old) and read in the
-    /// background once the brands module is on; then the data is checked
-    /// again with it.
     fn poll_brands(&mut self, ctx: &egui::Context) {
         if !self.brands_started && self.editor.modules().any(|(m, on)| m.id == "brands" && on) {
             self.brands_started = true;
@@ -1786,8 +1536,6 @@ impl App {
         }
     }
 
-    /// Imagery asked for by id: a built-in source, else from the catalog
-    /// once it has loaded.
     fn poll_remote_imagery(&mut self, ctx: &egui::Context) {
         for id in std::mem::take(&mut self.remote_imagery) {
             if let Some(l) = self.imagery.layers.iter().find(|l| l.source.id == id) {
@@ -1814,8 +1562,6 @@ impl App {
         }
     }
 
-    /// Ask before carrying out a remote request that changes the data or
-    /// opens something: any web page can send one.
     fn remote_consent(&mut self, ctx: &egui::Context) {
         let Some(what) = self.remote_pending.first().and_then(remote::Command::needs_consent) else { return };
         let mut choice = None;
@@ -1845,14 +1591,10 @@ impl App {
         }
     }
 
-    /// UI checks (MAPACHE_AGENT_CALLS=n): still waiting for an agent's n
-    /// calls.
     fn agent_wait(&self) -> bool {
         std::env::var("MAPACHE_AGENT_CALLS").ok().and_then(|v| v.parse::<usize>().ok()).is_some_and(|n| self.agents.as_ref().is_none_or(|a| a.ran < n))
     }
 
-    /// Run a call whose network part (`Editor::prefetch`) goes first on a
-    /// thread, the window answering meanwhile; others at once.
     fn run_fetched(&mut self, call: ActionCall) {
         match self.editor.prefetch(&call.action, &call.params) {
             Some(work) => {
@@ -1863,7 +1605,6 @@ impl App {
         }
     }
 
-    /// Calls whose network part ended: run them with what it gave.
     fn fetched(&mut self) {
         let mut done = Vec::new();
         self.fetching.retain(|(action, p)| match p.take() {
@@ -1881,21 +1622,17 @@ impl App {
         }
     }
 
-    /// An action's name as menus show it (its id when it has none).
     fn action_label(&self, id: &str) -> String {
         self.editor.action(id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string())
     }
 
-    /// What AI agents may do besides the open data (Settings > Automation).
     fn agent_grants(&self) -> Grants {
         Grants { files: self.settings.agents_files, network: self.settings.agents_network }
     }
 
-    /// Let AI agents work on the open data, or not (Settings > Automation).
     fn set_agents(&mut self, ctx: &egui::Context, on: bool) {
         self.settings.agents_off = !on;
         match self.agents.as_mut() {
-            // Off: connections close, and new ones hear agents are off.
             Some(a) => a.set_off(!on),
             None => self.start_agents(ctx),
         }
@@ -1904,7 +1641,6 @@ impl App {
 
     fn start_agents(&mut self, ctx: &egui::Context) {
         let Some(dir) = mapache_editor::config::dir() else { return };
-        // One window serves agents: another, still open, keeps them.
         if agent::other_window(&dir) {
             if self.agents_elsewhere.is_none() {
                 self.set_status(tr("AI agents connect to the other Mapache window; this one takes over when it closes").into());
@@ -1924,10 +1660,7 @@ impl App {
         }
     }
 
-    /// AI agents: ask the user about a new connection, then run what the
-    /// allowed ones sent, as theirs.
     fn agents_frame(&mut self, ctx: &egui::Context) {
-        // Another window served them: look again now and then.
         if self.agents.is_none()
             && let Some(at) = self.agents_elsewhere
         {
@@ -1941,14 +1674,11 @@ impl App {
         a.poll();
         if let Some(s) = a.asking() {
             let (conn, client) = (s.conn, s.client.clone());
-            // UI checks (MAPACHE_AGENT_CONSENT=allow, allow:files,network or refuse).
             let auto = std::env::var("MAPACHE_AGENT_CONSENT").ok().map(|v| match v.split_once(':') {
                 _ if v == "refuse" => agent::Consent::Refused,
                 Some((_, list)) => agent::Consent::Allowed(Grants::parse(list).unwrap_or_default()),
                 None => agent::Consent::Allowed(Grants::NONE),
             });
-            // Let in without asking, with the access set in the AI agents
-            // window.
             let trusted = self.settings.agents_no_ask || self.settings.agents_trusted.contains(&client);
             let auto = auto.or_else(|| trusted.then(|| agent::Consent::Allowed(Grants { files: self.settings.agents_files, network: self.settings.agents_network })));
             let mut decided = auto;
@@ -1976,8 +1706,6 @@ impl App {
                     }
                 });
             }
-            // Remembered: let in without asking from now on, with the
-            // access chosen (what Settings > Automation shows).
             let mut save = false;
             if let (Some(agent::Consent::Allowed(g)), true) = (decided, a.remember) {
                 if !self.settings.agents_trusted.contains(&client) {
@@ -1997,7 +1725,6 @@ impl App {
                 self.save_settings();
             }
         }
-        // Subscribed agents hear when the view or selection changes.
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = rustc_hash::FxHasher::default();
@@ -2011,7 +1738,6 @@ impl App {
         if let Some(a) = self.agents.as_mut() {
             a.view_is(key, ctx);
         }
-        // A call needing access its connection lacks: give it, or not.
         if let Some((client, grants, action, params)) = self.agents.as_ref().and_then(|a| a.wants.as_ref()).map(|(c, g, call)| (c.clone(), *g, call.action.clone(), call.params.clone())) {
             let missing = self.editor.missing_access(&ActionCall::new(action.clone(), params), &grants);
             let label = self.action_label(&action);
@@ -2065,11 +1791,8 @@ impl App {
                 }
             }
         }
-        // A big change taken back: the user says whether it may be made.
         if let Some(h) = self.agents.as_ref().and_then(|a| a.held.as_ref()) {
             let (client, count, name) = (h.client.clone(), h.count, crate::i18n::tr_msg(&h.name));
-            // UI checks: MAPACHE_AGENT_BIG=allow or refuse (else allowed
-            // when MAPACHE_AGENT_CONSENT answers the connection).
             let mut decided = match std::env::var("MAPACHE_AGENT_BIG").as_deref() {
                 Ok(v) => Some(v == "allow"),
                 Err(_) => std::env::var_os("MAPACHE_AGENT_CONSENT").map(|_| true),
@@ -2102,17 +1825,13 @@ impl App {
                 }
             }
         }
-        // A call run as a background task: answered once it ends, with
-        // what the app said of it; one on its own thread: done once it
-        // says so.
-        let tasks_idle = self.loading.is_none() && self.open_queue.is_empty() && self.onto_install.is_none();
+        let tasks_idle = self.loading.is_none() && self.open_queue.is_empty() && self.pack_install.is_none();
         let done = match self.agents.as_ref().and_then(|a| a.waiting.as_ref()) {
             Some(agent::Waiting::Task(_)) => tasks_idle,
             Some(agent::Waiting::Thread(rx)) => !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
             Some(agent::Waiting::Then(..)) => true,
             None => false,
         };
-        // Its network part done: the action runs with what it gave.
         if done && matches!(self.agents.as_ref().and_then(|a| a.waiting.as_ref()), Some(agent::Waiting::Then(..))) {
             if let Some(agent::Waiting::Then(rx, call, client, grants)) = self.agents.as_mut().and_then(|a| a.waiting.take()) {
                 match rx.try_recv() {
@@ -2121,7 +1840,6 @@ impl App {
                         call.answer(r);
                     }
                     Ok(Err(e)) => call.answer(Err(e)),
-                    // Still fetching: wait on.
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
                         if let Some(a) = self.agents.as_mut() {
                             a.waiting = Some(agent::Waiting::Then(rx, call, client, grants));
@@ -2142,7 +1860,6 @@ impl App {
                     call.answer(r);
                 }
             }
-            // The thread answered it.
             Some(agent::Waiting::Thread(_)) if done => {
                 if let Some(a) = self.agents.as_mut() {
                     a.waiting = None;
@@ -2153,10 +1870,7 @@ impl App {
         if self.agents.as_ref().is_some_and(|a| a.waiting.is_some()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        // What the allowed connections sent, in order.
         while let Some((client, grants, call)) = self.agents.as_mut().and_then(agent::Agents::next_call) {
-            // Access its connection wasn't given: the user is asked now
-            // (UI checks keep refusing, as before).
             let wanted = self.editor.missing_access(&ActionCall::new(call.action.clone(), call.params.clone()), &grants);
             if !wanted.is_empty() && std::env::var_os("MAPACHE_AGENT_CONSENT").is_none() {
                 if let Some(a) = self.agents.as_mut() {
@@ -2164,27 +1878,20 @@ impl App {
                 }
                 break;
             }
-            // Loading a file or downloading: the app's background task, as
-            // for the user, so the window keeps answering.
             if AGENT_TASKS.contains(&call.action.as_str()) {
                 let c = ActionCall::new(call.action.clone(), call.params.clone());
                 match self.editor.refusal(&c, &grants) {
                     Some(why) => call.answer(Err(why)),
                     None => {
                         self.status.0.clear();
-                        let before = (self.loading.is_some(), self.open_queue.len(), self.onto_install.is_some());
+                        let before = (self.loading.is_some(), self.open_queue.len(), self.pack_install.is_some());
                         let action = c.action.clone();
-                        // Its params refused: answered now (waiting for the
-                        // tasks to go idle, another's message could
-                        // replace the error).
                         if let Err(e) = self.agent_task(c) {
                             self.warn(&e);
                             call.answer(Err(e));
                             continue;
                         }
-                        // Nothing started and nothing said: its params
-                        // didn't make a task (the user's path is silent).
-                        let started = (self.loading.is_some() && !before.0) || self.open_queue.len() > before.1 || (self.onto_install.is_some() && !before.2);
+                        let started = (self.loading.is_some() && !before.0) || self.open_queue.len() > before.1 || (self.pack_install.is_some() && !before.2);
                         if !started && self.status.0.is_empty() {
                             call.answer(Err(format!("{action} started nothing: check its params (describe_action)")));
                             continue;
@@ -2197,8 +1904,6 @@ impl App {
                 }
                 continue;
             }
-            // A network part first (a preset pack from an address): on a
-            // thread; the action then runs here.
             if let Some(work) = self.editor.prefetch(&call.action, &call.params) {
                 let c = ActionCall::new(call.action.clone(), call.params.clone());
                 match self.editor.refusal(&c, &grants) {
@@ -2214,8 +1919,6 @@ impl App {
                 }
                 continue;
             }
-            // Only servers or files (the wiki, history, changesets): on a
-            // thread, which answers.
             if let Some(work) = self.editor.detached(&call.action, &call.params) {
                 let c = ActionCall::new(call.action.clone(), call.params.clone());
                 match self.editor.refusal(&c, &grants) {
@@ -2238,8 +1941,6 @@ impl App {
             }
             let mark = self.editor.layer().map(|l| (l.uid, l.history.len_done()));
             let r = self.agent_run(&client, &grants, &call.action, call.params.clone());
-            // Too big to make unasked: taken back (and not left to redo),
-            // then asked about above.
             let big = match (&r, mark) {
                 (Ok(_), Some((uid, n))) => self.editor.layer().filter(|l| l.uid == uid).map(|l| (n, l.history.changed_since(n))).filter(|(_, (count, _))| *count > agent::ASK_ABOVE).map(|(n, (count, name))| (n, count, name.unwrap_or("").to_string())),
                 _ => None,
@@ -2257,9 +1958,6 @@ impl App {
         }
     }
 
-    /// Start an agent's load or download as the app's background task,
-    /// the user's path (downloads: planned with the agent's params, which
-    /// say what the user's path would take from the selection).
     fn agent_task(&mut self, c: ActionCall) -> Result<(), String> {
         match c.action.as_str() {
             "osm.conflicts" => {
@@ -2267,14 +1965,13 @@ impl App {
                 self.check_conflicts_of(Some(uid));
             }
             "validator.get_josm_rules" => self.queue_job(Job::JosmRules),
-            "ontology.install" => self.install_ontology(c.params.clone()),
+            "pack.install" => self.install_pack(c.params.clone()),
+            "pack.restore" => self.install_pack(json!({ "restore": c.params.get("id").cloned().unwrap_or(Value::Null) })),
             _ => self.run(c),
         }
         Ok(())
     }
 
-    /// Where the 3D view opens: around the selection, else the middle of
-    /// the map.
     fn view3d_place(&self) -> LatLon {
         let sel = self.editor.selection().to_vec();
         let b = self.editor.layer().map(|l| l.ds.bbox_of(&sel)).unwrap_or(BBox::EMPTY);
@@ -2285,8 +1982,6 @@ impl App {
         }
     }
 
-    /// Run an agent's call: the app's own (`app.view`,
-    /// `view.zoom_selection`) or an editor action as the agent's.
     fn agent_run(&mut self, client: &str, grants: &Grants, action: &str, params: Value) -> Result<Value, String> {
         if self.uploading() {
             return Err("an upload is running in Mapache: try again once it ends".into());
@@ -2302,8 +1997,6 @@ impl App {
         }
     }
 
-    /// `view.go_to`: the map to an area (`bbox`) or a point (`lat`, `lon`:
-    /// a few streets around it), as a place picked in ⌘K.
     fn go_to(&mut self, p: &Value) -> Result<Value, String> {
         let b = match (mapache_tools::bbox_param(p, "bbox")?, p["lat"].as_f64(), p["lon"].as_f64()) {
             (Some(b), _, _) => b,
@@ -2314,7 +2007,6 @@ impl App {
         Ok(Value::Null)
     }
 
-    /// What `get_view` tells an agent: the view, the selection, the layers.
     fn agent_view(&self) -> Value {
         let b = self.map.view_bbox();
         let layers: Vec<Value> = self.editor.layers().iter().map(|l| json!({ "name": l.name, "changes": l.ds.changes().len(), "visible": l.visible })).collect();
@@ -2328,8 +2020,6 @@ impl App {
         })
     }
 
-    /// Select the objects a remote request named (those that are here),
-    /// add its tags to them, and frame them if asked.
     fn remote_select(&mut self, ids: Vec<mapache_core::OsmId>, tags: Vec<(String, String)>, frame: bool) {
         let present: Vec<String> = ids.iter().map(|i| i.to_string()).filter(|i| self.editor.resolve(i).is_ok()).collect();
         if present.is_empty() {
@@ -2345,24 +2035,47 @@ impl App {
         }
     }
 
-    /// A data layer to draw into, made if there is none.
     fn ensure_layer(&mut self) {
         if self.editor.layer().is_none() {
             self.run(ActionCall::new("file.new", json!({ "name": tr("Remote control") })));
         }
     }
 
-    /// Copy the selection's objects (for pasting in any layer) and its tags
-    /// as key=value text (for other programs and ⇧⌘V).
     fn copy_selection(&mut self, ctx: &egui::Context) {
-        if let Ok(v) = self.editor.run_id("data.copy_tags", Value::Null) {
-            ctx.copy_text(v["text"].as_str().unwrap_or("").to_string());
+        if self.copy_tags(ctx) == 0 {
+            self.tag_clipboard = None;
+            ctx.copy_text(String::new());
         }
         self.run(ActionCall::new("data.copy", Value::Null));
     }
 
-    /// Paste copied objects: centered on the pointer (or the view's middle)
-    /// or, with `here` false, where they were.
+    fn read_tag_clipboard(&mut self) {
+        self.tag_clipboard_read = true;
+        if let Some(text) = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()) {
+            self.take_tag_text(text);
+        }
+    }
+
+    fn take_tag_text(&mut self, text: String) -> bool {
+        let tags = text.len() <= 64 * 1024 && mapache_editor::tags_from_text(&text).is_ok_and(|tags| tags.iter().all(|(k, v)| could_be_tag(k, v)));
+        if !tags || self.tag_clipboard.as_ref() == Some(&text) {
+            return false;
+        }
+        self.tag_clipboard = Some(text);
+        true
+    }
+
+    fn copy_tags(&mut self, ctx: &egui::Context) -> usize {
+        let Ok(v) = self.editor.run_id("data.copy_tags", Value::Null) else { return 0 };
+        let text = v["text"].as_str().unwrap_or("").to_string();
+        if text.is_empty() {
+            return 0;
+        }
+        ctx.copy_text(text.clone());
+        self.tag_clipboard = Some(text);
+        v["count"].as_u64().unwrap_or(0) as usize
+    }
+
     fn paste_objects(&mut self, here: bool) {
         let at = here.then(|| self.map.hover_ll.unwrap_or_else(|| LatLon::from_en(self.map.center)));
         let params = match at {
@@ -2372,7 +2085,6 @@ impl App {
         self.run(ActionCall::new("edit.paste", params));
     }
 
-    /// Whether an on/off command is on (menus show it with a check mark).
     fn toggle_state(&self, id: &str) -> Option<bool> {
         Some(match id {
             "ui.toggle_left" => self.show_left,
@@ -2390,16 +2102,11 @@ impl App {
         })
     }
 
-    /// Show a message in the status bar, translated when it comes from the
-    /// editor in English (a "⚠ " warning keeps its sign).
-    /// Put a folder's geotagged photos on the map (read in the
-    /// background; `photo_folder_read` frames them once it's done).
     fn add_photo_folder(&mut self, dir: &std::path::Path) {
         self.photos.add_folder(dir, &self.ctx, true);
         self.set_status(tr("Looking for geotagged photos…").into());
     }
 
-    /// A photo folder was read: say what was found, and frame it.
     fn photo_folder_read(&mut self, done: photos::FolderDone) {
         if !done.announce {
             return;
@@ -2417,39 +2124,27 @@ impl App {
         self.set_status(msg);
     }
 
-    /// The selection's ids (`n12`, `w3`…), for an action's params.
     fn selected_ids(&self) -> Vec<String> {
         self.editor.layer().map(|l| l.ds.id_strings(l.selection.iter().copied())).unwrap_or_default()
     }
 
-    /// Look at (`lat`, `lon`) at `scale` (metres a point), over any zoom a
-    /// load still has pending.
     fn set_view(&mut self, lat: f64, lon: f64, scale: f64) {
         self.map.center = LatLon::from_degrees(lat, lon).project();
         self.map.scale = scale;
         self.view_set();
     }
 
-    /// The view was just set: a zoom pending from a load, a fly-to or the
-    /// world view are let go.
     fn view_set(&mut self) {
         self.zoom_pending = false;
         self.zoom_target = None;
         self.show_world = false;
     }
 
-    /// A problem in the status bar ("⚠ …", translated).
-    /// A problem in the status bar, with ⚠ (once, if it had one).
     fn warn(&mut self, e: impl std::fmt::Display) {
         let e = e.to_string();
         self.set_status(if e.starts_with('⚠') { e } else { format!("⚠ {e}") });
     }
 
-    /// What to do in the map's mode going on: the app's (drawing,
-    /// building mode, a note or its pin, an area to download or zoom to,
-    /// a shape to place) or a module's (its tool in the selection's
-    /// panel). None with nothing going on (the properties panel says how
-    /// to start). Shown over the map, unless turned off.
     fn mode_hint(&self) -> Option<String> {
         let m = &self.map;
         Some(if m.placing_note && self.note_pin {
@@ -2483,7 +2178,6 @@ impl App {
         self.status = (s, Instant::now());
     }
 
-    /// Run a menu/keymap/palette id: an app command or an editor action.
     fn dispatch(&mut self, id: &str) {
         if id.starts_with("app.") || id.starts_with("view.") || id.starts_with("ui.") {
             self.run_app_command(id);
@@ -2492,15 +2186,11 @@ impl App {
         }
     }
 
-    /// Whether the active layer has changes to upload, as worked out last
-    /// by [`Self::refresh_upload`] (for this layer: false until then).
     fn has_upload(&self) -> bool {
         let Some(l) = self.editor.layer() else { return false };
         self.to_upload.key().is_some_and(|k| k.0 == l.uid) && *self.to_upload.value()
     }
 
-    /// Works out again whether the active layer has changes to upload,
-    /// when its data changed (at most every [`throttle::EVERY`]).
     fn refresh_upload(&mut self, ctx: &egui::Context) {
         let Some(l) = self.editor.layer() else { return };
         let (_, wait) = self.to_upload.get((l.uid, l.ds.generation()), std::time::Instant::now(), throttle::EVERY, || l.ds.has_changes_to_upload());
@@ -2509,22 +2199,19 @@ impl App {
         }
     }
 
-    /// Whether a menu item can run now.
     fn can_run(&self, id: &str) -> bool {
         match id {
             "app.save" | "app.save_as" | "app.export_journal" | "app.replace_tags" | "view.zoom_data" => self.editor.layer().is_some(),
-            // Changes to upload, saved to a file or not.
             "app.review" | "app.export_changes" => self.has_upload(),
             "app.review_selection" => self.has_upload() && self.editor.layer().is_some_and(|l| !l.selection.is_empty()),
             "app.download_view" => self.map.scale < 60.0,
-            // With a module that draws in 3D (with no data open, the
-            // ground alone).
             "app.buildings_3d" => self.editor.has_3d(),
             "app.download_selected_polygon" => self.editor.selected_feature().is_some_and(|f| f.is_area()),
             "view.zoom_reference" => self.editor.selected_feature().is_some(),
             "app.download_along_selected" => self.editor.selected_feature().is_some_and(|f| !f.lines().is_empty()),
             "view.zoom_selection" => !self.editor.selection().is_empty() || self.editor.selected_feature().is_some(),
-            "app.copy" => !self.editor.selection().is_empty(),
+            "app.copy" | "app.copy_tags" => !self.editor.selection().is_empty(),
+            "app.paste_tags" => self.tag_clipboard.is_some() && !self.editor.selection().is_empty(),
             "app.cycle_imagery" => self.imagery.layers.iter().filter(|l| !l.source.overlay).count() > 1,
             "app.paste" | "app.paste_in_place" => self.editor.clipboard.is_some() && self.editor.layer().is_some(),
             _ if id.starts_with("app.") || id.starts_with("view.") || id.starts_with("ui.") => true,
@@ -2577,11 +2264,9 @@ impl App {
             }
             "app.user_guide" => self.ctx.open_url(egui::OpenUrl::new_tab(start_ui::guide_url())),
             "app.report_problem" => self.ctx.open_url(egui::OpenUrl::new_tab("https://github.com/oxcar/mapache/issues")),
-            // As closing the window: asks about unsaved edits first.
             "app.quit" => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "app.agents" => self.settings_win.show_section("automation"),
             "app.gpx_mine" => self.traces.show(),
-            // Every public trace in the view, together.
             "app.gpx_area" => {
                 let b = self.map.view_bbox();
                 self.run_fetched(ActionCall::new("gpx.area", json!({ "bbox": b.swne(), "name": tr("OSM GPS traces") })));
@@ -2601,7 +2286,6 @@ impl App {
                 }
             }
             "app.open_dialog" => {
-                // ".osm.pbf" and ".osm.bz2" match on their last extension.
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(tr("OSM data, reference layers and sessions"), &["osm", "bz2", "pbf", "osc", "gpx", "geojson", "json", "kml", "kmz", "shp", "mapache"])
                     .pick_file()
@@ -2612,8 +2296,6 @@ impl App {
             "app.save" | "app.save_as" => {
                 let Some(l) = self.editor.layer() else { return };
                 let path = match (&l.path, id) {
-                    // Only overwrite plain .osm files; .pbf/.bz2 sources are never
-                    // overwritten with XML, so those ask where to save.
                     (Some(p), "app.save") if mapache_io::is_osm_xml(p) => Some(p.clone()),
                     _ => {
                         let base = mapache_io::base_name(&l.name);
@@ -2634,7 +2316,8 @@ impl App {
                 }
             }
             "view.zoom_selection" => self.zoom_to_selection(),
-            // Show only the selection; again (or nothing selected): all.
+            "view.zoom_in" => self.map.zoom_by(2.0),
+            "view.zoom_out" => self.map.zoom_by(0.5),
             "view.isolate" => {
                 let ids: Vec<String> = self.selected_ids();
                 let same = self.editor.layer().is_some_and(|l| {
@@ -2655,7 +2338,6 @@ impl App {
                 self.map.zooming_area = true;
             }
             "ui.toggle_panels" => {
-                // Both: hide whatever shows, else show both.
                 let show = !(self.show_left || self.show_right);
                 self.show_left = show;
                 self.show_right = show;
@@ -2671,15 +2353,12 @@ impl App {
                 self.settings.hide_zebras = !self.map.show_zebras;
                 self.save_settings();
             }
-            // Only with the module on (its key, pressed with it off, would
-            // hide them unseen).
             "ui.toggle_lanes" if self.editor.modules().any(|(m, on)| on && m.id == "lanes") => {
                 self.map.show_lanes = !self.map.show_lanes;
                 self.settings.hide_lanes = !self.map.show_lanes;
                 self.save_settings();
             }
             "ui.toggle_wireframe" => {
-                // Back to the style it came from.
                 let to = if self.editor.view.style == "wireframe" {
                     std::mem::take(&mut self.before_wireframe).filter(|s| s != "wireframe").unwrap_or_else(|| "dark".into())
                 } else {
@@ -2690,7 +2369,6 @@ impl App {
             }
             "ui.toggle_new_highlight" => {
                 self.settings.hide_new_highlight = !self.settings.hide_new_highlight;
-                // Redraw with it (sync_look saves the settings).
                 self.view_version = self.view_version.wrapping_add(1);
                 self.sync_look();
             }
@@ -2719,7 +2397,6 @@ impl App {
             "app.review" | "app.review_selection" => {
                 self.review.open_with(id == "app.review_selection");
                 self.show_right = true;
-                // Validate now rather than after the edit pause.
                 if self.editor.issues_stale() {
                     self.editor.validate(mapache_validator::Scope::Changes);
                 }
@@ -2737,22 +2414,11 @@ impl App {
                 let ctx = self.ctx.clone();
                 self.style_catalog.show(&ctx);
             }
-            "app.load_rule_file" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter(tr("MapCSS rules"), &["mapcss"]).pick_file() {
-                    self.run(ActionCall::new("validator.load_rules", json!({ "path": p.to_string_lossy() })));
-                    self.data_changed_at = Instant::now();
-                }
-            }
             "app.query_download" => self.query_win.show(),
             "app.download_object" => self.object_win.show(None),
-            "app.add_preset_pack" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Presets (JOSM .xml, Mapache .json)"), &["xml", "json"]).pick_file() {
-                    self.run(ActionCall::new("preset.add_pack", json!({ "path": p.to_string_lossy() })));
-                }
-            }
-            "app.add_ontology_pack" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Ontologies (.json, .ttl, .owl)"), &["json", "ttl", "owl"]).pick_file() {
-                    self.install_ontology(json!({ "path": p.to_string_lossy() }));
+            "app.add_pack" => {
+                if let Some(p) = rfd::FileDialog::new().add_filter(tr("Packs, rule files and preset files"), &["json", "ttl", "owl", "xml", "mapcss"]).pick_file() {
+                    self.install_pack(json!({ "path": p.to_string_lossy() }));
                 }
             }
             "app.run_script" => self.run(ActionCall::new("app.run_script", Value::Null)),
@@ -2763,6 +2429,19 @@ impl App {
             "app.copy" => {
                 let ctx = self.ctx.clone();
                 self.copy_selection(&ctx);
+            }
+            "app.copy_tags" => {
+                let ctx = self.ctx.clone();
+                match self.copy_tags(&ctx) {
+                    0 if self.editor.selection().len() == 1 => self.set_status(tr("The selected object has no tags").into()),
+                    0 => self.set_status(tr("The selected objects share no tags").into()),
+                    n => self.set_status(i18n::trn("{n} tag copied", "{n} tags copied", n)),
+                }
+            }
+            "app.paste_tags" => {
+                if let Some(text) = self.tag_clipboard.clone().filter(|_| !self.editor.selection().is_empty()) {
+                    self.run(ActionCall::new("edit.paste_tags", json!({ "text": text })));
+                }
             }
             "app.paste" => self.paste_objects(true),
             "app.paste_in_place" => self.paste_objects(false),
@@ -2776,7 +2455,6 @@ impl App {
                 let source = if id == "app.add_mapillary" { photos::Source::Mapillary } else { photos::Source::Panoramax };
                 self.photos.add(source);
                 if source == photos::Source::Mapillary && self.photos.mapillary_token.trim().is_empty() {
-                    // Mapillary needs the user's client token: where to paste it.
                     self.settings_win.show_section("services");
                     self.set_status(tr("⚠ Mapillary needs a client token. Paste it in Settings → Services").into());
                 } else {
@@ -2802,9 +2480,6 @@ impl App {
                 }
             }
             "app.settings" => self.settings_win.show(),
-            // Around the selection, else the middle of the map.
-            // The 3D view with its buildings layer on (with a module that
-            // draws in 3D: a key bound to it does nothing without one).
             "app.buildings_3d" if self.editor.has_3d() => {
                 let at = self.view3d_place();
                 self.view3d.set_layer("buildings", true);
@@ -2823,7 +2498,7 @@ impl App {
             }
             "app.open_style" => {
                 if let Some(p) = rfd::FileDialog::new().add_filter(tr("MapCSS style"), &["mapcss", "css"]).pick_file() {
-                    self.styles.remove(&p.to_string_lossy().into_owned()); // reload if edited
+                    self.styles.remove(&p.to_string_lossy().into_owned());
                     self.run(ActionCall::new("map.style", json!({ "style": p })));
                 }
             }
@@ -2842,14 +2517,11 @@ impl App {
                     self.run(ActionCall::new("file.export_changes", json!({ "path": p })));
                 }
             }
-            // Which steps go in: chosen in its window, then saved.
             "app.export_journal" => self.script_save.show(),
             _ => {}
         }
     }
 
-    /// The lanes module's drawing settings, to the map and the lanes
-    /// panel.
     fn apply_lanes_look(&mut self) {
         let s = &self.settings;
         let colour = |c: Option<[u8; 3]>, usual: egui::Color32| c.map_or(usual, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
@@ -2865,9 +2537,6 @@ impl App {
         lanes_ui::set_colours(look.bus, look.bike);
     }
 
-    /// The imagery to start with, as the settings say; one of real places
-    /// on a map that isn't (refused, and said) gives way to the server's
-    /// own background.
     fn add_start_imagery(&mut self) {
         self.imagery_world();
         let offered = self.imagery.offered();
@@ -2876,8 +2545,6 @@ impl App {
         if let Some(src) = start.as_deref().and_then(find) {
             self.imagery.add(src);
         }
-        // One chosen for another map (not offered on this one) also gives
-        // way to it.
         if self.imagery.layers.is_empty()
             && (!self.imagery.refused.is_empty() || start.is_some())
             && let Some(src) = self.editor.server.info().background.and_then(|id| find(&id))
@@ -2886,16 +2553,12 @@ impl App {
         }
     }
 
-    /// Let go of what was kept for layers now closed (shown or not, the
-    /// panels keep it).
     fn forget_closed_layers(&mut self) {
         let live: Vec<u64> = self.editor.layers().iter().map(|l| l.uid).collect();
         self.imagery_used.retain(|uid, _| live.contains(uid));
         self.outliner.forget_closed(&live);
     }
 
-    /// An edit (the active layer's history moved): the imagery shown now
-    /// was used for it.
     fn note_imagery_used(&mut self) {
         let Some(l) = self.editor.layer() else { return };
         let (uid, done) = (l.uid, l.history.len_done());
@@ -2911,16 +2574,11 @@ impl App {
         }
     }
 
-    /// Tell the imagery the world of the server in use, whether it is of
-    /// real places, and its sites.
     fn imagery_world(&mut self) {
         let info = self.editor.server.info();
         self.imagery.set_world(&info.world, info.on_earth, info.sites);
     }
 
-    /// The server in use changed: unless the user chose a background to
-    /// start with, the new server's own (ADR 0027) takes the place of the
-    /// old one's, under the others.
     fn server_background(&mut self) {
         if self.settings.start_imagery.is_some() {
             return;
@@ -2933,12 +2591,6 @@ impl App {
         }
     }
 
-    /// Run a script (a list of actions, as "Export Session as Script"
-    /// writes). Edits only: as one undo step, all or nothing, marked as
-    /// made at once (the upload's review suggests mechanical=yes). With
-    /// files opened, data downloaded or layers closed: one by one, in
-    /// order, stopping at the first error. Uploads never run from a
-    /// script. How many objects the one step changed (0 run one by one).
     fn run_script(&mut self, name: &str, calls: Vec<ActionCall>) -> usize {
         if calls.iter().any(|c| c.action == "osm.upload") {
             self.set_status(trf("⚠ Macros don't upload, so review what {name} did and upload it yourself", &[("name", &name)]));
@@ -2950,7 +2602,6 @@ impl App {
             let before = self.editor.layer().map_or(0, |l| l.history.len_done());
             let batch = ActionCall::new("edit.batch", json!({ "name": name, "calls": calls, "mechanical": true }));
             let r = self.editor.run(&batch);
-            // The edits' own messages first: the script's summary stays.
             self.handle_events();
             return match r {
                 Ok(_) => {
@@ -2980,14 +2631,9 @@ impl App {
         0
     }
 
-    /// Frame the selected objects (relations through their members). A
-    /// reference feature is framed when no data is selected.
-    /// What Settings > Automation shows of AI agents: whether they may
-    /// work and with what access, who is connected, what they did lately.
     fn agents_state(&self) -> agents_ui::State {
         let specs = self.editor.actions();
         let label = |id: &str| match id {
-            // The app's own, not editor actions.
             "app.view" => tr("Look at the view").to_string(),
             "view.zoom_selection" => tr("Zoom to selection (frame selected)").to_string(),
             _ => specs.iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string()),
@@ -3004,7 +2650,6 @@ impl App {
         }
     }
 
-    /// A change to AI agents from Settings > Automation.
     fn agents_out(&mut self, ctx: &egui::Context, o: agents_ui::Out) {
         match o {
             agents_ui::Out::SetOn(on) => self.set_agents(ctx, on),
@@ -3042,13 +2687,11 @@ impl App {
             self.set_status(tr("Nothing selected to zoom to").into());
             return;
         }
-        // The 3D window, when open, looks at it too.
         let sel = self.editor.layer().map(|l| l.selection.clone()).unwrap_or_default();
         self.view3d.look_at(&b, &sel);
         self.frame(b);
     }
 
-    /// Zoom to an area with some context: 15% of its size, at least ~20 m.
     fn frame(&mut self, mut b: BBox) {
         let pad_lat = ((b.max.lat - b.min.lat) / 7).max(2000);
         let pad_lon = ((b.max.lon - b.min.lon) / 7).max(2000);
@@ -3070,26 +2713,20 @@ impl App {
             self.palette.toggle();
             return;
         }
-        // Typed in the field that has the keyboard?
         let focused = ctx.memory(|m| m.focused());
         if focused != self.focus_seen {
             self.focus_seen = focused;
             self.typed_in_field = false;
         }
-        // The relation members list holds the keyboard for its own keys
-        // (Delete removes members there): it isn't typed in, so undo stays
-        // the map's.
         let typing = focused.is_some() && focused != self.props.members_list;
         if typing && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. }))) {
             self.typed_in_field = true;
         }
         let field = ctx.egui_wants_keyboard_input();
         let busy = self.palette.open || self.uploading() || self.settings_win.capturing();
-        // The precision shapes window under the pointer: its keys.
         if !busy && (!field || !self.typed_in_field) && self.shapes_win.hovered(ctx) && self.shapes_win.keys(ctx) {
             return;
         }
-        // A field with nothing typed in: undo and redo are the map's.
         if !busy && field && !self.typed_in_field {
             let pressed = ctx.input_mut(|i| self.keymap.iter().filter(|(_, id)| id == "edit.undo" || id == "edit.redo").find(|(k, _)| i.consume_shortcut(k)).map(|(_, id)| id.clone()));
             if let Some(id) = pressed {
@@ -3101,14 +2738,12 @@ impl App {
             return;
         }
         if self.map.is_drawing() {
-            return; // Enter/Esc/Backspace belong to the drawing.
+            return;
         }
         if self.map.pending_area.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
             self.download_pending_area();
             return;
         }
-        // A module's map mode: Enter finishes, Backspace undoes the last
-        // click (never what was done before the mode, nor deletes).
         if self.props.map_mode_on() && !self.had_focus {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
                 self.props.stop_map_mode();
@@ -3154,29 +2789,23 @@ impl App {
             }
             return;
         }
-        // On the map, as in JOSM: ⌘C copies the selected objects (and their
-        // tags as text, for other apps); ⌘V pastes the objects at the pointer,
-        // ⌥⌘V where they were; ⇧⌘V pastes tags onto the selection (also ⌘V
-        // when no objects were copied).
-        let (copy, paste, shift, alt) = ctx.input(|i| {
+        let (copy, paste, alt) = ctx.input(|i| {
             let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
             let paste = i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None });
-            (copy, paste, i.modifiers.shift, i.modifiers.alt)
+            (copy, paste, i.modifiers.alt)
         });
         if copy && !self.editor.selection().is_empty() {
             self.copy_selection(&ctx);
             return;
         }
         if let Some(text) = paste {
-            if !shift && self.editor.clipboard.is_some() {
+            if self.editor.clipboard.is_some() {
                 self.paste_objects(!alt);
             } else if !self.editor.selection().is_empty() {
                 self.run(ActionCall::new("edit.paste_tags", json!({ "text": text })));
             }
             return;
         }
-        // Walking in the 3D view: W A S D move its eye, not the map's
-        // shortcuts on them (D downloads, Shift+D duplicates).
         let pressed: Option<String> = ctx.input_mut(|i| {
             self.keymap.iter().filter(|(k, _)| !self.view3d.takes_key(k)).find(|(k, _)| i.consume_shortcut(k)).map(|(_, id)| id.clone())
         });
@@ -3186,8 +2815,6 @@ impl App {
     }
 
     fn update_preview(&mut self) {
-        // A tool under the pointer, else one a panel asks for (with its
-        // parameters: a sidewalk at some distance).
         let asked = self.props.preview_call.as_ref().or(self.map.click_preview.as_ref()).and_then(|c| c.action.strip_prefix("tool.").map(|t| (t.to_string(), c.params.clone())));
         self.preview_asked = asked.as_ref().map(|(t, p)| format!("{t}|{p}"));
         let (tool, params) = match (self.hovered_tool.clone(), asked) {
@@ -3201,8 +2828,6 @@ impl App {
                 return;
             }
         };
-        // Merge into waits for the object to merge into, picked on the map:
-        // nothing to show until then (run alone, it only says so).
         if tool == "merge_into" {
             self.preview = None;
             return;
@@ -3216,17 +2841,9 @@ impl App {
         self.preview = Some((key, r));
     }
 
-    /// The tools that apply to the selection, in groups shown apart (the
-    /// column, the radial menu): the Tools menu's sections, then Delete
-    /// alone at the end. Move (dragging does it) and Purge (rare, and like
-    /// Delete to look at; in the Tools menu and the palette) are left out,
-    /// and so are empty groups.
     fn tool_groups(&self) -> Vec<Vec<ToolEntry>> {
         let Some(l) = self.editor.layer().filter(|l| !l.selection.is_empty()) else { return Vec::new() };
         let key: ApplicableKey = (l.uid, l.ds.generation(), l.selection.clone(), self.editor.tools().len());
-        // While a button is held (a value dragged in the Adjust panel
-        // changes the data every frame), the last result for this layer and
-        // selection stands: worked out again once it's let go.
         let held = self.ctx.input(|i| i.pointer.any_down());
         let fresh = self.applicable.borrow().as_ref().is_some_and(|(k, _)| *k == key || (held && k.0 == key.0 && k.2 == key.2 && k.3 == key.3));
         if !fresh {
@@ -3266,13 +2883,10 @@ impl App {
 }
 
 impl App {
-    /// Layers whose edits would be lost: unsaved, with OSM changes.
     fn unsaved_layers(&self) -> Vec<String> {
         self.editor.layers().iter().filter(|l| l.has_unsaved_edits()).map(|l| l.name.clone()).collect()
     }
 
-    /// Street photos within 20 m of the one selected street, in order
-    /// along it (at most 16), with what each is.
     fn photos_along_selection(&self) -> Vec<(usize, String)> {
         let Some(l) = self.editor.layer() else { return Vec::new() };
         let [mapache_core::Prim::Way(w)] = l.selection[..] else { return Vec::new() };
@@ -3282,7 +2896,6 @@ impl App {
         let pts: Vec<LatLon> = l.ds.way(w).nodes.iter().map(|&n| l.ds.coord(n)).collect();
         let mut found: Vec<(f64, usize, f64)> = Vec::new();
         for (i, p) in self.photos.photos.iter().enumerate() {
-            // In metres about the photo.
             let plane = mapache_core::geodesy::Plane::new(p.at);
             let line: Vec<[f64; 2]> = pts.iter().map(|&q| plane.to_plane(q)).collect();
             if let Some(on) = mapache_core::plane::nearest_on_line(&line, [0.0, 0.0]).filter(|on| on.dist < 20.0) {
@@ -3300,19 +2913,12 @@ impl App {
             .collect()
     }
 
-    /// What the app keeps for the session (not the settings): pending
-    /// loads, autosaves, panels, photos, notes, imagery back to the start.
-    /// Everything open, into a session file.
-    /// The window's title: the session's name ("Untitled" until one is
-    /// saved or opened), the active data layer's, then what is selected
-    /// (its id and name: w12: Calle 5 de Mayo; or how many).
     fn update_title(&mut self) {
         let session = self.session_path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| tr("Untitled").to_string(), |s| s.to_string_lossy().into_owned());
         let title = match self.editor.layer() {
             Some(l) => {
                 let picked = match l.selection.as_slice() {
                     [] => String::new(),
-                    // With its name, when it has one.
                     [p] => match l.ds.name_or_ref(*p) {
                         Some(name) => format!(" | {}: {name}", l.ds.osm_id(*p)),
                         None => format!(" | {}", l.ds.osm_id(*p)),
@@ -3376,8 +2982,6 @@ impl App {
         }
     }
 
-    /// Open a session file in place of what is open (refused while a
-    /// layer has unsaved edits).
     fn open_session(&mut self, path: PathBuf) {
         let unsaved = self.unsaved_layers();
         if !unsaved.is_empty() {
@@ -3391,8 +2995,6 @@ impl App {
             Ok(f) => f,
             Err(e) => return self.set_status(trf("⚠ Not a Mapache session: {e}", &[("e", &e.to_string())])),
         };
-        // A session of the other mode doesn't open, nor replaces what is
-        // open (ADR 0027).
         if let Some(e) = data.iter().find_map(|ds| self.editor.other_world(ds)) {
             return self.warn(i18n::tr_msg(&e));
         }
@@ -3400,13 +3002,11 @@ impl App {
         self.imagery.layers.clear();
         let mut problems: Vec<String> = Vec::new();
         for (entry, ds) in file.layers.iter().zip(data) {
-            // Saving with ⌘S writes there: only somewhere safe to.
             let save_to = entry.path.as_deref().and_then(|p| session::save_path(&path, p));
             if entry.path.is_some() && save_to.is_none() {
                 problems.push(trf("{name} will ask where to save, because its file isn't in the session's folder", &[("name", &entry.name)]));
             }
             let at = save_to.clone().unwrap_or_else(|| path.with_file_name(&entry.name));
-            // Checked above: of the world in use.
             let _ = self.editor.open_loaded(at, ds, Default::default(), 0);
             if let Some(l) = self.editor.layer_mut() {
                 l.name = entry.name.clone();
@@ -3443,12 +3043,9 @@ impl App {
             self.run_app_command("app.add_notes");
         }
         self.handle_events();
-        // The view as it was: after the loads above, and kept while the
-        // reference layers still loading come in.
         let (lat, lon, scale) = file.view;
         self.set_view(lat, lon, scale);
         self.keep_view = true;
-        // The panels and windows as they were.
         let w = &file.windows;
         if let Some(v) = w.left {
             self.show_left = v;
@@ -3473,17 +3070,12 @@ impl App {
         self.update_title();
     }
 
-    /// A file or session opened or saved, first in the recent ones.
     fn remember_file(&mut self, path: &std::path::Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         mapache_editor::config::remember_file(&mut self.settings.recent_files, &path, cache::now(), &self.editor.server.key());
         self.save_settings();
     }
 
-    /// A download asked for (an area, a query), first in the recent ones
-    /// and in this session's, to ask it again. Downloads of the selection
-    /// (inside a polygon, along a line) and updates aren't kept: they
-    /// depend on what is loaded.
     fn remember_download(&mut self, action: &str, params: &Value) {
         let Ok(Some(b)) = mapache_tools::bbox_param(params, "bbox") else { return };
         let (c, size) = (b.center(), mapache_core::measure::format_box(&b));
@@ -3502,9 +3094,6 @@ impl App {
         self.save_settings();
     }
 
-    /// What is open now, to pick it up again: the session file if the work
-    /// came from one, else the data and reference layers' files and this
-    /// session's downloads; the imagery and the view.
     fn last_work(&self) -> mapache_editor::config::LastWork {
         let center = LatLon::from_en(self.map.center);
         let mut files: Vec<PathBuf> = Vec::new();
@@ -3524,10 +3113,7 @@ impl App {
         mapache_editor::config::LastWork { files, downloads, imagery, view: Some((center.lat(), center.lon(), self.map.scale)), server: self.editor.server.key() }
     }
 
-    /// Open again what was open when the app last closed: the files, the
-    /// same downloads (fresh data), the imagery and the view.
     fn resume(&mut self) {
-        // Only where it was left: another server's is its own (ADR 0028).
         let key = self.editor.server.key();
         let Some(w) = self.settings.last_work.clone().filter(|w| mapache_editor::config::of_server(&w.server, &key)) else { return };
         if !w.imagery.is_empty() && !w.files.iter().any(|f| is_session(f)) {
@@ -3553,8 +3139,6 @@ impl App {
         }
     }
 
-    /// The imagery layers a session (or the last work) lists, added; what
-    /// went wrong with any.
     fn restore_imagery(&mut self, entries: &[session::ImageryEntry]) -> Vec<String> {
         let mut problems = Vec::new();
         for e in entries {
@@ -3574,17 +3158,12 @@ impl App {
         problems
     }
 
-    /// Whether a newer version is out, for the start window: the answer
-    /// got since the app opened while it holds (6 hours), else asked (in
-    /// the background).
     fn ask_updates(&mut self, ctx: &egui::Context) {
         if !updates::fresh(self.updates_asked, std::time::Instant::now()) && self.updates_rx.is_none() {
             self.updates_rx = Some(updates::ask(ctx.clone(), BETA));
         }
     }
 
-    /// GitHub's answer, once here. No answer (offline): nothing said,
-    /// asked again when the start window opens next.
     fn poll_updates(&mut self) {
         let Some(got) = self.updates_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
         self.updates_rx = None;
@@ -3594,7 +3173,6 @@ impl App {
         }
     }
 
-    /// The start window, while open, and what it asks for.
     fn start_window(&mut self, ctx: &egui::Context) {
         if !self.start.open {
             return;
@@ -3602,10 +3180,8 @@ impl App {
         self.poll_updates();
         let server = self.editor.server.clone();
         let host = server.web.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string();
-        // A sandbox, or another map's mode: said, with where uploads go.
         let dev = (!server.is_real()).then(|| host.clone());
         let mode = (!server.on_earth()).then(|| (servers::label(&server), host));
-        // Each server's own recent files, downloads and work to pick up.
         let key = server.key();
         let recent: Vec<_> = self.settings.recent_files.iter().filter(|r| mapache_editor::config::of_server(&r.server, &key)).cloned().collect();
         let downloads: Vec<_> = self.settings.recent_downloads.iter().filter(|r| mapache_editor::config::of_server(&r.server, &key)).cloned().collect();
@@ -3634,12 +3210,10 @@ impl App {
                     self.settings.recent_files.retain(|r| !(r.path == p && mapache_editor::config::of_server(&r.server, &key)));
                     self.save_settings();
                 }
-                // This server's only.
                 StartOut::ClearRecent => {
                     self.settings.recent_files.retain(|r| !mapache_editor::config::of_server(&r.server, &key));
                     self.save_settings();
                 }
-                // Asked again, and the map fits its area (it may be anywhere).
                 StartOut::Download(d) => {
                     let area = mapache_tools::bbox_param(&d.params, "bbox").ok().flatten();
                     self.run(ActionCall::new(&d.action, d.params));
@@ -3687,14 +3261,10 @@ impl App {
         self.remote_after = None;
         self.zoom_target = None;
         self.keep_view = false;
-        // The editor empties after this (session.reset): the start layer
-        // comes once it has.
         self.start_layer_due = true;
         self.set_status(tr("New session").into());
     }
 
-    /// An empty data layer to draw on right away, when nothing else is
-    /// open or on its way (Settings → General can turn it off).
     fn add_start_layer(&mut self) {
         self.start_layer = None;
         if self.settings.start_layer_off || !self.editor.layers().is_empty() || !self.open_queue.is_empty() {
@@ -3705,9 +3275,6 @@ impl App {
         }
     }
 
-    /// The start layer gives way to the first layer that comes (a file,
-    /// a session, a recovered one) while it is still empty; once it holds
-    /// anything, it is the user's.
     fn drop_start_layer(&mut self) {
         let Some(uid) = self.start_layer else { return };
         let layers = self.editor.layers();
@@ -3724,7 +3291,6 @@ impl App {
         }
     }
 
-    /// Turn a module on or off, as Settings > Modules asks.
     fn set_module(&mut self, id: String, on: bool) {
         match self.editor.set_module_enabled(&id, on) {
             Ok(()) => {
@@ -3736,8 +3302,6 @@ impl App {
                     self.settings.disabled_modules.push(id);
                 }
                 self.save_settings();
-                // Its servers and maps come and go too: the one in use may
-                // be gone (the development server then, U1) or back.
                 imagery::set_from_modules(&self.editor.module_imagery());
                 let before = self.editor.server.clone();
                 self.editor.use_server(&self.settings);
@@ -3746,7 +3310,6 @@ impl App {
                     self.download_from = None;
                     self.server_background();
                 }
-                // Its tools come and go: menus, keys, palette.
                 self.keys = keymap::Keymap::new(&self.editor, self.settings.keymap.clone(), &self.settings.keymap_preset);
                 self.apply_keys();
             }
@@ -3754,14 +3317,10 @@ impl App {
         }
     }
 
-    /// Whether the server `key` names is of another world than the one in
-    /// use: going there is a change of mode (ADR 0027).
     fn changes_mode(&self, key: &str) -> bool {
         mapache_io::osm_auth::Server::from_key(key).is_some_and(|s| !mapache_io::osm_auth::same_world(&s.web, &self.editor.server.web))
     }
 
-    /// A change of mode asked for: said first (what changes, and that a
-    /// new session starts), then unsaved edits saved or let go, then done.
     fn mode_guard(&mut self, ctx: &egui::Context) {
         let Some(m) = self.mode_change.clone() else { return };
         let Some(to) = mapache_io::osm_auth::Server::from_key(&m.to) else {
@@ -3777,10 +3336,7 @@ impl App {
                 (tr("Back to normal mode?").to_string(), tr("Back to normal mode").to_string())
             };
             let warning = to.info().warning;
-            // Short, as a list; the map's warning last, marked.
             let choice = theme::confirm(ctx, "mode_change", "globe", &title, &yes, false, |ui| {
-                // Room between the lines; a wrapped line stays under its
-                // own text, not under the bullet.
                 ui.spacing_mut().item_spacing.y = theme::space::M;
                 let line = |ui: &mut egui::Ui, mark: RichText, text: RichText| {
                     ui.horizontal_top(|ui| {
@@ -3809,7 +3365,6 @@ impl App {
             }
             return;
         }
-        // Unsaved edits: saved, reviewed or let go first, as on quitting.
         let names = self.unsaved_layers();
         if !names.is_empty() {
             let Some(choice) = leave_ui::ask(ctx, leave_ui::Leaving::NewSession, &names, self.saving_asks_where()) else { return };
@@ -3822,8 +3377,6 @@ impl App {
         self.change_mode(m, &to, ctx);
     }
 
-    /// Which map a link that didn't say is for: OpenStreetMap, or one a
-    /// module adds (then its mode is asked for, as from its own site).
     fn link_choice_guard(&mut self, ctx: &egui::Context) {
         if self.link_choice.is_none() {
             return;
@@ -3859,15 +3412,11 @@ impl App {
         }
     }
 
-    /// Change to the server `m` names and its mode: its settings, a new
-    /// session in it, the module to turn off if that was asked.
     fn change_mode(&mut self, m: ModeChange, to: &mapache_io::osm_auth::Server, ctx: &egui::Context) {
         self.settings.server = m.to;
         self.editor.use_server(&self.settings);
         self.sync_account();
         self.download_from = None;
-        // Everything of the other mode goes (layers, clipboard, history);
-        // the imagery starts again, the new map's.
         self.run(ActionCall::new("session.reset", json!({ "force": true })));
         if let Some(id) = m.then_off {
             self.set_module(id, false);
@@ -3879,14 +3428,11 @@ impl App {
         } else {
             self.set_status(trf("{map} mode", &[("map", &name)]));
         }
-        // The link that asked for it, now in its world.
         if let Some(link) = m.then_link {
             self.remote_command(link, ctx);
         }
     }
 
-    /// Merge into, when it does more than add tags: what changes, merge or
-    /// cancel.
     fn merge_guard(&mut self, ctx: &egui::Context) {
         let Some((call, report)) = &self.merge_asking else { return };
         let choice = theme::confirm(ctx, "merge_into", "merge", tr("Merge anyway?"), tr("Merge"), false, |ui| {
@@ -3904,7 +3450,6 @@ impl App {
             if let Some((a, b)) = &report.kind {
                 ui.add_space(theme::space::S);
                 ui.label(theme::strong(tr("Another type"), theme::size::BODY));
-                // (Preset names come in the interface's language.)
                 ui.label(trf("{from} becomes {to}", &[("from", a), ("to", b)]));
             }
             if !report.issues.is_empty() {
@@ -3930,7 +3475,6 @@ impl App {
         }
     }
 
-    /// A new session with unsaved edits: discard them or not.
     fn reset_guard(&mut self, ctx: &egui::Context) {
         if !self.reset_asking {
             return;
@@ -3957,9 +3501,6 @@ impl App {
         }
     }
 
-    /// Closing the window during an upload waits for it: killed halfway,
-    /// the server may have taken some of it while the layer still has its
-    /// new objects as new, which the next upload would create again.
     fn upload_quit_guard(&mut self, ctx: &egui::Context) -> bool {
         if self.quit_after_upload && !self.uploading() {
             self.quit_after_upload = false;
@@ -3991,7 +3532,6 @@ impl App {
         true
     }
 
-    /// Closing the window with unsaved edits asks first.
     fn quit_guard(&mut self, ctx: &egui::Context) {
         if self.upload_quit_guard(ctx) {
             return;
@@ -4012,8 +3552,6 @@ impl App {
         }
     }
 
-    /// Do what was chosen about the unsaved edits; whether to go on
-    /// (quit, start over): saved, or let go.
     fn leave(&mut self, choice: leave_ui::Leave) -> bool {
         use leave_ui::Leave;
         match choice {
@@ -4032,15 +3570,10 @@ impl App {
         }
     }
 
-    /// Whether saving the unsaved layers asks where for some (they have
-    /// no .osm of their own to save into).
     fn saving_asks_where(&self) -> bool {
         self.editor.layers().iter().any(|l| l.has_unsaved_edits() && !l.path.as_ref().is_some_and(|p| mapache_io::is_osm_xml(p)))
     }
 
-    /// Save each layer with unsaved edits to its .osm, asking where for
-    /// those without one; the active layer stays. Whether all were saved
-    /// (a dialog cancelled or a write that failed stops it).
     fn save_unsaved(&mut self) -> bool {
         let active = self.editor.active_index();
         let todo: Vec<usize> = self.editor.layers().iter().enumerate().filter(|(_, l)| l.has_unsaved_edits()).map(|(i, _)| i).collect();
@@ -4074,9 +3607,7 @@ impl App {
         all
     }
 
-    /// Offer the autosaves of a session that ended badly.
     fn recovery_dialog(&mut self, ctx: &egui::Context) {
-        // The start window has it, while open.
         if self.recover.is_empty() || self.start.open {
             return;
         }
@@ -4107,15 +3638,13 @@ impl App {
             }
         });
         if std::env::var_os("MAPACHE_AUTO_RECOVER").is_some() {
-            choice = Some("recover"); // test hook
+            choice = Some("recover");
         }
         if let Some(c) = choice {
             self.apply_recovery(c);
         }
     }
 
-    /// Recover the autosaves ticked, discard them, or leave them for next
-    /// time ("later").
     fn apply_recovery(&mut self, choice: &str) {
         match Some(choice) {
             Some("recover") => {
@@ -4140,26 +3669,19 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Panel widths, dialog positions and folded sections are kept between
-    /// sessions (not in scripted screenshots).
     fn persist_egui_memory(&self) -> bool {
         std::env::var_os("MAPACHE_SCREENSHOT").is_none()
     }
 
     fn on_exit(&mut self) {
-        // What was open, to pick it up again next time.
         if std::env::var_os("MAPACHE_SCREENSHOT").is_none() {
             self.settings.last_work = Some(self.last_work()).filter(|w| !w.is_empty());
             self.save_settings();
         }
-        // The 3D view's own window where it was left.
         if self.view3d.window_rect != self.settings.view3d_window_rect && std::env::var_os("MAPACHE_SCREENSHOT").is_none() {
             self.settings.view3d_window_rect = self.view3d.window_rect;
             self.save_settings();
         }
-        // A clean exit leaves nothing to recover; with unsaved edits (no
-        // confirmation reached: the system ended the app) the autosave
-        // stays, written once more so the last minute isn't lost.
         if (self.quit_confirmed || self.unsaved_layers().is_empty()) && !self.uploading() {
             self.autosave.clear_own();
         } else if let Some(e) = self.autosave.flush(&self.editor) {
@@ -4171,23 +3693,22 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let mut calls: Vec<ActionCall> = Vec::new();
         let mut app_cmds: Vec<&'static str> = Vec::new();
-        // A value dragged in Settings, let go: now to disk.
+        let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
+        if (focused || !self.tag_clipboard_read) && std::env::var_os("MAPACHE_SCREENSHOT").is_none() {
+            self.read_tag_clipboard();
+        }
         if self.settings_unsaved && !ctx.input(|i| i.pointer.any_down()) {
             self.settings_unsaved = false;
             self.save_settings();
         }
-        // Choices made in panels: kept (to disk once the pointer is up).
         if let Some(values) = theme::take_prefs() {
             self.settings.panel_prefs = values;
             self.settings_unsaved = true;
         }
-        // Sections opened or folded last frame: keep them for next time.
         if let Some(open) = theme::take_folds() {
             self.settings.open_sections = open;
             self.save_settings();
         }
-        // Files opened from Finder or dropped on the Dock icon; the system
-        // asking to quit (Dock, logout), as closing the window.
         #[cfg(target_os = "macos")]
         {
             if macos_open::take_quit() {
@@ -4197,7 +3718,6 @@ impl eframe::App for App {
                 self.open_file(path);
             }
         }
-        // Requests from "Edit in JOSM" links (remote control).
         let remote_cmds = self.remote.as_ref().map(|r| r.take()).unwrap_or_default();
         for c in remote_cmds {
             if c.needs_consent().is_some() {
@@ -4223,9 +3743,6 @@ impl eframe::App for App {
             let actions = std::mem::take(&mut self.debug.actions);
             let framed = actions.iter().any(|c| c.action == "view.fit");
             for c in actions {
-                // App commands (ui.*, app.*, view.*) too, for UI checks
-                // (run() passes them on, with their params where they take
-                // any).
                 self.run(c);
             }
             if let Some((lat, lon, scale)) = self.debug.view {
@@ -4278,23 +3795,18 @@ impl eframe::App for App {
                 Some("object-history") => self.run_app_command("app.history"),
                 Some("change-type") => {
                     self.props.open_type_search();
-                    // MAPACHE_TYPE_SEARCH: something typed in it.
                     if let Ok(q) = std::env::var("MAPACHE_TYPE_SEARCH") {
                         self.props.search = Some(q);
                     }
                 }
                 Some("imagery-address") => self.imagery.address.open = true,
-                // What quitting asks with unsaved edits (make some first).
                 Some("quit") => self.quit_asking = true,
-                // MAPACHE_OBJECTS: something typed in it.
                 Some("download-objects") => {
                     self.object_win.show(std::env::var("MAPACHE_OBJECTS").ok().as_deref());
                     self.object_win.press = std::env::var_os("MAPACHE_OBJECTS_RUN").is_some();
                 }
                 Some("query") => {
                     self.query_win.show();
-                    // MAPACHE_QUERY: something typed in it; MAPACHE_QUERY_ERROR:
-                    // back from Overpass with that error.
                     if let Ok(q) = std::env::var("MAPACHE_QUERY") {
                         match std::env::var("MAPACHE_QUERY_ERROR") {
                             Ok(e) => self.query_win.show_failed(&q, &e),
@@ -4330,15 +3842,15 @@ impl eframe::App for App {
             self.poll_remote_imagery(&ctx);
         }
         self.poll_brands(&ctx);
-        self.poll_ontology_install();
-        self.follow_ontology_files(&ctx);
+        self.poll_pack_install();
+        self.follow_pack_files(&ctx);
+        self.keep_default_packs(&ctx);
         self.poll_wikidata_facts();
         self.map.loading = self.loading.is_some();
         self.refresh_upload(&ctx);
         #[cfg(target_os = "macos")]
         {
             for id in self.native_menu.poll() {
-                // What might stop it, then what came of it.
                 if debug::menu_log() {
                     eprintln!(
                         "menu: {id} picked up (can run: {}, palette open: {}, asking to reset: {}, loading: {}, uploading: {}, keyboard in a field: {})",
@@ -4376,26 +3888,18 @@ impl eframe::App for App {
         self.update_preview();
         let mut hovered_tool: Option<String> = None;
 
-        // ---------------- top bar
         let mut menu_click: Option<String> = None;
         let top_panel = egui::Panel::top("top").frame(theme::panel_frame(ui.style()).inner_margin(egui::Margin::symmetric(theme::MARGIN as i8, theme::space::S as i8))).show(ui, |ui| {
             if !cfg!(target_os = "macos") {
                 menu_click = menus::egui_bar(ui, &self.menus, |id| self.can_run(id), |id| self.toggle_state(id));
             }
             ui.horizontal(|ui| {
-                // The tip: the menu's name and the command's key as the keymap
-                // has it now.
-                let key_tip = |name: &str, id: &str| match keymap::display(id) {
-                    Some(k) => format!("{name}  {}", icons::shortcut(&k)),
-                    None => name.to_string(),
-                };
+                let key_tip = keymap::with_key;
                 let tool_button = |ui: &mut egui::Ui, icon: &str, tip: &str, enabled: bool| {
                     let b = egui::Button::new(RichText::new(icons::icon(icon)).size(theme::size::ICON + 1.0)).min_size(Vec2::new(28.0, 28.0));
                     ui.add_enabled(enabled, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
                 };
-                // Spaced as the left panel's tab buttons; groups apart.
                 ui.spacing_mut().item_spacing.x = 4.0;
-                // A line between groups, clear on the bar's background.
                 let group = |ui: &mut egui::Ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(theme::space::L, 28.0), egui::Sense::hover());
                     let color = ui.visuals().weak_text_color().gamma_multiply(0.6);
@@ -4411,7 +3915,6 @@ impl eframe::App for App {
                 if tool_button(ui, "cloud-download", &key_tip(tr("Download Area…"), "app.download_area"), true) {
                     app_cmds.push("app.download_area");
                 }
-                // As the menu: with changes to upload (or to close it).
                 if tool_button(ui, "cloud-upload", &key_tip(tr("Review & Upload Changes…"), "app.review"), self.has_upload() || self.review.open) {
                     app_cmds.push(if self.review.open { "app.review_close" } else { "app.review" });
                 }
@@ -4422,15 +3925,10 @@ impl eframe::App for App {
                 if tool_button(ui, "redo-2", &key_tip(tr("Redo"), "edit.redo"), self.editor.check("edit.redo").is_ok()) {
                     calls.push(ActionCall::new("edit.redo", Value::Null));
                 }
-                // A group for the 3D view and precision shapes, when either is there.
                 let shapes_on = self.editor.modules().any(|(m, on)| on && m.id == "shapes");
                 if self.editor.has_3d() || shapes_on {
                     group(ui);
                 }
-                // The 3D view around the selection (or the map's middle),
-                // lit while it shows; again closes it. Only with a module
-                // that draws in 3D (3D view, Buildings): the window closes
-                // when the last one is turned off.
                 if !self.editor.has_3d() {
                     self.view3d.open = false;
                 }
@@ -4446,12 +3944,7 @@ impl eframe::App for App {
                         }
                     }
                 }
-                // The precision shapes window (its module on), beside it:
-                // lit while open; again closes it.
                 if shapes_on {
-                    // Areas selected (a box selection's nodes aside, a ring as
-                    // its multipolygon): opened to edit, unless they are what
-                    // the window edits already (then it closes).
                     let open = self.shapes_win.open;
                     let areas: Vec<String> = self.editor.layer().map(|l| l.ds.id_strings(mapache_mod_shapes::existing::areas_of(&l.ds, &l.selection))).unwrap_or_default();
                     let to_edit = !areas.is_empty() && !(open && self.shapes_win.sources() == areas);
@@ -4467,8 +3960,6 @@ impl eframe::App for App {
                         }
                     }
                 }
-                // The notes layer on: New note, marked while placing one (a
-                // click again gives up).
                 if self.notes.added && self.notes.enabled {
                     group(ui);
                     let placing = self.map.placing_note;
@@ -4481,8 +3972,6 @@ impl eframe::App for App {
                         }
                     }
                 }
-                // The command bar sits in the middle of the window, whatever
-                // is on either side (it moves right only if they'd overlap).
                 let bar_w = 340.0_f32.min(ui.available_width() - 80.0).max(160.0);
                 let row = ui.max_rect();
                 let left = (row.center().x - bar_w / 2.0).max(ui.cursor().left() + theme::space::M);
@@ -4494,11 +3983,8 @@ impl eframe::App for App {
                 if search.clicked() {
                     self.palette.toggle();
                 }
-                // The mode, while it isn't the normal one (ADR 0027).
                 let mode = (!self.editor.server.on_earth()).then(|| servers::label(&self.editor.server));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Layout toggles: a window drawn with its side panel, the
-                    // panel's part lit while it shows.
                     let toggle = |ui: &mut egui::Ui, left: bool, tip: &str, on: bool| {
                         let r = ui.add(egui::Button::new("").min_size(Vec2::new(28.0, 28.0))).on_hover_text(tip);
                         let ink = ui.visuals().widgets.style(&r).fg_stroke.color;
@@ -4532,26 +4018,15 @@ impl eframe::App for App {
             self.dispatch(&id);
         }
 
-        // ---------------- status bar
-        // Below the top bar: what a maximized window fills (above the status bar).
         self.room_top = top_panel.response.rect.bottom();
         let status_panel = egui::Panel::bottom("status").frame(theme::panel_frame(ui.style()).inner_margin(egui::Margin::symmetric(theme::MARGIN as i8, theme::space::XS as i8))).show(ui, |ui| {
-            // Three parts, a line between each two: on the left, the last
-            // message; in the middle, what
-            // the pointer is on, else what is selected; on the right, the
-            // rest. The middle one stays in the middle of the bar unless
-            // the right one reaches it; the left one is cut short (…) where
-            // it would run into them.
             let row = ui.available_rect_before_wrap();
             let bar = egui::Rect::from_min_size(row.min, egui::vec2(row.width(), ui.spacing().interact_size.y));
             ui.allocate_rect(bar, egui::Sense::hover());
             let gap = 2.0 * theme::space::M;
             let line = |ui: &egui::Ui, x: f32| ui.painter().vline(x, bar.y_range().shrink(theme::space::XS), ui.visuals().widgets.noninteractive.bg_stroke);
-            // The right part first, laid right to left (the last first):
-            // where it starts.
             let right = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-                    // AI agents connected, each with a way to cut it off.
                     let mut cut = None;
                     for (conn, client) in self.agents.as_ref().map(agent::Agents::connected).unwrap_or_default() {
                         if ui.small_button(tr("Disconnect")).on_hover_text(tr("Stop this AI agent (its edits stay, and can be undone)")).clicked() {
@@ -4567,16 +4042,12 @@ impl eframe::App for App {
                         ui.label(i18n::trn("Preparing map… {n} chunk", "Preparing map… {n} chunks", self.map.preparing));
                         ui.separator();
                     }
-                    // Counted again as the data changes, at most every quarter
-                    // second (a whole scan of the layer).
                     let layer = self.editor.layer();
                     let (&(n, w, r), wait) = self.counts.get(layer.map(|l| (l.uid, l.ds.generation())), Instant::now(), throttle::EVERY, || layer.map_or((0, 0, 0), |l| l.ds.live_counts()));
                     if let Some(wait) = wait {
                         ui.ctx().request_repaint_after(wait);
                     }
                     ui.label(format!("{} · {} · {}", trn("{n} node", "{n} nodes", n), trn("{n} way", "{n} ways", w), trn("{n} relation", "{n} relations", r)));
-                    // Scale and frame time are for development (the map has its
-                    // scale bar): only with MAPACHE_TIMING.
                     if self.timing {
                         ui.separator();
                         ui.monospace(format!("{:.1} ms", self.map.frame_ms));
@@ -4590,10 +4061,7 @@ impl eframe::App for App {
                 })
                 .response
                 .rect;
-            // The left part reaches up to the next one.
             let mut left_end = right.left() - gap;
-            // The middle: what the pointer is on (its name, a building
-            // part's building's, as in the 3D view), else what is selected.
             let strong = ui.visuals().strong_text_color();
             let middle: Option<RichText> = self.editor.layer().and_then(|l| {
                 let hovered = self.map.hover_ll.and(self.map.hover).map(|h| h.prim()).filter(|&p| l.ds.is_live(p));
@@ -4603,16 +4071,12 @@ impl eframe::App for App {
                     _ => None,
                 }
             });
-            // On the left, the last message: bright as it comes in, then
-            // greyed.
             let fresh = self.status.1.elapsed().as_secs_f32() < 4.0;
             let help: Option<RichText> = (!self.status.0.is_empty()).then(|| RichText::new(&self.status.0).color(if fresh { strong } else { ui.visuals().weak_text_color() }));
             let status = help.is_some();
             if let Some(text) = middle {
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let w = ui.painter().layout_no_wrap(text.text().to_string(), font, strong).size().x;
-                // Centred on the bar, moved left by the right part; cut
-                // short if even so it has no room.
                 let x1 = (bar.center().x + w / 2.0).min(right.left() - gap);
                 let x0 = (x1 - w).max(bar.left() + if status { bar.width() / 4.0 } else { 0.0 });
                 if x1 > x0 + gap {
@@ -4640,7 +4104,6 @@ impl eframe::App for App {
             }
         }
 
-        // The analysis grid follows edits, panel shown or not.
         let analysis_on = self.editor.modules().any(|(m, on)| m.id == "analysis" && on);
         if analysis_on {
             crate::analysis_ui::follow(&mut self.outliner.analysis, &self.editor);
@@ -4648,7 +4111,6 @@ impl eframe::App for App {
         self.map.grid = if analysis_on { self.outliner.analysis.grid.clone() } else { None };
         self.map.gaps = if analysis_on { self.outliner.analysis.gap_marks.clone() } else { None };
 
-        // ---------------- side panels
         if self.show_left {
             egui::Panel::left("left").frame(theme::panel_frame(ui.style())).default_size(260.0).min_size(220.0).show(ui, |ui| {
                 self.outliner.show_bounds = self.map.show_bounds;
@@ -4660,14 +4122,12 @@ impl eframe::App for App {
                 self.map.rating = self.outliner.rating.clone();
                 self.outliner.show_lanes = self.map.show_lanes;
                 self.outliner.show_zebras = self.map.show_zebras;
-                // As the imagery: by the server in use.
                 self.outliner.earth = self.editor.server.on_earth();
                 self.outliner.lanes_opacity = self.settings.lanes_opacity.clamp(20, 100);
                 let me = self.account().map(|a| a.user.clone());
                 let overlays = outliner::Overlays { photos: &mut self.photos, notes: &mut self.notes, scale: self.map.scale, notes_server: tr(&self.settings.server().name).to_string(), me };
                 self.outliner.view = self.map.view_bbox();
                 let (c, cmds) = self.outliner.ui(ui, &self.editor, &mut self.imagery, overlays);
-                // The accessibility layer chosen in the View tab: kept for next time.
                 let layer = self.outliner.rating.as_ref().map(|(a, b)| format!("{a}:{b}"));
                 if layer != self.settings.accessibility_layer {
                     self.settings.accessibility_layer = layer;
@@ -4676,7 +4136,6 @@ impl eframe::App for App {
                 self.checks_from_issues |= c.iter().any(|c| c.action == "validator.set_enabled");
                 calls.extend(c);
                 app_cmds.extend(cmds);
-                // On the map as it moves; kept once let go.
                 if std::mem::take(&mut self.outliner.lanes_opacity_changed) {
                     self.settings.lanes_opacity = self.outliner.lanes_opacity;
                     self.map.lanes_opacity = f32::from(self.outliner.lanes_opacity) / 100.0;
@@ -4684,7 +4143,6 @@ impl eframe::App for App {
                 if std::mem::take(&mut self.outliner.lanes_opacity_done) {
                     self.save_settings();
                 }
-                // The heatmap's opacity: on the map as it moves; kept once let go.
                 if std::mem::take(&mut self.outliner.analysis.heatmap_opacity_changed) {
                     self.map.grid_opacity = f32::from(self.outliner.analysis.heatmap_opacity) / 100.0;
                 }
@@ -4705,7 +4163,6 @@ impl eframe::App for App {
         }
         self.outliner.confirm_dialog(ui.ctx(), &self.editor, &mut calls);
         self.forget_closed_layers();
-        // Module marks show while their panel does.
         self.map.marks.clear();
         self.map.highlight.clear();
         self.map.picked.clear();
@@ -4714,13 +4171,12 @@ impl eframe::App for App {
             egui::Panel::right("props").frame(theme::panel_frame(ui.style())).default_size(340.0).min_size(310.0).show(ui, |ui| {
                 calls.extend(ui.scope(|ui| self.props.isolated(ui, &self.editor)).inner);
                 let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
-                    // Street photos along a selected street (sidewalks module).
                     self.props.photo_layers = !self.photos.layers.is_empty();
                     self.props.photos_near = self.photos_along_selection();
                     self.props.drag_pans = self.map.drag_pans;
                     self.props.pad_pans = self.map.pad_pans;
+                    self.props.tags_copied = self.tag_clipboard.is_some();
                     calls.extend(self.props.ui(ui, &self.editor));
-                    // Test hook: preview this tool call (JSON {action, params}).
                     if let Some(c) = std::env::var("MAPACHE_PREVIEW").ok().and_then(|s| serde_json::from_str::<ActionCall>(&s).ok()) {
                         self.props.preview_call = Some(c);
                     }
@@ -4738,7 +4194,6 @@ impl eframe::App for App {
                         let b = self.editor.layer().map(|l| l.ds.bbox_of(&prims)).unwrap_or(mapache_core::BBox::EMPTY);
                         self.map.show(b);
                     }
-                    // Framed as Zoom to selection frames it.
                     if let Some(prims) = self.props.fit.take() {
                         let b = self.editor.layer().map(|l| l.ds.bbox_of(&prims)).unwrap_or(mapache_core::BBox::EMPTY);
                         if !b.is_empty() {
@@ -4757,18 +4212,14 @@ impl eframe::App for App {
                         app_cmds.push("view.isolate");
                     }
                 });
-                // Read by the block above it next frame, to line up with it.
                 self.props.scrolls = scroll.content_size.y > scroll.inner_rect.height() + 0.5;
             });
         }
 
-        // ---------------- review & upload: a dialog over the map (not
-        // modal: picking a change still frames it on the map)
         if self.review.open {
             let mut open = true;
             let mut zoom_to: Option<BBox> = None;
             let screen = ctx.content_rect();
-            // Tall enough for the upload buttons without scrolling.
             let size = [900.0f32.min(screen.width() - 40.0), 760.0f32.min(screen.height() - 60.0)];
             theme::window(&ctx, icons::with("cloud-upload", tr("Review changes")), egui::Id::unique("review_window"))
                 .open(&mut open)
@@ -4777,7 +4228,7 @@ impl eframe::App for App {
                 .show(&ctx, |ui| {
                 let server = self.settings.server();
                 let user = self.upload_account().map(|a| a.user);
-                let names: Vec<String> = self.accounts.iter().filter(|a| a.server == server.web).map(|a| a.user.clone()).collect();
+                let names: Vec<String> = self.accounts.iter().filter(|a| a.server == server.web && a.signed_in()).map(|a| a.user.clone()).collect();
                 let default = mapache_editor::default_index(&self.accounts, &server.web);
                 let acc = review::AccountView {
                     server: &server.name,
@@ -4794,7 +4245,6 @@ impl eframe::App for App {
                     open_changesets: self.changesets.open_ones(),
                     imagery_used: self.editor.layer().and_then(|l| self.imagery_used.get(&l.uid)).map(|u| u.1.as_slice()).unwrap_or_default(),
                 };
-                // The mapper's open changesets, to upload into one.
                 if let Some(u) = &user {
                     self.changesets.ensure(&self.editor, &ctx, &server, u);
                 }
@@ -4804,11 +4254,6 @@ impl eframe::App for App {
                         review::Out::Call(c) => calls.push(c),
                         review::Out::App(id) => app_cmds.push(id),
                         review::Out::Zoom(b) => zoom_to = Some(b),
-                        review::Out::SignOut(user) => {
-                            if let Some(a) = self.account_named(&server.web, &user) {
-                                self.sign_out(&a);
-                            }
-                        }
                         review::Out::Hover(p) => self.outliner.change_hover = Some(p),
                         review::Out::UndoAgent(n) => calls.extend((0..n).map(|_| ActionCall::new("edit.undo", json!({})))),
                     }
@@ -4822,23 +4267,17 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- map
         let format = frame.wgpu_render_state().map(|rs| rs.target_format);
         let preview = self.preview.as_ref().and_then(|(_, r)| r.as_ref().ok()).cloned();
-        // A changed object under the pointer in the changes' lists: how
-        // it was, and what changed.
         let hovered = self.outliner.change_hover.take().or_else(|| self.debug.change_hover.as_deref().and_then(|id| self.editor.resolve(id).ok()));
         self.map.before_after = hovered.and_then(|p| self.editor.layer().and_then(|l| before_after(l, p)));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            // A relation under the pointer in the layers panel.
             if self.map.highlight.is_empty() && self.show_left {
                 self.map.highlight = self.outliner.hover.clone();
             }
-            // The palette, drawn later, owns the arrow keys while open.
             self.map.keys_elsewhere = self.palette.open;
             self.map.mode_help = if self.settings.mode_help_off { None } else { self.mode_hint() };
             calls.extend(self.map.ui(ui, &mut self.editor, format, preview.as_ref(), &mut self.imagery));
-            // A module's mode for a single placement ends with its click.
             if std::mem::take(&mut self.map.click_used) && self.props.click_once {
                 self.props.stop_map_mode();
             }
@@ -4856,34 +4295,24 @@ impl eframe::App for App {
             app_cmds.push("view.zoom_data");
         }
 
-        // ---------------- contextual tools (a column at the map's top left)
-        // Floating bars sit in the background order: over the map, under
-        // any dialog.
         let groups = self.tool_groups();
         self.tool_bar_rect = None;
         self.tool_rects.clear();
-        // A tool of the column under the pointer: its own tooltip says why
-        // it can't apply here, so the separate one stays away.
         let mut column_hover = false;
-        // The radial menu says why its tool pointed at can't apply.
         let mut radial_why = false;
         if !groups.is_empty() && !self.map.is_drawing() {
             let pos = self.map_top_left();
             let shown = egui::Area::new(egui::Id::unique("context_bar")).fixed_pos(pos).pivot(egui::Align2::LEFT_TOP).order(egui::Order::Background).show(&ctx, |ui| {
                 theme::bar_frame(ui.style()).show(ui, |ui| {
                     ui.vertical(|ui| {
-                        // Icons only; the name, shortcut and what it does
-                        // on hover; a line between groups.
                         for (g, group) in groups.iter().enumerate() {
                         if g > 0 {
-                            // As the top bar's lines between groups.
                             let (r, _) = ui.allocate_exact_size(Vec2::new(32.0, theme::space::L), egui::Sense::hover());
                             let color = ui.visuals().weak_text_color().gamma_multiply(0.6);
                             ui.painter().line_segment([egui::pos2(r.left() + 4.0, r.center().y), egui::pos2(r.right() - 4.0, r.center().y)], egui::Stroke::new(1.0, color));
                         }
                         for (id, name, key, icon) in group {
                             let what = self.editor.tool(id).map(|t| t.info().description).unwrap_or("");
-                            // Why it can't apply (found by previewing it).
                             let why = match &self.preview {
                                 Some(((k, _, _), Err(e))) if self.hovered_tool.as_deref() == Some(id.as_str()) && k.split('|').next() == Some(id.as_str()) => Some(i18n::tr_msg(e)),
                                 _ => None,
@@ -4898,7 +4327,6 @@ impl eframe::App for App {
                                     }
                                 });
                                 if !what.is_empty() {
-                                    // Keys in it as each system writes them.
                                     ui.label(i18n::tr_msg(what));
                                 }
                                 if let Some(why) = &why {
@@ -4922,7 +4350,6 @@ impl eframe::App for App {
         }
         self.map.covered = self.tool_bar_rect.into_iter().collect();
 
-        // ---------------- pending download area
         let mut download_now = false;
         if let Some(b) = self.map.pending_bbox() {
             let size = mapache_core::measure::format_box(&b);
@@ -4943,11 +4370,8 @@ impl eframe::App for App {
                 theme::bar_frame(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(icons::with("square-dashed", &size));
-                        // Source server: data from openstreetmap.org can be
-                        // looked at and edited here, but only uploaded there.
                         let configured = self.settings.server();
                         egui::ComboBox::from_id_salt("download_from").selected_text(icons::with(servers::icon(&from), &servers::label(&from))).show_ui(ui, |ui| {
-                            // The mode's servers only (ADR 0027).
                             for s in mapache_io::osm_auth::Server::known().into_iter().filter(|s| mapache_io::osm_auth::same_world(&s.web, &configured.web)) {
                                 if ui.selectable_label(from.web == s.web, servers::label(&s)).clicked() {
                                     self.download_from = Some(s.key());
@@ -4982,8 +4406,6 @@ impl eframe::App for App {
             self.download_pending_area();
         }
 
-        // ---------------- showing only some objects: say which, offer all
-        // (the right panel says so when shown)
         if !self.show_right && !self.editor.view.filters.only.is_empty() {
             let only = &self.editor.view.filters.only;
             let name = match only.as_slice() {
@@ -5007,10 +4429,7 @@ impl eframe::App for App {
             });
         }
 
-        // ---------------- two fingers zoomed: offer to move the map with
-        // them instead (once; Settings > Keyboard and mouse has it too)
         if self.map.pad_zoomed && !self.map.pad_pans && !self.settings.trackpad_offer_seen {
-            // At the bottom, above the reference feature's bar if there is one.
             let above = if self.editor.selected_feature().is_some() { 48.0 } else { 0.0 };
             let pos = egui::pos2(self.map.rect.center().x, self.map.bottom_bars - above);
             let cmd = icons::shortcut("Cmd");
@@ -5039,7 +4458,6 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- reference feature bar
         if groups.is_empty() && !self.map.is_drawing() && self.map.pending_area.is_none() {
             if let Some(f) = self.editor.selected_feature() {
                 let label = Some(f.label()).filter(|l| !l.is_empty()).unwrap_or_else(|| tr("Selected feature").into());
@@ -5086,16 +4504,10 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- radial menu
-        // MAPACHE_RADIAL: opened once something is selected (a file opens
-        // in the background, after the start's actions).
         if self.debug.radial.is_some() && !self.editor.selection().is_empty() {
             self.map.radial_at = self.debug.radial.take();
         }
         if let Some(center) = self.map.radial_at {
-            // Around the circle in the column's order and groups, without
-            // Create relation and Delete (the column has them); an empty
-            // place with a tick between groups.
             let groups = self.tool_groups();
             let mut slots: Vec<Option<&ToolEntry>> = Vec::new();
             for g in &groups {
@@ -5108,39 +4520,27 @@ impl eframe::App for App {
                 }
                 slots.extend(tools.into_iter().map(Some));
             }
-            // The last group and the first meet at the top: a gap there too.
             if slots.contains(&None) {
                 slots.push(None);
             }
             if slots.is_empty() {
-                // Opened on something not selected yet: the selection runs
-                // at the frame's end, the menu shows on the next one.
                 if calls.is_empty() {
                     self.map.radial_at = None;
                 }
             } else {
                 let now = radial::Shown { selection: self.editor.selection().to_vec(), center: self.map.center, scale: self.map.scale };
-                // What it shows for, once settled (a right click on
-                // something else selects it at the frame's end).
                 if self.radial_shown.is_none() && calls.is_empty() {
                     self.radial_shown = Some(now.clone());
                 }
                 let mut on_button = false;
                 let n = slots.len() as f32;
-                // Round icon buttons on the ring, apart by a little more
-                // than their size: the ring grows with how many there are.
                 const D: f32 = 40.0;
                 let radius = (n * (D + 10.0) / std::f32::consts::TAU).max(72.0);
-                // Keep the circle and its buttons inside the map, clear of
-                // the panels: near an edge the menu moves inward.
                 let room = self.map.rect.shrink(radius + D / 2.0 + theme::space::M);
                 let center = if room.is_positive() { room.clamp(center) } else { self.map.rect.center() };
                 let bg = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("radial_bg")));
-                // The circle plain to see over any map (the map inside left
-                // as it is): a clear ring.
                 bg.circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::from_white_alpha(140)));
                 let mut close = false;
-                // The tool pointed at, its button's place and direction.
                 let mut pointed: Option<(&ToolEntry, egui::Pos2, Vec2)> = None;
                 for (k, slot) in slots.iter().enumerate() {
                     let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * k as f32 / n;
@@ -5152,11 +4552,7 @@ impl eframe::App for App {
                     };
                     let (id, _, _, icon) = tool;
                     egui::Area::new(egui::Id::unique(("radial", k))).fixed_pos(p).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).fade_in(false).show(&ctx, |ui| {
-                        // A shadow under each, to stand apart from the map.
                         let shadow = radial::SHADOW;
-                        // Drawn by hand: a button's padding and the icon
-                        // font's line height would set the icon off its
-                        // circle's middle.
                         let (rect, r) = ui.allocate_exact_size(Vec2::splat(D), egui::Sense::click());
                         let look = ui.style().interact(&r);
                         let painter = ui.painter();
@@ -5174,9 +4570,6 @@ impl eframe::App for App {
                         }
                     });
                 }
-                // A dot in the middle, where the menu was opened; the name
-                // (and key) of the tool pointed at beside its button, on
-                // the side away from the middle.
                 bg.circle_filled(center, 3.0, Color32::from_white_alpha(200));
                 if let Some(((id, name, key, _), p, dir)) = pointed {
                     let (pivot, out) = radial::label_side(dir);
@@ -5191,9 +4584,6 @@ impl eframe::App for App {
                             });
                         });
                     });
-                    // Why it can't apply (found by previewing it): under
-                    // the name, lined up with it (over it at the top, so
-                    // as not to cover the button), not by the pointer.
                     if let Some(((k, _, _), Err(e))) = &self.preview
                         && k.split('|').next() == Some(id.as_str())
                     {
@@ -5224,12 +4614,8 @@ impl eframe::App for App {
             self.radial_shown = None;
         }
 
-        // ---------------- loading card
         if let Some(l) = &self.loading {
-            // Esc cancels too (not uploads: the server must answer those).
             let mut cancel = l.cancellable() && !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Escape));
-            // Objects the Download objects window asked for: it shows how
-            // they are coming, in place of the card.
             let in_window = self.object_win.open && l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting();
             let card = |ui: &mut egui::Ui, cancel: &mut bool| {
                     ui.set_width(360.0);
@@ -5254,7 +4640,6 @@ impl eframe::App for App {
                             });
                         }
                     });
-                    // An Overpass instance silent for a while: another one.
                     if l.can_skip() {
                         ui.add_space(theme::space::S);
                         ui.horizontal(|ui| {
@@ -5266,7 +4651,6 @@ impl eframe::App for App {
                     }
             };
             if l.is_upload() {
-                // Modal: nothing may change while the server applies the upload.
                 theme::modal(&ctx, "uploading", |ui| card(ui, &mut cancel));
             } else if !in_window {
                 egui::Area::new(egui::Id::unique("loading")).fixed_pos(self.map.rect.center()).pivot(egui::Align2::CENTER_CENTER).order(egui::Order::Foreground).show(&ctx, |ui| {
@@ -5279,7 +4663,6 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- about (macOS uses the native panel)
         if self.show_about {
             crate::theme::window(&ctx, tr("About Mapache"), egui::Id::unique("about_window")).collapsible(false).resizable(false).open(&mut self.show_about).show(&ctx, |ui| {
                 ui.label(theme::strong(tr("Mapache"), 18.0));
@@ -5305,7 +4688,6 @@ impl eframe::App for App {
                 }
             }
         }
-        // Scripts: steps to save, a script to run.
         {
             let specs = if self.script_save.open || self.script_run.is_open() { self.editor.actions() } else { Vec::new() };
             let label = |id: &str| specs.iter().find(|s| s.id == id).map(|s| tr(&s.name).to_string()).unwrap_or_else(|| id.to_string());
@@ -5327,7 +4709,6 @@ impl eframe::App for App {
 
         self.history_win.ui(&ctx, &self.editor.data_server());
         self.adjust_panel(&ctx);
-        // Download with a query: in the drawn rectangle, else the view.
         let (area, from_rect) = match self.map.pending_bbox() {
             Some(b) => (b, true),
             None => (self.map.view_bbox(), false),
@@ -5350,13 +4731,11 @@ impl eframe::App for App {
             self.run(ActionCall::new("osm.download_query", json!({ "bbox": area.swne(), "query": run.query, "new_layer": run.new_layer })));
         }
         let object_server = crate::servers::label(&self.editor.data_server());
-        // How its download is coming, when it is the one loading.
         let object_stage = self.loading.as_ref().filter(|l| l.objects.is_some() && l.objects.as_ref() == self.object_win.waiting()).map(|l| format!("{} · {:.0} s", l.stage(), l.started.elapsed().as_secs_f32()));
         match self.object_win.ui(&ctx, &object_server, object_stage.as_deref()) {
             Some(download_object_ui::Ask::Download(run)) => {
                 let ids = run.ids_json();
                 self.run(ActionCall::new("osm.download_object", json!({ "ids": ids, "new_layer": run.new_layer, "members": run.members, "levels": run.levels, "referrers": run.referrers })));
-                // It waits for it, unless refused (an upload going on).
                 let queued = self.loading.as_ref().is_some_and(|l| l.objects.as_ref() == Some(&ids)) || self.open_queue.iter().any(|(j, _)| matches!(j, Job::Download(d) if d.call.action == "osm.download_object" && d.call.params["ids"] == ids));
                 self.object_win.started(queued.then_some(ids));
             }
@@ -5364,31 +4743,26 @@ impl eframe::App for App {
             Some(download_object_ui::Ask::Cancel) => self.cancel_loading(),
             None => {}
         }
-        // Imagery of real places only on a map of them (ADR 0027).
         self.imagery_world();
         if !self.imagery.refused.is_empty() {
             let names = std::mem::take(&mut self.imagery.refused).join(", ");
             self.warn(trf("Imagery of real places isn't shown on this map ({names})", &[("names", &names)]));
         }
-        // Street photos.
         self.photos.tick(&ctx, self.map.view_bbox(), self.map.scale, self.editor.on_earth());
         for done in std::mem::take(&mut self.photos.folders_done) {
             self.photo_folder_read(done);
         }
-        // A source that failed (e.g. a bad Mapillary token) says so once.
         if let Some(e) = self.photos.error.take() {
             self.warn(trf("Street photos: {error}", &[("error", &e)]));
         }
-        // Photos of visible layers only (hidden ones are dropped).
         self.map.photos = self.photos.photos.iter().map(|p| (p.at, p.azimuth, map::photo_color(p.source), self.photos.is_cached(p))).collect();
         if let Some(i) = self.map.photo_clicked.take() {
             self.photos.open = Some(i);
         }
         if std::env::var_os("MAPACHE_OPEN_PHOTO").is_some() && self.photos.open.is_none() && !self.photos.photos.is_empty() {
-            self.photos.open = Some(0); // test hook
+            self.photos.open = Some(0);
         }
         self.photos.viewer(&ctx);
-        // OSM notes (on the configured server).
         let server = self.settings.server();
         self.notes.tick(&self.editor, &ctx, self.map.view_bbox(), self.map.scale);
         match self.notes.loaded.take() {
@@ -5400,7 +4774,6 @@ impl eframe::App for App {
         if self.notes.enabled && self.map.scale > notes_ui::MAX_SCALE && self.status.1.elapsed().as_secs() > 4 {
             self.set_status(tr("Zoom in to see notes").into());
         }
-        // Photo layers shown but not loading: say why (zoom, or no token).
         if self.status.1.elapsed().as_secs() > 4 {
             let shown: Vec<photos::Source> = self.photos.layers.iter().filter(|(_, on)| *on).map(|(s, _)| *s).collect();
             let no_token = shown.contains(&photos::Source::Mapillary) && self.photos.mapillary_token.trim().is_empty();
@@ -5414,7 +4787,7 @@ impl eframe::App for App {
         self.map.note_lit = self.outliner.note_hover.and_then(|id| self.notes.notes.iter().position(|n| n.id == id));
         self.map.new_note_at = self.notes.new_at;
         if std::env::var_os("MAPACHE_OPEN_NOTE").is_some() && self.notes.open.is_none() {
-            self.notes.open = self.notes.notes.first().map(|n| n.id); // test hook
+            self.notes.open = self.notes.notes.first().map(|n| n.id);
         }
         if let Some(i) = self.map.note_clicked.take() {
             self.notes.open = self.notes.notes.get(i).map(|n| n.id);
@@ -5423,33 +4796,26 @@ impl eframe::App for App {
             self.notes.new_at = Some(at);
             self.set_status(tr("Write the note; Move pin to put it elsewhere").into());
         }
-        // What the pointer is on in the panels lights up there too.
         let hover = self.map.highlight.clone();
         let room = egui::Rect::from_min_max(egui::pos2(ctx.content_rect().left(), self.room_top), egui::pos2(ctx.content_rect().right(), self.room_bottom));
         self.view3d.room = room;
         self.shapes_win.room = room;
         calls.extend(self.view3d.ui(&ctx, &self.editor, frame.wgpu_render_state(), &hover, LatLon::from_en(self.map.center), &mut self.imagery));
-        // Following the map, the view moved: the map goes with it.
         if let Some(at) = self.view3d.map_to.take() {
             self.map.center = at.project();
         }
-        // The precision shapes window, while its module is on.
         if !self.editor.modules().any(|(m, on)| on && m.id == "shapes") {
             self.shapes_win.open = false;
         }
         calls.extend(self.shapes_win.ui(&ctx, LatLon::from_en(self.map.center), &mut self.imagery));
-        // Placed by a click on the map: the map waits for it, then places.
         if std::mem::take(&mut self.shapes_win.want_click) {
             self.map.placing_shape = true;
         }
         if let Some(at) = self.map.shape_placed.take() {
             calls.push(self.shapes_win.place_call(at));
         }
-        // Put back: opened again from what is on the map now (the points
-        // added have their nodes).
         if std::mem::take(&mut self.shapes_reopen) {
             let ids: Vec<String> = self.selected_ids();
-            // In the axes it had: not turned to its longest side anew.
             let mut params = json!({ "ids": ids });
             if let Some((at, rotation)) = self.shapes_win.axes() {
                 params["at"] = json!([at.lat(), at.lon()]);
@@ -5457,10 +4823,7 @@ impl eframe::App for App {
             }
             calls.push(ActionCall::new("shapes.edit", params));
         }
-        // The 3D view's reach, as the user (or a script) left it, kept.
         let reach = if self.view3d.reach == view3d::REACH { 0 } else { self.view3d.reach };
-        // Whether it shows in a window of its own, and where that window
-        // was (kept once it closes or goes back, not while it moves).
         let moving = self.view3d.open && self.view3d.separate;
         let rect = if moving { self.settings.view3d_window_rect } else { self.view3d.window_rect };
         if reach != self.settings.view3d_reach || self.view3d.separate != self.settings.view3d_window || rect != self.settings.view3d_window_rect {
@@ -5470,8 +4833,6 @@ impl eframe::App for App {
             self.save_settings();
         }
         let account = self.upload_account();
-        // The changeset manager (the upload server's, the account uploads
-        // go as).
         match self.changesets.ui(&self.editor, &ctx, &server, account.as_ref()) {
             Some(changesets_ui::Ask::SignInForComments) => {
                 let notes = account.as_ref().is_some_and(|a| a.can("allow_write_notes"));
@@ -5496,13 +4857,10 @@ impl eframe::App for App {
             None => {}
         }
 
-        // ---------------- imagery catalog
         let center = mapache_core::LatLon::from_en(self.map.center);
         self.imagery.browser_ui(&ctx, Some(center));
         self.imagery.address_ui(&ctx);
         self.imagery.view_center = LatLon::from_en(self.map.center);
-        // Test hook: the offsets window of the first photo layer, once
-        // there is one.
         if self.debug.offsets_pending {
             if let Some(i) = self.imagery.layers.iter().position(|l| l.source.category == "photo") {
                 self.debug.offsets_pending = false;
@@ -5518,7 +4876,6 @@ impl eframe::App for App {
             self.save_settings();
         }
         if let Ok(id) = std::env::var("MAPACHE_IMAGERY_ID") {
-            // Test hook: add a catalog source by id once the index is in.
             if !self.debug.imagery_added && !self.imagery.layers.iter().any(|l| l.source.id == id) {
                 if let Some(Ok(list)) = self.imagery.catalog(&ctx) {
                     if let Some(s) = list.iter().find(|s| s.id == id).cloned() {
@@ -5531,12 +4888,10 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- settings
         if self.settings_win.open {
             let server = self.settings.server();
             let st = settings_ui::State {
                 editor: &self.editor,
-                my_rules: &self.settings.my_rules,
                 icon_rules: &self.settings.icon_rules,
                 style_layers: &self.settings.style_layers,
                 style_stats: &self.style_stats,
@@ -5545,33 +4900,40 @@ impl eframe::App for App {
                 ui_theme: &self.settings.ui_theme,
                 accent: theme::parse_hex(&self.settings.accent_color),
                 link: theme::parse_hex(&self.settings.link_color),
-                accounts: mapache_io::osm_auth::Server::known()
+                servers: mapache_io::osm_auth::Server::known()
                     .into_iter()
-                    .map(|s| settings_ui::ServerAccount {
+                    .map(|s| settings_ui::ServerChoice {
                         key: s.key(),
                         name: if s.is_live() {
-                            tr("OpenStreetMap Server").to_string()
+                            "OpenStreetMap".to_string()
                         } else if s == mapache_io::osm_auth::Server::dev() {
-                            tr("Development Server").to_string()
+                            tr("Development server").to_string()
                         } else {
-                            // TRANSLATORS: a server's box in Settings > Services, as "OpenStreetMap Server".
-                            trf("{server} Server", &[("server", &tr(&s.name))])
+                            tr(&s.name).to_string()
                         },
                         icon: servers::icon(&s),
                         live: s.is_live(),
                         real: s.is_real(),
                         world: s.world(),
                         warning: s.info().warning,
-                        users: self.accounts.iter().filter(|a| a.server == s.web).map(|a| a.user.clone()).collect(),
-                        default: mapache_editor::default_index(&self.accounts, &s.web),
                         can_sign_in: mapache_io::osm_auth::client_id(&s).is_some(),
                         web: s.web,
+                    })
+                    .collect(),
+                accounts: self
+                    .accounts
+                    .iter()
+                    .filter_map(|a| {
+                        let key = mapache_io::osm_auth::Server::known().into_iter().find(|s| s.web == a.server)?.key();
+                        let default = mapache_editor::default_account(&self.accounts, &a.server).is_some_and(|d| d.same_as(a));
+                        Some(settings_ui::AccountRow { server: key, user: a.user.clone(), signed_in: a.signed_in(), default })
                     })
                     .collect(),
                 mapillary_token: &self.settings.mapillary_token,
                 keymap_preset: &self.settings.keymap_preset,
                 drag_pans: self.map.drag_pans,
                 pad_pans: self.map.pad_pans,
+                scroll_reversed: self.map.scroll_reversed,
                 overpass: &self.settings.overpass,
                 overpass_fallback: !self.settings.overpass_no_fallback,
                 start_imagery: self.settings.start_imagery(),
@@ -5604,7 +4966,13 @@ impl eframe::App for App {
                 match o {
                     settings_ui::Out::Call(c) => calls.push(c),
                     settings_ui::Out::Agents(o) => self.agents_out(&ctx, o),
-                    settings_ui::Out::InstallOntology(params) => self.install_ontology(params),
+                    settings_ui::Out::InstallPack(params) => self.install_pack(params),
+                    settings_ui::Out::OpenFolder(dir) => {
+                        let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+                        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
+                            self.warn(format!("{}: {e}", dir.display()));
+                        }
+                    }
                     settings_ui::Out::ExportOntology(id) => {
                         if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{id}.ttl")).add_filter(tr("Turtle (.ttl)"), &["ttl"]).save_file() {
                             calls.push(ActionCall::new("ontology.export", json!({ "id": id, "path": path.to_string_lossy() })));
@@ -5615,6 +4983,11 @@ impl eframe::App for App {
                     settings_ui::Out::SetDragPans(on) => {
                         self.map.drag_pans = on;
                         self.settings.empty_drag = if on { "pan".into() } else { String::new() };
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetScrollReversed(on) => {
+                        self.map.scroll_reversed = on;
+                        self.settings.scroll_reversed = on;
                         self.save_settings();
                     }
                     settings_ui::Out::SetPadPans(on) => {
@@ -5647,12 +5020,9 @@ impl eframe::App for App {
                     }
                     settings_ui::Out::SetServer(key) => {
                         self.settings.server = key;
-                        // Downloads, uploads and place searches.
                         self.editor.use_server(&self.settings);
-                        // That server's account, if signed in there before.
                         self.sync_account();
                         self.server_background();
-                        // The download bar follows the setting again.
                         self.download_from = None;
                         self.save_settings();
                     }
@@ -5673,7 +5043,6 @@ impl eframe::App for App {
                     settings_ui::Out::SetCheckUpdates(on) => {
                         self.settings.check_updates = on;
                         self.save_settings();
-                        // Turned on with the start window open: it asks now.
                         if on && self.start.open {
                             self.ask_updates(&ctx);
                         }
@@ -5685,7 +5054,6 @@ impl eframe::App for App {
                     }
                     settings_ui::Out::SetRemote(on) => {
                         self.settings.remote_control_off = !on;
-                        // Not listening yet (the port was taken): try again.
                         if on && self.remote.is_none() {
                             match remote::Remote::start(ctx.clone()) {
                                 Ok(r) => {
@@ -5700,19 +5068,12 @@ impl eframe::App for App {
                         }
                         self.save_settings();
                     }
-                    settings_ui::Out::SetCheck(id, on) => {
-                        self.run(ActionCall::new("validator.set_enabled", json!({ "id": id, "enabled": on })));
-                        self.settings.disabled_checks = mapache_validator::disabled();
+                    settings_ui::Out::Validator(call) => {
+                        self.run(call);
                         self.after_rules_change();
                     }
                     settings_ui::Out::SetMyRules(rules) => {
-                        self.settings.my_rules = rules;
-                        match mapache_editor::config::write_my_rules(&self.settings.my_rules) {
-                            Ok(bad) if !bad.is_empty() => self.warn(bad.join("; ")),
-                            Ok(_) => {}
-                            Err(e) => self.warn(e),
-                        }
-                        mapache_editor::config::load_rule_files();
+                        self.run(ActionCall::new("validator.set_my_rules", json!({ "rules": rules })));
                         self.after_rules_change();
                     }
                     settings_ui::Out::TestRule(rule) => {
@@ -5722,37 +5083,18 @@ impl eframe::App for App {
                             (v["count"].as_u64().unwrap_or(0) as usize, ids)
                         }));
                     }
-                    settings_ui::Out::RulesFromUrl(url) => self.queue_job(Job::RulesUrl(url)),
-                    settings_ui::Out::RemoveRuleFile(name) => {
-                        if let Err(e) = mapache_editor::config::remove_rule_file(&name) {
-                            self.warn(e);
-                        }
-                        mapache_editor::config::load_rule_files();
-                        self.after_rules_change();
-                    }
-                    settings_ui::Out::SaveCustomRules(text) => {
-                        match mapache_editor::config::write_rule_file(mapache_editor::config::MY_MAPCSS, &text) {
-                            Ok(()) => self.set_status(tr("Rules saved").into()),
-                            Err(e) => self.warn(e),
-                        }
-                        mapache_editor::config::load_rule_files();
-                        self.after_rules_change();
-                    }
                     settings_ui::Out::SetStyleOptions(path, options) => {
                         if options.is_empty() {
                             self.settings.style_options.remove(&path);
                         } else {
                             self.settings.style_options.insert(path.clone(), options);
                         }
-                        // Read it again with them.
                         self.styles.remove(&path);
                         self.restyle();
                         self.save_settings();
                     }
                     settings_ui::Out::SetStyleLayers(layers) => {
-                        // Folders of removed layers go too.
                         for old in &self.settings.style_layers {
-                            // Options changed: read it again with them.
                             if layers.iter().any(|l| l.id == old.id && l.options != old.options) {
                                 self.styles.remove(&format!("layer:{}", old.id));
                             }
@@ -5791,12 +5133,9 @@ impl eframe::App for App {
                     settings_ui::Out::SetRoadWidths(w) => {
                         self.settings.sidewalk_road_widths = w;
                         self.editor.apply_settings(&self.settings);
-                        // Previews drawn with the old widths.
                         self.preview = None;
                         self.settings_unsaved = true;
                     }
-                    // Turning off the module whose server is in use leaves
-                    // its mode: asked first, a new session (ADR 0027).
                     settings_ui::Out::SetModule(id, false) if self.editor.module_server_keys(&id).contains(&self.settings.server) => {
                         self.mode_change = Some(ModeChange { to: "dev".into(), confirmed: false, then_off: Some(id), then_link: None });
                     }
@@ -5805,7 +5144,6 @@ impl eframe::App for App {
                         i18n::set(lang);
                         self.editor.set_language(lang);
                         self.settings.language = lang.to_string();
-                        // Menus (also the macOS menu bar) are built with their texts.
                         self.apply_keys();
                         self.update_title();
                     }
@@ -5835,15 +5173,44 @@ impl eframe::App for App {
                         self.photos.set_mapillary_token(t);
                         self.save_settings();
                     }
-                    settings_ui::Out::SignIn(key) => {
+                    settings_ui::Out::SignIn(key, user) => {
                         if let Some(s) = mapache_io::osm_auth::Server::in_table(&key) {
-                            self.sign_in(s);
+                            let want = self.account_named(&s.web, &user);
+                            self.sign_in_job(s, mapache_io::osm_auth::SCOPES.to_string(), want);
                         }
                     }
                     settings_ui::Out::SignOut(key, user) => {
                         let web = mapache_io::osm_auth::Server::from_key(&key).map(|s| s.web).unwrap_or_default();
                         if let Some(a) = self.account_named(&web, &user) {
                             self.sign_out(&a);
+                        }
+                    }
+                    settings_ui::Out::AddAccount(key, user) => {
+                        let web = mapache_io::osm_auth::Server::from_key(&key).map(|s| s.web).unwrap_or_default();
+                        match mapache_editor::config::add_account(&web, &user) {
+                            Ok(a) => {
+                                self.settings_win.add_error = None;
+                                self.accounts = mapache_editor::config::load_accounts();
+                                self.sync_account();
+                                self.set_status(trf("Added {user}. Sign in with it to upload", &[("user", &a.user)]));
+                            }
+                            Err(e) => self.settings_win.add_error = Some(e),
+                        }
+                    }
+                    settings_ui::Out::RemoveAccount(key, user) => {
+                        let web = mapache_io::osm_auth::Server::from_key(&key).map(|s| s.web).unwrap_or_default();
+                        if let Some(a) = self.account_named(&web, &user) {
+                            match mapache_editor::config::remove_account(&a) {
+                                Ok(()) => {
+                                    if self.settings_win.sign_in_mismatch.as_ref().is_some_and(|(k, u, _)| *k == key && a.is(0, u)) {
+                                        self.settings_win.sign_in_mismatch = None;
+                                    }
+                                    self.accounts = mapache_editor::config::load_accounts();
+                                    self.sync_account();
+                                    self.set_status(trf("{user} taken out of the list", &[("user", &a.user)]));
+                                }
+                                Err(e) => self.warn(e),
+                            }
                         }
                     }
                     settings_ui::Out::MakeDefault(key, user) => {
@@ -5862,7 +5229,6 @@ impl eframe::App for App {
             }
         }
 
-        // ---------------- palette
         let (pick, palette_tool) = self.palette.ui(&ctx, &self.editor);
         if palette_tool.is_some() {
             hovered_tool = palette_tool;
@@ -5879,7 +5245,6 @@ impl eframe::App for App {
             None => {}
         }
 
-        // Explain why a hovered tool cannot preview.
         if let (Some(_), Some((_, Err(e))), false) = (&hovered_tool, &self.preview, column_hover || radial_why) {
             egui::Tooltip::always_open(ctx.clone(), egui::LayerId::background(), egui::Id::unique("preview_err"), egui::PopupAnchor::Pointer).show(|ui| {
                 crate::theme::problem(ui, e);
@@ -5893,10 +5258,6 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
-        // ---------------- run
-        // After this frame was drawn: the next one shows what they did
-        // (a selection, a tool's result, a menu closed) without waiting
-        // for the pointer to move.
         if !calls.is_empty() || !app_cmds.is_empty() {
             ctx.request_repaint();
         }
@@ -5918,11 +5279,8 @@ impl eframe::App for App {
             self.warn(e);
         }
         if self.editor.layers().iter().any(|l| l.is_dirty()) {
-            // Wake up now and then so the autosave runs even when idle.
             ctx.request_repaint_after(std::time::Duration::from_secs(5));
         }
-        // A preview asked for by the panels or the map this frame (or no
-        // longer asked): drawn on the next one.
         let asked = self.props.preview_call.as_ref().or(self.map.click_preview.as_ref()).filter(|c| c.action.starts_with("tool.")).map(|c| format!("{}|{}", &c.action[5..], c.params));
         if asked != self.preview_asked {
             ctx.request_repaint();
@@ -5935,12 +5293,14 @@ impl eframe::App for App {
         self.merge_guard(&ctx);
         self.mode_guard(&ctx);
         self.link_choice_guard(&ctx);
+        let copied = ctx.output(|o| o.commands.iter().rev().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }));
+        if copied.is_some_and(|text| self.take_tag_text(text)) {
+            ctx.request_repaint();
+        }
     }
 }
 
 impl App {
-    /// Re-run the validator on the pending changes once edits pause, so
-    /// the Issues tab follows the work without slowing down a drag.
     fn revalidate(&mut self) {
         if self.loading.is_some() || !self.editor.issues_stale() {
             return;
@@ -5956,8 +5316,6 @@ impl App {
         if std::env::var_os("MAPACHE_TIMING").is_some() {
             eprintln!("validate: {n} issues in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         }
-        // Wikidata items of edited objects, looked up for its checks (off
-        // with the other outside lookups); validated again on the answer.
         if self.wikidata_facts.is_none()
             && !self.settings.tag_hints_off
             && let Some(l) = self.editor.layer()
@@ -5987,21 +5345,16 @@ impl App {
 
     fn handle_events(&mut self) {
         let ctx = self.ctx.clone();
-        // The ignore list changed (Issues panel, a script): keep it.
         if self.editor.ignored.len() != self.settings.ignored_issues.len() || !self.settings.ignored_issues.iter().all(|k| self.editor.ignored.contains(k)) {
             self.settings.ignored_issues = self.editor.ignored.iter().cloned().collect();
             self.save_settings();
         }
-        // A check turned off from the Issues tab: kept, as Settings does.
         if std::mem::take(&mut self.checks_from_issues) {
-            self.settings.disabled_checks = mapache_validator::disabled();
             self.after_rules_change();
         }
         for e in self.editor.take_events() {
             match e {
                 Event::Message(m) => self.set_status(m),
-                // Shown already where the caller had more to say about it
-                // (App::run, a macro's step): not overwritten.
                 Event::Error(e) => {
                     if !self.status.0.contains(&i18n::tr_msg(&e)) {
                         self.warn(e);
@@ -6012,7 +5365,6 @@ impl App {
                     self.view3d.apply(&action, &v, here);
                 }
                 Event::Show(action, v) if action.starts_with("shapes.") => {
-                    // From the map (shapes.edit): where it goes back.
                     let frame = v["at"].as_array().and_then(|a| Some((LatLon::checked(a.first()?.as_f64()?, a.get(1)?.as_f64()?)?, v["rotation"].as_f64()?)));
                     self.shapes_win.show_design(serde_json::from_value(v["design"].clone()).ok(), frame);
                 }
@@ -6025,10 +5377,7 @@ impl App {
                     self.data_changed_at = Instant::now();
                     self.note_imagery_used();
                     self.preview = None;
-                    // What modules say may change without the data changing
-                    // (an ontology pack turned on or off).
                     self.props.refresh_inspectors();
-                    // New objects get their real ids when uploaded.
                     self.update_title();
                     ctx.request_repaint();
                 }
@@ -6041,26 +5390,15 @@ impl App {
     }
 }
 
-/// A tool run that the Adjust panel can redo with other parameters.
 struct LastTool {
     id: String,
     params: Value,
-    /// Selection it ran on (ids), restored before running again.
     selection: Vec<String>,
-    /// Layer uid and history length right after it, to know it's still
-    /// the last step.
     layer: u64,
     step: usize,
-    /// Where its Adjust panel stands: set when it first shows, kept while
-    /// the values change (the selection, and the tools beside it, do).
     at: Option<egui::Pos2>,
 }
 
-
-
-/// How `p` was before the first step still in the history that changed
-/// its shape, and what changed: vertices added, removed and moved (a
-/// node: where it was). None when its shape didn't change.
 fn before_after(l: &mapache_editor::Layer, p: Prim) -> Option<map::BeforeAfter> {
     let (h, ds) = (&l.history, &l.ds);
     let was = |n: mapache_core::NodeIdx| h.original_coord(n).unwrap_or_else(|| ds.coord(n));
@@ -6098,6 +5436,22 @@ fn before_after(l: &mapache_editor::Layer, p: Prim) -> Option<map::BeforeAfter> 
 }
 
 #[cfg(test)]
+mod tag_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_could_be_tags() {
+        let tags = |t: &str| mapache_editor::tags_from_text(t).is_ok_and(|tags| tags.iter().all(|(k, v)| could_be_tag(k, v)));
+        assert!(tags("highway=residential\nname=Calle 5 de Mayo\n"));
+        assert!(!tags("https://www.openstreetmap.org/edit?editor=id#map=18/19.4/-99.1"));
+        assert!(!tags("let x = 1;"));
+        assert!(!tags(&format!("note={}", "a".repeat(256))));
+        assert!(!tags("Calle 5 de Mayo"));
+        assert!(!tags("FOO=\nBAR=1"));
+    }
+}
+
+#[cfg(test)]
 mod before_after_tests {
     use super::*;
 
@@ -6131,7 +5485,6 @@ mod before_after_tests {
     fn a_removed_vertex_shows_where_it_was() {
         let mut ed = editor();
         let w = ed.resolve("w10").unwrap();
-        // A vertex taken out, one put in.
         ed.run(&ActionCall::new("selection.set", json!({ "ids": ["n4"] }))).unwrap();
         ed.run(&ActionCall::new("tool.delete", json!({}))).unwrap();
         let ba = before_after(ed.layer().unwrap(), w).expect("a vertex went");

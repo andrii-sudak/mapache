@@ -14,16 +14,17 @@ de tu zona, cambia antes a openstreetmap.org.
 La pestaña Problemas (⚠, a la izquierda) te muestra los problemas que
 encuentra en lo que creaste o modificaste, como vías que se cruzan sin
 estar unidas, etiquetas obsoletas, posibles erratas, nodos duplicados,
-áreas sin cerrar u objetos sin etiquetas.
+áreas sin cerrar, objetos sin etiquetas o valores que no encajan con su
+campo (un id de foto de Panoramax que no lo es).
 
 Haz clic en uno para verlo en el mapa. **Arreglar** lo corrige con una
 edición que puedes deshacer. Si un aviso no te sirve, el botón del ojo lo
 ignora (con clic derecho, ignoras todos los de ese tipo o desactivas su
-comprobación). Los errores, en cambio, no se pueden ignorar. En Ajustes >
+comprobación o la regla de su pack). Los errores, en cambio, no se pueden ignorar. En Ajustes >
 Validación ves lo que ignoraste y puedes volver a mostrar cada uno.
 
 Cuando un mismo tipo de problema aparece varias veces, se agrupa con su
-número y, si viene de un módulo o de un archivo de reglas, su nombre. El
+número y, si viene de un módulo o de un pack, su nombre. El
 botón del grupo los selecciona todos.
 
 ![La pestaña Problemas con una etiqueta obsoleta y, a su lado, el botón Arreglar](images/issues.jpg)
@@ -67,26 +68,85 @@ mismos objetos dos veces.
 
 ## Cuentas y conjuntos de cambios
 
-**Iniciar sesión** abre tu navegador, así que tu contraseña nunca pasa por
-Mapache. En Ajustes > Servicios se guardan tus cuentas de cada servidor. La
-que elijas decide de dónde se descarga y adónde se sube, y antes de
-cambiar a openstreetmap.org Mapache te pide que lo confirmes.
+Ajustes > Servicios muestra tus cuentas, de cualquier servidor y tantas
+como uses (por ejemplo, una para tu mapeo y otra para una importación).
+Cada fila dice su servidor (el de desarrollo aparece marcado como
+**Pruebas**) y si tiene la sesión iniciada. Para añadir una, elige su
+servidor, escribe su nombre de usuario y haz clic en **Añadir cuenta**.
+Luego, **Iniciar sesión…** en su fila abre tu navegador, así que tu
+contraseña nunca pasa por Mapache. **Cerrar sesión** deja la cuenta en la
+lista y ✕ la quita. La cuenta que elijas es la que está en uso: su
+servidor es del que se descarga y al que se sube, y antes de cambiar a
+openstreetmap.org Mapache te pide que lo confirmes. Si tienes más de una
+con la sesión iniciada en un servidor, **Subir como** en Revisar cambios
+elige con cuál se sube.
+
+El navegador entra con la cuenta que tenga abierta el sitio. Si no es la
+de la fila, Mapache no la guarda y te lo dice. Cierra la sesión en el
+sitio (con el enlace junto al aviso) y vuelve a iniciarla.
 
 **Tus conjuntos de cambios** (menú Archivo) muestra tus conjuntos de
 cambios recientes. Desde ahí puedes ver su discusión, comentarlos, subir
 cambios a uno que siga abierto o cerrarlo.
 
-Un consejo. Si quieres añadir una segunda cuenta del mismo servidor, cierra
-antes la sesión del sitio web en tu navegador. Si no, volverá a entrar con
-la misma cuenta.
-
 ## Tus propias reglas de validación
 
-En Ajustes → Validación puedes activar y desactivar comprobaciones.
-También puedes añadir las reglas del comprobador de etiquetas de JOSM, con
-**Obtener las reglas de JOSM** o desde un archivo o una dirección web.
+En Ajustes > Validación puedes activar y desactivar cada comprobación y
+darle otra gravedad (Error, Aviso, Información o Por defecto: la
+suya). Las que revisan que los datos sean coherentes (una vía con menos
+de dos nodos, una referencia a un objeto borrado, un multipolígono roto,
+una relación vacía) siempre están activas. **Reglas de los packs**
+enumera las reglas de cada pack activado: puedes desactivar una o darle
+otra gravedad. Tus cambios se guardan aparte del pack, así que se
+mantienen cuando se actualiza; Ajustes > Packs los cuenta bajo el pack, y
+**Descartar** vuelve a lo que dice el pack.
 
-Con **Mis reglas** creas una regla sin escribir MapCSS. Solo indicas qué
-objetos deben llevar (o no llevar) qué etiquetas. Después, **Probar con los
-datos** te muestra lo que marcaría. Las reglas se guardan en MapCSS, así
-que también sirven en JOSM.
+En Ajustes > Packs, en Otros packs, **Obtener las reglas de JOSM**
+descarga las comprobaciones de etiquetas de JOSM y las convierte en un
+pack en tu equipo, Reglas de JOSM. **Añadir un archivo…** y el campo
+de dirección hacen lo mismo con cualquier archivo de reglas en el MapCSS
+de JOSM (`.mapcss`): cada uno se vuelve un pack, ya activado. Como todo pack,
+revisan lo que editas. La mayoría de las reglas se vuelven reglas
+simples; las que necesitan más que una búsqueda (otro objeto, una
+expresión) se ejecutan tal como las escribió JOSM, y las notas del pack
+las enumeran.
+
+Con **Mis reglas** creas una regla sin escribir MapCSS. Indicas qué
+objetos (una búsqueda, como en el cuadro de búsqueda: `highway -surface`),
+qué decir de ellos, qué tan grave es y, si quieres, un arreglo
+(`surface=asphalt -surface:note`). **Probar con los datos** te muestra lo
+que marcaría. En **Mi MapCSS** guardas las reglas que escribes en MapCSS.
+Tus reglas forman un pack propio, Mis reglas, que aparece en Ajustes >
+Packs, donde puedes desactivarlas todas a la vez.
+
+## Packs
+
+Las comprobaciones también vienen en **packs**: reglas sobre etiquetas y
+tipos de cosas con lo que debería llevar cada uno. Ajustes > Packs los
+muestra; puedes activar o desactivar cada uno.
+
+- **Packs por defecto**: las comprobaciones propias de Mapache, los
+  **Preajustes de iD** (los tipos de objeto que eliges al etiquetar, sus
+  campos y las etiquetas obsoletas) y **Mapache para los preajustes de
+  iD** (lo que Mapache les añade) los instala y los mantiene al día
+  Mapache. Mientras no se descargan, funcionan las copias incluidas en
+  Mapache. Puedes desactivarlos, pero no quitarlos. Mapache para los
+  preajustes de iD lleva dentro los de iD: con los dos desactivados, el
+  editor solo ofrece los preajustes de otros packs.
+- **Consigue más** del catálogo, desde una dirección web o desde un
+  archivo (**Añadir un archivo…**). Los packs empiezan desactivados; los
+  archivos de reglas y de preajustes de JOSM se vuelven packs ya
+  activados. Si la licencia de un pack no es abierta, se te pregunta antes
+  de instalarlo. Un pack que añades desde un archivo se vuelve a instalar
+  cada vez que guardas ese archivo. Las ontologías en OWL + SHACL o JSON
+  Schema necesitan el módulo [Ontologías](modules/ontologies.md), que las
+  convierte.
+- **Cambia uno**: cada pack es una carpeta dentro de la carpeta de
+  ajustes de Mapache, `packs/<id>/`. Puedes editar sus
+  archivos a mano, y entonces el pack dice **Editado**; **Restaurar** lo
+  deja como vino. **Duplicar** crea una copia tuya a la que no llegan las
+  actualizaciones, y ocupa el lugar del pack. **Extender** crea un pack
+  vacío encima de él, para tus cambios, mientras siguen llegando sus
+  actualizaciones.
+
+Cómo escribir un pack: [`packs/README.md`](../../../packs/README.md).

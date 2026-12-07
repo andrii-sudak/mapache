@@ -6,13 +6,16 @@
 > **En fase inicial.** Este módulo funciona, pero todavía le falta
 > mucho y puede cambiar. Revisa lo que hace antes de subir los cambios.
 
-Un **pack de ontología** describe tipos de cosas, llamados clases (por
-ejemplo, Acera ⊂ Sendero), y lo que debería llevar cada una. Mapache
-comprueba los objetos con los packs que actives. Activa el módulo en
-Ajustes → Módulos → Ontologías; ahí también gestionas los packs, que
-empiezan todos desactivados.
+Un pack puede describir tipos de cosas, llamados clases (por ejemplo,
+Acera ⊂ Sendero), y lo que debería llevar cada una. Mapache comprueba los
+objetos con los packs que actives en Ajustes > Packs (consulta
+[Packs](../checking-and-uploading.md#packs)). Este módulo, que se activa
+en Ajustes > Módulos, añade lo que va más allá de comprobar: convierte en
+packs las ontologías escritas en OWL + SHACL o JSON Schema, muestra las
+clases de un objeto, exporta packs, califica la accesibilidad y crea packs
+a partir de la wiki de OSM o de los preajustes.
 
-- **Consigue packs** del catálogo (Lo básico del mapeo, la ontología de
+- **Consigue ontologías** del catálogo de Ajustes > Packs (la ontología de
   caminos peatonales de OpenSidewalkMap, el
   [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)…),
   desde una dirección web o desde un archivo. También puedes crear uno a
@@ -22,7 +25,7 @@ empiezan todos desactivados.
   (añadirle clases, pedirle más o menos a una clase) sin copiarlo, y sigue
   recibiendo sus actualizaciones. Ajustes muestra qué extiende cada pack;
   si los dos están activos, la base se comprueba dentro de la extensión.
-  Cómo escribir uno: [`ontologies/README.md`](../../../../ontologies/README.md).
+  Cómo escribir uno: [`packs/README.md`](../../../../packs/README.md).
   Un pack que añades desde un archivo se vuelve a instalar cada vez que
   guardas ese archivo, así que ves cada cambio mientras lo escribes.
 - **Comprueba un objeto**. El panel **Ontologías** muestra sus clases en
@@ -51,4 +54,4 @@ empiezan todos desactivados.
 Un pack es un modelo al que ajustarse. Por eso, que algo «no encaje» no
 quiere decir que «esté mal». Y que una vía no tenga valoración tampoco
 prueba que esté bien. Si quieres escribir un pack, consulta
-[`ontologies/README.md`](../../../../ontologies/README.md).
+[`packs/README.md`](../../../../packs/README.md).

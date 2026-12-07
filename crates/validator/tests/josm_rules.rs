@@ -1,13 +1,8 @@
-//! JOSM's own tag-checker rule files (GPL, never shipped) from a JOSM
-//! checkout: `cargo test -p mapache-validator --test josm_rules -- --ignored`
-//! (MAPACHE_JOSM_DIR, or a checkout next to this repository).
-
 use mapache_validator::mapcss::RuleSet;
 
 #[test]
 #[ignore]
 fn josm_rule_files() {
-    // MAPACHE_JOSM_DIR, or a JOSM checkout next to this repository or in _Sandbox.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let dir = std::env::var("MAPACHE_JOSM_DIR")
         .map(std::path::PathBuf::from)
@@ -17,7 +12,6 @@ fn josm_rule_files() {
         .map(|d| d.join("resources/data/validator"))
         .find(|d| d.is_dir())
         .expect("a JOSM checkout (set MAPACHE_JOSM_DIR)");
-    // The examples are of real places (`inside("US")`).
     mapache_mapcss::matching::set_real_places(|_| true);
     let mut total = (0, 0, 0, 0);
     for e in std::fs::read_dir(&dir).expect("JOSM checkout").flatten() {

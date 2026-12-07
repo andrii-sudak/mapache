@@ -1,14 +1,10 @@
-//! Read-only resources: the model the editor tags and checks with, so an
-//! agent tags from it rather than from memory.
-
 use serde_json::{json, Value};
 
 use crate::Backend;
 
-/// (uri, name, description, the action that answers it).
 const FIXED: &[(&str, &str, &str, &str)] = &[
     ("mapache://validator/checks", "Validator checks", "Every check (built-in, modules', rule files') and whether it is on", "validator.catalog"),
-    ("mapache://ontology/packs", "Ontology packs", "The installed ontology packs and which are on", "ontology.list"),
+    ("mapache://packs", "Packs", "The installed validation packs and which are on", "pack.list"),
     ("mapache://actions", "Actions", "Every action with its params and access", "app.actions"),
     (crate::VIEW, "The view", "Where the user is working: the view's box, the selection, the layers; subscribe to hear when they change", "app.view"),
 ];
@@ -26,9 +22,9 @@ pub fn templates() -> Vec<Value> {
             "mimeType": "application/json",
         }),
         json!({
-            "uriTemplate": "mapache://ontology/{id}",
-            "name": "Ontology pack",
-            "description": "An installed ontology pack (ids in mapache://ontology/packs): its classes, what matches each, the keys each needs or should have, its rules",
+            "uriTemplate": "mapache://pack/{id}",
+            "name": "Pack",
+            "description": "An installed validation pack (ids in mapache://packs): its rules, its classes, what matches each and the keys each needs or should have",
             "mimeType": "application/json",
         }),
         json!({
@@ -45,8 +41,8 @@ pub fn read(uri: &str, b: &mut dyn Backend) -> Result<Value, String> {
         b.run(action, json!({}))?
     } else if let Some(id) = uri.strip_prefix("mapache://preset/") {
         b.run("preset.get", json!({ "id": id }))?
-    } else if let Some(id) = uri.strip_prefix("mapache://ontology/") {
-        b.run("ontology.get", json!({ "id": id }))?
+    } else if let Some(id) = uri.strip_prefix("mapache://pack/") {
+        b.run("pack.get", json!({ "id": id }))?
     } else if let Some(tag) = uri.strip_prefix("mapache://tag/") {
         let (key, value) = match tag.split_once('=') {
             Some((k, v)) => (k, Some(v)),

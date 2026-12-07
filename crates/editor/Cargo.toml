@@ -14,6 +14,7 @@ mapache-io.workspace = true
 mapache-tools.workspace = true
 mapache-presets.workspace = true
 mapache-validator.workspace = true
+mapache-packs.workspace = true
 mapache-mapcss.workspace = true
 serde.workspace = true
 serde_json.workspace = true

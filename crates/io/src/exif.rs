@@ -1,17 +1,9 @@
-//! Just enough EXIF to place a photo: its GPS position, the direction the
-//! camera faced, when it was taken and how it is turned, from a JPEG's
-//! APP1 segment (TIFF tags, both byte orders).
-
-/// What a photo's EXIF says about where and when.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhotoInfo {
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-    /// Degrees clockwise from north (true or magnetic, as the camera says).
     pub direction: Option<f32>,
-    /// "2026-11-20 14:05:31" (the camera's clock, no time zone).
     pub taken: Option<String>,
-    /// EXIF orientation (1 upright; 3, 6, 8 turned; 2, 4, 5, 7 mirrored).
     pub orientation: u16,
 }
 
@@ -30,8 +22,6 @@ impl Tiff<'_> {
         let a = [b[0], b[1], b[2], b[3]];
         Some(if self.le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) })
     }
-    /// The entries of the directory at `at`: (tag, type, count, value
-    /// field's offset).
     fn ifd(&self, at: usize) -> Vec<(u16, u16, u32, usize)> {
         let Some(n) = self.u16(at) else { return Vec::new() };
         (0..n as usize)
@@ -41,8 +31,6 @@ impl Tiff<'_> {
             })
             .collect()
     }
-    /// Where an entry's data is: in the field when it fits in 4 bytes,
-    /// else at the offset written there.
     fn data(&self, typ: u16, count: u32, field: usize) -> Option<usize> {
         let size = match typ {
             1 | 2 | 7 => 1,
@@ -63,7 +51,6 @@ impl Tiff<'_> {
     }
 }
 
-/// The TIFF block of a JPEG's EXIF (APP1 "Exif\0\0").
 fn exif_block(jpeg: &[u8]) -> Option<&[u8]> {
     if jpeg.get(0..2)? != [0xFF, 0xD8] {
         return None;
@@ -78,7 +65,6 @@ fn exif_block(jpeg: &[u8]) -> Option<&[u8]> {
         if marker == 0xE1 && jpeg.get(i + 4..i + 10) == Some(b"Exif\0\0") {
             return jpeg.get(i + 10..(i + 2 + len).min(jpeg.len()));
         }
-        // Image data starts: no EXIF before it.
         if marker == 0xDA {
             return None;
         }
@@ -87,8 +73,6 @@ fn exif_block(jpeg: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// Read a JPEG's position, direction, time and orientation (its start is
-/// enough: EXIF comes first).
 pub fn read(jpeg: &[u8]) -> Option<PhotoInfo> {
     let d = exif_block(jpeg)?;
     let le = match d.get(0..2)? {
@@ -116,7 +100,6 @@ pub fn read(jpeg: &[u8]) -> Option<PhotoInfo> {
             }
         }
     }
-    // "2026:11:20 14:05:31" → "2026-11-20 14:05:31".
     info.taken = info.taken.map(|s| s.replacen(':', "-", 2));
     if let Some(g) = gps {
         let (mut lat_ref, mut lon_ref, mut lat, mut lon) = ('N', 'E', None, None);
@@ -145,17 +128,13 @@ pub fn read(jpeg: &[u8]) -> Option<PhotoInfo> {
 pub(crate) mod tests {
     use super::*;
 
-    /// A tiny JPEG (no picture) with EXIF: big-endian, orientation 6,
-    /// DateTimeOriginal, and GPS 19°25'57.36"N 99°7'59.52"W facing 270°.
     pub fn sample_jpeg() -> Vec<u8> {
         let mut t: Vec<u8> = Vec::new();
         let u16b = |v: u16| v.to_be_bytes();
         let u32b = |v: u32| v.to_be_bytes();
-        // Header: MM, 42, IFD0 at 8.
         t.extend(b"MM");
         t.extend(u16b(42));
         t.extend(u32b(8));
-        // IFD0 at 8: 3 entries (orientation, ExifIFD, GPSIFD).
         let ifd0_len = 2 + 3 * 12 + 4;
         let exif_at = 8 + ifd0_len;
         let exif_len = 2 + 12 + 4;
@@ -167,12 +146,10 @@ pub(crate) mod tests {
         t.extend(u16b(0x8769)); t.extend(u16b(4)); t.extend(u32b(1)); t.extend(u32b(exif_at as u32));
         t.extend(u16b(0x8825)); t.extend(u16b(4)); t.extend(u32b(1)); t.extend(u32b(gps_at as u32));
         t.extend(u32b(0));
-        // Exif IFD: DateTimeOriginal.
         t.extend(u16b(1));
         t.extend(u16b(0x9003)); t.extend(u16b(2)); t.extend(u32b(date.len() as u32)); t.extend(u32b(date_at as u32));
         t.extend(u32b(0));
         t.extend(date);
-        // GPS IFD: 6 entries, rationals after it.
         let gps_len = 2 + 6 * 12 + 4;
         let lat_at = gps_at + gps_len;
         let lon_at = lat_at + 24;

@@ -1,17 +1,3 @@
-//! Interface language.
-//!
-//! Strings are written in English in the code and translated by that text
-//! when shown: `tr("Layers")`, `trf("Lane {n}", &[("n", &n)])`; a count
-//! that picks the wording goes through `trn("{n} change", "{n} changes",
-//! n)`, and a word that means two things carries a context: `trc("verb",
-//! "Open")`. A `// TRANSLATORS:` comment just above a call becomes a note for
-//! whoever translates it. Names coming from other crates (tools, actions,
-//! validator titles) and messages built there go through `tr`/`tr_msg`.
-//!
-//! The translations are gettext files, `crates/app/locales/<code>.po`, built
-//! into the app; `mapache.pot` beside them lists every text (see
-//! `catalog`). A missing translation shows the English text.
-
 mod po;
 
 #[cfg(test)]
@@ -22,28 +8,18 @@ use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-// LOCALES: (the file's language code, its PO text), from build.rs.
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
-/// An interface language.
 pub struct Language {
-    /// BCP 47 code: "en", "es", "pt-BR", "zh-Hans".
     pub code: String,
-    /// Its name in that language.
     pub name: String,
-    /// How much of the interface is translated (100 for English).
     pub percent: u8,
-    /// Translations by key (context EOT text), with their plural forms.
     msgs: HashMap<String, Vec<String>>,
-    /// The English plural (`msgid_plural`) of each plural entry, by key:
-    /// a message made elsewhere with that count (`mapache_editor::trn`)
-    /// fits either form.
     others: HashMap<String, String>,
     plural: po::Plural,
     templates: OnceLock<Vec<(String, Vec<Part>)>>,
 }
 
-/// Language names in their own language.
 const NAMES: &[(&str, &str)] = &[
     ("ar", "العربية"),
     ("ca", "Català"),
@@ -84,7 +60,6 @@ const NAMES: &[(&str, &str)] = &[
     ("zh-Hant", "中文（繁體）"),
 ];
 
-/// "pt_BR" (gettext, Weblate) → "pt-BR"; "es_MX.UTF-8" (a locale) → "es-MX".
 fn bcp47(code: &str) -> String {
     code.split(['.', '@']).next().unwrap_or("").replace('_', "-")
 }
@@ -111,9 +86,6 @@ impl Language {
     }
 }
 
-/// The interface languages: English first (the texts' own language, and
-/// index 0 is what `set` falls back to), then the translations, the most
-/// complete first and alphabetically by their own name among equals.
 pub fn languages() -> &'static [Language] {
     static ALL: OnceLock<Vec<Language>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -130,8 +102,6 @@ fn lang() -> &'static Language {
     &languages()[CURRENT.load(Ordering::Relaxed)]
 }
 
-/// The language that serves `code`: itself, else a more general one
-/// ("es-MX" → "es", "zh-Hans-CN" → "zh-Hans").
 fn find(code: &str) -> Option<usize> {
     let mut code = bcp47(code);
     loop {
@@ -142,28 +112,20 @@ fn find(code: &str) -> Option<usize> {
     }
 }
 
-/// Use `lang` ("en", "es", "pt-BR"; anything else: English).
 pub fn set(lang: &str) {
     CURRENT.store(find(lang).unwrap_or(0), Ordering::Relaxed);
 }
 
-/// The language in use, as a BCP 47 code ("en", "es", "pt-BR").
 pub fn current() -> &'static str {
     &lang().code
 }
 
-/// How much of the interface a language must have translated to be used
-/// on its own, as the system's: less is a mix of it and English. Chosen
-/// in Settings, any is used.
 const AUTO_PERCENT: u8 = 50;
 
-/// The setting's language, or the system's first preferred one that the
-/// app has well enough translated ([`AUTO_PERCENT`]; else English).
 pub fn resolve(setting: &str) -> &'static str {
     resolve_with(setting, system_languages())
 }
 
-/// [`resolve`] with the system's preferred languages given.
 fn resolve_with(setting: &str, system: Vec<String>) -> &'static str {
     if let Some(i) = Some(setting).filter(|s| !s.is_empty()).and_then(find) {
         return &languages()[i].code;
@@ -186,9 +148,6 @@ fn system_languages() -> Vec<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).filter(|v| !v.is_empty() && v != "C" && v != "POSIX").collect()
 }
 
-/// `s` in the current language (keys as Ctrl, Alt, Shift away from macOS).
-/// A search typed in a list's filter, matched as the command palette
-/// matches: any case, with or without accents ("anadir" finds "Añadir").
 pub struct Search(String);
 
 impl Search {
@@ -200,7 +159,6 @@ impl Search {
         self.0.is_empty()
     }
 
-    /// Whether `text` has what was typed (everything does, for nothing).
     pub fn finds(&self, text: &str) -> bool {
         self.0.is_empty() || mapache_presets::fold(text).contains(&self.0)
     }
@@ -210,8 +168,6 @@ pub fn tr(s: &str) -> &str {
     spelled(lang().get(s).unwrap_or(s))
 }
 
-/// `s` in the current language, as meant in `context` ("verb", "door"):
-/// the same English word can need two translations.
 #[allow(dead_code, reason = "no ambiguous text needs it yet")]
 pub fn trc<'a>(context: &str, s: &'a str) -> &'a str {
     match lang().get(&po::key(Some(context), s)) {
@@ -220,13 +176,10 @@ pub fn trc<'a>(context: &str, s: &'a str) -> &'a str {
     }
 }
 
-/// The wording for a count: `one` or `other` in English, as many forms as
-/// the language has elsewhere; `{n}` is the count.
 pub fn trn(one: &str, other: &str, n: usize) -> String {
     trnf(one, other, n, &[])
 }
 
-/// `trn` with more placeholders to fill.
 pub fn trnf(one: &str, other: &str, n: usize, args: &[(&str, &dyn Display)]) -> String {
     let l = lang();
     let form = l.msgs.get(one).filter(|f| f.len() > 1).and_then(|f| f.get(l.plural.index(n as u64)));
@@ -242,12 +195,10 @@ pub fn trnf(one: &str, other: &str, n: usize, args: &[(&str, &dyn Display)]) -> 
     out
 }
 
-/// A text with macOS key symbols as they are spelled elsewhere.
 fn spelled(t: &str) -> &str {
     if cfg!(target_os = "macos") || !t.contains(KEY_SYMBOLS) {
         return t;
     }
-    // Each text once, kept: the interface has a bounded set of them.
     static SPELLED: OnceLock<std::sync::Mutex<HashMap<String, &'static str>>> = OnceLock::new();
     let mut m = SPELLED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     m.entry(t.to_string()).or_insert_with(|| Box::leak(spell_keys(t).into_boxed_str()))
@@ -255,8 +206,6 @@ fn spelled(t: &str) -> &str {
 
 const KEY_SYMBOLS: &[char] = &['⌘', '⌥', '⇧', '⌫'];
 
-/// macOS key symbols spelled as on Windows and Linux: "⌥⌘V" → "Ctrl+Alt+V",
-/// "⇧ 15°" → "Shift 15°", "⌫" → "Backspace".
 pub fn spell_keys(s: &str) -> String {
     let mut out = String::new();
     let mut chars = s.chars().peekable();
@@ -268,7 +217,6 @@ pub fn spell_keys(s: &str) -> String {
             }
             continue;
         }
-        // A run of modifiers, in the usual order, joined to the key.
         let mut mods = vec![c];
         while let Some(&n) = chars.peek().filter(|n| matches!(n, '⌘' | '⌥' | '⇧')) {
             mods.push(n);
@@ -283,10 +231,6 @@ pub fn spell_keys(s: &str) -> String {
     out
 }
 
-/// A message built with values (from the editor, tools, validator): its
-/// fixed translation, else the template it fits — "Join 3 crossings" fits
-/// "Join {0} crossings" → "Unir 3 cruces" — with the values translated too
-/// (server names, nested messages). Untranslated messages stay as they are.
 pub fn tr_msg(s: &str) -> String {
     let t = tr_msg_depth(lang(), s, 3);
     if cfg!(target_os = "macos") || !t.contains(KEY_SYMBOLS) { t } else { spell_keys(&t) }
@@ -304,7 +248,6 @@ fn tr_msg_depth(l: &Language, s: &str, depth: u8) -> String {
     }
     for (template, parts) in templates(l) {
         if let Some(values) = fit(parts, s) {
-            // A count: the language's form for its number.
             let forms = l.msgs.get(template.as_str());
             let n = values.iter().find(|(k, _)| *k == "n").and_then(|(_, v)| v.parse::<u64>().ok());
             let text = match (forms, n) {
@@ -327,14 +270,10 @@ enum Part {
     Value(String),
 }
 
-/// Translations with placeholders, split into parts; the most specific
-/// (most fixed text) first.
 fn templates(l: &Language) -> &[(String, Vec<Part>)] {
     l.templates.get_or_init(|| {
         let mut v: Vec<(String, Vec<Part>)> = l.msgs.keys().filter(|k| k.contains('{') && !k.contains('\u{4}')).map(|k| (k.clone(), split(k))).collect();
-        // A count's plural form fits its entry too.
         v.extend(l.others.iter().filter(|(k, o)| o.contains('{') && !k.contains('\u{4}')).map(|(k, o)| (k.clone(), split(o))));
-        // Templates with words of their own; "{0} {1}" would fit anything.
         v.retain(|(_, parts)| parts.iter().any(|p| matches!(p, Part::Text(t) if t.chars().any(char::is_alphabetic))));
         v.sort_by(|(a, pa), (b, pb)| {
             let fixed = |parts: &[Part]| parts.iter().map(|p| if let Part::Text(t) = p { t.len() } else { 0 }).sum::<usize>();
@@ -361,7 +300,6 @@ fn split(key: &str) -> Vec<Part> {
     parts
 }
 
-/// The values of `s` for a template, if it fits.
 fn fit<'a>(parts: &'a [Part], s: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
     let mut values = Vec::new();
     let mut pos = 0;
@@ -396,7 +334,6 @@ fn fit<'a>(parts: &'a [Part], s: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
     Some(values)
 }
 
-/// Translate `s`, then fill its `{name}` placeholders.
 pub fn trf(s: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = tr(s).to_string();
     for (k, v) in args {
@@ -405,8 +342,6 @@ pub fn trf(s: &str, args: &[(&str, &dyn Display)]) -> String {
     out
 }
 
-
-/// Tests that switch the (global) language take turns.
 #[cfg(test)]
 pub(crate) static LANGUAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -425,8 +360,6 @@ mod tests {
 
     #[test]
     fn counts_made_by_modules_take_the_languages_own_form() {
-        // Polish has three forms; a module's count says "5 wrong roles"
-        // in English (`mapache_editor::trn`), the language picks.
         let po = "msgid \"\"\nmsgstr \"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\\n\"\n\n\
                   msgid \"{n} wrong role\"\nmsgid_plural \"{n} wrong roles\"\nmsgstr[0] \"{n} zła rola\"\nmsgstr[1] \"{n} złe role\"\nmsgstr[2] \"{n} złych ról\"\n";
         let pl = Language::from_po("pl", po);
@@ -434,11 +367,9 @@ mod tests {
             let english = mapache_editor::trn("{n} wrong role", "{n} wrong roles", n);
             assert_eq!(tr_msg_depth(&pl, &english, 3), want, "{english}");
         }
-        // Spanish, from its .po.
         let es = languages().iter().find(|l| l.code == "es").unwrap();
         assert_eq!(tr_msg_depth(es, &mapache_editor::trn("{n} wrong role", "{n} wrong roles", 1), 3), "1 rol incorrecto");
         assert_eq!(tr_msg_depth(es, &mapache_editor::trn("Fill a route gap", "Fill {n} route gaps", 4), 3), "Rellenar 4 huecos de la ruta");
-        // A tool's command, its count inside another (the undo history).
         let skipped = mapache_core::text::trn("{n} skipped as not orthogonal", "{n} skipped as not orthogonal", 1);
         let name = mapache_core::text::trnf("Orthogonalize {n} way ({skipped})", "Orthogonalize {n} ways ({skipped})", 3, &[("skipped", &skipped)]);
         assert_eq!(tr_msg_depth(es, &name, 3), "Ortogonalizar 3 vías (1 omitida por no ser ortogonal)");
@@ -464,9 +395,6 @@ mod tests {
         v
     }
 
-    /// `locales/mapache.pot` lists every interface text and each `.po`
-    /// follows it. `MAPACHE_UPDATE_POT=1` rewrites the template and brings
-    /// the translations in line (new texts untranslated, gone ones dropped).
     #[test]
     fn translation_template_is_current() {
         let template = catalog::template();
@@ -493,7 +421,6 @@ mod tests {
         }
     }
 
-    /// Spanish is kept by the project itself: every text translated.
     #[test]
     fn spanish_is_complete() {
         let (_, src) = LOCALES.iter().find(|(c, _)| *c == "es").expect("locales/es.po");
@@ -501,7 +428,6 @@ mod tests {
         assert!(missing.is_empty(), "untranslated in locales/es.po ({}):\n{}", missing.len(), missing.join("\n"));
     }
 
-    /// The `{name}` placeholders of a text; "{{bbox}}" (Overpass) is text.
     fn placeholders(s: &str) -> BTreeSet<&str> {
         s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(n, _)| n)).filter(|n| !n.is_empty()).collect()
     }
@@ -515,7 +441,6 @@ mod tests {
             for e in entries.iter().filter(|e| !e.id.is_empty() && e.translated()) {
                 let mut need = placeholders(&e.id);
                 if let Some(p) = &e.plural {
-                    // A form for one may say "one" instead of {n}.
                     need.extend(placeholders(p));
                     need.remove("n");
                 }
@@ -555,13 +480,9 @@ mod tests {
     #[test]
     fn the_systems_language_only_when_mostly_translated() {
         let sys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // German is just begun (well under half translated).
         let de = &languages()[find("de").unwrap()];
         assert!(de.percent < AUTO_PERCENT, "{}", de.percent);
-        // Chosen in Settings: used, however little is translated.
         assert_eq!(resolve_with("de", sys(&["es"])), "de");
-        // The system's: not on its own, the next one it prefers instead,
-        // else English.
         assert_eq!(resolve_with("", sys(&["de-DE", "es-MX"])), "es");
         assert_eq!(resolve_with("", sys(&["de-DE"])), "en");
         assert_eq!(resolve_with("", sys(&["es-ES"])), "es");

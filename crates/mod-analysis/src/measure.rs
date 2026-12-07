@@ -1,9 +1,3 @@
-//! The measures of some data: how many objects, which issues, how
-//! complete each profile's objects are (the enabled ontology packs'
-//! classes with keys they should carry), what is untagged, how old,
-//! how many people edited it. Read-only: nothing here writes, and every
-//! number keeps the objects behind it so they can be selected.
-
 use std::sync::Arc;
 
 use mapache_core::{DataSet, Prim};
@@ -14,42 +8,31 @@ use mapache_validator::{Issue, Severity};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// One issue code: how many, how bad, on which objects.
 #[derive(Clone, Debug)]
 pub struct IssueRow {
     pub code: &'static str,
     pub severity: Severity,
-    /// The first issue's title (issues of a code share it, or nearly).
     pub title: String,
     pub count: usize,
     pub objects: Vec<Prim>,
 }
 
-/// One key of a profile: how its objects stand.
 #[derive(Clone, Debug)]
 pub struct KeyRow {
-    /// As the pack names it (`addr:street|addr:place`, `sidewalk:*`).
     pub key: String,
-    /// Required and expected keys count for completeness; optional ones
-    /// are only shown.
     pub counts: bool,
     pub have: usize,
     pub missing: Vec<Prim>,
 }
 
-/// One profile: an ontology pack's class with keys its objects should
-/// carry.
 #[derive(Clone, Debug)]
 pub struct ProfileRow {
     pub pack: String,
     pub pack_name: String,
     pub class: String,
-    /// The class and its parents ("Sidewalk ⊂ Path").
     pub label: String,
     pub objects: Vec<Prim>,
-    /// Objects with every key that counts.
     pub complete: Vec<Prim>,
-    /// Mean share of the keys that count, 0–1.
     pub completeness: f64,
     pub keys: Vec<KeyRow>,
 }
@@ -58,70 +41,46 @@ pub struct ProfileRow {
 pub struct Age {
     pub median_days: u32,
     pub p90_days: u32,
-    /// Objects without a timestamp (new, or the data didn't say).
     pub unknown: usize,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
-    /// Objects measured: nodes with tags, ways, relations.
     pub objects: usize,
-    /// Ways and relations without tags.
     pub untagged: Vec<Prim>,
-    /// By code, worst first.
     pub issues: Vec<IssueRow>,
-    /// Objects with at least one error or warning.
     pub with_problems: Vec<Prim>,
     pub profiles: Vec<ProfileRow>,
     pub age: Age,
-    /// Distinct last editors (counted, never scored).
     pub editors: usize,
-    /// The packs' conformance on the tagged objects: per class those
-    /// that don't fit and the keys at fault, per quality element, the
-    /// ratings per profile.
     pub conformance: Report,
 }
 
 impl Summary {
-    /// Objects with an error or warning per 100 objects.
     pub fn issue_rate(&self) -> f64 {
         if self.objects == 0 { 0.0 } else { self.with_problems.len() as f64 * 100.0 / self.objects as f64 }
     }
 }
 
-/// The objects worth measuring among these: live nodes with tags, live
-/// ways and relations (a way's untagged nodes are part of it).
 pub fn objects(ds: &DataSet, prims: impl Iterator<Item = Prim>) -> Vec<Prim> {
     prims.filter(|&p| ds.is_live(p) && (!matches!(p, Prim::Node(_)) || !ds.tags(p).is_empty())).collect()
 }
 
-/// Every object of the data.
 pub fn all(ds: &DataSet) -> Vec<Prim> {
     objects(ds, ds.prims())
 }
 
-/// Profiles of the packs: classes (not abstract) with keys their
-/// objects should carry.
 fn profile_classes(c: &Compiled) -> Vec<usize> {
     (0..c.classes.len())
         .filter(|&i| !c.classes[i].is_abstract && c.classes[i].props.values().any(|p| matches!(p.need, Need::Required | Need::Expected)))
         .collect()
 }
 
-/// A check's title, as Settings lists it.
-pub fn code_title(code: &str) -> Option<&'static str> {
-    mapache_validator::BUILTIN.iter().copied().chain(mapache_validator::module_catalog()).find(|(c, _)| *c == code).map(|(_, t)| t)
-}
-
-/// Measure `objects`. `issues` are the validator's on the data (the
-/// whole data's, so every object's are there); those `ignored` says the
-/// user set aside don't count.
 pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: &[Issue], ignored: impl Fn(&Issue) -> bool) -> Summary {
     let mut out = Summary { objects: objects.len(), ..Default::default() };
     let set: FxHashSet<Prim> = objects.iter().copied().collect();
     out.untagged = objects.iter().copied().filter(|&p| !matches!(p, Prim::Node(_)) && ds.tags(p).is_empty()).collect();
 
-    // Issues touching the objects, by code.
     let mut by_code: FxHashMap<&'static str, IssueRow> = FxHashMap::default();
     let mut problems: FxHashSet<Prim> = FxHashSet::default();
     for i in issues.iter().filter(|i| !ignored(i)) {
@@ -133,10 +92,8 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
             problems.extend(touched.iter().copied());
         }
         let row = by_code.entry(i.code).or_insert_with(|| IssueRow { code: i.code, severity: i.severity, title: i.message.clone(), count: 0, objects: Vec::new() });
-        // Issues of a code that say different things ("surface missing",
-        // "width missing"): the check's own title speaks for them.
         if row.title != i.message
-            && let Some(t) = code_title(i.code)
+            && let Some(t) = mapache_validator::check_title(i.code)
         {
             row.title = t.to_string();
         }
@@ -155,7 +112,6 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
     problems.sort_unstable();
     out.with_problems = problems;
 
-    // Profiles: each object counts for its most specific classes.
     for c in packs {
         let profiles = profile_classes(c);
         if profiles.is_empty() {
@@ -192,13 +148,11 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
                     complete.push(p);
                 }
             }
-            // Keys that count first, the worst covered first.
             keys.sort_by(|a, b| b.counts.cmp(&a.counts).then(b.missing.len().cmp(&a.missing.len())).then(a.key.cmp(&b.key)));
             out.profiles.push(ProfileRow { pack: c.id().to_string(), pack_name: c.name(&mapache_mod_ontology::language()), class: class.id.clone(), label: c.chain(i, &mapache_mod_ontology::language()), completeness: sum / objs.len() as f64, objects: objs, complete, keys });
         }
     }
 
-    // Age and editors.
     let now = mapache_core::timestamp::now();
     let mut days: Vec<u32> = Vec::new();
     let mut editors = FxHashSet::default();
@@ -222,8 +176,6 @@ pub fn summary(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], issues: 
     out
 }
 
-/// The objects of a profile lacking a key (or, without one, lacking any
-/// key that counts).
 pub fn missing(ds: &DataSet, objects: &[Prim], c: &Compiled, class: &str, key: Option<&str>) -> Result<Vec<Prim>, String> {
     let i = c.classes.iter().position(|x| x.id == class).ok_or_else(|| format!("no class {class} in {}", c.id()))?;
     let keys: Vec<&String> = match key {
@@ -283,14 +235,12 @@ mod tests {
         assert_eq!((s.age.median_days, s.age.unknown), (100, 1));
         assert_eq!(missing(&ds, &objs, &c, "restaurant", Some("name")).unwrap(), vec![bare]);
         assert_eq!(missing(&ds, &objs, &c, "restaurant", None).unwrap(), vec![half, bare]);
-        // Issues of a code saying different things: the check's title.
         let f1 = mapache_validator::issue(Severity::Warning, "fixme", "Fixme: check the name", String::new(), vec![bare], None);
         let f2 = mapache_validator::issue(Severity::Warning, "fixme", "Fixme: survey", String::new(), vec![half], None);
         let s = summary(&ds, &objs, std::slice::from_ref(&c), std::slice::from_ref(&f1), |_| false);
         assert_eq!(s.issues[0].title, "Fixme: check the name", "one message: itself");
         let s = summary(&ds, &objs, std::slice::from_ref(&c), &[f1, f2], |_| false);
         assert_eq!(s.issues[0].title, "Marked fixme");
-        // Set aside by the user: not counted.
         let s = summary(&ds, &objs, &[c], &[issue], |_| true);
         assert!(s.issues.is_empty() && s.with_problems.is_empty());
         let _ = bench;

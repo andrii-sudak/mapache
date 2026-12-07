@@ -1,9 +1,3 @@
-//! The changeset manager (JOSM's): the signed-in mapper's latest
-//! changesets on the upload server; one opens to its tags, counts and
-//! discussion, to close it, comment on it, frame it, or upload into it.
-//! Its work is the editor's `changeset.*` actions, run on a thread
-//! (`loader::detached`).
-
 use std::collections::HashMap;
 use crate::loader::Pending;
 
@@ -16,13 +10,9 @@ use serde_json::{json, Value};
 use crate::i18n::{tr, trf};
 use crate::icons;
 
-/// What the window asks the app to do.
 pub enum Ask {
-    /// Sign in again with the "comment on changesets" permission.
     SignInForComments,
-    /// Frame these edits on the map.
     Frame(mapache_core::BBox),
-    /// Upload the next changes into this open changeset (Review panel).
     UploadInto(u64),
 }
 
@@ -31,22 +21,17 @@ type Detail = Result<(Changeset, Vec<Comment>), String>;
 #[derive(Default)]
 pub struct ChangesetsWindow {
     pub open: bool,
-    /// The list, for the user and server it was fetched for.
     list: Option<(String, Result<Vec<Changeset>, String>)>,
     list_rx: Option<Pending<Result<Vec<Changeset>, String>>>,
-    /// The changeset unfolded, its details as fetched.
     shown: Option<u64>,
     details: HashMap<u64, Detail>,
     detail_rx: Option<Pending<(u64, Detail)>>,
-    /// A close or a comment on its way: the answer (ok: what happened).
     write_rx: Option<Pending<(u64, Result<String, String>)>>,
     note: Option<Result<String, String>>,
     draft: String,
 }
 
 impl ChangesetsWindow {
-    /// Open changesets in the list (id, comment, changes so far), for the
-    /// Review panel's choice of where to upload.
     pub fn open_ones(&self) -> Vec<(u64, String, usize)> {
         match &self.list {
             Some((_, Ok(v))) => v.iter().filter(|c| c.open).map(|c| (c.id, c.tag("comment").unwrap_or("").to_string(), c.changes as usize)).collect(),
@@ -54,8 +39,6 @@ impl ChangesetsWindow {
         }
     }
 
-    /// Fetch the list (again) for `user` on `server` (an account signed in
-    /// there: `changeset.list`).
     pub fn refresh(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, user: &str) {
         let key = format!("{}|{user}", server.key());
         let rx = crate::loader::detached(editor, ctx, "changeset.list", json!({ "limit": 30, "account": user }), |r| r.and_then(|v| v.as_array().map(|a| a.iter().filter_map(Changeset::from_json).collect()).ok_or_else(|| "an unexpected answer".to_string())));
@@ -63,7 +46,6 @@ impl ChangesetsWindow {
         self.list = Some((key, self.list.take().map(|l| l.1).unwrap_or(Ok(Vec::new()))));
     }
 
-    /// Fetch the list unless it is there (or on its way) for this user.
     pub fn ensure(&mut self, editor: &Editor, ctx: &egui::Context, server: &Server, user: &str) {
         let key = format!("{}|{user}", server.key());
         if self.list_rx.is_none() && self.list.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -83,7 +65,6 @@ impl ChangesetsWindow {
                 l.1 = r;
             }
         }
-        // (A lost answer only stops the waiting: its id went with it.)
         if let Some(got) = self.detail_rx.as_ref().and_then(Pending::poll) {
             self.detail_rx = None;
             if let Ok((id, d)) = got {
@@ -189,7 +170,6 @@ impl ChangesetsWindow {
         ask
     }
 
-    /// An unfolded changeset: its tags, the actions, its discussion.
     fn detail(&mut self, editor: &Editor, ui: &mut egui::Ui, server: &Server, account: &mapache_editor::Account, c: &Changeset) -> Option<Ask> {
         let mut ask = None;
         crate::theme::block_frame(ui).show(ui, |ui| {
@@ -247,7 +227,6 @@ impl ChangesetsWindow {
                     }
                 }
             }
-            // Comment: with the permission, else how to get it.
             if account.can("allow_write_changeset_comments") {
                 ui.add(egui::TextEdit::multiline(&mut self.draft).desired_rows(2).desired_width(f32::INFINITY).hint_text(tr("Write a comment")));
                 let can = !self.draft.trim().is_empty() && self.write_rx.is_none();
@@ -262,8 +241,6 @@ impl ChangesetsWindow {
         ask
     }
 
-    /// Close a changeset (`text` None) or comment on it, in the background
-    /// (`changeset.close`, `changeset.comment`).
     fn write(&mut self, editor: &Editor, ctx: &egui::Context, user: &str, id: u64, text: Option<String>) {
         let rx = match text {
             None => crate::loader::detached(editor, ctx, "changeset.close", json!({ "id": id, "account": user }), move |r| (id, r.map(|_| format!("Closed changeset {id}")))),

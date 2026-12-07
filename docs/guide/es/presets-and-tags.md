@@ -4,7 +4,8 @@
 
 Los preajustes le dan a cada tipo de cosa un nombre y un formulario. Así
 puedes etiquetar una cafetería o una parada de autobús sin tener que
-recordar sus claves. Mapache incluye todos los preajustes y campos de iD.
+recordar sus claves. Mapache trae todos los preajustes y campos de iD, como
+un pack (**Preajustes de iD**, en Ajustes > Packs).
 
 ## Preajustes
 
@@ -30,15 +31,26 @@ Los campos te ayudan en los casos más comunes.
 - Los campos de Wikidata buscan en Wikidata y te muestran el elemento por
   su nombre.
 - Los campos de fecha tienen un botón «Hoy».
+- Los campos con un id de otro servicio (una foto de Panoramax, una cuenta
+  de Instagram) llevan un enlace **Abrir**, o te avisan si el valor no
+  parece un id válido. Si la clave tiene varios valores
+  (`panoramax=a;b`), hay un enlace para cada uno (**Abrir 1**,
+  **Abrir 2**), y `panoramax:1`, `panoramax:2`… aparecen debajo del
+  campo con el suyo. Si ningún campo muestra la clave, el enlace va bajo
+  su fila en la tabla de etiquetas.
 
 Las secciones del panel (Campos, Etiquetas, Miembro de, Miembros y los
 paneles de los módulos) se pliegan con un clic en su título. Para cambiar
 su orden, arrastra una por el asa que tiene a la derecha del título; el
 orden se guarda.
 
-**Preajustes de JOSM.** En Ajustes > Etiquetado > Preajustes puedes añadir un archivo de
-preajustes de JOSM (`.xml`, desde tu equipo o desde una dirección web) o un
-pack de Mapache (`.json`). Cada pack se puede desactivar o quitar.
+**Preajustes de JOSM.** Los preajustes vienen de los packs activados en
+Ajustes > Packs (los de iD, de entrada), y Ajustes > Etiquetado >
+Preajustes los muestra. Para añadir un archivo de preajustes de JOSM
+(`.xml`, como los de su wiki), usa **Añadir un archivo…** o el campo de
+dirección en Ajustes > Packs, en Otros packs: se convierte en un pack, ya
+activado, con sus textos en cada idioma que traiga el archivo. Ahí lo
+desactivas o lo quitas, como cualquier pack.
 
 ## Etiquetas y la wiki de etiquetas
 

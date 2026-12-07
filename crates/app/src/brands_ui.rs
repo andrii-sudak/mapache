@@ -1,7 +1,3 @@
-//! A place's brand (brands module): the Name Suggestion Index entry its
-//! name says it is, with the tags it would set (applied on a click), and
-//! the entries for its kind of place where it is, to search and pick.
-
 use eframe::egui::{self, RichText};
 use mapache_editor::module::{BrandChoice, BrandForm};
 use mapache_editor::ActionCall;
@@ -11,7 +7,6 @@ use crate::i18n::{tr, trf, trn};
 use crate::icons;
 use crate::theme::{self, space};
 
-/// Entries listed at once while searching.
 const SHOWN: usize = 30;
 
 fn kind(k: &str) -> &'static str {
@@ -62,7 +57,6 @@ pub fn show(ui: &mut egui::Ui, f: &BrandForm, out: &mut Vec<ActionCall>) {
     if f.options.is_empty() {
         return;
     }
-    // Another (or the first): searched among those here.
     let id = egui::Id::unique("brand_search");
     let mut q: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let title = if f.matched.is_some() { tr("Or another") } else { tr("Pick a brand") };

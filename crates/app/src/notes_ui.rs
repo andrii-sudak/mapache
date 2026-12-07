@@ -1,8 +1,3 @@
-//! OSM notes as a map layer: markers for the notes in view (open red,
-//! recently closed green), a window per note with its thread, and
-//! commenting, resolving, reopening and creating notes. Its work is the
-//! editor's `note.*` actions, run on a thread (`loader::detached`).
-
 use crate::loader::Pending;
 
 use eframe::egui::{self, RichText};
@@ -18,9 +13,7 @@ pub const MAX_SCALE: f64 = 60.0;
 
 #[derive(Default)]
 pub struct Notes {
-    /// The notes layer is in the layer list.
     pub added: bool,
-    /// …and shown.
     pub enabled: bool,
     pub notes: Vec<Note>,
     loaded_for: Option<BBox>,
@@ -28,22 +21,15 @@ pub struct Notes {
     rx: Option<Pending<Result<Vec<Note>, String>>>,
     write_rx: Option<Pending<Result<Note, String>>>,
     pub error: Option<String>,
-    /// Set when a load finished: how many notes came (for the status bar).
     pub loaded: Option<Result<usize, String>>,
-    /// The note shown, by id; or a new one being written at a place.
     pub open: Option<i64>,
     pub new_at: Option<LatLon>,
     draft: String,
-    /// Write notes as this account of the server's (its display name;
-    /// else the default).
     pub as_user: Option<String>,
 }
 
-/// What the window asks the app for.
 pub enum Ask {
-    /// Sign in again with the notes permission.
     SignInForNotes,
-    /// Click on the map again to put the new note elsewhere.
     MovePin,
 }
 
@@ -97,29 +83,24 @@ impl Notes {
         }
     }
 
-    /// Notes are on their way (for test screenshots).
     pub fn pending(&self) -> bool {
         self.enabled && (self.rx.is_some() || self.wanted.waiting())
     }
 
-    /// A note action (`note.create`, `note.comment`, …) in the background;
-    /// the note as it is then comes back.
     fn send(&mut self, editor: &Editor, ctx: &egui::Context, id: &str, params: Value) {
         self.write_rx = Some(crate::loader::detached(editor, ctx, id, params, |r| r.and_then(|v| Note::from_json(&v).ok_or_else(|| "an unexpected answer".to_string()))));
     }
 
-    /// The note window. `accounts`: those signed in on the server, in the
-    /// order added; `web`: the server's website for links.
     pub fn window(&mut self, editor: &Editor, ctx: &egui::Context, web: &str, accounts: &[mapache_editor::Account]) -> Option<Ask> {
-        let default = accounts.first().map_or(0, |a| mapache_editor::default_index(accounts, &a.server));
-        let account = self.as_user.as_deref().and_then(|u| accounts.iter().find(|a| a.user == u)).or(accounts.get(default)).cloned();
-        let names: Vec<&str> = accounts.iter().map(|a| a.user.as_str()).collect();
-        // Signed in, but without the notes permission: ask again.
-        let token = account.as_ref().filter(|a| a.can("allow_write_notes") || a.permissions.is_empty()).map(|a| a.token.as_str());
+        let signed: Vec<&mapache_editor::Account> = accounts.iter().filter(|a| a.signed_in()).collect();
+        let default = accounts.first().and_then(|a| mapache_editor::default_index(accounts, &a.server));
+        let fallback = accounts.first().and_then(|a| mapache_editor::default_account(accounts, &a.server));
+        let account = self.as_user.as_deref().and_then(|u| signed.iter().copied().find(|a| a.user == u)).or(fallback).cloned();
+        let names: Vec<&str> = signed.iter().map(|a| a.user.as_str()).collect();
+        let token = account.as_ref().filter(|a| a.signed_in() && (a.can("allow_write_notes") || a.permissions.is_empty())).map(|a| a.token.as_str());
         let as_user = account.as_ref().map(|a| a.user.clone()).unwrap_or_default();
         let mut ask = None;
         let busy = self.write_rx.is_some();
-        // A new note.
         if let Some(at) = self.new_at {
             let mut open = true;
             crate::theme::window(ctx, tr("New note"), egui::Id::unique("new_note_window")).open(&mut open).default_width(360.0).collapsible(false).show(ctx, |ui| {
@@ -134,7 +115,7 @@ impl Notes {
                 if let Some(e) = &self.error {
                     crate::theme::problem(ui, e);
                 }
-                if names.len() > 1 {
+                if crate::review::offers_pick(&names, default) {
                     // TRANSLATORS: the account a note is written as.
                     ui.horizontal(|ui| crate::review::account_picker(ui, "new_note_as", &tr("Write as"), &names, default, &mut self.as_user));
                 }
@@ -155,7 +136,6 @@ impl Notes {
                 self.new_at = None;
             }
         }
-        // An existing note.
         let Some(id) = self.open else { return ask };
         let Some(note) = self.notes.iter().find(|n| n.id == id).cloned() else {
             self.open = None;
@@ -192,7 +172,7 @@ impl Notes {
                     ask = Some(Ask::SignInForNotes);
                 }
             }
-            if names.len() > 1 {
+            if crate::review::offers_pick(&names, default) {
                 ui.horizontal(|ui| crate::review::account_picker(ui, "note_as", &tr("Write as"), &names, default, &mut self.as_user));
             }
             match token {

@@ -1,7 +1,3 @@
-//! A building seen from the side (buildings module): its levels stacked,
-//! the roof by its shape and colours, its height; below, the fields to
-//! change them. With several selected, a value goes to all of them.
-
 use eframe::egui::{self, pos2, Color32, Pos2, RichText, Sense, Shape, Stroke, Vec2};
 use mapache_editor::module::BuildingForm;
 use mapache_editor::ActionCall;
@@ -10,7 +6,6 @@ use serde_json::json;
 use crate::i18n::{tr, trf};
 use crate::icons;
 
-/// Roof shapes with their names (the module's list, in its order).
 fn shape_name(s: &str) -> &'static str {
     match s {
         "flat" => tr("Flat"),
@@ -48,21 +43,16 @@ fn group_name(s: &str) -> &'static str {
     }
 }
 
-/// Shapes whose ridge has a direction (the others are the same any way
-/// round).
 fn has_ridge(s: &str) -> bool {
     !matches!(s, "flat" | "pyramidal" | "dome" | "onion" | "cone" | "concave")
 }
 
-/// Colours offered as swatches (tag values).
 const SWATCHES: &[&str] = &["white", "beige", "yellow", "orange", "red", "brown", "grey", "black"];
 
-/// How a colour value looks (a name or #rrggbb), as the 3D view draws it.
 fn colour(v: Option<&str>) -> Option<Color32> {
     mapache_mod_buildings::model::colour(v?).map(crate::theme::rgb)
 }
 
-/// The name of a colour or material value.
 fn label(s: &str) -> String {
     match s {
         "white" => tr("White"),
@@ -119,8 +109,6 @@ fn label(s: &str) -> String {
     .to_string()
 }
 
-/// Draws the panel; returns a call to preview on the map (a drawing help
-/// under the pointer).
 pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> Option<ActionCall> {
     let set = |k: &str, v: Option<String>| ActionCall::new(&f.action, json!({ "key": k, "value": v }));
     side_view(ui, f, out);
@@ -130,8 +118,6 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
     }
     let shape = f.value("roof:shape");
     let sloped = shape.is_some_and(|s| s != "flat") || f.mixed("roof:shape");
-    // Label and its control, one row each; a row grows with what wraps.
-    // The labels' column as wide as the widest (translations run longer).
     let body = egui::TextStyle::Body.resolve(ui.style());
     let labels = [tr("Levels"), tr("Height"), tr("Below ground"), tr("Roof"), tr("Roof levels"), tr("Roof size"), tr("Roof faces"), tr("Ridge"), tr("Starts at level"), tr("Starts at height"), tr("Wall colour"), tr("Roof colour"), tr("Wall material"), tr("Roof material")];
     let label_w = labels.iter().map(|t| ui.painter().layout_no_wrap(t.to_string(), body.clone(), Color32::WHITE).size().x).fold(0.0f32, f32::max) + crate::theme::space::M;
@@ -150,7 +136,6 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
         });
     };
     row(ui, tr("Levels"), &mut |ui| stepper(ui, f, "building:levels", out, &set));
-    // Worked out from the levels, while no height says it.
     let estimate = f.estimated_height.map(|h| format!("≈ {h:.0}"));
     row(ui, tr("Height"), &mut |ui| meters(ui, "height", estimate.as_deref(), out));
     row(ui, tr("Below ground"), &mut |ui| stepper(ui, f, "building:levels:underground", out, &set));
@@ -165,14 +150,11 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
             row(ui, tr("Ridge"), &mut |ui| {
                 let mut across = f.value("roof:orientation") == Some("across");
                 if crate::theme::switch(ui, &mut across, tr("Along"), tr("Across")).on_hover_text(tr("The ridge along the building's long side, or across it")).changed() {
-                    // Along is what a ridge does unless told: no tag.
                     out.push(set("roof:orientation", across.then(|| "across".to_string())));
                 }
             });
         }
     }
-    // Where a part starts (a tower over a podium, a bridge between
-    // buildings).
     if f.parts || f.value("building:min_level").is_some() || f.value("min_height").is_some() {
         row(ui, tr("Starts at level"), &mut |ui| stepper(ui, f, "building:min_level", out, &set));
         row(ui, tr("Starts at height"), &mut |ui| meters(ui, "min_height", None, out));
@@ -184,8 +166,6 @@ pub fn show(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> O
     drawing_helps(ui, f, out)
 }
 
-/// Split a block into houses; square buildings to the street. Pointing at
-/// one previews it.
 fn drawing_helps(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) -> Option<ActionCall> {
     let mut preview = None;
     ui.add_space(crate::theme::space::S);
@@ -217,11 +197,6 @@ fn drawing_helps(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>)
     preview
 }
 
-/// A text field for a tag: Enter or leaving it sets the value (empty
-/// removes it).
-/// What is typed is kept while the field has the keyboard, with the
-/// value it was typed over: if that value changes (another building, an
-/// undo) the typing is dropped. Escape leaves it unchanged.
 fn text(ui: &mut egui::Ui, f: &BuildingForm, key: &str, width: f32, hint: Option<&str>, out: &mut Vec<ActionCall>, set: &dyn Fn(&str, Option<String>) -> ActionCall) {
     let id = egui::Id::unique(("building_field", key));
     let shown = f.value(key).unwrap_or("").to_string();
@@ -232,12 +207,10 @@ fn text(ui: &mut egui::Ui, f: &BuildingForm, key: &str, width: f32, hint: Option
     }
 }
 
-/// A whole number with − and +.
 fn stepper(ui: &mut egui::Ui, f: &BuildingForm, key: &str, out: &mut Vec<ActionCall>, set: &dyn Fn(&str, Option<String>) -> ActionCall) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
         let n: Option<u32> = f.value(key).and_then(|v| v.trim().parse().ok());
-        // Several that disagree: − and + would set them all to one number.
         let mixed = f.mixed(key);
         let side = Vec2::splat(crate::theme::ROW);
         if ui.add_enabled(!mixed && n.is_some_and(|n| n > 0), egui::Button::new(icons::icon("minus")).min_size(side)).clicked() {
@@ -286,18 +259,13 @@ fn roof_picker(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, s
     });
 }
 
-/// The roof's size: its height in meters or its slope in degrees (one of
-/// them says it).
 fn roof_size(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set: &dyn Fn(&str, Option<String>) -> ActionCall) {
-    // What the data says (a height wins, as in 3D); the switch only
-    // when neither is given.
     let id = egui::Id::unique("building_roof_by_angle");
     let (angle, height) = (f.value("roof:angle").is_some(), f.value("roof:height").is_some());
     let mut by_angle: bool = if height { false } else if angle { true } else { ui.data(|d| d.get_temp(id)).unwrap_or(false) };
     ui.horizontal(|ui| {
         if crate::theme::switch(ui, &mut by_angle, tr("Height"), tr("Angle")).changed() {
             ui.data_mut(|d| d.insert_temp(id, by_angle));
-            // The other way of saying it goes.
             let other = if by_angle { "roof:height" } else { "roof:angle" };
             if f.value(other).is_some() {
                 out.push(set(other, None));
@@ -308,7 +276,6 @@ fn roof_size(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set
         let (key, other, unit) = if by_angle { ("roof:angle", "roof:height", "°") } else { ("roof:height", "roof:angle", "m") };
         let before = out.len();
         text(ui, f, key, 60.0, None, out, set);
-        // Given one way, the other goes (they would disagree).
         if out.len() > before && f.value(other).is_some() {
             out.push(set(other, None));
         }
@@ -316,8 +283,6 @@ fn roof_size(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set
     });
 }
 
-/// Where the roof faces (roof:direction): a compass to click or drag
-/// (in steps of 15°, ⇧ for 5°), and the value typed (degrees or N, NE…).
 fn direction(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set: &dyn Fn(&str, Option<String>) -> ActionCall) {
     let current = f.value("roof:direction").and_then(mapache_mod_buildings::direction);
     ui.horizontal(|ui| {
@@ -325,7 +290,6 @@ fn direction(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>, set
         let (rect, r) = ui.allocate_exact_size(Vec2::splat(size), Sense::click_and_drag());
         let c = rect.center();
         let radius = size / 2.0 - 2.0;
-        // While pressed: the angle under the pointer, set on release.
         let step = if ui.input(|i| i.modifiers.shift) { 5.0 } else { 15.0 };
         let pointed = r.interact_pointer_pos().map(|p| {
             let d = p - c;
@@ -362,9 +326,6 @@ fn p_circle(ui: &egui::Ui, c: Pos2, r: f32, fill: Color32, ring: Color32) {
     ui.painter().circle(c, r, fill, Stroke::new(1.0, ring));
 }
 
-
-/// The roof's outline seen from the side, from the left eave to the
-/// right one, between the eaves' height `base` and the top `top`.
 fn roof_points(shape: &str, l: f32, r: f32, base: f32, top: f32) -> Vec<Pos2> {
     let w = r - l;
     let mid = (l + r) / 2.0;
@@ -423,7 +384,6 @@ fn swatches(ui: &mut egui::Ui, f: &BuildingForm, key: &str, out: &mut Vec<Action
                 out.push(set(key, if on { None } else { Some(name.to_string()) }));
             }
         }
-        // Any other value (#rrggbb…), typed.
         text(ui, f, key, 70.0, Some("#rrggbb"), out, set);
     });
 }
@@ -443,10 +403,6 @@ fn material(ui: &mut egui::Ui, f: &BuildingForm, key: &str, options: &[&str], ou
     });
 }
 
-/// The building from the side, as the 3D view draws it: floors stacked
-/// from where it starts, the roof on top in its colours, and for a part
-/// the building it is in behind it, greyed; a ruler from the ground with
-/// where it starts and ends. Its top, eaves and start can be dragged.
 fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
     let w = ui.available_width();
     let h = 110.0;
@@ -458,7 +414,6 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
     let small = egui::FontId::proportional(crate::theme::size::SMALL);
     let num = |k: &str| f.value(k).and_then(mapache_mod_buildings::meters).filter(|x| x.is_finite() && *x < 10_000.0);
     let shape = f.value("roof:shape").unwrap_or("flat");
-    // Where it is drawn (one object), else a sketch from the fields.
     let [base, eaves, top] = f.drawn.unwrap_or_else(|| {
         let levels = num("building:levels").unwrap_or(1.0);
         let top = num("height").or(f.estimated_height).unwrap_or(levels * 3.0);
@@ -466,7 +421,6 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
         let base = num("min_height").unwrap_or(num("building:min_level").unwrap_or(0.0) * 3.0);
         [base, top - roof, top]
     });
-    // A height being dragged: drawn where it goes.
     let drag = current_drag(ui, f);
     let (mut base, mut eaves, mut top) = (base, eaves, top);
     if let Some(d) = drag {
@@ -481,11 +435,9 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
             Handle::Base => base = m.clamp(0.0, (eaves - 0.5).max(0.0)),
         }
     }
-    // Levels underground below the ground line, a little room for them.
     let under = num("building:levels:underground").filter(|u| *u >= 1.0).unwrap_or(0.0);
     let room = if under > 0.0 { 24.0 } else { 0.0 };
     let highest = top.max(f.host.map_or(0.0, |h| h[2])).max(3.0) as f32;
-    // The scale stays while dragging (the pointer and the line move together).
     let (k, ground) = drag.map_or(((h - 26.0 - room) / highest, rect.bottom() - 10.0 - room), |d| (d.k, d.ground));
     let y = |m: f64| ground - m as f32 * k;
     let bw = (w * 0.3).clamp(60.0, 130.0);
@@ -500,7 +452,6 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
         p.text(pos2(l - 8.0, ground + deep / 2.0), egui::Align2::RIGHT_CENTER, t, small.clone(), weak);
     }
     p.line_segment([pos2(rect.left() + 8.0, ground), pos2(rect.right() - 8.0, ground)], Stroke::new(1.0, weak));
-    // The building it is part of, behind it.
     if let Some([hb, he, ht]) = f.host {
         let hw = bw * 1.7;
         let (hl, hr) = (rect.center().x - hw / 2.0, rect.center().x + hw / 2.0);
@@ -514,13 +465,11 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
     let wall = colour(f.value("building:colour")).unwrap_or(v.widgets.inactive.weak_bg_fill);
     let flat = top - base < 0.05;
     if flat {
-        // Nothing says how tall: drawn flat.
         p.line_segment([pos2(l, ground - 1.0), pos2(r, ground - 1.0)], Stroke::new(3.0, ink));
         p.text(pos2(rect.center().x, ground - 14.0), egui::Align2::CENTER_CENTER, tr("No height: drawn flat in 3D"), small.clone(), weak);
         handles(ui, f, (l, r), (k, ground), [base, eaves, top], out);
         return;
     }
-    // Walls and floors (not for a roof alone).
     if !f.roof_only && eaves > base + 0.05 {
         let body = egui::Rect::from_min_max(pos2(l, y(eaves)), pos2(r, y(base)));
         p.rect_filled(body, 1.0, wall);
@@ -536,12 +485,9 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
             p.text(pos2(l - 8.0, (y(base) + y(eaves)) / 2.0), egui::Align2::RIGHT_CENTER, t, small.clone(), weak);
         }
     }
-    // The roof.
     if top > eaves + 0.05 {
         let pts = roof_points(shape, l, r, y(eaves), y(top));
         let fill = colour(f.value("roof:colour")).unwrap_or(v.widgets.inactive.bg_fill);
-        // Filled down to the eaves, a slice at a time (roofs aren't all
-        // convex: a sawtooth, a butterfly).
         let eave = y(eaves);
         for s in pts.windows(2) {
             let quad = vec![s[0], s[1], pos2(s[1].x, eave), pos2(s[0].x, eave)];
@@ -554,8 +500,6 @@ fn side_view(ui: &mut egui::Ui, f: &BuildingForm, out: &mut Vec<ActionCall>) {
     } else if !f.roof_only {
         p.line_segment([pos2(l, y(top)), pos2(r, y(top))], Stroke::new(1.5, ink));
     }
-    // The ruler: from the ground to its top, where it starts marked.
-    // Beside it (and its building), with room for the labels.
     let x = (r + 12.0 + if f.host.is_some() { bw * 0.35 } else { 0.0 }).min(rect.right() - 80.0);
     p.line_segment([pos2(x, ground), pos2(x, y(top))], Stroke::new(1.0, weak));
     for m in [0.0, top] {
@@ -578,8 +522,6 @@ enum Handle {
     Base,
 }
 
-/// A height being dragged in the side view: which, its value when the
-/// drag began, the scale and ground line then, and how far it went.
 #[derive(Clone, Copy)]
 struct Drag {
     which: Handle,
@@ -587,14 +529,10 @@ struct Drag {
     k: f32,
     ground: f32,
     moved: f32,
-    /// What it was dragged on (its drawn heights): another building
-    /// selected meanwhile doesn't take it.
     owner: [f64; 3],
 }
 
 impl Drag {
-    /// Where it is now: moved by whole half meters (tenths with ⇧), so a
-    /// nudge doesn't round a precise value.
     fn value(&self, ui: &egui::Ui) -> f64 {
         let step = if ui.input(|i| i.modifiers.shift) { 0.1 } else { 0.5 };
         self.from + ((-(self.moved / self.k) as f64) / step).round() * step
@@ -605,23 +543,17 @@ fn drag_id() -> egui::Id {
     egui::Id::unique("building_side_drag")
 }
 
-/// The drag going on in the side view of this object, if any.
 fn current_drag(ui: &egui::Ui, f: &BuildingForm) -> Option<Drag> {
     let d: Drag = ui.data(|m| m.get_temp(drag_id()))?;
     (Some(d.owner) == f.drawn).then_some(d)
 }
 
-/// Lines to drag over the side view (one object): its top (height), its
-/// eaves (the roof's height) and where it starts (min_height). A drag
-/// sets its tags in one step.
 fn handles(ui: &mut egui::Ui, f: &BuildingForm, (l, r): (f32, f32), (k, ground): (f32, f32), [base, eaves, top]: [f64; 3], out: &mut Vec<ActionCall>) {
     let Some(owner) = f.drawn else { return };
     let fmt = |v: f64| format!("{}", (v * 10.0).round() / 10.0);
     let going = current_drag(ui, f);
     let mut list = vec![(Handle::Top, top, crate::i18n::trf("Drag to change its height ({shift} for finer steps)", &[("shift", &crate::icons::shortcut("Shift"))]))];
     let flat = top - base < 0.05;
-    // The one being dragged stays, even where it wouldn't show (dragged
-    // down to the ground, up to the top).
     if going.is_some_and(|d| d.which == Handle::Eaves) || (!flat && !f.roof_only && top > eaves + 0.05) {
         list.push((Handle::Eaves, eaves, crate::i18n::trf("Drag to change the roof's height ({shift} for finer steps)", &[("shift", &crate::icons::shortcut("Shift"))])));
     }
@@ -681,7 +613,6 @@ fn handles(ui: &mut egui::Ui, f: &BuildingForm, (l, r): (f32, f32), (k, ground):
             resp.on_hover_text_at_pointer(text);
         }
     }
-    // Let go somewhere else (or the band went away): forget it.
     if current_drag(ui, f).is_some() && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
         ui.data_mut(|m| m.remove::<Drag>(drag_id()));
     }

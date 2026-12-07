@@ -1,0 +1,16 @@
+{
+  "format": "mapache-pack/1",
+  "id": "mapache-id",
+  "name": { "en": "Mapache for iD's presets", "es": "Mapache para los preajustes de iD" },
+  "description": {
+    "en": "What Mapache adds to iD's presets: keys that hold several values (a separator) and their numbered keys (key:1, key:2), as the OSM wiki documents them.",
+    "es": "Lo que Mapache añade a los preajustes de iD: claves con varios valores (un separador) y sus claves numeradas (clave:1, clave:2), según las documenta la wiki de OSM."
+  },
+  "version": "1",
+  "licence": "CC0-1.0",
+  "attribution": "Mapache contributors",
+  "extends": "id-tagging-schema",
+  "fields": [
+    { "id": "panoramax", "separator": ";", "numbered": true }
+  ]
+}

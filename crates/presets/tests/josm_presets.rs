@@ -1,7 +1,3 @@
-//! JOSM's own defaultpresets.xml (GPL, not shipped) read as a pack: set
-//! MAPACHE_JOSM_PRESETS to its path.
-//! `cargo test -p mapache-presets --test josm_presets -- --ignored --nocapture`
-
 use mapache_presets::{josm, PresetIndex};
 
 #[test]
@@ -15,7 +11,6 @@ fn josm_default_presets() {
     let with_fields = p.presets.iter().filter(|x| !x.fields.is_empty()).count();
     eprintln!("{} presets ({} with fields), {} fields, {} left out, {:?}", p.presets.len(), with_fields, p.fields.len(), i.skipped, t.elapsed());
     assert!(p.presets.len() > 500);
-    // It works as a pack.
     let mut idx = PresetIndex::new(vec![]);
     idx.add_pack(i.pack.clone());
     assert!(idx.packs().next().is_some_and(|(pk, on)| on && pk.presets.len() > 500));

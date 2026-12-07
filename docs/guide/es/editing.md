@@ -26,6 +26,34 @@ verdad (comparten nodos) y no solo se tocan.
   dirección de openstreetmap.org; si no está cargado, se abre **Descargar
   objetos** con él).
 
+### Consultas de etiquetas
+
+Es el mismo lenguaje en la paleta de comandos, en **Seleccionar por
+etiquetas**, en los filtros del mapa, en tus propias reglas y en las
+condiciones de un pack. Los términos separados por espacios tienen que
+cumplirse todos; ` | ` u `OR` entre ellos separan alternativas.
+
+| Término | Qué encuentra |
+| --- | --- |
+| `building`, `-name` | tiene la clave / no la tiene |
+| `highway=residential`, `highway=*` | ese valor / cualquier valor |
+| `highway=footway\|path` | uno de esos valores |
+| `name!=Main`, `name~main` | otro valor o ninguno / un valor que lo contiene (sin importar mayúsculas) |
+| `surface!=asphalt\|concrete` | ninguno de esos valores, o sin valor |
+| `name!~main`, `ref!~/^A/` | ningún valor que lo contenga / que la cumpla (o sin valor) |
+| `ref~/^A-?\d+$/`, `ref~/^a/i` | un valor que cumple una expresión regular (`i`: sin importar mayúsculas) |
+| `maxspeed>100`, `width<=1.2m`, `\|incline\|>8%` | números comparados en la unidad escrita (sin espacio antes) |
+| `type:way`, `closed`, `untagged` | un tipo de objeto / una vía cerrada / sin ninguna etiqueta |
+| `only:type,name` | sin más claves que esas |
+| `in:way`, `in:relation`, `in:type=route`, `-in:way` | un nodo de una vía / miembro de una relación (de una que cumple eso) / lo contrario |
+| `modified`, `new` | editado aquí / creado aquí |
+
+Los valores con espacios van entre comillas (`name="Main Street"`); un
+valor entre comillas se toma tal cual (`turn:lanes="left|through"` es un
+solo valor). Una expresión regular puede llevar espacios (`name~/  /`
+encuentra espacios dobles): termina en una `/` seguida de un espacio o
+del final.
+
 ## Seleccionar y moverse por el mapa
 
 | Gesto | Qué hace |
@@ -36,6 +64,7 @@ verdad (comparten nodos) y no solo se tocan.
 | ⇧ + arrastrar / Alt + arrastrar (⌥ en macOS) sobre una zona vacía | Añadir a la selección con un rectángulo / seleccionar con un lazo |
 | Arrastrar con el botón derecho o central, Espacio + arrastrar, flechas | Desplazar el mapa |
 | Rueda, dos dedos, pellizco | Acercar o alejar donde está el cursor (con dos dedos también puedes mover el mapa, mira abajo) |
+| + / − (también =) | Acercar o alejar un nivel en el centro del mapa |
 | F / Home / Z | Encuadrar la selección / todos los datos / un rectángulo que dibujas |
 | Clic derecho | Menú radial con las herramientas para lo que hay bajo el puntero (el nombre de cada una sale a su lado; se cierra con un clic en otro sitio, al mover el mapa o con Esc) |
 
@@ -48,6 +77,12 @@ lugar de hacer zoom, y entonces haces zoom pellizcando o con Ctrl / ⌘ +
 desplazar. La primera vez que haces zoom con dos dedos, Mapache te lo ofrece
 abajo en el mapa. Sin datos, o con la capa oculta, arrastrar siempre mueve el
 mapa.
+
+Al desplazarte, el mapa se mueve o se acerca en el mismo sentido que el
+resto del sistema (en macOS, Ajustes del Sistema > Trackpad > Desplazamiento
+natural). **Invertir el sentido en el mapa**, en el mismo lugar, lo cambia
+solo para el mapa, ya sea con dos dedos, con la rueda o con Ctrl / ⌘ +
+desplazar. Pellizcar no se invierte.
 
 ## Dibujar
 
@@ -119,9 +154,14 @@ mapa.
   activa**.
 
 **Copiar y pegar.** Ctrl+C / ⌘C copia los objetos seleccionados con sus
-etiquetas. Ctrl+V / ⌘V los pega como objetos nuevos donde está el puntero,
+etiquetas. Ctrl+V / ⌘V los pega como objetos nuevos donde está el puntero, y
 Ctrl+Alt+V / ⌥⌘V en su posición original (útil para pasar datos de una capa a
-otra) y Ctrl+⇧+V / ⇧⌘V pega solo las etiquetas sobre la selección.
+otra). Ctrl+⇧+C / ⇧⌘C copia solo las etiquetas (las que comparten los objetos
+seleccionados) y Ctrl+⇧+V / ⇧⌘V las pega sobre la selección; la sección
+Etiquetas tiene un botón para cada cosa. Las etiquetas copiadas en otro
+programa como líneas `clave=valor` se pegan igual. Al pegar se añaden las
+etiquetas y se cambia el valor de una clave que el objeto ya tenga; no se
+quita ninguna.
 
 ## Herramientas
 
@@ -142,7 +182,10 @@ otra) y Ctrl+⇧+V / ⇧⌘V pega solo las etiquetas sobre la selección.
   fusión hace algo más que añadir etiquetas (valores que cambian, otro tipo,
   problemas nuevos según las reglas de validación activas en su entorno),
   te pregunta antes. Se puede fusionar un punto o una vía, no un nodo de una
-  vía ni una relación; el destino puede ser cualquier objeto.
+  vía ni una relación; el destino puede ser cualquier objeto. Un punto que
+  ya está en openstreetmap.org, fusionado con un contorno recién dibujado,
+  no se elimina: pasa a ser la esquina del contorno más cercana a él, sin
+  sus etiquetas, y así conserva su historial.
 
 Las encuentras en la columna de herramientas, en el menú radial, en el menú
 Herramientas y con Ctrl+K / ⌘K. Las que tienen opciones se aplican al momento con los
@@ -183,6 +226,10 @@ aparece bajo la barra de escala, y la herramienta se rehace al instante.
   flechas mueven los miembros seleccionados, Ctrl+Alt / ⌥⌘ + flechas los
   llevan al principio o al final, Supr los quita, Intro edita el rol y Esc
   borra la selección.
+- Para cambiar el orden, arrastra un miembro de la lista hasta donde va
+  (una línea marca el sitio); si arrastras uno de los seleccionados, se
+  mueven todos juntos. Cerca del borde del panel la lista se desplaza; Esc
+  cancela.
 - Para montar una relación sobre el mapa, activa el botón del puntero en la
   cabecera de Miembros: cada clic en un objeto lo añade y cada clic en un
   miembro lo saca. El miembro nuevo entra detrás del que tengas marcado en

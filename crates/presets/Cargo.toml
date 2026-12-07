@@ -13,5 +13,9 @@ serde_json.workspace = true
 quick-xml.workspace = true
 regex = "1"
 
+[features]
+# iD's tagging schema read from `data/` (tests; the app reads its pack).
+bundled-id = []
+
 [dev-dependencies]
 mapache-core = { workspace = true, features = ["testkit"] }

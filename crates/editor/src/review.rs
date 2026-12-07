@@ -1,7 +1,3 @@
-//! What an upload would send, described for people: each changed object
-//! with its preset name, and a suggested changeset comment
-//! ("Added 3 buildings; edited 2 residential roads").
-
 use std::collections::BTreeMap;
 
 use mapache_core::{Changes, DataSet, Prim};
@@ -33,30 +29,21 @@ pub struct ChangeItem {
     pub prim: Prim,
     pub id: String,
     pub kind: ChangeKind,
-    /// Preset name ("Residential Road"), or the geometry when none matches.
     pub label: String,
     pub name: Option<String>,
-    /// Only the geometry changed (a moved or added vertex).
     pub geometry_only: bool,
-    /// A way's nodes added and moved (untagged ones: listed with it, not
-    /// on their own).
     pub nodes_added: usize,
     pub nodes_moved: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Review {
-    /// Changed objects worth listing: tagged objects, ways, relations and
-    /// ways whose vertices changed. Untagged vertices are only counted.
     pub items: Vec<ChangeItem>,
-    /// (created, modified, deleted) counts of every object sent.
     pub counts: (usize, usize, usize),
     pub comment: String,
 }
 
 impl Review {
-    /// (created, modified, deleted) of what is listed (a way's added or
-    /// moved nodes go with the way).
     pub fn listed(&self) -> (usize, usize, usize) {
         let n = |k: ChangeKind| self.items.iter().filter(|i| i.kind == k).count();
         (n(ChangeKind::Created), n(ChangeKind::Modified), n(ChangeKind::Deleted))
@@ -75,7 +62,6 @@ fn label(ds: &DataSet, presets: &PresetIndex, p: Prim) -> String {
     }
 }
 
-/// An untagged node that is part of a way: not interesting on its own.
 fn is_vertex(ds: &DataSet, p: Prim) -> bool {
     match p {
         Prim::Node(n) => ds.tags(p).is_empty() && !ds.parent_ways(n).is_empty(),
@@ -83,7 +69,6 @@ fn is_vertex(ds: &DataSet, p: Prim) -> bool {
     }
 }
 
-/// What is listed: (object, how it changed, only its geometry), in order.
 fn listed(ds: &DataSet, changes: &Changes) -> Vec<(Prim, ChangeKind, bool)> {
     let mut out = Vec::new();
     let mut seen: FxHashSet<Prim> = FxHashSet::default();
@@ -102,7 +87,6 @@ fn listed(ds: &DataSet, changes: &Changes) -> Vec<(Prim, ChangeKind, bool)> {
             push(p, ChangeKind::Modified, false, &mut out);
         }
     }
-    // Moved or added vertices edit the ways they belong to.
     for &p in changes.modified.iter().chain(&changes.created) {
         if let Prim::Node(n) = p {
             if is_vertex(ds, p) {
@@ -116,7 +100,6 @@ fn listed(ds: &DataSet, changes: &Changes) -> Vec<(Prim, ChangeKind, bool)> {
         }
     }
     for &p in &changes.deleted {
-        // Vertices of deleted ways go with their way.
         if !(matches!(p, Prim::Node(_)) && ds.tags(p).is_empty()) {
             push(p, ChangeKind::Deleted, false, &mut out);
         }
@@ -124,14 +107,11 @@ fn listed(ds: &DataSet, changes: &Changes) -> Vec<(Prim, ChangeKind, bool)> {
     out
 }
 
-/// How many changes are listed (what the Changes tab shows), without
-/// naming them.
 pub fn listed_count(ds: &DataSet, changes: &Changes) -> usize {
     listed(ds, changes).len()
 }
 
 pub fn review(ds: &DataSet, presets: &PresetIndex, changes: &Changes) -> Review {
-    // Each way's untagged nodes added and moved.
     let mut nodes: rustc_hash::FxHashMap<Prim, (usize, usize)> = Default::default();
     for (list, added) in [(&changes.created, true), (&changes.modified, false)] {
         for &p in list.iter() {
@@ -171,10 +151,6 @@ fn plural(n: usize, label: &str) -> String {
     format!("{n} {p}")
 }
 
-/// "Added 3 buildings, 1 bench; edited 2 residential roads; deleted 1 shed"
-/// The suggested comment in the presets' language: Spanish lists names
-/// with counts ("Añadidos: edificio (2), banco"), avoiding plurals and
-/// genders that can't be derived from a preset name; English as below.
 pub fn suggest_comment_in(items: &[ChangeItem], lang: &str) -> String {
     if lang != "es" {
         return suggest_comment(items);
@@ -197,7 +173,6 @@ pub fn suggest_comment_in(items: &[ChangeItem], lang: &str) -> String {
     mapache_core::text::capitalize(&parts.join("; "))
 }
 
-/// Changes by kind, each kind's labels with how many, most first.
 fn grouped(items: &[ChangeItem]) -> Vec<(ChangeKind, Vec<(String, usize)>)> {
     let mut groups: BTreeMap<ChangeKind, BTreeMap<String, usize>> = BTreeMap::new();
     for i in items {
@@ -239,7 +214,6 @@ mod tests {
         let t = ds.make_tags([("landuse", "grass")]);
         let w = ds.load_way(Meta { id: 10, version: 1, ..Default::default() }, t, vec![n[0], n[1], n[2], n[0]]);
         ds.finish_load();
-        // Two middle points added, one corner moved.
         let a = ds.alloc_node(LatLon::from_degrees(0.0, 0.0005));
         let b = ds.alloc_node(LatLon::from_degrees(0.0005, 0.001));
         let (ca, cb) = (ds.create_edit(Prim::Node(a)), ds.create_edit(Prim::Node(b)));

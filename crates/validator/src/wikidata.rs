@@ -1,10 +1,3 @@
-//! `wikidata=*` checked against its item, for objects you edited: an
-//! item that doesn't exist or was merged, one that isn't a place (a
-//! person, a name, a Wikimedia page, a species, a brand: those go in
-//! other keys), one far from the object, and one whose kind Wikidata
-//! tags differently in OSM. The facts come from Wikidata (looked up by
-//! the editor, `set_wikidata`); unknown items aren't checked.
-
 use std::sync::{Arc, RwLock};
 
 use mapache_core::{BBox, DataSet, LatLon, Prim};
@@ -12,27 +5,20 @@ use serde_json::json;
 
 use crate::{Fix, Issue, Severity};
 
-/// What Wikidata says about an item (see `mapache_io::wikidata::Facts`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemFacts {
     pub exists: bool,
     pub redirect: Option<String>,
-    /// Its kinds (P31).
     pub classes: Vec<String>,
-    /// (lat, lon) of its coordinates (P625).
     pub coords: Vec<(f64, f64)>,
-    /// OSM tags or keys Wikidata gives its kinds (P1282), and its kinds'
-    /// broader kinds.
     pub tags: Vec<String>,
     pub broader_tags: Vec<String>,
 }
 
-/// The facts about an item, when known.
 pub type WikidataLookup = Arc<dyn Fn(&str) -> Option<ItemFacts> + Send + Sync>;
 
 static LOOKUP: RwLock<Option<WikidataLookup>> = RwLock::new(None);
 
-/// Check `wikidata` tags against these facts (None: no check).
 pub fn set_wikidata(f: Option<WikidataLookup>) {
     if let Ok(mut l) = LOOKUP.write() {
         *l = f;
@@ -43,11 +29,8 @@ pub(crate) fn lookup() -> Option<WikidataLookup> {
     LOOKUP.read().ok().and_then(|l| l.clone())
 }
 
-/// An item this far from its object (the nearest of its coordinates to
-/// the object's bounds) is likely another one.
 pub const FAR_KM: f64 = 10.0;
 
-/// Kinds of things that aren't the place itself, and where they go.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum NotAPlace {
     Person,
@@ -60,23 +43,16 @@ enum NotAPlace {
 fn not_a_place(class: &str) -> Option<NotAPlace> {
     Some(match class {
         "Q5" => NotAPlace::Person,
-        // given name, family name, male and female given name
         "Q202444" | "Q101352" | "Q12308941" | "Q11879590" => NotAPlace::Name,
-        // disambiguation page, list, category, template
         "Q4167410" | "Q13406463" | "Q4167836" | "Q11266439" => NotAPlace::Page,
         "Q16521" => NotAPlace::Taxon,
-        // brand; retail, supermarket, restaurant, fast food, café and hotel
-        // chains; business, enterprise, public company, corporation
         "Q431289" | "Q507619" | "Q18043413" | "Q18534542" | "Q18509232" | "Q76212517" | "Q1631129" | "Q4830453" | "Q6881511" | "Q891723" | "Q167037" => NotAPlace::Chain,
         _ => return None,
     })
 }
 
-/// Keys whose values Wikidata and OSM split differently (place=city for a
-/// "municipality of Spain", shop types): the key alone has to match.
 const LOOSE_KEYS: &[&str] = &["place", "building", "boundary", "shop"];
 
-/// Keys of places that a brand or chain has branches of.
 const BRANCH_KEYS: &[&str] = &["shop", "amenity", "tourism", "leisure", "craft", "healthcare"];
 
 fn has_tag(ds: &DataSet, p: Prim, t: &str) -> bool {
@@ -86,15 +62,12 @@ fn has_tag(ds: &DataSet, p: Prim, t: &str) -> bool {
     }
 }
 
-/// Metres from a point to the nearest point of a box (0 inside).
 fn to_bounds(b: &BBox, lat: f64, lon: f64) -> f64 {
     let at = LatLon::from_degrees(lat, lon);
     let near = LatLon { lat: at.lat.clamp(b.min.lat, b.max.lat), lon: at.lon.clamp(b.min.lon, b.max.lon) };
     mapache_core::measure::distance(at, near)
 }
 
-/// Moving the item to the key it belongs in: the change, when that key is
-/// free (or already says the same).
 fn move_to(ds: &DataSet, p: Prim, id: &str, key: &'static str, label: &'static str) -> Option<Fix> {
     match ds.tag(p, key) {
         Some(v) if v != id => None,
@@ -116,7 +89,6 @@ pub(crate) fn check(ds: &DataSet, p: Prim, facts: &dyn Fn(&str) -> Option<ItemFa
         issues.push(issue(Severity::Info, "wikidata_redirect", "Wikidata item merged into another", format!("{id} is now {to}"), fix));
         return;
     }
-    // Not a place: only when every kind it has says so.
     let kinds: Vec<Option<NotAPlace>> = f.classes.iter().map(|c| not_a_place(c)).collect();
     if let Some(Some(first)) = kinds.first()
         && kinds.iter().all(|k| k.is_some())
@@ -131,13 +103,11 @@ pub(crate) fn check(ds: &DataSet, p: Prim, facts: &dyn Fn(&str) -> Option<ItemFa
             NotAPlace::Chain if BRANCH_KEYS.iter().any(|k| ds.tag(p, k).is_some()) && ds.tag(p, "office").is_none() => {
                 ("Wikidata item is a brand or chain", format!("{id} is a brand or company, so its places take it in brand:wikidata"), move_to(ds, p, id, "brand:wikidata", "Move to brand:wikidata"))
             }
-            // A company's own office or building may be it.
             NotAPlace::Chain => return,
         };
         issues.push(issue(Severity::Warning, "wikidata_not_a_place", message, detail, fix));
         return;
     }
-    // Far away.
     let b = ds.bbox_of(&[p]);
     if !b.is_empty()
         && let Some(km) = f.coords.iter().map(|&(lat, lon)| to_bounds(&b, lat, lon) / 1000.0).reduce(f64::min)
@@ -146,8 +116,6 @@ pub(crate) fn check(ds: &DataSet, p: Prim, facts: &dyn Fn(&str) -> Option<ItemFa
         let km = format!("{km:.0}");
         issues.push(issue(Severity::Warning, "wikidata_far", "Far from its Wikidata item", format!("{id} is {km} km away"), None));
     }
-    // A kind Wikidata tags otherwise: none of its kinds' tags here (their
-    // broader kinds' count by key).
     if f.tags.is_empty() && f.broader_tags.is_empty() {
         return;
     }
@@ -156,7 +124,6 @@ pub(crate) fn check(ds: &DataSet, p: Prim, facts: &dyn Fn(&str) -> Option<ItemFa
         return;
     }
     let wanted: Vec<&String> = if f.tags.is_empty() { f.broader_tags.iter().collect() } else { f.tags.iter().collect() };
-    // "a or b or c", nested so each part translates.
     let list = wanted.iter().take(3).rev().fold(String::new(), |rest, w| if rest.is_empty() { w.to_string() } else { format!("{w} or {rest}") });
     issues.push(issue(Severity::Info, "wikidata_kind", "Tags unlike its Wikidata item's", format!("{id} is a kind of thing OSM tags {list}"), None));
 }

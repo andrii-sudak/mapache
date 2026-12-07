@@ -1,7 +1,3 @@
-//! A place whose name is a brand's (or whose operator or network is one
-//! of the index) but lacks some of its tags: offered with a fix that adds
-//! only the missing ones.
-
 use mapache_core::{DataSet, Prim};
 use mapache_validator::{issue, Fix, Issue, Severity};
 use serde_json::json;
@@ -9,7 +5,6 @@ use serde_json::json;
 pub const CATALOG: &[(&str, &str)] = &[("brand_tags", "Brand tags missing")];
 
 pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
-    // Real brands, on a map of real places only (ADR 0027).
     if !mapache_validator::is_enabled("brand_tags") || !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
         return;
     }

@@ -1,23 +1,10 @@
-//! Wikidata items for `wikidata=*` (and `brand:wikidata`…): found by name
-//! (`wbsearchentities`), described by id (`wbgetentities`: label,
-//! description and the Wikipedia article in a language), and the facts
-//! the validator checks against (`facts`: what kind of thing each is, where,
-//! and the OSM tags Wikidata gives its kind). Only the text searched, or
-//! the ids asked about, are sent. Everything goes through the Wikibase
-//! API: the query service (SPARQL) would take one query, but it is often
-//! rate limited hard (one request a minute during its outages).
-
 use serde_json::Value;
 
 use crate::url::encode;
 
 const API: &str = "https://www.wikidata.org/w/api.php";
-/// Items asked about in one query.
 const BATCH: usize = 50;
 
-/// An item: its id (`Q42`), label and description in the language asked
-/// (else English), and its Wikipedia article (language, title) in that
-/// language, else in English.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub id: String,
@@ -27,13 +14,11 @@ pub struct Item {
 }
 
 impl Item {
-    /// The `wikipedia` tag's value for its article (`es:Título`).
     pub fn wikipedia_tag(&self) -> Option<String> {
         self.wikipedia.as_ref().map(|(l, t)| format!("{l}:{t}"))
     }
 }
 
-/// Is this a Wikidata item id (`Q` and digits)?
 pub fn is_item_id(s: &str) -> bool {
     s.len() > 1 && s.starts_with('Q') && s[1..].chars().all(|c| c.is_ascii_digit()) && !s[1..].starts_with('0')
 }
@@ -42,7 +27,6 @@ fn get(url: &str) -> Result<Value, String> {
     crate::http::get_json(url, "Wikidata")
 }
 
-/// Items whose label or alias matches `text`, best first.
 pub fn search(text: &str, lang: &str, n: usize) -> Result<Vec<Item>, String> {
     let url = format!("{API}?action=wbsearchentities&type=item&format=json&limit={n}&search={}&language={}&uselang={}", encode(text), encode(lang), encode(lang));
     Ok(parse_search(&get(&url)?))
@@ -64,7 +48,6 @@ pub fn parse_search(v: &Value) -> Vec<Item> {
         .collect()
 }
 
-/// An item described in `lang` (else English).
 pub fn item(id: &str, lang: &str) -> Result<Item, String> {
     if !is_item_id(id) {
         return Err(format!("not a Wikidata item: {id}"));
@@ -87,25 +70,16 @@ pub fn parse_item(v: &Value, id: &str, lang: &str) -> Result<Item, String> {
     Ok(Item { id: id.to_string(), label: text("labels"), description: text("descriptions"), wikipedia: wiki(lang).or_else(|| wiki("en")) })
 }
 
-/// What the validator needs to know about an item.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
-    /// False: no such item (deleted, or never was).
     pub exists: bool,
-    /// The item it was merged into.
     pub redirect: Option<String>,
-    /// Its kinds (P31, "instance of").
     pub classes: Vec<String>,
-    /// Its coordinates (P625), (lat, lon).
     pub coords: Vec<(f64, f64)>,
-    /// OSM tags or keys Wikidata gives its kinds (P1282: "tourism=museum",
-    /// "shop"), and those of its kinds' broader kinds (P279), apart.
     pub tags: Vec<String>,
     pub broader_tags: Vec<String>,
 }
 
-/// Entities as `wbgetentities` gives them (`props`: "info|claims"…),
-/// by the id asked, 50 at a time.
 fn entities(ids: &[String], props: &str) -> Result<serde_json::Map<String, Value>, String> {
     let mut out = serde_json::Map::new();
     for chunk in ids.chunks(BATCH) {
@@ -121,8 +95,6 @@ fn entities(ids: &[String], props: &str) -> Result<serde_json::Map<String, Value
     Ok(out)
 }
 
-/// The values of an entity's statements for a property (deprecated ones
-/// left out): Wikidata's and the OSM wiki's data items alike.
 pub(crate) fn values<'a>(e: &'a Value, p: &str) -> impl Iterator<Item = &'a Value> {
     e["claims"][p].as_array().into_iter().flatten().filter(|c| c["rank"] != "deprecated").map(|c| &c["mainsnak"]["datavalue"]["value"])
 }
@@ -131,7 +103,6 @@ fn ids_of(e: &Value, p: &str) -> Vec<String> {
     values(e, p).filter_map(|v| v["id"].as_str()).filter(|i| is_item_id(i)).map(str::to_string).collect()
 }
 
-/// P1282 values as tags or keys ("Tag:amenity=bar" → "amenity=bar").
 fn osm_tags(e: &Value) -> Vec<String> {
     values(e, "P1282").filter_map(Value::as_str).map(|s| s.strip_prefix("Tag:").or_else(|| s.strip_prefix("Key:")).unwrap_or(s).to_string()).collect()
 }
@@ -144,8 +115,6 @@ fn push_new(list: &mut Vec<String>, items: impl IntoIterator<Item = String>) {
     }
 }
 
-/// The facts about these items (ids that aren't items are left out): the
-/// items, then their kinds, then their kinds' broader kinds.
 pub fn facts(ids: &[&str]) -> Result<std::collections::HashMap<String, Facts>, String> {
     let ids: Vec<String> = ids.iter().filter(|i| is_item_id(i)).map(|i| i.to_string()).collect();
     let items = entities(&ids, "info|claims")?;
@@ -162,8 +131,6 @@ pub fn facts(ids: &[&str]) -> Result<std::collections::HashMap<String, Facts>, S
     Ok(ids.iter().map(|id| (id.clone(), facts_of(items.get(id), &kinds, &broader))).collect())
 }
 
-/// One item's facts, from it (None: not in the answer), its kinds and
-/// their broader kinds.
 pub fn facts_of(item: Option<&Value>, kinds: &serde_json::Map<String, Value>, broader: &serde_json::Map<String, Value>) -> Facts {
     let Some(e) = item.filter(|e| e.get("missing").is_none()) else { return Facts::default() };
     let mut f = Facts { exists: true, ..Default::default() };

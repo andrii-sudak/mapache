@@ -1,7 +1,3 @@
-//! Validator checks for turn restrictions: incomplete or broken ones,
-//! unknown kinds, ones about turns one-way streets already rule out, and
-//! contradicting ones.
-
 use mapache_core::{DataSet, NodeIdx, Prim, RelIdx, WayIdx};
 use mapache_tools::split::is_restriction;
 use mapache_validator::{Issue, Severity};
@@ -20,7 +16,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
 }
 
-/// An issue with no fix (a restriction is fixed by hand).
 fn issue(severity: Severity, code: &'static str, message: &str, detail: String, prims: Vec<Prim>) -> Issue {
     mapache_validator::issue(severity, code, message, detail, prims, None)
 }
@@ -29,11 +24,9 @@ fn ways(ds: &DataSet, r: RelIdx, role: &str) -> Vec<WayIdx> {
     ds.way_members(r, role)
 }
 
-/// Everything wrong with restriction `r`.
 pub fn restriction_issues(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
     let rp = Prim::Relation(r);
     let rel = ds.relation(r);
-    // Members not downloaded: nothing to say yet.
     if !ds.missing_members(r).is_empty() {
         return;
     }
@@ -61,7 +54,6 @@ pub fn restriction_issues(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
         None if !partial => out.push(issue(Severity::Warning, "turn_value", "Unknown kind of turn restriction", "no restriction tag".into(), vec![rp])),
         _ => {}
     }
-    // The rest is about restrictions via a node.
     let [Prim::Node(n)] = vias[..] else { return };
     let ends_at = |w: WayIdx| {
         let ns = &ds.way(w).nodes;
@@ -90,14 +82,12 @@ fn pointless_or_conflicting(ds: &DataSet, r: RelIdx, n: NodeIdx, out: &mut Vec<I
         return;
     }
     let rp = Prim::Relation(r);
-    // Every way it could mean: can that turn happen at all?
     if me.rule == Rule::No {
         let possible = a.arms.iter().filter(|f| me.from.contains(&f.way) && f.enter).any(|_| a.arms.iter().any(|t| me.to.contains(&t.way) && t.exit));
         if !possible {
             out.push(issue(Severity::Warning, "turn_pointless", "Restriction on a turn one-way streets rule out", me.value.clone().unwrap_or_default(), vec![rp]));
         }
     }
-    // Two "only"s, or an "only" with other restrictions from the same road.
     if me.rule == Rule::Only {
         let others: Vec<Prim> = a
             .restrictions

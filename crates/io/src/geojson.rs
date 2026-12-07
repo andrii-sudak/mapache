@@ -1,25 +1,9 @@
-//! OSM objects as GeoJSON: a FeatureCollection with one Feature per object,
-//! its tags as properties (and its id as "@id"). A node is a Point; a way a
-//! LineString, or a Polygon when it is a closed area (whether its tags make
-//! it one is the caller's: `presets::area`, as iD decides); a multipolygon a
-//! MultiPolygon (each outer ring with the inner rings inside it); another
-//! relation a GeometryCollection of its loaded members (nodes and ways).
-//!
-//! Nodes not downloaded (placeholders at 0°, 0°) have no place: they are
-//! left out, a way is written as its stretches between them (an area
-//! missing a corner is not a polygon one can know), and a multipolygon's
-//! rings through them are dropped.
-
 use mapache_core::multipolygon;
 use mapache_core::{DataSet, NodeIdx, Prim, WayIdx};
 use serde_json::{json, Map, Value};
 
-/// Whether a closed way's tags make it an area (a building, a park) and
-/// not a loop of line (a roundabout, a fence).
 pub type IsArea<'a> = &'a dyn Fn(&DataSet, WayIdx) -> bool;
 
-/// The objects as a GeoJSON FeatureCollection (objects deleted here are
-/// left out).
 pub fn features(ds: &DataSet, prims: &[Prim], is_area: IsArea) -> Value {
     let features: Vec<Value> = prims.iter().filter(|&&p| ds.is_live(p)).filter_map(|&p| feature(ds, p, is_area)).collect();
     json!({ "type": "FeatureCollection", "features": features })
@@ -31,7 +15,6 @@ fn feature(ds: &DataSet, p: Prim, is_area: IsArea) -> Option<Value> {
     Some(json!({ "type": "Feature", "id": ds.osm_id(p).to_string(), "properties": props, "geometry": geometry(ds, p, 0, is_area)? }))
 }
 
-
 fn position(ds: &DataSet, n: NodeIdx) -> Value {
     let c = ds.coord(n);
     json!([c.lon(), c.lat()])
@@ -41,8 +24,6 @@ fn ring(ds: &DataSet, nodes: &[NodeIdx]) -> Vec<Value> {
     nodes.iter().map(|&n| position(ds, n)).collect()
 }
 
-/// A polygon: closed, with a ring of three corners at least, and an area
-/// by its tags.
 fn polygon(ds: &DataSet, w: WayIdx, is_area: IsArea) -> bool {
     let nodes = &ds.way(w).nodes;
     mapache_core::is_ring(nodes) && is_area(ds, w)
@@ -54,7 +35,6 @@ fn way_geometry(ds: &DataSet, w: WayIdx, is_area: IsArea) -> Option<Value> {
         return None;
     }
     if !nodes.iter().all(|&n| ds.is_placed(n)) {
-        // The stretches of two known nodes or more, as lines.
         let lines: Vec<Value> = nodes.split(|&n| !ds.is_placed(n)).filter(|s| s.len() >= 2).map(|s| Value::Array(ring(ds, s))).collect();
         return match lines.len() {
             0 => None,
@@ -65,8 +45,6 @@ fn way_geometry(ds: &DataSet, w: WayIdx, is_area: IsArea) -> Option<Value> {
     Some(if polygon(ds, w, is_area) { json!({ "type": "Polygon", "coordinates": [ring(ds, nodes)] }) } else { json!({ "type": "LineString", "coordinates": ring(ds, nodes) }) })
 }
 
-/// `depth`: how deep in relations of relations (members of members are
-/// left out past a few levels, and cycles end there).
 fn geometry(ds: &DataSet, p: Prim, depth: usize, is_area: IsArea) -> Option<Value> {
     match p {
         Prim::Node(n) => ds.is_placed(n).then(|| json!({ "type": "Point", "coordinates": position(ds, n) })),
@@ -96,7 +74,6 @@ fn geometry(ds: &DataSet, p: Prim, depth: usize, is_area: IsArea) -> Option<Valu
 mod tests {
     use super::*;
 
-    /// The caller's rule, for these tests: buildings are areas.
     fn buildings(ds: &DataSet, w: WayIdx) -> bool {
         ds.tag(Prim::Way(w), "building").is_some()
     }
@@ -131,7 +108,6 @@ mod tests {
         assert_eq!(f["properties"]["amenity"], "bench");
         assert_eq!(f["properties"]["@id"], "n1");
         assert_eq!(f["geometry"], json!({ "type": "Point", "coordinates": [-99.0, 19.0] }));
-        // A closed building is an area; a closed road a loop of line.
         assert_eq!(geometry_of(&ds, "w10")["type"], "Polygon");
         assert_eq!(geometry_of(&ds, "w11")["type"], "LineString");
         assert_eq!(geometry_of(&ds, "w12")["coordinates"], json!([[-99.0, 19.0], [-98.9, 19.1]]));
@@ -145,7 +121,6 @@ mod tests {
 
     #[test]
     fn nodes_not_downloaded_are_left_out() {
-        // A way and a building half downloaded: node 9 is only a reference.
         let xml = r#"<osm version="0.6">
           <node id="1" lat="19.0" lon="-99.0"/>
           <node id="2" lat="19.0" lon="-98.9"/>
@@ -161,11 +136,9 @@ mod tests {
         let line = geometry_of(&ds, "w10");
         assert_eq!(line["type"], "MultiLineString");
         assert_eq!(line["coordinates"], json!([[[-99.0, 19.0], [-98.9, 19.0]], [[-98.9, 19.1], [-99.0, 19.1]]]));
-        // The building isn't a polygon one can know: its known outline.
         let b = geometry_of(&ds, "w11");
         assert_eq!(b["type"], "LineString");
         assert_eq!(b["coordinates"].as_array().unwrap().len(), 3);
-        // One known node: no geometry, no feature.
         let p = ds.find("w12".parse().unwrap()).unwrap();
         assert!(features(&ds, &[p], &buildings)["features"].as_array().unwrap().is_empty());
     }

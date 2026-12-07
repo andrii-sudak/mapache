@@ -1,23 +1,16 @@
-//! The module's actions (`analysis.*`): an area measured, and the
-//! objects of a class lacking keys.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::{ActionContext, ActionOutput};
 use mapache_editor::ActionSpec;
 use serde_json::{json, Map, Value};
 
-use crate::{all_issues, ignored_by, in_bbox, measure, Summary};
+use crate::{all_issues, in_bbox, measure, Summary};
 
 fn spec(id: &str, name: &str, desc: &str, params: &[(&str, &str, bool)]) -> ActionSpec {
     let access = if id == "analysis.export" { vec!["files".into()] } else { Vec::new() };
-    // Comparing reads an earlier export.
     let access_if = if id == "analysis.summary" { vec![("compare".into(), "files".into())] } else { Vec::new() };
-    // The summary is an answer for scripts (the Analysis tab shows it).
     ActionSpec { access, access_if, scripts_only: id == "analysis.summary", ..ActionSpec::new(id, name, "Analysis", "gauge", desc, params) }
 }
 
-/// The objects an `area` param names: "all" (default), "selection", or
-/// a box `[min_lat, min_lon, max_lat, max_lon]`.
 fn area(p: &Value, ds: &DataSet, selection: &[Prim]) -> Result<Vec<Prim>, String> {
     match p.get("area") {
         None | Some(Value::Null) => Ok(measure::all(ds)),
@@ -41,17 +34,14 @@ fn ids(ds: &DataSet, v: &[Prim]) -> Vec<String> {
     ds.id_strings(v.iter().copied())
 }
 
-/// The grid a call asks for (`measure`, `zoom`, `pack`, `class`), if it
-/// does.
 fn grid_param(p: &Value, ds: &DataSet, objects: &[Prim], packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>], cx: &ActionContext) -> Result<Option<crate::grid::Grid>, String> {
     let Some(m) = p.get("measure").and_then(Value::as_str) else { return Ok(None) };
     let measure = crate::grid::Measure::parse(m, p.get("pack").and_then(Value::as_str), p.get("class").and_then(Value::as_str), p.get("profile").and_then(Value::as_str)).ok_or_else(|| format!("unknown measure \"{m}\" (objects, problems, incomplete, unfit, untagged, age, editors, rating with pack and profile)"))?;
     let zoom = p.get("zoom").and_then(Value::as_u64).unwrap_or(16) as u8;
     let issues = if measure == crate::grid::Measure::Problems { all_issues(ds, packs) } else { Vec::new() };
-    crate::grid::grid(ds, objects, zoom, measure, packs, &issues, |i| ignored_by(ds, cx.ignored, i)).map(Some)
+    crate::grid::grid(ds, objects, zoom, measure, packs, &issues, |i| mapache_editor::is_ignored(ds, cx.ignored, i)).map(Some)
 }
 
-/// A coverage rule from its params.
 pub fn heuristic(p: &Value) -> Result<crate::coverage::Heuristic, String> {
     use crate::coverage::Heuristic as H;
     let within = |d: f64| p.get("within").and_then(Value::as_f64).unwrap_or(d);
@@ -80,8 +70,6 @@ fn grid_json(g: &crate::grid::Grid) -> Value {
     })
 }
 
-/// The grid as polygons (GeoJSON, lon/lat), a cell's measures as its
-/// properties.
 fn geojson(g: &crate::grid::Grid) -> Value {
     json!({
         "type": "FeatureCollection",
@@ -96,7 +84,6 @@ fn geojson(g: &crate::grid::Grid) -> Value {
     })
 }
 
-/// A CSV field: quoted when it needs to be.
 fn field(s: &str) -> String {
     if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
 }
@@ -110,7 +97,6 @@ fn grid_csv(g: &crate::grid::Grid) -> String {
     out
 }
 
-/// The summary's completeness as a table: a row per class and key.
 fn summary_csv(s: &Summary) -> String {
     let mut out = String::from("pack,class,label,objects,complete,completeness,key,counts,have,missing\n");
     for r in &s.profiles {
@@ -142,23 +128,14 @@ fn summary_json(ds: &DataSet, s: &Summary) -> Value {
     })
 }
 
-/// What one pack says of one object, for the objects' GeoJSON.
 #[derive(Default)]
 struct Said {
     classes: Vec<String>,
     unfit: bool,
-    /// Keys lacking or with a value that doesn't fit; optional ones
-    /// lacking in parentheses.
     keys: Vec<String>,
     levels: Vec<(String, u8, bool)>,
 }
 
-/// The objects any enabled pack says something about (a class, a key at
-/// fault, a rating), as GeoJSON: each with its tags and, per pack, its
-/// classes, whether it fits, its keys at fault and its level per profile
-/// (`@<pack>:classes`, `@<pack>:fits`, `@<pack>:keys`,
-/// `@<pack>:<profile>`, `@<pack>:<profile>:impassable`). From the
-/// summary, so the file says what the Analysis tab does.
 fn objects_geojson(ds: &DataSet, s: &Summary) -> Value {
     let mut by: std::collections::BTreeMap<Prim, std::collections::BTreeMap<&str, Said>> = Default::default();
     for c in &s.conformance.classes {
@@ -220,7 +197,6 @@ fn objects_geojson(ds: &DataSet, s: &Summary) -> Value {
     fc
 }
 
-/// Ids listed per quality element at most (the counts take in all).
 const IDS_LIMIT: usize = 1000;
 
 pub fn specs() -> Vec<ActionSpec> {
@@ -240,7 +216,7 @@ pub fn run(id: &str, p: &Value, cx: &ActionContext) -> Result<ActionOutput, Stri
     match id {
         "analysis.summary" => {
             let issues = if p.get("issues").and_then(Value::as_bool) == Some(false) { Vec::new() } else { all_issues(ds, &packs) };
-            let s = measure::summary(ds, &objects, &packs, &issues, |i| ignored_by(ds, cx.ignored, i));
+            let s = measure::summary(ds, &objects, &packs, &issues, |i| mapache_editor::is_ignored(ds, cx.ignored, i));
             let mut v = summary_json(ds, &s);
             if let Some(path) = p.get("compare").and_then(Value::as_str) {
                 let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -282,11 +258,11 @@ pub fn run(id: &str, p: &Value, cx: &ActionContext) -> Result<ActionOutput, Stri
                 }
                 ("csv", Some(g)) => grid_csv(g),
                 ("csv", None) => {
-                    let s = measure::summary(ds, &objects, &packs, &all_issues(ds, &packs), |i| ignored_by(ds, cx.ignored, i));
+                    let s = measure::summary(ds, &objects, &packs, &all_issues(ds, &packs), |i| mapache_editor::is_ignored(ds, cx.ignored, i));
                     summary_csv(&s)
                 }
                 ("json", g) => {
-                    let s = measure::summary(ds, &objects, &packs, &all_issues(ds, &packs), |i| ignored_by(ds, cx.ignored, i));
+                    let s = measure::summary(ds, &objects, &packs, &all_issues(ds, &packs), |i| mapache_editor::is_ignored(ds, cx.ignored, i));
                     let mut v = summary_json(ds, &s);
                     if let Some(g) = g {
                         v["grid"] = grid_json(g);

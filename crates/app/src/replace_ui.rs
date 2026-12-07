@@ -1,8 +1,3 @@
-//! "Find and Replace in Tags": regular expressions over tag values (of the
-//! keys a pattern matches) or over keys, in the selection or all data,
-//! narrowed by a query; what would change listed live, applied as one
-//! undo step (action `tag.replace`).
-
 use eframe::egui::{self, RichText};
 use mapache_editor::{ActionCall, Editor};
 use serde_json::{json, Value};
@@ -16,13 +11,10 @@ pub struct ReplaceWindow {
     key: String,
     find: String,
     replace: String,
-    /// Rename keys instead of changing values.
     keys: bool,
-    /// All data instead of the selection.
     all: bool,
     query: String,
     focus: bool,
-    /// The preview for (params, data generation), or why there is none.
     preview: Option<(String, u64, Result<Value, String>)>,
 }
 
@@ -37,8 +29,6 @@ impl ReplaceWindow {
         json!({ "key": self.key, "find": self.find, "replace": self.replace, "keys": self.keys, "all": self.all, "query": self.query })
     }
 
-    /// Returns the call to run when Apply is pressed, or one to select an
-    /// object of the preview.
     pub fn ui(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<ActionCall> {
         if !self.open {
             return None;
@@ -76,8 +66,6 @@ impl ReplaceWindow {
             });
             field(ui, tr("Only objects matching (optional)"), &mut self.query, "highway type:way");
 
-            // What would change: worked out again when a field or the data
-            // changes.
             let params = self.params();
             let key = params.to_string();
             let generation = editor.layer().map(|l| l.ds.generation()).unwrap_or(0);
@@ -85,8 +73,6 @@ impl ReplaceWindow {
                 let r = if self.find.is_empty() {
                     Err(String::new())
                 } else {
-                    // Checked here first: a half-typed pattern isn't news
-                    // for the status bar.
                     mapache_editor::replace::Replace::from_params(&params).and_then(|_| editor.run(&ActionCall::new("tag.replace_preview", params.clone())))
                 };
                 self.preview = Some((key, generation, r));

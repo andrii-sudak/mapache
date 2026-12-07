@@ -1,7 +1,3 @@
-//! The ontologies of the repository's `ontologies/` folder, compiled into
-//! the binary (ADR 0011): `bundled.rs` lists each file (but READMEs) with
-//! its text.
-
 use std::path::{Path, PathBuf};
 
 fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
@@ -19,13 +15,11 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn main() {
-    // Read when the script runs, not when it was compiled: a build script
-    // compiled before the repository moved would walk the old place.
-    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("../../ontologies");
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("../../packs");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     walk(&root, &root, &mut files);
-    let mut src = String::from("/// The repository's ontologies: (path in `ontologies/`, text).\npub static FILES: &[(&str, &str)] = &[\n");
+    let mut src = String::from("/// The repository's packs: (path in `packs/`, text).\npub static FILES: &[(&str, &str)] = &[\n");
     for (rel, p) in files {
         let abs = std::fs::canonicalize(&p).unwrap();
         src.push_str(&format!("    ({rel:?}, include_str!({:?})),\n", abs.to_string_lossy()));

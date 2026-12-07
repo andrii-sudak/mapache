@@ -10,6 +10,7 @@ publish.workspace = true
 mapache-core.workspace = true
 mapache-mapcss.workspace = true
 mapache-presets.workspace = true
+mapache-packs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rustc-hash.workspace = true
@@ -18,3 +19,4 @@ regex = "1"
 
 [dev-dependencies]
 mapache-core = { workspace = true, features = ["testkit"] }
+mapache-io.workspace = true

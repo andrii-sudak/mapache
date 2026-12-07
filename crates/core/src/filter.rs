@@ -1,8 +1,3 @@
-//! View filters: hide or dim objects by query (`building`, `landuse |
-//! natural`, …) to work on one thing at a time. Hidden objects are not
-//! drawn and cannot be picked; dimmed ones are drawn faded and cannot be
-//! picked either. Filters never change the data.
-
 use crate::query::Query;
 use crate::{DataSet, OsmId, Prim};
 
@@ -40,7 +35,6 @@ pub struct Filter {
     pub text: String,
     query: Query,
     pub mode: FilterMode,
-    /// Apply to everything that does NOT match ("only roads").
     pub invert: bool,
     pub enabled: bool,
 }
@@ -51,25 +45,18 @@ impl Filter {
     }
 }
 
-/// On a bridge (`bridge` other than no).
 pub fn is_bridge(ds: &DataSet, p: Prim) -> bool {
     ds.tag(p, "bridge").is_some_and(|v| v != "no")
 }
 
-/// In a tunnel of any kind (`tunnel` other than no: a culvert, a passage
-/// through a building too): it passes under something.
 pub fn is_tunnel(ds: &DataSet, p: Prim) -> bool {
     ds.tag(p, "tunnel").is_some_and(|v| v != "no")
 }
 
-/// Under the ground: in a tunnel other than a passage through a building
-/// (which is at ground level).
 pub fn is_underground(ds: &DataSet, p: Prim) -> bool {
     is_tunnel(ds, p) && ds.tag(p, "tunnel") != Some("building_passage")
 }
 
-/// What level an object is on: its `layer`, else (a way) 1 on a bridge,
-/// -1 underground ([`is_underground`]), 0 on the ground.
 pub fn level(ds: &DataSet, p: Prim) -> i32 {
     if let Some(l) = ds.layer(p) {
         return l;
@@ -89,11 +76,7 @@ pub fn level(ds: &DataSet, p: Prim) -> i32 {
 #[derive(Clone, Debug, Default)]
 pub struct FilterSet {
     pub filters: Vec<Filter>,
-    /// Levels hidden (see `level`): the underground (a metro), bridges…
     pub hidden_levels: Vec<i32>,
-    /// Show only these objects (empty: everything): a relation with its
-    /// members and their nodes, a way with its nodes, a node alone (by OSM
-    /// id, so they follow edits).
     pub only: Vec<OsmId>,
 }
 
@@ -102,8 +85,6 @@ impl FilterSet {
         !self.only.is_empty() || !self.hidden_levels.is_empty() || self.filters.iter().any(|f| f.enabled)
     }
 
-    /// Is `p` the relation `r`, one of its members (or a member of a
-    /// member relation), or a node of a member way?
     fn in_relation(ds: &DataSet, r: OsmId, p: Prim) -> bool {
         let is_r = |x: &crate::RelIdx| ds.osm_id(Prim::Relation(*x)) == r;
         let member_of = |q: Prim| ds.relations_of(q).iter().any(|x| is_r(x) || ds.relations_of(Prim::Relation(*x)).iter().any(is_r));
@@ -114,8 +95,6 @@ impl FilterSet {
         }
     }
 
-    /// Is `p` part of what object `id` shows: itself, a way's nodes, a
-    /// relation's members?
     fn shown_with(ds: &DataSet, id: OsmId, p: Prim) -> bool {
         if ds.osm_id(p) == id {
             return true;
@@ -127,7 +106,6 @@ impl FilterSet {
         }
     }
 
-    /// The strongest effect of the enabled filters on `p`.
     pub fn visibility(&self, ds: &DataSet, p: Prim) -> Visibility {
         if !self.only.is_empty() && !self.only.iter().any(|&id| Self::shown_with(ds, id, p)) {
             return Visibility::Hidden;
@@ -151,10 +129,6 @@ impl FilterSet {
         v
     }
 
-    /// Whether filter `f`'s query takes in `p`. With "only …" (inverted),
-    /// a point on a way it takes in is part of it: "Only roads" keeps a
-    /// speed bump or a fixme on a road. Not for what was edited ("Only
-    /// changes"), where each object counts by itself.
     fn matches(f: &Filter, ds: &DataSet, p: Prim) -> bool {
         if f.query.matches(ds, p) {
             return true;
@@ -163,14 +137,10 @@ impl FilterSet {
         f.invert && !f.query.asks_edits() && ds.parent_ways(n).into_iter().any(|w| f.query.matches(ds, Prim::Way(w)))
     }
 
-    /// Whether a filter shows only what was edited ("Only changes"): what
-    /// was deleted is shown too then, as a ghost.
     pub fn shows_edits(&self) -> bool {
         self.filters.iter().any(|f| f.enabled && f.invert && f.query.asks_edits())
     }
 
-    /// Whether `p` can be selected: drawn normally. A plain way vertex
-    /// follows its ways (pickable if any of them is).
     pub fn pickable(&self, ds: &DataSet, p: Prim) -> bool {
         if !self.is_active() {
             return true;
@@ -214,9 +184,8 @@ mod tests {
         f.filters.push(Filter::new("building", FilterMode::Hide, false).unwrap());
         assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Hidden);
         assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
-        // The shared vertex stays pickable through the road.
         assert!(f.pickable(&ds, Prim::Node(a)));
-        f.filters[0] = Filter::new("highway", FilterMode::Dim, true).unwrap(); // only roads
+        f.filters[0] = Filter::new("highway", FilterMode::Dim, true).unwrap();
         assert_eq!(f.visibility(&ds, Prim::Way(house)), Visibility::Dimmed);
         assert_eq!(f.visibility(&ds, Prim::Way(road)), Visibility::Normal);
         f.filters[0].enabled = false;
@@ -226,8 +195,6 @@ mod tests {
     #[test]
     fn only_roads_keeps_what_is_on_them() {
         let mut b = crate::testkit::Builder::new();
-        // A road with a speed bump and a node with a fixme on it, a
-        // footway crossing it at a crossing, a bench beside it.
         let a = b.point(0.0, 0.0);
         let bump = b.node(0.0, 0.001, &[("traffic_calming", "bump")]);
         let fixme = b.node(0.0, 0.002, &[("fixme", "check")]);
@@ -237,13 +204,12 @@ mod tests {
         let (f1, f2) = (b.point(-0.001, 0.003), b.point(0.001, 0.003));
         let path = b.way(&[f1, crossing, f2], &[("highway", "footway")]);
         let bench = b.node(0.0005, 0.001, &[("amenity", "bench")]);
-        // A house with an entrance: a tagged point on a way that isn't a road.
         let (h1, h2) = (b.point(0.002, 0.0), b.point(0.003, 0.001));
         let corner = b.node(0.002, 0.001, &[("entrance", "yes")]);
         let house = b.way(&[h1, corner, h2, h1], &[("building", "yes")]);
         let mut ds = b.done();
         let mut f = FilterSet::default();
-        f.filters.push(Filter::new("highway", FilterMode::Hide, true).unwrap()); // Only roads
+        f.filters.push(Filter::new("highway", FilterMode::Hide, true).unwrap());
         for p in [Prim::Way(road), Prim::Node(bump), Prim::Node(fixme), Prim::Node(crossing)] {
             assert_eq!(f.visibility(&ds, p), Visibility::Normal, "{p:?}");
             assert!(f.pickable(&ds, p), "{p:?}");
@@ -251,12 +217,10 @@ mod tests {
         for p in [Prim::Node(bench), Prim::Way(house), Prim::Node(corner)] {
             assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
         }
-        // Hiding paths (not "only"): the crossing stays, on the road.
         f.filters[0] = Filter::new("highway=footway", FilterMode::Hide, false).unwrap();
         assert_eq!(f.visibility(&ds, Prim::Way(path)), Visibility::Hidden);
         assert_eq!(f.visibility(&ds, Prim::Node(crossing)), Visibility::Normal);
         assert_eq!(f.visibility(&ds, Prim::Node(bump)), Visibility::Normal);
-        // Only changes: the road edited, the bump on it not: each by itself.
         let tags = ds.tags_with(Prim::Way(road), [("name", Some("Main"))]);
         ds.apply_all(vec![crate::Edit::Tags { prim: Prim::Way(road), tags }]);
         f.filters[0] = Filter::new("modified", FilterMode::Hide, true).unwrap();
@@ -284,7 +248,6 @@ mod tests {
             assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
         }
         assert!(f.pickable(&ds, Prim::Node(a)) && !f.pickable(&ds, Prim::Node(d)));
-        // A way alone: it and its nodes.
         let f = FilterSet { filters: Vec::new(), only: vec![ds.osm_id(Prim::Way(outside))], ..Default::default() };
         for p in [Prim::Way(outside), Prim::Node(c), Prim::Node(d)] {
             assert_eq!(f.visibility(&ds, p), Visibility::Normal, "{p:?}");
@@ -292,7 +255,6 @@ mod tests {
         for p in [Prim::Way(inside), Prim::Node(a), Prim::Relation(r)] {
             assert_eq!(f.visibility(&ds, p), Visibility::Hidden, "{p:?}");
         }
-        // A node alone.
         let f = FilterSet { filters: Vec::new(), only: vec![ds.osm_id(Prim::Node(a))], ..Default::default() };
         assert_eq!(f.visibility(&ds, Prim::Node(a)), Visibility::Normal);
         assert_eq!(f.visibility(&ds, Prim::Way(inside)), Visibility::Hidden);

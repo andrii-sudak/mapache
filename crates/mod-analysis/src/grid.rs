@@ -1,10 +1,3 @@
-//! Measures per map cell: slippy-map tiles at z15–z17 (about 1.2 km,
-//! 600 m and 300 m at the equator, less towards the poles), stable and
-//! the same as imagery's. An object counts in the cell of its first node
-//! (a node: where it is; a way: its first node; a relation: its first
-//! member's). Each cell keeps the objects behind its value, so a click
-//! selects them.
-
 use std::sync::Arc;
 
 use mapache_core::{BBox, DataSet, LatLon, Prim};
@@ -12,38 +5,21 @@ use mapache_mod_ontology::Compiled;
 use mapache_validator::{Issue, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// What a cell shows. Every measure reads "more is more to do": the
-/// map's darker cells are where to map next.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measure {
-    /// How many objects (where the data is dense).
     Objects,
-    /// Share of objects with an error or warning.
     Problems,
-    /// Share of the keys profiles' objects lack: one class (`pack`,
-    /// `class`), or every profile.
     Incomplete { pack: Option<String>, class: Option<String> },
-    /// Share of the objects in a pack's class that don't fit it (a
-    /// warning or an error about the class): one class, one pack's, or
-    /// every class.
     Unfit { pack: Option<String>, class: Option<String> },
-    /// Ways and relations without tags.
     Untagged,
-    /// Median days since objects were last edited.
     Age,
-    /// Distinct last editors (counted, never scored).
     Editors,
-    /// Share of the objects a pack's profile rates that it rates
-    /// [`HARD`] or worse, or can't pass.
     Rating { pack: String, profile: String },
 }
 
-/// The level from which a rating counts as hard going (OSWM's
-/// "unfavorable").
 pub const HARD: u8 = 2;
 
 impl Measure {
-    /// `rating` takes `pack` and `profile`.
     pub fn parse(s: &str, pack: Option<&str>, class: Option<&str>, profile: Option<&str>) -> Option<Measure> {
         Some(match s {
             "objects" => Measure::Objects,
@@ -58,7 +34,6 @@ impl Measure {
         })
     }
 
-    /// Shares (0–1) get fixed steps; counts and ages, steps from the data.
     pub fn is_share(&self) -> bool {
         matches!(self, Measure::Problems | Measure::Incomplete { .. } | Measure::Unfit { .. } | Measure::Rating { .. })
     }
@@ -70,12 +45,9 @@ pub struct Cell {
     pub x: u32,
     pub y: u32,
     pub bbox: BBox,
-    /// Objects counted in the cell.
     pub objects: usize,
     pub value: f64,
-    /// 0 (least) to 4 (most).
     pub step: u8,
-    /// The objects behind the value (with problems, incomplete…).
     pub behind: Vec<Prim>,
 }
 
@@ -84,23 +56,18 @@ pub struct Grid {
     pub zoom: u8,
     pub measure: Measure,
     pub cells: Vec<Cell>,
-    /// Where steps 1–4 start.
     pub breaks: [f64; 4],
 }
 
 impl Grid {
-    /// The cell holding a point.
     pub fn at(&self, p: LatLon) -> Option<&Cell> {
         let (x, y) = tile(p, self.zoom);
         self.cells.iter().find(|c| c.x == x && c.y == y)
     }
 }
 
-/// The tile holding a point at a zoom, and a tile's box (web map tiles).
 pub use mapache_core::geo::{tile_bbox, tile_of as tile};
 
-
-/// Steps 1–4 for the values: fixed fifths of a share, else quintiles.
 fn breaks(measure: &Measure, values: &mut [f64]) -> [f64; 4] {
     if measure.is_share() {
         return [0.2, 0.4, 0.6, 0.8];
@@ -117,8 +84,6 @@ fn step(b: &[f64; 4], v: f64) -> u8 {
     b.iter().filter(|&&x| v >= x).count() as u8
 }
 
-/// Profiles for `Incomplete`: (pack, class index), each with the keys
-/// that count.
 type Profiles<'a> = Vec<(&'a Arc<Compiled>, usize, Vec<String>)>;
 
 fn profiles<'a>(measure: &Measure, packs: &'a [Arc<Compiled>]) -> Result<Profiles<'a>, String> {
@@ -150,25 +115,21 @@ fn profiles<'a>(measure: &Measure, packs: &'a [Arc<Compiled>]) -> Result<Profile
 
 use mapache_core::timestamp::now;
 
-/// Whether an object is in a class of the pack (`class`: that one) and
-/// doesn't fit it: a warning or an error about the class.
 fn unfit(ds: &DataSet, p: Prim, c: &Compiled, class: Option<&str>, lang: &str) -> Option<bool> {
     let (classes, found) = mapache_mod_ontology::checks::evaluate(c, ds, p, lang);
     let best: Vec<usize> = classes.best.into_iter().filter(|&i| class.is_none_or(|k| c.classes[i].id == k)).collect();
     if best.is_empty() {
         return None;
     }
-    Some(found.iter().any(|f| f.severity != Severity::Info && best.contains(&f.class)))
+    Some(found.iter().any(|f| f.severity != Severity::Info && f.class.is_some_and(|i| best.contains(&i))))
 }
 
-/// The pack and the index of its profile.
 fn rated_by<'a>(packs: &'a [Arc<Compiled>], pack: &str, profile: &str) -> Option<(&'a Arc<Compiled>, usize)> {
     let c = packs.iter().find(|c| c.id() == pack)?;
     let i = c.assessment.as_ref()?.profiles.iter().position(|x| x.id == profile)?;
     Some((c, i))
 }
 
-/// One cell's value and the objects behind it (None: nothing to say).
 #[allow(clippy::too_many_arguments)]
 fn measure_cell(ds: &DataSet, objs: &[Prim], measure: &Measure, profiles: &Profiles, packs: &[Arc<Compiled>], problems: &FxHashSet<Prim>, now: i64) -> Option<(f64, Vec<Prim>)> {
     if objs.is_empty() {
@@ -260,7 +221,6 @@ fn problem_set(issues: &[Issue], ignored: &impl Fn(&Issue) -> bool) -> FxHashSet
     issues.iter().filter(|i| i.severity != Severity::Info && !ignored(i)).flat_map(|i| i.prims.iter().copied()).collect()
 }
 
-/// Cells from values per tile, with steps.
 fn assemble(zoom: u8, measure: Measure, members: &FxHashMap<(u32, u32), Vec<Prim>>, values: &FxHashMap<(u32, u32), (f64, Vec<Prim>)>) -> Grid {
     let mut cells: Vec<Cell> = values
         .iter()
@@ -275,8 +235,6 @@ fn assemble(zoom: u8, measure: Measure, members: &FxHashMap<(u32, u32), Vec<Prim
     Grid { zoom, measure, cells, breaks: b }
 }
 
-/// The grid of `objects` for a measure. `issues` (the whole data's) are
-/// read for `Problems`; those `ignored` don't count.
 pub fn grid(ds: &DataSet, objects: &[Prim], zoom: u8, measure: Measure, packs: &[Arc<Compiled>], issues: &[Issue], ignored: impl Fn(&Issue) -> bool) -> Result<Grid, String> {
     if !(15..=17).contains(&zoom) {
         return Err("zoom is 15, 16 or 17".into());
@@ -294,8 +252,6 @@ pub fn grid(ds: &DataSet, objects: &[Prim], zoom: u8, measure: Measure, packs: &
     Ok(assemble(zoom, measure, &members, &values))
 }
 
-/// Where a grid's objects come from, so it can follow the data: all of
-/// it, a box, some objects, or what lies inside an area (a boundary).
 #[derive(Clone, Debug)]
 pub enum Area {
     All,
@@ -316,8 +272,6 @@ impl Area {
     }
 }
 
-/// What an object looks like to the measures: its tags and where its
-/// shape is. Changes when it is edited.
 fn fingerprint(ds: &DataSet, p: Prim) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = rustc_hash::FxHasher::default();
@@ -341,10 +295,6 @@ fn fingerprint(ds: &DataSet, p: Prim) -> u64 {
     h.finish()
 }
 
-/// A grid that follows edits: after one, only the cells holding objects
-/// that changed (where they were and where they are) are measured again
-/// Finding them costs a fingerprint per object;
-/// measuring, only the changed cells.
 pub struct LiveGrid {
     pub zoom: u8,
     pub measure: Measure,
@@ -352,12 +302,9 @@ pub struct LiveGrid {
     prints: FxHashMap<Prim, (u64, (u32, u32))>,
     members: FxHashMap<(u32, u32), Vec<Prim>>,
     values: FxHashMap<(u32, u32), (f64, Vec<Prim>)>,
-    /// The issues the `Problems` measure reads, kept up to date for the
-    /// objects that change.
     issues: Vec<Issue>,
     generation: u64,
     snapshot: Arc<Grid>,
-    /// Cells measured again by the last update.
     pub last_dirty: usize,
 }
 
@@ -387,7 +334,6 @@ impl LiveGrid {
         self.snapshot.clone()
     }
 
-    /// Follow the data: true when cells changed.
     pub fn update(&mut self, ds: &DataSet, packs: &[Arc<Compiled>], ignored: impl Fn(&Issue) -> bool) -> Result<bool, String> {
         if ds.generation() == self.generation {
             return Ok(false);
@@ -417,7 +363,6 @@ impl LiveGrid {
                 }
             }
         }
-        // Gone (deleted, or out of the area).
         let gone: Vec<Prim> = self.prints.keys().copied().filter(|p| !seen.contains(p)).collect();
         for p in &gone {
             if let Some((_, cell)) = self.prints.remove(p) {
@@ -432,8 +377,6 @@ impl LiveGrid {
             return Ok(false);
         }
         if self.measure == Measure::Problems {
-            // The changed objects' issues again; others touching them too
-            // (a crossing with a way that didn't change).
             let touched: FxHashSet<Prim> = changed.iter().chain(&gone).copied().collect();
             let mut out = Vec::new();
             for i in std::mem::take(&mut self.issues) {
@@ -480,7 +423,6 @@ mod tests {
 
     #[test]
     fn tiles() {
-        // Madrid's Puerta del Sol at z16.
         let (x, y) = tile(LatLon::from_degrees(40.4168, -3.7038), 16);
         assert_eq!((x, y), (32093, 24711), "as the standard formula gives");
         let b = tile_bbox(16, x, y);
@@ -526,7 +468,6 @@ mod tests {
             let t = ds.make_tags(tags.iter().copied());
             Prim::Node(ds.load_node(Meta { id, timestamp: 1_600_000_000, ..Default::default() }, t, LatLon::from_degrees(lat, lon)))
         };
-        // Two cells: one with three shops (one without a name), one with one.
         let a = node(&mut ds, 40.4168, -3.7038, &[("shop", "bakery"), ("name", "A")]);
         let b = node(&mut ds, 40.4169, -3.7037, &[("shop", "bakery")]);
         let _c = node(&mut ds, 40.4167, -3.7039, &[("shop", "bakery"), ("name", "C")]);
@@ -546,7 +487,6 @@ mod tests {
         let issue = mapache_validator::issue(Severity::Warning, "x", &String::new(), String::new(), vec![a], None);
         let g = grid(&ds, &objs, 16, Measure::Problems, &[], &[issue], |_| false).unwrap();
         assert_eq!(g.at(LatLon::from_degrees(40.4168, -3.7038)).unwrap().behind, vec![a]);
-        // A required name: the shops without one don't fit.
         let strict = mapache_mod_ontology::Pack::parse(r#"{"format":"mapache-ontology/1","id":"s","name":"S","classes":[{"id":"shop","match":["shop"],"properties":{"name":{"need":"required"}}}]}"#).unwrap();
         let strict = [Arc::new(Compiled::new(strict))];
         let g = grid(&ds, &objs, 16, Measure::Unfit { pack: None, class: None }, &strict, &[], |_| false).unwrap();
@@ -575,7 +515,6 @@ mod tests {
         let mut g = LiveGrid::new(&ds, Area::All, 16, Measure::Incomplete { pack: None, class: None }, &packs, Vec::new(), |_| false).unwrap();
         assert!(g.grid().cells.iter().all(|c| c.value == 1.0));
         assert!(!g.update(&ds, &packs, |_| false).unwrap(), "nothing changed");
-        // Name one shop: only its cell is measured again.
         let tags = ds.tags_with(a, &[("name", Some("Pan"))]);
         let mut cmd = Command::new("name");
         cmd.push(Edit::Tags { prim: a, tags });
@@ -584,7 +523,6 @@ mod tests {
         assert_eq!(g.last_dirty, 1);
         let here = g.grid().at(LatLon::from_degrees(40.4168, -3.7038)).unwrap().clone();
         assert_eq!((here.value, here.behind.len()), (0.0, 0));
-        // Problems follow edits too: an untagged way, then tagged.
         let n1 = node(&mut ds, 3, 40.42, -3.70, &[]);
         let n2 = node(&mut ds, 4, 40.4201, -3.70, &[]);
         let Prim::Node(i1) = n1 else { unreachable!() };

@@ -1,21 +1,3 @@
-//! Analysis module (opt-in, read-only): how good the loaded data is, for
-//! a mapper finding what to map next. It counts the validator's issues,
-//! measures how complete objects are against the enabled ontology packs'
-//! classes (its profiles: it needs the ontology module), and how old
-//! the data is and how many people edited it. It never writes and
-//! never makes checks of its own (ADR 0013).
-//!
-//! Where things are: measures of an area (`measure`: objects, issues by
-//! code minus ignored, completeness per pack class with required and
-//! expected keys, untagged, age, editors); `analysis.*` actions
-//! (`actions`); a measure compared with an earlier export (`compare`); a grid of one measure per tile z15–z17 that follows edits
-//! by object fingerprints (`grid`: `LiveGrid`; drawn by
-//! `MapView::draw_grid`); export to JSON, CSV, GeoJSON; coverage gaps by
-//! rules and against reference layers (`coverage`,
-//! `ActionContext::references`; outlined by `MapView::draw_gaps`). The
-//! app's Analysis tab is `analysis_ui.rs`; profiles are packs' classes
-//! (the catalog's `analysis-basics`).
-
 pub mod actions;
 pub mod compare;
 pub mod coverage;
@@ -31,14 +13,10 @@ pub use measure::{Summary, objects as measured};
 
 pub struct Analysis;
 
-/// The objects in a box, as the ontology's spatial rules see it
-/// (`spatial::around`), counted as measures count objects.
 pub fn in_bbox(ds: &DataSet, b: &BBox) -> Vec<Prim> {
     measure::objects(ds, mapache_mod_ontology::spatial::around(ds, b).into_iter())
 }
 
-/// Whether an object can bound an area: a closed way, or a multipolygon
-/// or boundary relation.
 pub fn is_area(ds: &DataSet, p: Prim) -> bool {
     match p {
         Prim::Way(w) => ds.way(w).is_ring(),
@@ -47,10 +25,6 @@ pub fn is_area(ds: &DataSet, p: Prim) -> bool {
     }
 }
 
-/// The objects inside an area (a closed way, a multipolygon or a
-/// boundary relation): those whose place is inside it. The area itself
-/// and the ways that draw it are left out. A boundary whose ways aren't
-/// all downloaded has only the rings they close.
 pub fn inside(ds: &DataSet, area: Prim) -> Vec<Prim> {
     let Some(b) = mapache_mod_ontology::spatial::bbox(ds, area) else { return Vec::new() };
     let own: Vec<Prim> = match area {
@@ -64,14 +38,6 @@ pub fn inside(ds: &DataSet, area: Prim) -> Vec<Prim> {
         .collect()
 }
 
-/// Whether the user set an issue aside (as the Issues tab hides it).
-pub fn ignored_by(ds: &DataSet, ignored: &std::collections::BTreeSet<String>, i: &mapache_validator::Issue) -> bool {
-    !ignored.is_empty() && (ignored.contains(&mapache_editor::issue_key(ds, i, true)) || ignored.contains(&mapache_editor::issue_key(ds, i, false)))
-}
-
-/// The whole data's issues (as a check of all of it gives them), with
-/// what the packs find on every object: the validator's pack check looks
-/// only at edited objects, and the measures are of all the data.
 pub fn all_issues(ds: &DataSet, packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>]) -> Vec<mapache_validator::Issue> {
     let mut v: Vec<mapache_validator::Issue> = mapache_validator::validate(ds, mapache_validator::Scope::All).into_iter().filter(|i| !i.code.starts_with("onto_")).collect();
     let tagged = mapache_mod_ontology::report::tagged(ds, ds.prims());
@@ -106,7 +72,6 @@ mod tests {
         let b = ds.load_node(meta(2), Default::default(), LatLon::from_degrees(0.5, 2.0));
         let tags = ds.make_tags([("highway", "residential")]);
         let w = ds.load_way(meta(1), tags, vec![a, b]);
-        // A stop area of nodes only, one of them in view: it counts too.
         let t = ds.make_tags([("public_transport", "platform")]);
         let stop = ds.load_node(meta(3), t, LatLon::from_degrees(0.5, 0.5));
         let (role, t) = (ds.intern("platform"), ds.make_tags([("type", "public_transport"), ("public_transport", "stop_area")]));

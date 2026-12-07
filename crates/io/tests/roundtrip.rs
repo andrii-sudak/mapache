@@ -1,8 +1,3 @@
-//! Reading a file and saving it keeps everything, byte for byte from the
-//! second save on: ids, versions, timestamps, changesets, users and
-//! their uids, tags
-//! (with characters to escape), way nodes and relation members.
-
 use std::path::PathBuf;
 
 const OSM: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
@@ -59,7 +54,6 @@ fn saving_keeps_everything() {
     ] {
         assert!(first.contains(kept), "{kept} not in:\n{first}");
     }
-    // Read back and saved again: the same bytes.
     let again = temp("again.osm");
     std::fs::write(&again, &first).unwrap();
     assert_eq!(save(&again), first);

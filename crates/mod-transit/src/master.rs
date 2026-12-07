@@ -1,17 +1,11 @@
-//! Lines (route masters): creating one for routes, the return route of a
-//! route, the routes that could join a line.
-
 use mapache_core::{Command, DataSet, Edit, Member, Prim, RelIdx};
 
 use crate::route;
 
-/// What the routes have in common: the start of their names ("Línea 2"
-/// from "Línea 2 Oriente → Poniente" and "Línea 2 Poniente → Oriente").
 pub fn line_name(ds: &DataSet, routes: &[RelIdx]) -> Option<String> {
     let names: Vec<&str> = routes.iter().filter_map(|&r| ds.tag(Prim::Relation(r), "name")).collect();
     let first = *names.first()?;
     if names.len() == 1 {
-        // One route: its name up to the arrow or bracket of its direction.
         let cut = first.find([':', '(', '[']).or_else(|| first.find(" → ")).unwrap_or(first.len());
         let s = first[..cut].trim().to_string();
         return (!s.is_empty()).then_some(s);
@@ -20,7 +14,6 @@ pub fn line_name(ds: &DataSet, routes: &[RelIdx]) -> Option<String> {
     for n in &names[1..] {
         end = first.char_indices().zip(n.chars()).take_while(|((_, a), b)| a == b).last().map_or(0, |((i, c), _)| i + c.len_utf8()).min(end);
     }
-    // Whole words, without trailing separators.
     let mut s = &first[..end];
     if end < first.len() && !s.ends_with(' ') {
         s = s.rfind(' ').map_or("", |i| &s[..i]);
@@ -29,13 +22,11 @@ pub fn line_name(ds: &DataSet, routes: &[RelIdx]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// A value all the routes share.
 fn shared(ds: &DataSet, routes: &[RelIdx], key: &str) -> Option<String> {
     let v = ds.tag(Prim::Relation(routes[0]), key)?;
     routes.iter().all(|&r| ds.tag(Prim::Relation(r), key) == Some(v)).then(|| v.to_string())
 }
 
-/// A new line with these routes, its tags from what they share.
 pub fn create_master(ds: &mut DataSet, routes: &[RelIdx]) -> Result<(Command, RelIdx), String> {
     if routes.is_empty() {
         return Err("Select the routes of the line".into());
@@ -61,7 +52,6 @@ pub fn create_master(ds: &mut DataSet, routes: &[RelIdx]) -> Result<(Command, Re
     Ok((cmd, m))
 }
 
-/// A new route: `r` driven the other way round, in the same lines.
 pub fn create_return(ds: &mut DataSet, r: RelIdx) -> Result<(Command, RelIdx), String> {
     if ds.relation(r).members.iter().any(|m| !ds.is_live(m.prim)) {
         return Err("Download the route's members first".into());
@@ -82,8 +72,6 @@ pub fn create_return(ds: &mut DataSet, r: RelIdx) -> Result<(Command, RelIdx), S
     Ok((cmd, back))
 }
 
-/// Does a line of route `r` already have a route the other way (from and
-/// to swapped)?
 pub fn has_return(ds: &DataSet, r: RelIdx) -> bool {
     let rp = Prim::Relation(r);
     let (Some(from), Some(to)) = (ds.tag(rp, "from"), ds.tag(rp, "to")) else { return false };
@@ -92,8 +80,6 @@ pub fn has_return(ds: &DataSet, r: RelIdx) -> bool {
     })
 }
 
-/// Routes that look like they belong to line `m` but aren't in it: the
-/// same kind and ref (and network, when both have one).
 pub fn candidates(ds: &DataSet, m: RelIdx) -> Vec<RelIdx> {
     let mp = Prim::Relation(m);
     let Some(rf) = ds.tag(mp, "ref") else { return Vec::new() };

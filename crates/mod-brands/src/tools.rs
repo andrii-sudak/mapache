@@ -1,8 +1,3 @@
-//! Tool `brand_set` {id, only_missing}: the tags of an entry of the Name
-//! Suggestion Index (a brand, an operator…) on the selected places: every
-//! tag of it that differs, except those a place keeps (its own name for
-//! some operators); with `only_missing`, only the keys a place lacks.
-
 use mapache_core::{Command, DataSet, Edit, Prim};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use serde_json::Value;

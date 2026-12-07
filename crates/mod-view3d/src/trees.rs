@@ -1,14 +1,9 @@
-//! The trees layer: each `natural=tree` a low-poly tree of its height
-//! (`height`, else a usual one), its crown as wide as `diameter_crown`
-//! (else in proportion): a cone when needle-leaved, a ball otherwise.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::{Face3d, Mesh3d, Tri3d};
 
 use crate::geom::{self, metres};
 use crate::Scope;
 
-/// A tree's height when it isn't tagged (a display default).
 pub const USUAL_HEIGHT: f64 = 8.0;
 const SIDES: usize = 8;
 const TRUNK: [u8; 3] = [0x6b, 0x4f, 0x3a];
@@ -36,7 +31,6 @@ pub fn trees(ds: &DataSet, s: &Scope) -> Mesh3d {
     m
 }
 
-/// One tree's triangles, standing at `at`.
 fn tree(ds: &DataSet, p: Prim, at: [f64; 2]) -> Vec<Tri3d> {
     let tagged = ds.tag(p, "height").and_then(metres);
     let guessed = tagged.is_none();
@@ -44,7 +38,6 @@ fn tree(ds: &DataSet, p: Prim, at: [f64; 2]) -> Vec<Tri3d> {
     let needles = ds.tag(p, "leaf_type") == Some("needleleaved");
     let crown = ds.tag(p, "diameter_crown").and_then(metres).unwrap_or(h * if needles { 0.4 } else { 0.6 }).clamp(1.0, 40.0);
     let r = crown / 2.0;
-    // The crown starts this high.
     let low = if needles { h * 0.2 } else { (h - crown).max(h * 0.3) };
     let trunk = (h * 0.025).clamp(0.12, 0.6);
     let mut out = Vec::new();
@@ -54,7 +47,6 @@ fn tree(ds: &DataSet, p: Prim, at: [f64; 2]) -> Vec<Tri3d> {
         (rad * a.cos(), rad * a.sin())
     };
     let mut push = |a, b, c, color| out.push(Tri3d { p: [a, b, c], color, prim: p, face: Face3d::Plain, under: false, guessed });
-    // The trunk: four sides up to the crown.
     let corners = [(trunk, -trunk), (trunk, trunk), (-trunk, trunk), (-trunk, -trunk)];
     for k in 0..4 {
         let ((ax, ay), (bx, by)) = (corners[k], corners[(k + 1) % 4]);
@@ -62,14 +54,12 @@ fn tree(ds: &DataSet, p: Prim, at: [f64; 2]) -> Vec<Tri3d> {
         push(v(ax, ay, 0.0), v(bx, by, low), v(ax, ay, low), TRUNK);
     }
     if needles {
-        // A cone: its sides and its base.
         for k in 0..SIDES {
             let ((x0, y0), (x1, y1)) = (ring(k, r), ring(k + 1, r));
             push(v(x0, y0, low), v(x1, y1, low), v(0.0, 0.0, h), NEEDLE);
             push(v(0.0, 0.0, low), v(x1, y1, low), v(x0, y0, low), NEEDLE);
         }
     } else {
-        // A ball of rings: widest a little below its middle.
         let rings = [(0.0, 0.0), (0.2, 0.75), (0.45, 1.0), (0.75, 0.8), (1.0, 0.0)];
         let span = h - low;
         for w in rings.windows(2) {
@@ -107,7 +97,6 @@ mod tests {
         let top = |p: Prim| m.tris.iter().filter(|t| t.prim == p).flat_map(|t| t.p).map(|q| q[2]).fold(0.0f32, f32::max);
         assert!((top(tall) - 20.0).abs() < 1e-3);
         assert!((top(usual) - USUAL_HEIGHT as f32).abs() < 1e-3);
-        // Every face looks away from the tree's axis or straight up/down.
         for t in m.tris.iter().filter(|t| t.prim == usual) {
             let c = t.p.iter().fold([0.0f32; 3], |s, q| [s[0] + q[0] / 3.0, s[1] + q[1] / 3.0, s[2] + q[2] / 3.0]);
             let base = geom::local(&scope(false).frame, ds.coord(match usual {

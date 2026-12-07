@@ -1,18 +1,12 @@
-//! Changing a route: filling its gaps, extending it to a clicked way or
-//! stop, reversing it.
-
 use mapache_core::{Command, DataSet, LatLon, Member, NodeIdx, Prim, RelIdx, WayIdx};
 
 use crate::route::{self, Analysis, Role};
 use crate::routing::{self, Planner, Stretch};
 
-/// A gap: the way before it (member index, way, the node it ends at) and
-/// the way after it (member index, way, the node it starts from).
 #[derive(Clone, Copy, Debug)]
 pub struct Gap {
     pub before: (usize, WayIdx, NodeIdx),
     pub after: (usize, WayIdx, NodeIdx),
-    /// Position of the way after it in the analysis' ways.
     pub k: usize,
 }
 
@@ -42,13 +36,10 @@ fn ends(ds: &DataSet, w: WayIdx) -> (NodeIdx, NodeIdx) {
     (ns[0], *ns.last().unwrap())
 }
 
-/// Close one gap, in the planner's command.
 fn fill_one(p: &mut Planner, r: RelIdx, a: &Analysis, g: Gap) -> Result<(), String> {
     let mode = mode(p.ds(), r);
     let (bm, bw, exit) = g.before;
     let (am, aw, entry) = g.after;
-    // The route turns onto the next way in its middle: split it there and
-    // keep the piece it goes on along.
     if inner(p.ds(), aw, exit) {
         let pieces = p.split_now(aw, exit)?;
         let following = a.ways.get(g.k + 1).map(|x| x.1);
@@ -57,8 +48,6 @@ fn fill_one(p: &mut Planner, r: RelIdx, a: &Analysis, g: Gap) -> Result<(), Stri
         p.keep_piece(r, am, keep);
         return Ok(());
     }
-    // It should have turned off the previous way before its end: split
-    // that one and keep the piece up to the turn.
     let (e0, e1) = ends(p.ds(), aw);
     if let Some(turn) = [entry, e0, e1].into_iter().find(|&n| inner(p.ds(), bw, n)) {
         let pieces = p.split_now(bw, turn)?;
@@ -66,7 +55,6 @@ fn fill_one(p: &mut Planner, r: RelIdx, a: &Analysis, g: Gap) -> Result<(), Stri
         p.keep_piece(r, bm, keep);
         return Ok(());
     }
-    // Otherwise find the way between them.
     let other = if entry == e0 { e1 } else { e0 };
     let max = routing::reach(p.ds().coord(exit), p.ds().coord(entry));
     let path = routing::shortest(p.ds(), &mode, exit, &|n| n == entry, max)
@@ -83,8 +71,6 @@ fn fill_one(p: &mut Planner, r: RelIdx, a: &Analysis, g: Gap) -> Result<(), Stri
     Ok(())
 }
 
-/// Fill these gaps (positions in `gaps(a)`; None: all). Returns the
-/// command and how many were filled.
 pub fn fill_gaps(ds: &mut DataSet, r: RelIdx, which: Option<&[usize]>) -> Result<(Command, usize), String> {
     let a = route::analyze(ds, r);
     let all = gaps(&a);
@@ -116,11 +102,6 @@ pub fn fill_gaps(ds: &mut DataSet, r: RelIdx, which: Option<&[usize]>) -> Result
     Ok((cmd, filled))
 }
 
-/// Add what was clicked: a stop or platform (with the path to it from the
-/// route's end, or where it goes along the route), or a way, reached from
-/// the route's end by the shortest path and taken on towards the click.
-/// From and to (and the name made of them) follow the first and last
-/// stops unless they were written by hand.
 pub fn extend(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Result<Command, String> {
     if !ds.is_live(target) {
         return Err("Click a way, a stop or a platform".into());
@@ -143,8 +124,6 @@ pub fn extend(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Result<C
 fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Result<Command, String> {
     let a = route::analyze(ds, r);
     let mode = mode(ds, r);
-    // Where the route goes on from: its end, else around its last stop
-    // (any drivable node near it, the nearer the better).
     let starts: Vec<(NodeIdx, f64)> = match (a.chain.last(), a.stops.last().and_then(|s| route::place(ds, s.1))) {
         (Some(&end), _) => vec![(end, 0.0)],
         (None, Some(prev)) => near_nodes(ds, &mode, prev).into_iter().map(|(n, d)| (n, d * 3.0)).collect(),
@@ -160,7 +139,6 @@ fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Resu
         }
         let goals: rustc_hash::FxHashSet<NodeIdx> = near.iter().map(|x| x.0).collect();
         let Some(mut path) = routing::shortest_from(ds, &mode, &starts, &|n| goals.contains(&n), max(ds, place)) else {
-            // No path over the downloaded streets: the stop alone.
             return Ok(add_stop(ds, r, &a, target, role));
         };
         go_closer(ds, &mode, &mut path, place);
@@ -175,8 +153,6 @@ fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Resu
                 ways.extend(p.take(s)?);
             }
         }
-        // After the other stops, before the ways (put first: the new ways
-        // may go at the very end).
         p.insert_member(r, first_way, m);
         p.insert(r, last_way, &ways);
         return Ok(p.finish());
@@ -191,7 +167,6 @@ fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Resu
     let last = a.ways.last().map(|w| w.0);
     let mut p = Planner::new(ds, "Extend route");
     if starts.is_empty() {
-        // The first way.
         p.insert(r, None, &[w]);
         return Ok(p.finish());
     }
@@ -201,7 +176,6 @@ fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Resu
         Some(s) => *s.nodes.last().unwrap(),
         None => starts.iter().map(|s| s.0).find(|n| p.ds().way(w).nodes.contains(n)).ok_or("No path to there over the downloaded streets")?,
     };
-    // Along the clicked way, from where the path meets it towards the click.
     let ns = p.ds().way(w).nodes.clone();
     let iy = ns.iter().position(|&n| n == reached).unwrap_or(0);
     let ic = (0..ns.len()).min_by(|&i, &j| route::dist_m(p.ds().coord(ns[i]), at).total_cmp(&route::dist_m(p.ds().coord(ns[j]), at))).unwrap_or(0);
@@ -226,12 +200,6 @@ fn extend_members(ds: &mut DataSet, r: RelIdx, target: Prim, at: LatLon) -> Resu
     Ok(p.finish())
 }
 
-/// Take the route through way `w` between the two stops around the
-/// click: onto the way before the click, along it past the click, and back
-/// to the route before the next stop, by the shortest such path; what it
-/// drove in between is dropped (its ways split where the route now leaves
-/// and rejoins them). None: the click is past the last stop (or the route
-/// has no ways yet): it extends the route instead.
 fn detour(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayIdx, at: LatLon) -> Option<Result<Command, String>> {
     if a.ways.is_empty() || !a.gaps.is_empty() || ds.way(w).is_closed() {
         return None;
@@ -243,8 +211,6 @@ fn detour(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayIdx, at: 
     let last = chain.len() - 1;
     let next = match stops.iter().copied().filter(|&p| p > pc).min() {
         Some(p) => p,
-        // Nearest the route's end, at a stop: a detour if the click is
-        // beside the last stretch, not ahead of it.
         None if pc == last && stops.contains(&last) && !ahead(ds, chain, at) => last,
         None => return None,
     };
@@ -252,8 +218,6 @@ fn detour(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayIdx, at: 
     Some(detour_between(ds, r, a, mode, w, at, (prev, pc, next)))
 }
 
-/// Is `at` ahead of the route's end (past it, in the sense it was going
-/// over its last 50 m)?
 fn ahead(ds: &DataSet, chain: &[NodeIdx], at: LatLon) -> bool {
     let end = ds.coord(*chain.last().unwrap()).project();
     let mut back = end;
@@ -269,19 +233,13 @@ fn ahead(ds: &DataSet, chain: &[NodeIdx], at: LatLon) -> bool {
     (c.x - end.x) * (end.x - back.x) + (c.y - end.y) * (end.y - back.y) > 0.0
 }
 
-/// The detour through `w`, leaving the route between `prev` and the
-/// click's place `pc` and coming back between there and `next`
-/// (positions in the chain).
 fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayIdx, at: LatLon, (prev, pc, next): (usize, usize, usize)) -> Result<Command, String> {
     let chain = &a.chain;
-    // Leaving or rejoining inside a roundabout keeps it whole.
     let ok = vec![true; chain.len()];
     let ns = ds.way(w).nodes.clone();
-    // The stretch of the way clicked (between nodes k and k + 1).
     let seg = |k: usize| mapache_core::plane::segment_distance(at.project().xy(), ds.coord(ns[k]).project().xy(), ds.coord(ns[k + 1]).project().xy());
     let k = (0..ns.len().saturating_sub(1)).min_by(|&p, &q| seg(p).total_cmp(&seg(q))).ok_or("Click a street")?;
     let len = |ds: &DataSet, path: &[Stretch]| path.iter().map(|s| mapache_core::measure::path_length(ds, &s.nodes)).sum::<f64>();
-    // Way nodes in travel order from the click, each with how far it is.
     let from_click = |ds: &DataSet, idx: Vec<usize>| -> Vec<(usize, f64)> {
         let mut m = route::dist_m(ds.coord(ns[idx[0]]), at);
         idx.iter().enumerate().map(|(k, &x)| {
@@ -291,11 +249,8 @@ fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayI
             (x, m)
         }).collect()
     };
-    // Paths never go along the route: they leave it between the stop
-    // before and the click, and come back between there and the next stop.
     let on_route: rustc_hash::FxHashSet<NodeIdx> = chain.iter().copied().collect();
     let leave: rustc_hash::FxHashSet<NodeIdx> = (prev..=pc).filter(|&x| ok[x]).map(|x| chain[x]).collect();
-    // (cost, path onto the way, chain position left, way nodes, path back, chain position rejoined)
     let mut best: Option<(f64, Vec<Stretch>, usize, Vec<NodeIdx>, Vec<Stretch>, usize)> = None;
     for forward in [true, false] {
         if !route::can_drive(ds, w, mode, forward) {
@@ -303,7 +258,6 @@ fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayI
         }
         let (before, after) = if forward { ((0..=k).rev().collect(), (k + 1..ns.len()).collect()) } else { ((k + 1..ns.len()).collect(), (0..=k).rev().collect()) };
         let (before, after) = (from_click(ds, before), from_click(ds, after));
-        // Onto the way before the click: searched back from it.
         let ends: Vec<(NodeIdx, f64)> = before.iter().map(|&(x, m)| (ns[x], m)).collect();
         let Some(mut path_in) = routing::shortest_to(ds, mode, &ends, &|n| leave.contains(&n), &|n| on_route.contains(&n), 5_000.0) else { continue };
         while path_in.last().is_some_and(|s| s.way == w) {
@@ -318,7 +272,6 @@ fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayI
         };
         let Some(i) = (prev..=pc).find(|&x| ok[x] && chain[x] == left) else { continue };
         let Some(&(ie, in_m)) = before.iter().find(|&&(x, _)| ns[x] == e_in) else { continue };
-        // Back to the route after the click, before the next stop.
         let lo = pc.max(i + 1);
         if lo > next {
             continue;
@@ -352,8 +305,6 @@ fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayI
             ways.extend(p.take(s)?);
         }
     }
-    // The route's ways between where it now leaves and rejoins go; the
-    // ways it leaves or rejoins in their middle are split there.
     let (ci, cj) = (chain[i], chain[j]);
     let mut drop: rustc_hash::FxHashSet<WayIdx> = rustc_hash::FxHashSet::default();
     let (mut after, mut before): (Option<WayIdx>, Option<WayIdx>) = (None, None);
@@ -404,8 +355,6 @@ fn detour_between(ds: &mut DataSet, r: RelIdx, a: &Analysis, mode: &str, w: WayI
     Ok(p.finish())
 }
 
-/// Nodes of ways the route's vehicles can use near a stop, nearest first,
-/// with how far they are: up to 20 m further than the nearest one.
 pub fn near_nodes(ds: &DataSet, mode: &str, at: LatLon) -> Vec<(NodeIdx, f64)> {
     for radius in [60.0, 250.0] {
         let b = mapache_core::geodesy::Flat::bbox_around(at, radius);
@@ -426,7 +375,6 @@ pub fn near_nodes(ds: &DataSet, mode: &str, at: LatLon) -> Vec<(NodeIdx, f64)> {
     Vec::new()
 }
 
-/// Is a stop beside the route somewhere before its end (or right at it)?
 fn along_route(ds: &DataSet, chain: &[NodeIdx], at: LatLon, near: &[(NodeIdx, f64)]) -> bool {
     let Some((i, dc)) = route::nearest_node(ds, chain, 0, at) else {
         return false;
@@ -439,8 +387,6 @@ fn along_route(ds: &DataSet, chain: &[NodeIdx], at: LatLon, near: &[(NodeIdx, f6
     }
 }
 
-/// Drive on from the path's end while that comes nearer to `at` (the goal
-/// was any node near a stop; end at the nearest).
 fn go_closer(ds: &DataSet, mode: &str, path: &mut Vec<Stretch>, at: LatLon) {
     let Some(mut cur) = path.last().and_then(|s| s.nodes.last().copied()) else { return };
     let dist = |n: NodeIdx| route::dist_m(ds.coord(n), at);
@@ -472,8 +418,6 @@ fn go_closer(ds: &DataSet, mode: &str, path: &mut Vec<Stretch>, at: LatLon) {
     }
 }
 
-/// The names of the stops at a route's ends: the first stop or platform
-/// with a name, and the last (when it is another stop).
 fn end_names(ds: &DataSet, members: &[Member]) -> (Option<String>, Option<String>) {
     let mut names: Vec<&str> = Vec::new();
     for m in members {
@@ -491,8 +435,6 @@ fn end_names(ds: &DataSet, members: &[Member]) -> (Option<String>, Option<String
     (from, to)
 }
 
-/// A route's name by the PTv2 convention: "Bus 7: From → To" (just
-/// "Bus 7" until it has both ends).
 pub fn route_name(vehicle: &str, r#ref: Option<&str>, from: Option<&str>, to: Option<&str>) -> String {
     let word = match vehicle {
         "bus" => "Bus",
@@ -519,10 +461,6 @@ pub fn route_name(vehicle: &str, r#ref: Option<&str>, from: Option<&str>, to: Op
     }
 }
 
-/// Route `r`'s tags once its members go from `old` to `new`: from and to
-/// follow the end stops where they were empty or the old end stops' names,
-/// the name where it was the name these made (or empty, once both ends
-/// are known). None: no change.
 pub fn named(ds: &mut DataSet, r: RelIdx, old: &[Member], new: &[Member]) -> Option<mapache_core::Tags> {
     let rp = Prim::Relation(r);
     let (old_from, old_to) = end_names(ds, old);
@@ -545,14 +483,11 @@ pub fn named(ds: &mut DataSet, r: RelIdx, old: &[Member], new: &[Member]) -> Opt
     Some(ds.tags_with(rp, &[("from", from2.as_deref()), ("to", to2.as_deref()), ("name", name2.as_deref())]))
 }
 
-/// A stop or platform, put among the others by where it is along the
-/// route (before the ways when the route has none yet).
 fn add_stop(ds: &mut DataSet, r: RelIdx, a: &Analysis, p: Prim, role: &str) -> Command {
     let members = ds.relation(r).members.clone();
     let first_way = a.ways.first().map(|w| w.0);
     let pos = |q: Prim| route::position_along(ds, &a.chain, q);
     let mine = pos(p);
-    // Before the first stop further along; else after the last stop.
     let before = if a.chain.is_empty() {
         None
     } else {
@@ -565,9 +500,6 @@ fn add_stop(ds: &mut DataSet, r: RelIdx, a: &Analysis, p: Prim, role: &str) -> C
     planner.finish()
 }
 
-/// The route the other way round: stops (each stop with its platform)
-/// and ways in reverse order, from and to swapped (and in the name),
-/// boarding-only and alighting-only swapped.
 pub fn reverse(ds: &mut DataSet, r: RelIdx) -> Result<Command, String> {
     let (members, tags) = reversed(ds, r)?;
     let mut cmd = Command::new("Reverse route");
@@ -577,7 +509,6 @@ pub fn reverse(ds: &mut DataSet, r: RelIdx) -> Result<Command, String> {
     Ok(cmd)
 }
 
-/// The members and tags of route `r` driven the other way round.
 pub fn reversed(ds: &mut DataSet, r: RelIdx) -> Result<(Vec<Member>, Vec<(String, String)>), String> {
     let a = route::analyze(ds, r);
     if a.ways.is_empty() && a.stops.is_empty() {
@@ -618,9 +549,6 @@ pub fn reversed(ds: &mut DataSet, r: RelIdx) -> Result<(Vec<Member>, Vec<(String
     Ok((out, tags))
 }
 
-/// A route's name for the other direction: from and to swapped where the
-/// name has them ("Bus 1: A → B"), else the ends around its arrow
-/// ("Línea 2 Oriente → Poniente", "Línea 8 (A → B C)").
 pub fn swap_name(name: &str, from: Option<&str>, to: Option<&str>) -> String {
     if let (Some(f), Some(t)) = (from, to) {
         if let Some(i) = name.find(f) {
@@ -632,14 +560,10 @@ pub fn swap_name(name: &str, from: Option<&str>, to: Option<&str>) -> String {
     for arrow in [" → ", " -> ", " => ", " ⇒ ", " ↔ "] {
         let Some(at) = name.find(arrow) else { continue };
         let (left, right) = (&name[..at], &name[at + arrow.len()..]);
-        // The destination runs to the end (or a closing bracket).
         let end = right.find([')', ']']).unwrap_or(right.len());
         let (dest, tail) = (&right[..end], &right[end..]);
-        // The origin: after a "(" or ":" if there is one, else as many words
-        // as the destination has.
         let start = match left.rfind(['(', ':', '[']) {
             Some(i) => {
-                // These marks are one byte; skip the spaces after them.
                 let after = &left[i + 1..];
                 i + 1 + (after.len() - after.trim_start().len())
             }

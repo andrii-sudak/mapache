@@ -1,22 +1,13 @@
-//! The catalog of ontologies: the repository's `ontologies/` folder, kept
-//! in the binary so it works offline and while the repository isn't
-//! public; when `main`'s copy can be reached, it is used instead, so
-//! ontologies change without a release (ADR 0011). Entries point to a
-//! file in that folder or to an external original (OpenSidewalks), never
-//! to a converted copy of a licence that forbids derivatives.
-
 use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::import::Format;
 use crate::pack::Text;
 
 include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
-/// The repository's `ontologies/` folder on `main`.
-pub const REMOTE: &str = "https://raw.githubusercontent.com/oxcar/mapache/main/ontologies/";
-pub const FORMAT: &str = "mapache-ontology-catalog/1";
+pub const REMOTE: &str = "https://raw.githubusercontent.com/oxcar/mapache/main/packs/";
+pub const FORMAT: &str = "mapache-pack-catalog/1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Catalog {
@@ -34,24 +25,23 @@ pub struct Entry {
     pub licence: String,
     #[serde(default)]
     pub attribution: String,
-    pub format: Format,
-    /// A path in `ontologies/`, or an address.
+    pub format: String,
     pub url: String,
-    /// A mapping file, the same way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping: Option<String>,
     pub version: String,
     #[serde(default)]
     pub homepage: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
 }
 
-/// Where the catalog in use came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
-    /// The copy built into Mapache.
     Bundled,
-    /// The repository's `main`.
     Remote,
 }
 
@@ -59,7 +49,7 @@ static CURRENT: RwLock<Option<(Arc<Catalog>, Origin)>> = RwLock::new(None);
 
 impl Catalog {
     pub fn parse(text: &str) -> Result<Catalog, String> {
-        let c: Catalog = serde_json::from_str(text).map_err(|e| format!("not an ontology catalog: {e}"))?;
+        let c: Catalog = serde_json::from_str(text).map_err(|e| format!("not a pack catalog: {e}"))?;
         if c.format != FORMAT {
             return Err(format!("catalog format \"{}\" isn't {FORMAT}", c.format));
         }
@@ -71,7 +61,6 @@ impl Catalog {
     }
 }
 
-/// A file of the built-in copy of `ontologies/`.
 pub fn bundled_file(path: &str) -> Option<&'static str> {
     FILES.iter().find(|(p, _)| *p == path).map(|(_, t)| *t)
 }
@@ -80,7 +69,6 @@ pub fn bundled() -> Catalog {
     bundled_file("catalog.json").and_then(|t| Catalog::parse(t).ok()).unwrap_or(Catalog { format: FORMAT.into(), entries: Vec::new() })
 }
 
-/// The catalog in use (the built-in one until `refresh` reaches `main`).
 pub fn current() -> (Arc<Catalog>, Origin) {
     if let Some(c) = CURRENT.read().ok().and_then(|c| c.clone()) {
         return c;
@@ -92,8 +80,6 @@ pub fn current() -> (Arc<Catalog>, Origin) {
     c
 }
 
-/// Fetch `main`'s catalog; on failure the one in use stays (the error
-/// says why).
 pub fn refresh() -> Result<Origin, String> {
     let c = Catalog::parse(&download(&format!("{REMOTE}catalog.json"))?)?;
     if let Ok(mut w) = CURRENT.write() {
@@ -102,7 +88,6 @@ pub fn refresh() -> Result<Origin, String> {
     Ok(Origin::Remote)
 }
 
-/// Where a fetch of `main`'s catalog stands.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Refresh {
     #[default]
@@ -118,8 +103,6 @@ pub fn refresh_state() -> Refresh {
     REFRESH.read().map(|r| r.clone()).unwrap_or_default()
 }
 
-/// `refresh` on a thread of its own (the app's buttons don't wait);
-/// `done` runs when it ends (to redraw).
 pub fn refresh_in_background(done: impl FnOnce() + Send + 'static) {
     if refresh_state() == Refresh::Running {
         return;
@@ -139,9 +122,6 @@ pub fn refresh_in_background(done: impl FnOnce() + Send + 'static) {
     });
 }
 
-/// A file named by an entry (`url`, `mapping`): an address is downloaded;
-/// a path is read from `main` when the catalog came from there (else, or
-/// if that fails, from the built-in copy).
 pub fn fetch(path: &str, origin: Origin) -> Result<String, String> {
     if path.starts_with("https://") || path.starts_with("http://") {
         return download(path);
@@ -151,16 +131,39 @@ pub fn fetch(path: &str, origin: Origin) -> Result<String, String> {
     {
         return Ok(t);
     }
-    bundled_file(path).map(str::to_string).ok_or_else(|| format!("no {path} in the ontologies folder"))
+    bundled_file(path).map(str::to_string).ok_or_else(|| format!("no {path} in the packs folder"))
+}
+
+pub fn native_files(e: &Entry, origin: Origin) -> Result<Vec<(String, String)>, String> {
+    match e.url.strip_suffix('/') {
+        Some(_) if e.url.starts_with("http") => e.files.iter().map(|f| download(&format!("{}{f}", e.url)).map(|t| (f.clone(), t))).collect(),
+        Some(_) => e.files.iter().map(|f| fetch(&format!("{}{f}", e.url), origin).map(|t| (f.clone(), t))).collect(),
+        None => Ok(vec![("pack.json".to_string(), fetch(&e.url, origin)?)]),
+    }
+}
+
+pub fn bundled_files(e: &Entry) -> Result<Vec<(String, String)>, String> {
+    Ok(match e.url.strip_suffix('/') {
+        Some(dir) => e.files.iter().map(|f| bundled_file(&format!("{dir}/{f}")).map(|t| (f.clone(), t.to_string())).ok_or_else(|| format!("no {dir}/{f} built in"))).collect::<Result<Vec<_>, _>>()?,
+        None => vec![("pack.json".to_string(), bundled_file(&e.url).ok_or_else(|| format!("no {} built in", e.url))?.to_string())],
+    })
+}
+
+pub fn read_bundled(e: &Entry) -> Result<crate::Pack, String> {
+    crate::folder::from_files(&bundled_files(e)?)
+}
+
+pub fn download_files(e: &Entry, base: &str) -> Result<Vec<(String, String)>, String> {
+    match e.url.strip_suffix('/') {
+        Some(dir) => e.files.iter().map(|f| download(&format!("{base}{dir}/{f}")).map(|t| (f.clone(), t))).collect(),
+        None => Ok(vec![("pack.json".to_string(), download(&format!("{base}{}", e.url))?)]),
+    }
 }
 
 pub fn download(url: &str) -> Result<String, String> {
     mapache_io::http::get_text_with(mapache_io::http::brief_agent(), url, 64 << 20, url)
 }
 
-/// Licences that let a pack be used and passed on without asking (CC0,
-/// CC BY and BY-SA, ODbL, permissive software licences). Others (no
-/// derivatives, non-commercial, unknown) are confirmed once.
 pub fn permissive(licence: &str) -> bool {
     let l = licence.trim().to_ascii_uppercase();
     if l.contains("-ND") || l.contains("-NC") || l.is_empty() {
@@ -179,9 +182,8 @@ mod tests {
         assert!(!permissive("CC-BY-ND-4.0") && !permissive("CC-BY-NC-4.0") && !permissive("") && !permissive("Proprietary"));
     }
 
-    /// Every ontology of the repository converts, fully understood.
     #[test]
-    fn repository_ontologies_convert() {
+    fn repository_packs_are_listed() {
         let c = bundled();
         assert!(!c.entries.is_empty(), "catalog.json reads");
         for e in &c.entries {
@@ -189,14 +191,20 @@ mod tests {
             if e.url.starts_with("http") {
                 continue;
             }
-            let text = bundled_file(&e.url).unwrap_or_else(|| panic!("{}: no {}", e.id, e.url));
-            let mapping = e.mapping.as_ref().map(|m| bundled_file(m).unwrap_or_else(|| panic!("{}: no {m}", e.id)));
-            let (pack, report) = crate::import::import(text, e.format, &e.id, mapping).unwrap_or_else(|err| panic!("{}: {err}", e.id));
-            assert!(report.is_empty(), "{}: {report:?}", e.id);
-            assert_eq!(pack.licence, e.licence, "{}: the catalog and the ontology agree on the licence", e.id);
-            assert_eq!(pack.version, e.version, "{}: and on the version", e.id);
+            if let Some(dir) = e.url.strip_suffix('/') {
+                let have: Vec<&str> = FILES.iter().filter_map(|(p, _)| p.strip_prefix(&format!("{dir}/"))).collect();
+                let mut listed: Vec<&str> = e.files.iter().map(String::as_str).collect();
+                listed.sort();
+                assert_eq!(listed, have, "{}: files lists the folder's", e.id);
+            } else {
+                assert!(bundled_file(&e.url).is_some(), "{}: no {}", e.id, e.url);
+            }
+            assert!(!e.default || (e.format == "native" && e.url.ends_with('/') && !e.url.starts_with("http")), "{}: a default pack is a native folder here", e.id);
+            if e.format == "native" {
+                let pack = read_bundled(e).unwrap_or_else(|err| panic!("{}: {err}", e.id));
+                assert_eq!((pack.id.as_str(), pack.licence.as_str(), pack.version.as_str()), (e.id.as_str(), e.licence.as_str(), e.version.as_str()), "the catalog and the pack agree");
+            }
         }
-        // Every folder of ontologies/ has its entry.
         for (path, _) in FILES {
             if let Some((dir, _)) = path.split_once('/') {
                 assert!(c.entries.iter().any(|e| e.url.starts_with(&format!("{dir}/"))), "{path} isn't in catalog.json");

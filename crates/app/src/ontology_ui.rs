@@ -1,17 +1,9 @@
-//! The ontology module's pieces the app shows outside its panel: a
-//! number that selects the objects behind it (the Analysis tab's, which
-//! holds the packs' conformance), a profile's level colours, and the View
-//! tab's choice of a profile to colour the map by.
-
 use eframe::egui::{self, RichText};
 use mapache_core::{DataSet, Prim};
 use mapache_editor::ActionCall;
 
 use crate::i18n::tr;
 
-/// A number that selects its objects (and shows them on hover): true
-/// when clicked. Without a frame it takes the links' colour, so it still
-/// reads as something to click.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn count(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, tip: &str, framed: bool, prims: &[Prim], ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) -> bool {
     let text = text.into();
@@ -26,9 +18,6 @@ pub(crate) fn count(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, tip: &
     r.clicked()
 }
 
-/// What the enabled packs still find on an object, per pack: its name,
-/// and the keys lacking or with a value that doesn't fit, then anything
-/// else they say ("not joined to crossing").
 pub fn expected(ds: &DataSet, p: Prim) -> Vec<(String, Vec<String>)> {
     let packs = mapache_mod_ontology::enabled();
     let lang = mapache_mod_ontology::language();
@@ -51,13 +40,10 @@ pub fn expected(ds: &DataSet, p: Prim) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// A pack's colour (`#rrggbb`), grey when it isn't one.
 pub fn colour(s: &str) -> egui::Color32 {
     crate::theme::parse_hex(s).unwrap_or(egui::Color32::from_gray(0x80))
 }
 
-/// The View tab's choice of a pack's profile to colour the map by, and
-/// its levels' legend.
 pub fn rating_picker(ui: &mut egui::Ui, rating: &mut Option<(String, String)>) {
     let packs = mapache_mod_ontology::enabled();
     let lang = mapache_mod_ontology::language();
@@ -71,7 +57,6 @@ pub fn rating_picker(ui: &mut egui::Ui, rating: &mut Option<(String, String)>) {
         *rating = None;
         return;
     }
-    // UI checks (MAPACHE_RATING=pack:profile): chosen once at start.
     static FROM_ENV: std::sync::Once = std::sync::Once::new();
     FROM_ENV.call_once(|| {
         if let Some((pk, pr)) = std::env::var("MAPACHE_RATING").ok().as_deref().and_then(|v| v.split_once(':')) {

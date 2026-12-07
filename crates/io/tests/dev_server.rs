@@ -1,6 +1,3 @@
-//! Writes to the OSM development server (never openstreetmap.org) with
-//! MAPACHE_TEST_TOKEN: `cargo test -p mapache-io --test dev_server -- --ignored`.
-
 use mapache_io::{notes, osm_auth::Server};
 
 #[test]

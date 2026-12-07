@@ -1,13 +1,3 @@
-//! How a junction's lanes connect: `type=connectivity` relations (from a
-//! way, via a node, to a way) whose `connectivity` says, for each lane
-//! coming in, the lanes it goes on to: `1:1|2:2,3`, lanes numbered from 1
-//! on the left as driven, `bw` the centre lane both ways use, `(n)` a lane
-//! reached only by changing lanes. Without one, lanes connect as usual.
-//!
-//! Tool `lanes_connect` {node, from, to, value}: sets the relation from →
-//! node → to (value null or empty: none, as usual). Checks find relations
-//! that can't be right.
-
 use mapache_core::{Command, DataSet, Edit, Member, NodeIdx, Prim, RelIdx, WayIdx};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use mapache_validator::{issue, Issue, Severity};
@@ -15,8 +5,6 @@ use serde_json::Value;
 
 use crate::tags::{self, Turns};
 
-/// A lane in a connectivity value: a number from the left, or the centre
-/// lane both ways use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LaneId {
     Bw,
@@ -24,8 +12,6 @@ pub enum LaneId {
 }
 
 impl LaneId {
-    /// Whether a road with `n` lanes this way (and a lane both ways use,
-    /// `bw`) has this lane.
     fn fits(&self, n: usize, bw: bool) -> bool {
         match self {
             LaneId::Bw => bw,
@@ -50,11 +36,8 @@ impl std::fmt::Display for LaneId {
     }
 }
 
-/// Each lane coming in, the lanes it goes on to (true: only by changing
-/// lanes).
 pub type Links = Vec<(LaneId, Vec<(LaneId, bool)>)>;
 
-/// `1:1|2:2,(3)` → links.
 pub fn parse(v: &str) -> Result<Links, String> {
     let mut out: Links = Vec::new();
     for part in v.split('|').map(str::trim).filter(|p| !p.is_empty()) {
@@ -76,7 +59,6 @@ pub fn parse(v: &str) -> Result<Links, String> {
     Ok(out)
 }
 
-/// Links → `1:1|2:2,(3)`, in lane order; lanes going nowhere left out.
 pub fn format(links: &Links) -> String {
     let mut v: Vec<&(LaneId, Vec<(LaneId, bool)>)> = links.iter().filter(|(_, t)| !t.is_empty()).collect();
     v.sort_by_key(|(f, _)| *f);
@@ -92,34 +74,22 @@ pub fn format(links: &Links) -> String {
         .join("|")
 }
 
-/// A road at a junction node, ending there.
 #[derive(Clone, Debug)]
 pub struct Arm {
     pub way: WayIdx,
-    /// The node is the way's last (the way runs toward it).
     pub ends_here: bool,
-    /// Lanes driven toward the node, and away from it.
     pub lanes_in: usize,
     pub lanes_out: usize,
-    /// It has a centre lane both ways use.
     pub bw: bool,
-    /// The arrows of the lanes coming in, left to right as driven.
     pub turns_in: Vec<Turns>,
-    /// Its lanes are tagged.
     pub tagged: bool,
-    /// Which way it leaves the junction (unit, east and north).
     pub dir: (f64, f64),
-    /// How wide it is, in lanes; where each lane coming in, going out and
-    /// its centre lane is across it, in lanes right of its middle as seen
-    /// from the junction looking along it.
     pub width: f32,
     pub x_in: Vec<f32>,
     pub x_out: Vec<f32>,
     pub x_bw: Option<f32>,
 }
 
-/// The roads ending at `n`, and how many roads go through it (those need
-/// splitting there before their lanes can be connected).
 pub fn arms(ds: &DataSet, n: NodeIdx) -> (Vec<Arm>, usize) {
     let mut arms = Vec::new();
     let mut through = 0;
@@ -136,8 +106,6 @@ pub fn arms(ds: &DataSet, n: NodeIdx) -> (Vec<Arm>, usize) {
         let l = tags::read(ds, w);
         let (din, dout) = if last { ("forward", "backward") } else { ("backward", "forward") };
         let (inward, outward) = (l.dir(din), l.dir(dout));
-        // Looking out from the junction: the way's own right, or its left
-        // when it runs toward the junction.
         let s = if last { -1.0 } else { 1.0 };
         let o = ds.coord(n).project();
         let q = ds.coord(if last { nodes[nodes.len() - 2] } else { nodes[1] }).project();
@@ -161,12 +129,10 @@ pub fn arms(ds: &DataSet, n: NodeIdx) -> (Vec<Arm>, usize) {
     (arms, through)
 }
 
-/// The connectivity relations from → via → to (via a node).
 pub fn is_connectivity(ds: &DataSet, r: RelIdx) -> bool {
     ds.tag(Prim::Relation(r), "type") == Some("connectivity")
 }
 
-/// A relation's (from, via, to) members.
 pub fn members(ds: &DataSet, r: RelIdx) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     let (mut f, mut v, mut t) = (vec![], vec![], vec![]);
     for m in &ds.relation(r).members {
@@ -180,7 +146,6 @@ pub fn members(ds: &DataSet, r: RelIdx) -> (Vec<Prim>, Vec<Prim>, Vec<Prim>) {
     (f, v, t)
 }
 
-/// The relation from `from` via node `n` to `to`, if there is one.
 pub fn find(ds: &DataSet, from: WayIdx, n: NodeIdx, to: WayIdx) -> Option<RelIdx> {
     ds.relations_of(Prim::Node(n)).iter().copied().find(|&r| {
         ds.is_live(Prim::Relation(r)) && is_connectivity(ds, r) && {
@@ -190,7 +155,6 @@ pub fn find(ds: &DataSet, from: WayIdx, n: NodeIdx, to: WayIdx) -> Option<RelIdx
     })
 }
 
-/// The links of every relation at `n`: (from, to, value).
 pub fn at(ds: &DataSet, n: NodeIdx) -> Vec<(WayIdx, WayIdx, String)> {
     ds.relations_of(Prim::Node(n))
         .iter()
@@ -205,10 +169,6 @@ pub fn at(ds: &DataSet, n: NodeIdx) -> Vec<(WayIdx, WayIdx, String)> {
         .collect()
 }
 
-/// One lane connection at a junction, placed: where the lane coming in
-/// meets the junction and which way it goes in, where the lane going out
-/// leaves it and which way it goes out ([lat, lon], unit east-north), and
-/// whether it is only by changing lanes.
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub from: [f64; 2],
@@ -218,14 +178,8 @@ pub struct Placed {
     pub optional: bool,
 }
 
-/// The connections of the relations at `n`, lane to lane, each lane's end
-/// `stop(way)` metres from the junction along its road.
 pub fn placed(ds: &DataSet, n: NodeIdx, stop: &dyn Fn(WayIdx) -> f64) -> Vec<Placed> {
-    // Metres on the ground about the junction (for drawing, a few metres
-    // out: the local scales are enough).
     let flat = mapache_core::geodesy::Flat::new(ds.coord(n));
-    // For lane `id` driven toward (or away from) the junction on `w`: the
-    // way out of the junction along it (unit), and the lane's place across.
     let lane = |w: WayIdx, toward: bool, id: LaneId| -> Option<((f64, f64), (f64, f64))> {
         let LaneId::N(i) = id else { return None };
         let nodes = &ds.way(w).nodes;
@@ -237,7 +191,6 @@ pub fn placed(ds: &DataSet, n: NodeIdx, stop: &dyn Fn(WayIdx) -> f64) -> Vec<Pla
         let [dx, dy] = flat.to_xy(ds.coord(other));
         let len = (dx * dx + dy * dy).sqrt().max(1e-9);
         let away = (dx / len, dy / len);
-        // The way runs toward the junction when it ends there.
         let run = if last { (-away.0, -away.1) } else { away };
         let right = (run.1, -run.0);
         let l = tags::read(ds, w);
@@ -266,18 +219,12 @@ pub fn placed(ds: &DataSet, n: NodeIdx, stop: &dyn Fn(WayIdx) -> f64) -> Vec<Pla
     out
 }
 
-/// The connections at `n` as lines on the map, lane to lane: from a little
-/// before the junction on the lane coming in to a little after it on the
-/// lane going out ([lat, lon] points).
 pub fn paths(ds: &DataSet, n: NodeIdx) -> Vec<Vec<[f64; 2]>> {
     let near = placed(ds, n, &|_| 5.0);
     let far = placed(ds, n, &|_| 14.0);
     near.iter().zip(far).map(|(a, b)| vec![b.from, a.from, a.to, b.to]).collect()
 }
 
-/// How a road ranks at a junction: its kind (motorway first), then its
-/// lanes, then its bus and bike lanes. The highest goes through; the
-/// others stop at its edge.
 pub fn rank(ds: &DataSet, w: WayIdx) -> (u8, usize, usize) {
     let kind = match ds.tag(Prim::Way(w), "highway").unwrap_or("") {
         "motorway" => 20,
@@ -301,31 +248,19 @@ pub fn rank(ds: &DataSet, w: WayIdx) -> (u8, usize, usize) {
     (kind, if l.tagged { l.total() } else { 0 }, extras)
 }
 
-/// The roads going through junction `n` uncut: the highest ranked, and the
-/// road it goes on as (ahead within 60°, or 90° under the same name; the
-/// one of the same name, else the straightest) when it ends there; between roads ranked the same, one that goes on
-/// straight across. Every other road stops at their edge.
 pub fn through(ds: &DataSet, n: NodeIdx) -> Vec<WayIdx> {
     let roads: Vec<WayIdx> = ds.ways_of(n).filter(|&w| crate::is_road(ds, w)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    // A link (slip road) that ends where it joins a road, not going on as
-    // another link, gives way to it whatever it ranks.
     let link = |w: WayIdx| ds.tag(Prim::Way(w), "highway").is_some_and(|h| h.ends_with("_link"));
     let joining = |w: WayIdx| link(w) && is_end(ds, w, n) && !roads.iter().any(|&o| o != w && link(o));
-    // A roundabout's ring goes through: the roads at it give way.
     let ring = |w: WayIdx| crate::is_ring(ds, w);
     let candidates: Vec<WayIdx> = if roads.iter().any(|&w| ring(w)) { roads.iter().copied().filter(|&w| ring(w)).collect() } else { roads.iter().copied().filter(|&w| !joining(w)).collect() };
     let pool = if candidates.is_empty() { &roads } else { &candidates };
-    // The highest kind of road; among those, one going on across the
-    // junction before one ending there (a T's stem doesn't cut the road
-    // it meets), then more lanes, bus and bike lanes; else the first.
-    // (Each ranked once: it reads the lanes' tags.)
     let ranks: Vec<(WayIdx, (u8, usize, usize))> = pool.iter().map(|&w| (w, rank(ds, w))).collect();
     let rank_of = |w: WayIdx| ranks.iter().find(|x| x.0 == w).map_or_else(|| rank(ds, w), |x| x.1);
     let Some(kind) = ranks.iter().map(|x| x.1.0).max() else { return vec![] };
     let groups: Vec<Vec<WayIdx>> = ranks.iter().filter(|x| x.1.0 == kind).map(|x| through_from(ds, n, pool, x.0)).collect();
     let goes_on = |g: &Vec<WayIdx>| g.len() == 2 || ds.way(g[0]).nodes.iter().filter(|&&x| x == n).count() == 1 && !is_end(ds, g[0], n);
     let key = |g: &Vec<WayIdx>| (goes_on(g), rank_of(g[0]));
-    // The first of the best (max_by_key would take the last).
     let mut best: Option<&Vec<WayIdx>> = None;
     for g in &groups {
         if best.is_none_or(|b| key(g) > key(b)) {
@@ -335,16 +270,13 @@ pub fn through(ds: &DataSet, n: NodeIdx) -> Vec<WayIdx> {
     best.cloned().unwrap_or_default()
 }
 
-/// Node `n` is an end of way `w`.
 fn is_end(ds: &DataSet, w: WayIdx, n: NodeIdx) -> bool {
     let ns = &ds.way(w).nodes;
     ns[0] == n || ns[ns.len() - 1] == n
 }
 
-/// Road `best` and the one it goes on as at `n`, if it ends there.
 fn through_from(ds: &DataSet, n: NodeIdx, roads: &[WayIdx], best: WayIdx) -> Vec<WayIdx> {
     let o = ds.coord(n).project();
-    // Each way's directions out of the junction (unit).
     let outs = |w: WayIdx| -> Vec<(f64, f64)> {
         let ns = &ds.way(w).nodes;
         (0..ns.len())
@@ -362,8 +294,6 @@ fn through_from(ds: &DataSet, n: NodeIdx, roads: &[WayIdx], best: WayIdx) -> Vec
     let mine = outs(best);
     let mut group = vec![best];
     if mine.len() == 1 {
-        // Ahead (within 60°, or 90° under the same name): the one of the
-        // same name, else the straightest.
         let d = mine[0];
         let name = ds.tag(Prim::Way(best), "name");
         if let Some((w, _)) = roads
@@ -382,9 +312,6 @@ fn through_from(ds: &DataSet, n: NodeIdx, roads: &[WayIdx], best: WayIdx) -> Vec
     group
 }
 
-/// Splits the roads going through junction `n` there, so their lanes can
-/// be connected: tool `lanes_split_junction` {node}; the node stays
-/// selected.
 pub struct SplitAtJunction;
 
 impl Tool for SplitAtJunction {
@@ -423,7 +350,6 @@ impl Tool for SplitAtJunction {
         for w in through {
             sp.split(ds, &mut cmd, w, &at);
         }
-        // The relations the roads are in get their pieces too.
         sp.finish(ds, &mut cmd);
         Ok(Output { command: cmd, select: Some(vec![Prim::Node(n)]) })
     }
@@ -462,7 +388,6 @@ impl Tool for ConnectLanes {
         let existing = find(ds, from, n, to);
         let mut cmd = Command::new("Connect lanes");
         let Some(value) = value else {
-            // None: as usual, the relation goes.
             if let Some(r) = existing {
                 cmd.push(ds.delete_edit(Prim::Relation(r)));
             }
@@ -497,8 +422,6 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("ln_conn_lanes", "Lane connectivity to lanes the roads don't have"),
 ];
 
-/// The lanes of `w` driven toward (or away from) the place it touches
-/// `via` at, and its centre lane: None when it doesn't end there.
 fn lanes_at(ds: &DataSet, w: WayIdx, via: &[NodeIdx], toward: bool) -> Option<(usize, bool)> {
     let nodes = &ds.way(w).nodes;
     let last = via.contains(&nodes[nodes.len() - 1]);
@@ -560,8 +483,6 @@ mod tests {
         assert!(parse("1:1|1:2").is_err());
     }
 
-    /// A T: way 100 (2 lanes one way) ends at node 2, where ways 200 and
-    /// 300 (two-way, 1 + 1) start.
     fn junction() -> (DataSet, NodeIdx, [WayIdx; 3]) {
         let mut ds = DataSet::new();
         let node = |ds: &mut DataSet, id, lat, lon| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
@@ -579,15 +500,10 @@ mod tests {
 
     #[test]
     fn the_main_road_goes_through() {
-        // The T: 200 and 300 (both primary, 2 lanes) go on into each other
-        // north–south; 100 (2 lanes one way) comes in from the west: ranked
-        // the same, the straight pair goes through.
         let (mut ds, j, [w1, w2, w3]) = junction();
         let mut t = through(&ds, j);
         t.sort();
         assert_eq!(t, vec![w2, w3]);
-        // The road from the west ends there (a T's stem): given a bus lane,
-        // or more lanes, it still doesn't cut the road it meets.
         let tags = ds.tags_with(Prim::Way(w1), &[("bus:lanes", Some("yes|designated"))]);
         ds.apply_all(vec![Edit::Tags { prim: Prim::Way(w1), tags }]);
         let mut t = through(&ds, j);
@@ -598,13 +514,10 @@ mod tests {
         let mut t = through(&ds, j);
         t.sort();
         assert_eq!(t, vec![w2, w3]);
-        // Going on as a road straight ahead (a crossing), it wins with them.
         let (a, b) = (ds.way(w1).nodes[0], ds.way(w1).nodes[1]);
         let east = ds.load_node(mapache_core::Meta { id: 9, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.001));
         ds.apply_all(vec![Edit::WayNodes { way: w1, nodes: vec![a, b, east] }]);
         assert_eq!(through(&ds, j), vec![w1]);
-        // A road of a higher kind wins whatever its lanes, going on as the
-        // road straight ahead (even of a lower kind).
         let tags = ds.tags_with(Prim::Way(w2), &[("highway", Some("trunk"))]);
         ds.apply_all(vec![Edit::Tags { prim: Prim::Way(w2), tags }]);
         assert_eq!(through(&ds, j), vec![w2, w3]);
@@ -612,8 +525,6 @@ mod tests {
 
     #[test]
     fn a_link_gives_way_where_it_joins() {
-        // 100 a secondary link ending where 200 and 300 (tertiary) go on
-        // into each other: they go through, the link stops at their edge.
         let (mut ds, j, [w1, w2, w3]) = junction();
         let tags = ds.tags_with(Prim::Way(w1), &[("highway", Some("secondary_link"))]);
         let mut edits = vec![Edit::Tags { prim: Prim::Way(w1), tags }];
@@ -624,8 +535,6 @@ mod tests {
         let mut t = through(&ds, j);
         t.sort();
         assert_eq!(t, vec![w2, w3]);
-        // Where links meet each other they count again: here 200, now a
-        // link too, goes on straight into 300 and they go through.
         let tags = ds.tags_with(Prim::Way(w2), &[("highway", Some("secondary_link"))]);
         ds.apply_all(vec![Edit::Tags { prim: Prim::Way(w2), tags }]);
         let mut t = through(&ds, j);
@@ -635,8 +544,6 @@ mod tests {
 
     #[test]
     fn a_roundabout_goes_through() {
-        // 200 and 300 a roundabout's ring (one lane), 100 coming in with
-        // three: the ring still goes through.
         let (mut ds, j, [w1, w2, w3]) = junction();
         let mut edits = vec![Edit::Tags { prim: Prim::Way(w1), tags: ds.tags_with(Prim::Way(w1), &[("lanes", Some("3")), ("highway", Some("trunk"))]) }];
         for w in [w2, w3] {
@@ -650,8 +557,6 @@ mod tests {
 
     #[test]
     fn a_closed_one_way_road_is_a_ring() {
-        // Untagged as a roundabout, a road closed on itself one way round
-        // goes through where a road with more lanes comes in.
         let mut ds = DataSet::new();
         let node = |ds: &mut DataSet, id, lat, lon| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
         let ring: Vec<NodeIdx> = (0..8).map(|k| {
@@ -667,7 +572,6 @@ mod tests {
         closed.push(ring[0]);
         let r = way(100, &[("highway", "residential"), ("oneway", "yes"), ("lanes", "1")], closed.clone());
         let arm = way(200, &[("highway", "residential"), ("oneway", "yes"), ("lanes", "2")], vec![far, ring[0]]);
-        // One way round said any way OSM says it; two ways round, no ring.
         let one = way(300, &[("highway", "residential"), ("oneway", "1")], closed.clone());
         let two = way(400, &[("highway", "residential"), ("oneway", "no")], closed);
         ds.finish_load();
@@ -679,7 +583,6 @@ mod tests {
     #[test]
     fn roads_through_split_at_the_junction() {
         let (mut ds, j, [w1, w2, _]) = junction();
-        // Join 100 and 200 into one way through the junction.
         let a = ds.way(w1).nodes[0];
         let b = ds.way(w2).nodes[1];
         ds.apply_all(vec![Edit::WayNodes { way: w1, nodes: vec![a, j, b] }, ds.delete_edit(Prim::Way(w2))]);
@@ -691,7 +594,6 @@ mod tests {
         ds.apply_all(out.command.edits);
         let (after, through) = arms(&ds, j);
         assert_eq!((after.len(), through), (3, 0));
-        // The route along the road has both pieces.
         assert_eq!(ds.relation(route).members.len(), 2);
     }
 
@@ -701,11 +603,8 @@ mod tests {
         let (arms, through) = arms(&ds, j);
         assert_eq!((arms.len(), through), (3, 0));
         assert_eq!((arms[0].lanes_in, arms[0].lanes_out), (2, 0));
-        // Way 100 comes from the west: it leaves the junction westward; its
-        // lanes, seen from the junction looking west, left one on the right.
         assert!(arms[0].dir.0 < -0.99);
         assert_eq!(arms[0].x_in, vec![0.5, -0.5]);
-        // Way 200 goes north: lanes out on the right looking north.
         assert!(arms[1].dir.1 > 0.99);
         assert_eq!((arms[1].x_in.clone(), arms[1].x_out.clone()), (vec![-0.5], vec![0.5]));
         let out = ConnectLanes.run(&mut ds, &[], &json!({ "node": "n2", "from": "w100", "to": "w200", "value": "1:1|2:(1)" })).unwrap();
@@ -715,9 +614,7 @@ mod tests {
         let mut issues = Vec::new();
         check(&ds, Prim::Relation(r), &mut issues);
         assert!(issues.is_empty());
-        // A lane the road out doesn't have: refused.
         assert!(ConnectLanes.run(&mut ds, &[], &json!({ "node": "n2", "from": "w100", "to": "w200", "value": "1:2" })).is_err());
-        // None: back to as usual.
         let out = ConnectLanes.run(&mut ds, &[], &json!({ "node": "n2", "from": "w100", "to": "w200", "value": null })).unwrap();
         ds.apply_all(out.command.edits);
         assert!(find(&ds, w1, j, w2).is_none());

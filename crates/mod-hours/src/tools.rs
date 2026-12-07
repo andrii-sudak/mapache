@@ -1,9 +1,3 @@
-//! Tool `hours_set`: write an opening-hours key on the selected places,
-//! from a week (`{key, week}`: Monday to Sunday then public holidays, as
-//! the panel sends it; written in one tidy form) or as text
-//! (`{key, value}`: written as given). An empty week, `null` or `""`
-//! removes the key.
-
 use mapache_core::{Command, DataSet, Edit, Prim};
 use mapache_editor::module::DayHours;
 use mapache_tools::{Category, Output, Tool, ToolInfo};
@@ -13,7 +7,6 @@ use crate::{has_hours, is_hours_key, syntax};
 
 pub struct SetHours;
 
-/// OSM's longest tag value.
 const MAX_LEN: usize = 255;
 
 impl Tool for SetHours {
@@ -73,8 +66,6 @@ impl Tool for SetHours {
     }
 }
 
-/// A week from its params: 8 days, spans within a day (or into the next),
-/// an open end allowed.
 fn week_of(w: &Value, what: &str) -> Result<syntax::Week, String> {
     let days: Vec<DayHours> = serde_json::from_value(w.clone()).map_err(|e| format!("{what}: {e}"))?;
     let week: syntax::Week = days.try_into().map_err(|d: Vec<DayHours>| format!("{what}: 8 days (Monday to Sunday, then public holidays), not {}", d.len()))?;
@@ -84,7 +75,6 @@ fn week_of(w: &Value, what: &str) -> Result<syntax::Week, String> {
     }) {
         return Err(format!("{what}: a span from {} to {} minutes", bad[0], bad[1]));
     }
-    // A comment is written between quotes: it can't hold one.
     if week.iter().filter_map(DayHours::comment).any(|c| c.contains('\u{22}') || c.trim().is_empty()) {
         return Err(format!("In {what}, a comment can't be empty or hold a \""));
     }
@@ -114,7 +104,6 @@ mod tests {
         let week = json!([open, open, open, open, open, unset, closed, closed]);
         run(&mut ds, &[a, b], json!({"key": "opening_hours", "week": week})).unwrap();
         assert_eq!(ds.tag(a, "opening_hours"), Some("Mo-Fr 09:00-14:00; Su,PH off"));
-        // Not a place that opens: left alone.
         assert_eq!(ds.tag(b, "opening_hours"), None);
         run(&mut ds, &[a], json!({"key": "opening_hours:kitchen", "value": " Mo-Fr 12:00-15:00 || \"ask\" "})).unwrap();
         assert_eq!(ds.tag(a, "opening_hours:kitchen"), Some("Mo-Fr 12:00-15:00 || \"ask\""));
@@ -134,7 +123,6 @@ mod tests {
         let summer = json!([noon, noon, noon, noon, noon, noon, noon, unset]);
         run(&mut ds, &[a], json!({"key": "opening_hours", "week": base, "seasons": [{"months": "Jul-Aug", "week": summer}]})).unwrap();
         assert_eq!(ds.tag(a, "opening_hours"), Some("Fr,Sa 18:00+; Jul,Aug Mo-Su 12:00-24:00"));
-        // The panel reads it back as weeks.
         let f = crate::inspect(&ds, &[a]).unwrap().hours.unwrap();
         assert_eq!(f.fields[0].seasons[0].months, "Jul,Aug");
         assert!(run(&mut ds, &[a], json!({"key": "opening_hours", "week": base, "seasons": [{"months": "Summer", "week": summer}]})).unwrap_err().contains("months"));

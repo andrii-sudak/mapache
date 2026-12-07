@@ -1,13 +1,3 @@
-//! The repository's docs name files that exist: a renamed or removed
-//! file leaves no reference behind in the README, `CONTRIBUTING.md` or
-//! `docs/` (the changelog is history and not checked).
-//!
-//! Checked: relative Markdown links, and code spans that read as paths
-//! of the repository (starting `crates/`, `docs/`, `.github/`,
-//! or a crate's folder and then `src/`, `tests/`…), or as a source file
-//! (`lanes_ui.rs`, found anywhere). Other file names (`settings.json` in
-//! the config folder) are the user's, not the repository's.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +5,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// Every file and folder of the repository, relative, with `/`.
 fn paths(root: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
     let mut stack = vec![root.to_path_buf()];
@@ -35,7 +24,6 @@ fn paths(root: &Path) -> HashSet<String> {
     out
 }
 
-/// `a/./b/../c` → `a/c`.
 fn normal(p: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for c in p.split('/') {
@@ -66,7 +54,6 @@ fn docs(root: &Path) -> Vec<String> {
     out
 }
 
-/// Whether a code span names a path of the repository.
 fn repo_path(t: &str, crates: &HashSet<String>) -> bool {
     if t.contains(['*', '<', ' ', '{', '$']) || t.contains("://") {
         return false;
@@ -94,13 +81,11 @@ fn docs_name_files_that_exist() {
         let text = std::fs::read_to_string(root.join(&doc)).unwrap();
         let dir = doc.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         for (n, line) in text.lines().enumerate() {
-            // Code spans.
             for (k, span) in line.split('`').enumerate() {
                 if k % 2 == 1 && repo_path(span, &crates) && !exists(span, dir) {
                     missing.push(format!("{doc}:{}: `{span}`", n + 1));
                 }
             }
-            // Relative links.
             let mut rest = line;
             while let Some(i) = rest.find("](") {
                 rest = &rest[i + 2..];
@@ -115,14 +100,10 @@ fn docs_name_files_that_exist() {
     assert!(missing.is_empty(), "docs name files that don't exist:\n{}", missing.join("\n"));
 }
 
-/// The user guide is in English (`docs/guide/`) and Spanish
-/// (`docs/guide/es/`), page for page and screenshot for screenshot: a page
-/// or picture in one language and not the other fails.
 #[test]
 fn guide_in_both_languages() {
     let root = root();
     let guide = root.join("docs/guide");
-    // Files under `dir`, relative to it, leaving out `skip`.
     fn files(dir: &Path, skip: Option<&Path>) -> Vec<String> {
         let mut out = Vec::new();
         let mut stack = vec![dir.to_path_buf()];

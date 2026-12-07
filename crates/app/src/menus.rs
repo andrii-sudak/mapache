@@ -1,21 +1,13 @@
-//! Application menus, described once and shown natively on macOS (the
-//! system menu bar, via `muda`) or as an in-window menu bar elsewhere.
-//! Every item is an action id, so menus stay in sync with the palette.
-
 use eframe::egui;
 use mapache_editor::Editor;
 use crate::i18n::tr;
 
 pub enum Entry {
-    /// `toggle`: an on/off item, shown with a check mark while on.
     Item { id: String, label: String, shortcut: Option<String>, icon: Option<String>, toggle: bool },
     Separator,
-    /// A section's title (what the items below it belong to), in
-    /// capitals, not clickable.
     Header(String),
 }
 
-/// Menu items that switch something on and off.
 pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_download_bounds", "ui.toggle_way_direction", "ui.toggle_right_angles", "ui.toggle_oneway_arrows", "ui.toggle_new_highlight", "ui.toggle_wireframe"];
 
 pub struct Menu {
@@ -23,8 +15,6 @@ pub struct Menu {
     pub entries: Vec<Entry>,
 }
 
-/// A tool's name as menus say it: in English in title case ("Join at
-/// Crossings"), as the other menus are; translated, as translated.
 fn menu_case(name: &str) -> String {
     let t = tr(name);
     if t != name {
@@ -33,8 +23,6 @@ fn menu_case(name: &str) -> String {
     title_case(name)
 }
 
-/// English title case: every word capitalized but articles,
-/// conjunctions and prepositions of four letters or less, unless first.
 fn title_case(name: &str) -> String {
     const SMALL: &[&str] = &["a", "an", "the", "and", "or", "but", "nor", "at", "by", "for", "in", "of", "on", "to", "up", "as", "via", "into", "onto", "with", "from", "over"];
     name.split(' ')
@@ -50,12 +38,7 @@ fn title_case(name: &str) -> String {
         .join(" ")
 }
 
-/// Menus show the configured shortcuts (see `keymap`); the shortcut
-/// written next to each item is only documentation of its default.
 pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
-    // The shortcut shown beside an item, and its label: with the key the
-    // keymap gives it written after it when the menu can't show that key
-    // (macOS menus bind only Cmd ones; Cmd+E shown for F).
     let shown = |id: &str, label: &str| -> (Option<String>, String) {
         let shortcut = keys.menu_accelerator(id).or_else(|| if cfg!(target_os = "macos") { None } else { keys.get(id) });
         let label = match keys.get(id) {
@@ -68,7 +51,6 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
         let (shortcut, label) = shown(id, label);
         Entry::Item { id: id.into(), label, shortcut, icon: icon.map(Into::into), toggle: TOGGLES.contains(&id) }
     };
-    // Tools in sections, each under a header.
     let mut tools = Vec::new();
     for (title, list) in editor.tool_sections() {
         if !tools.is_empty() {
@@ -120,16 +102,15 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 item("edit.undo", tr("Undo"), Some("Cmd+Z"), Some("undo-2")),
                 item("edit.redo", tr("Redo"), Some("Cmd+Shift+Z"), Some("redo-2")),
                 Entry::Separator,
-                // No native shortcuts: ⌘C/⌘V must keep working in text fields;
-                // on the map the app handles them.
                 item("app.copy", &format!("{}  ({})", tr("Copy Objects"), crate::icons::shortcut("Cmd+C")), None, Some("clipboard-copy")),
                 item("app.paste", &format!("{}  ({})", tr("Paste Objects"), crate::icons::shortcut("Cmd+V")), None, Some("clipboard-paste")),
                 item("app.paste_in_place", &format!("{}  ({})", tr("Paste at Original Position"), crate::icons::shortcut("Cmd+Alt+V")), None, Some("clipboard-paste")),
+                item("app.copy_tags", tr("Copy Tags"), Some("Cmd+Shift+C"), Some("clipboard-copy")),
+                item("app.paste_tags", tr("Paste Tags"), Some("Cmd+Shift+V"), Some("clipboard-paste")),
                 Entry::Separator,
                 item("tool.delete", tr("Delete"), None, Some("trash-2")),
                 item("app.replace_tags", tr("Find and Replace in Tags…"), Some("Cmd+Shift+F"), Some("replace")),
                 item("selection.clear", tr("Deselect All"), None, Some("x")),
-                // macOS has Settings in the app menu.
                 Entry::Separator,
                 item("app.settings", tr("Settings…"), Some("Cmd+,"), Some("settings")),
             ],
@@ -141,6 +122,8 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 Entry::Separator,
                 item("view.zoom_data", tr("Zoom to All Data"), Some("Cmd+0"), Some("maximize")),
                 item("view.zoom_selection", tr("Zoom to Selection"), Some("Cmd+E"), Some("scan")),
+                item("view.zoom_in", tr("Zoom In"), Some("Plus"), Some("zoom-in")),
+                item("view.zoom_out", tr("Zoom Out"), Some("Minus"), Some("zoom-out")),
                 item("view.zoom_area", tr("Zoom to an Area…"), None, Some("zoom-in")),
                 item("view.isolate", tr("Focus on the Selection"), None, Some("focus")),
                 Entry::Separator,
@@ -171,8 +154,6 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
     ]
 }
 
-/// In-window menu bar (Windows/Linux). Returns the clicked item id.
-/// `checked`: whether a toggle item is on.
 pub fn egui_bar(ui: &mut egui::Ui, menus: &[Menu], enabled: impl Fn(&str) -> bool, checked: impl Fn(&str) -> Option<bool>) -> Option<String> {
     let mut clicked = None;
     egui::MenuBar::new().ui(ui, |ui| {
@@ -187,7 +168,6 @@ pub fn egui_bar(ui: &mut egui::Ui, menus: &[Menu], enabled: impl Fn(&str) -> boo
                             ui.label(crate::theme::strong(title, crate::theme::size::SMALL).weak());
                         }
                         Entry::Item { id, label, shortcut, icon, toggle } => {
-                            // Toggles show a check while on, in place of their icon.
                             let icon = match (toggle, checked(id)) {
                                 (true, Some(true)) => "check",
                                 (true, _) => "",
@@ -233,9 +213,6 @@ pub mod native {
     use eframe::egui;
     use muda::{AboutMetadata, CheckMenuItem, Menu as NsMenu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
-    /// The headers (place, title) of the menu just appended to `bar`, as
-    /// macOS section headers (macOS 14 and later; before, they stay
-    /// greyed-out items).
     fn section_headers(bar: &NsMenu, headers: &[(usize, String)]) {
         use muda::ContextMenu;
         use objc2::rc::Retained;
@@ -245,8 +222,6 @@ pub mod native {
         if headers.is_empty() {
             return;
         }
-        // SAFETY: AppKit calls on the main thread (menus are built
-        // there), on the menu bar muda made and the menu it just added.
         unsafe {
             let cls = class!(NSMenuItem);
             let can: bool = msg_send![cls, respondsToSelector: sel!(sectionHeaderWithTitle:)];
@@ -268,7 +243,6 @@ pub mod native {
         }
     }
 
-    /// A plain item, or one with a check mark (toggles).
     enum Item {
         Plain(MenuItem),
         Check(CheckMenuItem),
@@ -286,11 +260,6 @@ pub mod native {
     use super::{Entry, Menu};
     use crate::i18n::tr;
 
-    /// The app's end of muda's event handler. muda keeps only the first
-    /// handler it is given (a later `set_event_handler` is ignored), so it
-    /// is set once and every menu bar built after reads from it: a new
-    /// channel per bar would leave the handler sending to a dropped one,
-    /// and the menus would flash without doing anything.
     static EVENTS: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
 
     fn events(ctx: &egui::Context) -> &'static Mutex<Receiver<String>> {
@@ -309,9 +278,6 @@ pub mod native {
         })
     }
 
-    /// The macOS menu bar. Shortcuts with Cmd are bound natively here;
-    /// single-key tool shortcuts stay in the app (a native binding would
-    /// swallow those keys while typing).
     pub struct NativeMenu {
         _menu: NsMenu,
         items: Vec<(String, Item)>,
@@ -356,8 +322,6 @@ pub mod native {
                 &PredefinedMenuItem::hide_others(Some(tr("Hide Others"))),
                 &PredefinedMenuItem::show_all(Some(tr("Show All"))),
                 &PredefinedMenuItem::separator(),
-                // The app's own, not AppKit's (which would end the app
-                // there and then): it asks about unsaved edits first.
                 &quit,
             ]);
             let _ = bar.append(&app);
@@ -369,7 +333,6 @@ pub mod native {
                     .iter()
                     .filter(|e| !matches!(e, Entry::Item { id, .. } if id == "app.settings"))
                     .collect();
-                // Drop a separator left dangling at the end.
                 let entries: Vec<&Entry> = match entries.last() {
                     Some(Entry::Separator) => entries[..entries.len() - 1].to_vec(),
                     _ => entries,
@@ -381,7 +344,6 @@ pub mod native {
                             let _ = sub.append(&PredefinedMenuItem::separator());
                         }
                         Entry::Header(title) => {
-                            // Greyed out where macOS has no section headers.
                             let _ = sub.append(&MenuItem::new(title, false, None));
                             headers.push((at, title.clone()));
                         }
@@ -423,8 +385,6 @@ pub mod native {
             self.rx.lock().map(|rx| rx.try_iter().collect()).unwrap_or_default()
         }
 
-        /// Check marks follow the real state (macOS flips a check item on
-        /// click by itself; this puts it back if the click changed nothing).
         pub fn sync_checked(&self, checked: impl Fn(&str) -> Option<bool>) {
             for (id, it) in &self.items {
                 if let (Item::Check(c), Some(on)) = (it, checked(id)) {
@@ -435,7 +395,6 @@ pub mod native {
             }
         }
 
-        /// Grey out items whose action cannot run now.
         pub fn sync_enabled(&mut self, enabled: impl Fn(&str) -> bool) {
             for (id, it) in &self.items {
                 let on = enabled(id);
@@ -456,8 +415,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// A key the menu can't show beside an item goes after its label, as
-    /// the keymap has it now, never written twice.
     #[test]
     fn a_key_the_menu_cant_show_follows_the_keymap() {
         let _turn = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
@@ -485,8 +442,6 @@ mod tests {
         }
     }
 
-    /// The 3D view (top bar, palette) only with a module that draws in 3D:
-    /// 3D view or Buildings, either one.
     #[test]
     fn three_d_only_with_a_module_that_draws_it() {
         let mut ed = Editor::new();
@@ -502,8 +457,6 @@ mod tests {
         }
     }
 
-    /// Tools in sections, each under a header: the built-in ones by
-    /// category, each module's under its name; every tool once.
     #[test]
     fn tools_in_sections_with_headers() {
         let _turn = crate::i18n::LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());

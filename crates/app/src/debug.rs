@@ -1,30 +1,3 @@
-//! Scripted runs for testing the UI without a human:
-//!
-//!   MAPACHE_ACTIONS='[{"action": "...", "params": {...}}]'  run after start
-//!   MAPACHE_ACTIONS_LATER='[...]'                            run 10 frames after those
-//!                                                            (edits on a layer already drawn)
-//!   MAPACHE_VIEW='lat,lon,meters_per_point'                  set the view
-//!   MAPACHE_HOVER_TOOL=orthogonalize                         force a tool preview
-//!   MAPACHE_PALETTE='orto'                                   open the palette
-//!   MAPACHE_RADIAL='x,y'                                     open the radial menu (once something is selected)
-//!   MAPACHE_LANE_PICK='w12:forward:0'                        pick a lane (lanes module)
-//!   MAPACHE_HOURS_PICK=31                                    pick days (hours module; bits, Monday first)
-//!   MAPACHE_CHANGE_HOVER=w12                                 point at a change's row (its before/after)
-//!   MAPACHE_TAB=issues                                       open a left-panel tab
-//!                                                            (or review, settings:keyboard…;
-//!                                                            query, with MAPACHE_QUERY typed in it and
-//!                                                            MAPACHE_QUERY_ERROR as Overpass's refusal)
-//!   MAPACHE_SCREENSHOT=/path/shot.png                        save a screenshot and quit
-//!   MAPACHE_SHOT_FRAMES=60                                   frames to wait before it
-//!   MAPACHE_RATING=oswm:wheelchair                           the map coloured by a pack's profile
-//!   MAPACHE_ANALYSIS=1 MAPACHE_ANALYSIS_MAP=incomplete       the Analysis tab measures once, its grid on the map
-//!   MAPACHE_DEBUG_MENU=1                                     print each command of the macOS menu
-//!                                                            (sent, run, and what might stop it) and
-//!                                                            each item greyed out or back
-//!   MAPACHE_SHOTS=/path/list.txt                             a screenshot of each view
-//!                                                            (lines `lat,lon,m_per_pt /out.png`),
-//!                                                            each once lanes are drawn; then quit
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -32,15 +5,11 @@ use std::sync::Arc;
 use eframe::egui;
 use mapache_editor::ActionCall;
 
-/// Whether to print what happens to the macOS menu's commands
-/// (`MAPACHE_DEBUG_MENU=1`), to find why one seems to do nothing.
 pub fn menu_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("MAPACHE_DEBUG_MENU").is_some_and(|v| !v.is_empty()))
 }
 
-/// `N` numbers written "a,b,c" (a test hook's value); None when there
-/// aren't exactly `N` or one doesn't read (never a shorter list).
 pub fn numbers<T: std::str::FromStr + Copy + Default, const N: usize>(s: &str) -> Option<[T; N]> {
     let mut out = [T::default(); N];
     let mut parts = s.split(',');
@@ -53,36 +22,21 @@ pub fn numbers<T: std::str::FromStr + Copy + Default, const N: usize>(s: &str) -
 pub struct Debug {
     pub screenshot: Option<PathBuf>,
     pub actions: Vec<ActionCall>,
-    /// MAPACHE_ACTIONS_LATER: run once the map has drawn a few frames.
     later: Vec<ActionCall>,
     setup_frame: u32,
     pub view: Option<(f64, f64, f64)>,
     pub hover_tool: Option<String>,
-    /// MAPACHE_CHANGE_HOVER: a changed object, as if its row were pointed at.
     pub change_hover: Option<String>,
     pub palette: Option<String>,
     pub radial: Option<egui::Pos2>,
-    /// MAPACHE_LANE_PICK: a road, a direction and a lane index.
     pub lane_pick: Option<(String, String, usize)>,
-    /// MAPACHE_MEMBERS_PICK: rows picked in the selected relation's
-    /// members list (`2,5,6`).
     pub members_pick: Option<Vec<usize>>,
-    /// MAPACHE_MEMBERS_MODE=1: the selected relation's members edited on
-    /// the map (its mode on).
     pub members_mode: bool,
-    /// Index into the imagery offered (`Imagery::offered`).
     pub imagery: Option<usize>,
-    /// MAPACHE_IMAGERY_ID's source was asked for (once, even when it
-    /// needs a key or a lookup).
     pub imagery_added: bool,
-    /// MAPACHE_TAB=imagery-offsets, waiting for a photo layer.
     pub offsets_pending: bool,
-    /// MAPACHE_AREA="min_lat,min_lon,max_lat,max_lon": a pending download area.
     pub area: Option<[f64; 4]>,
-    /// MAPACHE_TAB: "layers", "issues" or "history".
     pub tab: Option<String>,
-    /// MAPACHE_SHOTS: views and where each goes; which one, frames on it,
-    /// and whether its picture was asked for and saved.
     pub shots: Vec<((f64, f64, f64), PathBuf)>,
     shot_at: usize,
     shot_frames: u32,
@@ -143,9 +97,6 @@ impl Debug {
         }
     }
 
-    /// Frame counter; returns true on the frame where setup should run.
-    /// Frame counter; true once, on the first frame after files finished
-    /// loading (`busy` false), when the scripted setup should run.
     pub fn tick(&mut self, busy: bool) -> bool {
         self.frame += 1;
         if !self.setup_done && !busy && self.frame >= 3 {
@@ -156,7 +107,6 @@ impl Debug {
         false
     }
 
-    /// MAPACHE_ACTIONS_LATER, on the tenth frame after the setup.
     pub fn later(&mut self) -> Vec<ActionCall> {
         if self.setup_done && !self.later.is_empty() && self.frame >= self.setup_frame + 10 {
             return std::mem::take(&mut self.later);
@@ -164,8 +114,6 @@ impl Debug {
         Vec::new()
     }
 
-    /// Imagery needs time to download tiles before the shot; windows and
-    /// popups fade in (MAPACHE_SHOT_FRAMES overrides the wait).
     fn wait_frames(&self) -> u32 {
         if let Some(n) = std::env::var("MAPACHE_SHOT_FRAMES").ok().and_then(|v| v.parse().ok()) {
             return n;
@@ -173,11 +121,6 @@ impl Debug {
         if self.imagery.is_some() { 240 } else { 12 }
     }
 
-    /// MAPACHE_SHOTS, once set up: the view to go to now, if one. Each
-    /// view waits until nothing is `busy` (and a few frames), is saved, then
-    /// the next; after the last, quit.
-    /// (Each picture: a square of up to 800 pixels round the middle of
-    /// `map`, in points.)
     pub fn next_shot(&mut self, ctx: &egui::Context, busy: bool, map: egui::Rect) -> Option<(f64, f64, f64)> {
         if self.shots.is_empty() || !self.setup_done {
             return None;
@@ -223,7 +166,6 @@ impl Debug {
         None
     }
 
-    /// `busy`: still loading; with MAPACHE_SHOT_WHEN_READY the shot waits.
     pub fn maybe_screenshot(&mut self, ctx: &egui::Context, busy: bool) {
         let Some(path) = self.screenshot.clone() else { return };
         ctx.request_repaint();

@@ -1,20 +1,3 @@
-//! Precision shapes module (opt-in): areas designed on a plane in metres
-//! (x east, y north) with numbers, a grid and alignment, then placed on
-//! the map.
-//!
-//! A [`Design`] holds shapes; a shape its rings, the first its outline,
-//! the others holes. [`ops`] changes a design (each operation once, no
-//! constraints that stay); [`place`] puts it on the map (`tool.shape_place`).
-//! The app draws the window (`shapes_ui.rs`) and opens it on
-//! `shapes.editor`.
-//!
-//! Existing areas open in their own axes and are put back keeping nodes
-//! and tags (`existing`: `shapes.edit`, `tool.shape_apply`; each point
-//! carries its node id, `Ring::ids`); symmetric editing pairs points
-//! (`ops::partner`, `ops::follow`). The window has its own undo and takes
-//! its keys only with the pointer over it, before the map's; the top
-//! bar's compass opens the selection when it can.
-
 mod actions;
 pub mod existing;
 pub mod ops;
@@ -24,7 +7,6 @@ use mapache_editor::module::{ActionContext, ActionOutput, Module, ModuleInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-// For serde: what is left out of the JSON when unset.
 fn none<T>(v: &Option<T>) -> bool {
     v.is_none()
 }
@@ -32,14 +14,11 @@ fn empty<T>(v: &[T]) -> bool {
     v.is_empty()
 }
 
-/// Shapes to place together, in metres from the design's origin.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Design {
     pub shapes: Vec<Shape>,
 }
 
-/// An area: its outline, then its holes. Opened from the map, the object
-/// it came from (`w12`, `r3`), where it goes back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shape {
     pub rings: Vec<Ring>,
@@ -47,9 +26,6 @@ pub struct Shape {
     pub source: Option<String>,
 }
 
-/// A closed line, open as stored (its last point joins its first).
-/// Opened from the map: its way, and each point's node (none for a point
-/// added since), so shared nodes stay the same nodes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ring {
     pub pts: Vec<[f64; 2]>,
@@ -64,12 +40,10 @@ impl Ring {
         Ring { pts, ..Default::default() }
     }
 
-    /// The node point `i` was, if it was one.
     pub fn id(&self, i: usize) -> Option<&str> {
         self.ids.get(i).and_then(|x| x.as_deref())
     }
 
-    /// A point added before `i` (a new node once written back).
     pub fn insert(&mut self, i: usize, p: [f64; 2]) {
         if !self.ids.is_empty() {
             self.ids.insert(i.min(self.ids.len()), None);
@@ -88,14 +62,12 @@ impl Ring {
         self.pts.remove(i);
     }
 
-    /// The other way round, nodes with their points.
     pub fn reverse(&mut self) {
         self.pts.reverse();
         self.ids.reverse();
     }
 }
 
-/// A vertex of a design: its shape, ring and place in the ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Vertex {
     pub shape: usize,
@@ -112,7 +84,6 @@ impl Design {
         self.shapes.get_mut(v.shape)?.rings.get_mut(v.ring)?.pts.get_mut(v.i)
     }
 
-    /// Every vertex, in order.
     pub fn vertices(&self) -> Vec<Vertex> {
         let mut out = Vec::new();
         for (s, shape) in self.shapes.iter().enumerate() {
@@ -123,7 +94,6 @@ impl Design {
         out
     }
 
-    /// What's wrong with it to be placed, if anything.
     pub fn problem(&self) -> Option<String> {
         if self.shapes.is_empty() {
             return Some("The design has no shape".into());

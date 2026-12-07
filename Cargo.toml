@@ -19,6 +19,7 @@ mapache-editor = { path = "crates/editor" }
 mapache-render = { path = "crates/render" }
 mapache-mapcss = { path = "crates/mapcss" }
 mapache-validator = { path = "crates/validator" }
+mapache-packs = { path = "crates/packs" }
 mapache-mod-transit = { path = "crates/mod-transit" }
 mapache-mod-turns = { path = "crates/mod-turns" }
 mapache-mod-sidewalks = { path = "crates/mod-sidewalks" }

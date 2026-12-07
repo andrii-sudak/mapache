@@ -1,7 +1,3 @@
-//! Changing buildings' 3D tags: tool `building_set` {key, value} on the
-//! selected buildings and parts (all of them: a value copied to several).
-//! Levels are whole numbers, heights meters; null or "" removes the tag.
-
 use mapache_core::{Command, DataSet, Edit, Prim};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use serde_json::Value;
@@ -10,7 +6,6 @@ use crate::{kind, meters, whole, FIELDS, HEIGHT_KEYS, LEVEL_KEYS};
 
 pub struct SetBuilding;
 
-/// The value as it goes in the tag, or why it can't.
 pub fn normalize(key: &str, value: &str) -> Result<String, String> {
     let v = value.trim();
     if LEVEL_KEYS.contains(&key) {
@@ -21,7 +16,6 @@ pub fn normalize(key: &str, value: &str) -> Result<String, String> {
     }
     if HEIGHT_KEYS.contains(&key) {
         let m = meters(&v.replace(',', ".")).filter(|m| *m <= 1000.0).ok_or_else(|| format!("{key} takes meters, not {v}"))?;
-        // Feet as typed (40', 12'6"): valid, and what the user said.
         if v.contains('\'') {
             return Ok(v.to_string());
         }
@@ -33,7 +27,6 @@ pub fn normalize(key: &str, value: &str) -> Result<String, String> {
     }
     if key == "roof:direction" {
         let d = crate::direction(v).ok_or_else(|| format!("{key} takes degrees (0 north, 90 east) or N, NE, E…, not {v}"))?;
-        // A compass point as typed (upper case), degrees as a whole number.
         return Ok(if v.parse::<f64>().is_ok() || v.ends_with('°') { format!("{}", d.round() as i64 % 360) } else { v.to_uppercase() });
     }
     if key == "roof:orientation" {
@@ -43,7 +36,6 @@ pub fn normalize(key: &str, value: &str) -> Result<String, String> {
         };
     }
     if key == "roof:shape" {
-        // A misspelling as what it means.
         return Ok(crate::roof_shape(v).filter(|s| *s != "many").unwrap_or(v).to_string());
     }
     if key.ends_with(":colour") {
@@ -73,7 +65,6 @@ impl Tool for SetBuilding {
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
         let key = mapache_tools::str_param(params, "key")?;
         let key = *FIELDS.iter().find(|k| **k == key).ok_or_else(|| format!("not a building tag: {key}"))?;
-        // A string or a number (scripts pass 12); null or "" removes it.
         let given = match params.get("value") {
             Some(Value::Number(n)) => Some(n.to_string()),
             Some(Value::String(v)) => Some(v.trim().to_string()).filter(|v| !v.is_empty()),

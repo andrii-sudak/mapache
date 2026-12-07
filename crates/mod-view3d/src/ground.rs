@@ -1,14 +1,9 @@
-//! The ground and water layers: areas flat on the ground, coloured by
-//! kind, and wide waterways as ribbons. Bigger areas are drawn first, so
-//! a park inside a residential area shows on top of it.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::{Mesh3d, Tri3d};
 
 use crate::geom::{self, metres, V2};
 use crate::{flat, Scope};
 
-/// Kinds of ground and their colour (close to the map style's).
 const GROUND: &[(&str, &str, [u8; 3])] = &[
     ("landuse", "residential", [0xe0, 0xdf, 0xdf]),
     ("landuse", "commercial", [0xf2, 0xda, 0xd9]),
@@ -66,18 +61,14 @@ const GROUND: &[(&str, &str, [u8; 3])] = &[
 
 pub const WATER: [u8; 3] = [0xaa, 0xd3, 0xdf];
 
-/// The colour of a kind of ground, if it is one.
 pub fn ground_colour(ds: &DataSet, p: Prim) -> Option<[u8; 3]> {
     GROUND.iter().find(|(k, v, _)| ds.tag(p, k) == Some(v)).map(|g| g.2)
 }
 
-/// Is this a body of water (an area)?
 pub fn is_water_area(ds: &DataSet, p: Prim) -> bool {
     ds.tag(p, "natural") == Some("water") || ds.tag(p, "waterway") == Some("riverbank") || matches!(ds.tag(p, "landuse"), Some("reservoir" | "basin")) || ds.tag(p, "leisure") == Some("swimming_pool")
 }
 
-/// A waterway drawn as a ribbon, and its width: as tagged (up to 1 km:
-/// more is a slip), else its kind's usual one.
 pub fn waterway_width(ds: &DataSet, p: Prim) -> Option<f64> {
     let usual = match ds.tag(p, "waterway")? {
         "river" => 12.0,
@@ -89,10 +80,6 @@ pub fn waterway_width(ds: &DataSet, p: Prim) -> Option<f64> {
     Some(ds.tag(p, "width").and_then(metres).filter(|w| *w <= 1000.0).unwrap_or(usual))
 }
 
-/// Areas whose tags say `colour` of them, drawn biggest first: by their
-/// whole size, not what the tile cuts of them, so an area inside another
-/// lies over it in every tile.
-/// An area found: its size, the object, its triangles, its colour.
 type Found = (f64, Prim, Vec<[V2; 3]>, [u8; 3]);
 
 fn areas(ds: &DataSet, s: &Scope, colour: impl Fn(Prim) -> Option<[u8; 3]>) -> (Vec<Found>, usize) {
@@ -101,7 +88,6 @@ fn areas(ds: &DataSet, s: &Scope, colour: impl Fn(Prim) -> Option<[u8; 3]>) -> (
     for p in s.areas(ds, |_| true) {
         let Some(col) = colour(p) else { continue };
         let polys = geom::polygons(ds, p, &s.frame);
-        // Counted by the tile holding its first point.
         objects += polys.first().map_or(0, |(o, _)| s.owns(o));
         let tris = s.fill(&polys);
         if !tris.is_empty() {
@@ -109,7 +95,6 @@ fn areas(ds: &DataSet, s: &Scope, colour: impl Fn(Prim) -> Option<[u8; 3]>) -> (
             out.push((size, p, tris, col));
         }
     }
-    // The same order in every tile, the same size too.
     out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     (out, objects)
 }
@@ -132,7 +117,6 @@ pub fn water(ds: &DataSet, s: &Scope) -> Mesh3d {
     }
     for w in ds.ways_in(&s.bbox) {
         let p = Prim::Way(w);
-        // In a tunnel or a culvert: under the ground.
         let under = mapache_core::filter::is_underground(ds, p);
         let Some(width) = waterway_width(ds, p).filter(|_| ds.is_live(p) && (!under || s.below)) else { continue };
         let line: Vec<V2> = s.line(ds, w);
@@ -159,7 +143,6 @@ mod tests {
         };
         assert_eq!(river("30"), Some(30.0));
         assert_eq!(river("2,5"), Some(2.5));
-        // A slip (3 km): its kind's usual width.
         assert_eq!(river("3000"), Some(12.0));
     }
 }

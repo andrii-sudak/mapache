@@ -1,19 +1,3 @@
-//! Sidewalks module (opt-in): a selected street seen across — the road
-//! and what lies on each side — to tell whether there is a sidewalk, how
-//! it is paved, how wide and in what state. Writes the road's
-//! `sidewalk:*` tags.
-//!
-//! The editor doesn't know about it: the app registers it as a module,
-//! off until the user turns it on (Settings → Modules).
-//!
-//! Built since: crossings and kerbs (`crossings`), sidewalks drawn as
-//! their own ways and moved apart (`draw`, `shift`), generation for many
-//! streets (`generate`), sidewalks split by the facades in front of them
-//! (`facades`), checks (`checks`), tag reading (`tags`). The app draws
-//! the profile (`profile_ui.rs`) and crossings (`crossings_ui.rs`). It
-//! uses the turns module's junction analysis (`mapache-mod-turns`), the
-//! one dependency between modules.
-
 pub mod checks;
 pub mod crossings;
 pub mod draw;
@@ -30,8 +14,6 @@ use crate::tags::{Presence, LEFT, RIGHT};
 
 pub struct Sidewalks;
 
-/// Pavement materials offered (OSM surface=* values, as in the Deep
-/// Pavements classes), with a color each for chips and the map.
 pub const SURFACES: &[(&str, [u8; 3])] = &[
     ("asphalt", [0x8a, 0x8f, 0x98]),
     ("concrete", [0xcf, 0xc9, 0xb8]),
@@ -46,21 +28,14 @@ pub const SURFACES: &[(&str, [u8; 3])] = &[
     ("unpaved", [0xb8, 0x9c, 0x68]),
 ];
 
-/// The color for a surface (light grey when it isn't one of the list).
 pub fn surface_color(s: Option<&str>) -> [u8; 3] {
     s.and_then(|s| SURFACES.iter().find(|x| x.0 == s)).map_or([0xe6, 0xe6, 0xe6], |x| x.1)
 }
 
 pub const SMOOTHNESS: &[&str] = &["excellent", "good", "intermediate", "bad", "very_bad", "horrible", "very_horrible", "impassable"];
 
-
-/// Service ways that never have sidewalks of their own: a driveway, a
-/// parking aisle, a drive-through, an emergency access.
 const NO_SIDEWALK_SERVICE: &[&str] = &["driveway", "parking_aisle", "drive-through", "emergency_access"];
 
-/// Streets that may have sidewalks: roads cars drive on but motorways
-/// and busways (their sidewalks belong to the street beside them), nor
-/// service ways that never have them.
 pub fn is_street(ds: &DataSet, w: WayIdx) -> bool {
     let p = Prim::Way(w);
     mapache_core::highway::is_car_road(ds, w)
@@ -68,8 +43,6 @@ pub fn is_street(ds: &DataSet, w: WayIdx) -> bool {
         && !(ds.tag(p, "highway") == Some("service") && ds.tag(p, "service").is_some_and(|s| NO_SIDEWALK_SERVICE.contains(&s)))
 }
 
-/// Streets that cut a sidewalk and make corners with it: not service
-/// ways (driveways, parking aisles), which a sidewalk runs past.
 pub fn cuts(ds: &DataSet, w: WayIdx) -> bool {
     is_street(ds, w) && ds.tag(Prim::Way(w), "highway") != Some("service")
 }
@@ -96,8 +69,6 @@ impl Module for Sidewalks {
 
     fn inspect(&self, ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         match sel {
-            // A crossing (its node on the road, or its way): its
-            // junction's crossings, at this one.
             [p] if is_crossing(ds, *p) => match crossing_home(ds, *p) {
                 Some((j, arm)) => {
                     let mut i = crossings_inspector(ds, j);
@@ -107,37 +78,25 @@ impl Module for Sidewalks {
                     }
                     Some(i)
                 }
-                // Mid-block: no junction to show, its own tags.
                 None => lone_crossing(ds, *p),
             },
             [Prim::Way(w)] if is_street(ds, *w) => Some(inspect(ds, *w)),
-            // A sidewalk drawn apart: moved sideways.
             [Prim::Way(w)] if shift::is_sidewalk(ds, *w) => Some(sidewalk_inspector(ds, *w)),
-            // Several streets: generate their sidewalks at once.
             many if many.iter().filter(|p| matches!(p, Prim::Way(w) if generate::generates(ds, *w))).count() >= 2 => Some(generate_inspector(ds, many)),
-            // A junction of streets: its crossings.
             [Prim::Node(n)] if ds.is_live(Prim::Node(*n)) && mapache_mod_turns::junction::arms(ds, *n).iter().filter(|a| is_street(ds, a.way)).count() >= 3 => Some(crossings_inspector(ds, *n)),
             _ => None,
         }
     }
 }
 
-/// Separately drawn sidewalks along the road: on its left, on its right.
-/// A sidewalk way counts for a side when it runs alongside (within 25 m,
-/// roughly parallel) on that side.
 pub fn separate_nearby(ds: &DataSet, w: WayIdx) -> [bool; 2] {
     separate_spans(ds, w).map(|s| !s.is_empty())
 }
 
-/// Where along the road (meters from its start, on its left, on its
-/// right) separately drawn sidewalks run beside it, as in
-/// [`separate_nearby`].
 pub(crate) fn separate_spans(ds: &DataSet, w: WayIdx) -> [Vec<(f64, f64)>; 2] {
     spans(alongside(ds, w, 25.0, false, &|o| ds.tag(Prim::Way(o), "footway") == Some("sidewalk")))
 }
 
-/// The sidewalks drawn apart along the road, as [`separate_nearby`]
-/// finds them: on its left, on its right.
 pub fn separate_ways(ds: &DataSet, w: WayIdx) -> [Vec<WayIdx>; 2] {
     alongside(ds, w, 25.0, false, &|o| ds.tag(Prim::Way(o), "footway") == Some("sidewalk")).map(|v| {
         let mut ways: Vec<WayIdx> = v.into_iter().map(|(o, ..)| o).collect();
@@ -150,22 +109,14 @@ fn spans(v: [Vec<(WayIdx, f64, f64)>; 2]) -> [Vec<(f64, f64)>; 2] {
     v.map(|s| s.into_iter().map(|(_, a, b)| (a, b)).collect())
 }
 
-/// Another street running alongside within 20 m (a dual carriageway's
-/// other half): on the left, on the right. No sidewalk in the median.
 pub fn street_alongside(ds: &DataSet, w: WayIdx) -> [bool; 2] {
     street_alongside_spans(ds, w).map(|s| !s.is_empty())
 }
 
-/// Where along the road another street runs beside it, as in
-/// [`street_alongside`].
 pub(crate) fn street_alongside_spans(ds: &DataSet, w: WayIdx) -> [Vec<(f64, f64)>; 2] {
-    // Both ends of a piece away from the street: a side street leaving
-    // the junction at a sharp angle isn't the other half.
     spans(alongside(ds, w, 20.0, true, &|o| cuts(ds, o)))
 }
 
-/// How far along road `w` (meters from its start, measured as
-/// [`alongside`] does) its point nearest `p` lies.
 pub(crate) fn along_road(ds: &DataSet, w: WayIdx, p: mapache_core::LatLon) -> f64 {
     let Some(bbox) = ds.way_bbox(w) else { return 0.0 };
     let f = ground_frame(bbox);
@@ -177,23 +128,15 @@ pub(crate) fn along_road(ds: &DataSet, w: WayIdx, p: mapache_core::LatLon) -> f6
     road_along(&road, at(p))
 }
 
-/// Meters along polyline `road` to its point nearest `p`.
 fn road_along(road: &[mapache_core::EastNorth], p: mapache_core::EastNorth) -> f64 {
     let line: Vec<[f64; 2]> = road.iter().map(|q| [q.x, q.y]).collect();
     mapache_core::plane::nearest_on_line(&line, [p.x, p.y]).map_or(0.0, |n| n.along)
 }
 
-/// Metres about a street's middle (x east, y north): for measuring along
-/// and beside it at street scale, where [`mapache_core::geodesy::Flat`]
-/// is exact to well under a centimetre.
 fn ground_frame(b: BBox) -> mapache_core::geodesy::Flat {
     mapache_core::geodesy::Flat::new(b.center())
 }
 
-/// Ways matching `pred` running alongside `w` (within `max` meters,
-/// roughly parallel): where along it (meters from its start), on its
-/// left, on its right. With `apart`, only pieces whose both ends keep at
-/// least a meter from it.
 fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayIdx) -> bool) -> [Vec<(WayIdx, f64, f64)>; 2] {
     let mut out: [Vec<(WayIdx, f64, f64)>; 2] = [Vec::new(), Vec::new()];
     let Some(bbox) = ds.way_bbox(w) else { return out };
@@ -228,7 +171,6 @@ fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayId
             if slen < 1.0 {
                 continue;
             }
-            // The road segment nearest to this piece of sidewalk.
             let best = road
                 .windows(2)
                 .map(|r| {
@@ -237,7 +179,6 @@ fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayId
                     let raw = ((mid.x - r[0].x) * rx + (mid.y - r[0].y) * ry) / l2;
                     let t = raw.clamp(0.0, 1.0);
                     let (px, py) = (r[0].x + rx * t, r[0].y + ry * t);
-                    // Beyond the segment's ends: not beside it.
                     let d = if (0.0..=1.0).contains(&raw) { ((mid.x - px).powi(2) + (mid.y - py).powi(2)).sqrt() } else { f64::MAX };
                     (d, rx, ry, px, py)
                 })
@@ -248,7 +189,6 @@ fn alongside(ds: &DataSet, w: WayIdx, max: f64, apart: bool, pred: &dyn Fn(WayId
             if d > max || d < 1.0 || cos < 0.85 {
                 continue;
             }
-            // Left of the road's direction: positive cross product.
             let cross = rx * (mid.y - py) - ry * (mid.x - px);
             let (x, y) = (road_along(&road, a), road_along(&road, b));
             out[if cross > 0.0 { LEFT } else { RIGHT }].push((o, x.min(y), x.max(y)));
@@ -268,8 +208,6 @@ pub fn generate_inspector(ds: &DataSet, sel: &[Prim]) -> Inspector {
     }
 }
 
-/// A pedestrian crossing: highway=crossing on a street, or a
-/// footway=crossing way.
 fn is_crossing(ds: &DataSet, p: Prim) -> bool {
     match p {
         Prim::Node(n) => ds.tag(p, "highway") == Some("crossing") && ds.parent_ways(n).into_iter().any(|w| is_street(ds, w)),
@@ -278,8 +216,6 @@ fn is_crossing(ds: &DataSet, p: Prim) -> bool {
     }
 }
 
-/// The junction a crossing belongs to (the first one along its street,
-/// either way, within 40 m) and the id of its arm there.
 pub fn crossing_home(ds: &DataSet, p: Prim) -> Option<(mapache_core::NodeIdx, String)> {
     let on_road: Vec<mapache_core::NodeIdx> = match p {
         Prim::Node(n) => vec![n],
@@ -318,8 +254,6 @@ pub fn crossing_home(ds: &DataSet, p: Prim) -> Option<(mapache_core::NodeIdx, St
     None
 }
 
-/// A crossing with no junction near (mid-block): its kind and kerbs, set
-/// with a click on the node and the way together.
 fn lone_crossing(ds: &DataSet, p: Prim) -> Option<Inspector> {
     use mapache_editor::module::{Button, Row, Status};
     let (node, way) = match p {
@@ -342,7 +276,6 @@ fn lone_crossing(ds: &DataSet, p: Prim) -> Option<Inspector> {
         (n, None) => Row::new("circle-help", mapache_editor::trn("{n} kerb of unknown kind", "{n} kerbs of unknown kind", n), Status::Info, kerbs.iter().map(|&k| Prim::Node(k)).collect()),
     });
     let set = |label: &str, icon: &'static str, tags: serde_json::Value| Button { label: label.into(), icon, action: "edit.set_tags".into(), params: serde_json::json!({ "ids": ids, "tags": tags }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false };
-    // The kind's tags as the node says them now (else the way).
     let kind = |v: &str| {
         let t = both.first().map(|&x| crossings::kind_tags(ds, x, Some(v))).unwrap_or_default();
         serde_json::Value::Object(t.into_iter().map(|(k, v)| (k.to_string(), v.map_or(serde_json::Value::Null, serde_json::Value::String))).collect())
@@ -378,8 +311,6 @@ pub fn crossings_inspector(ds: &DataSet, n: mapache_core::NodeIdx) -> Inspector 
     }
 }
 
-/// A sidewalk drawn as its own way: how far it is from its street, and
-/// buttons (and a click on the map) to move it sideways.
 pub fn sidewalk_inspector(ds: &DataSet, w: WayIdx) -> Inspector {
     let id = ds.osm_id(Prim::Way(w)).to_string();
     let beside = shift::street_beside(ds, w);
@@ -391,13 +322,11 @@ pub fn sidewalk_inspector(ds: &DataSet, w: WayIdx) -> Inspector {
         }
         None => String::new(),
     };
-    // Moving it: the arrows point where it goes on the map.
     let further = shift::further_direction(ds, w);
     let by = |label: &str, hint: &str, m: f64| {
         let d = further.map_or((0.0, 1.0), |f| if m < 0.0 { (-f.0, -f.1) } else { f });
         mapache_editor::module::Button { label: label.into(), icon: shift::arrow(d), action: "tool.sidewalk_shift".into(), params: serde_json::json!({ "way": id, "by": m }), enabled: true, hint: hint.into(), new_row: false, marks: Vec::new(), preview: true }
     };
-    // In rows across the panel: Free move, the moves, Parallel, Split.
     let mut buttons = if further.is_some() {
         let mut v = vec![
             by("1 m", "1 m closer to the street", -1.0),
@@ -411,8 +340,6 @@ pub fn sidewalk_inspector(ds: &DataSet, w: WayIdx) -> Inspector {
     } else {
         vec![]
     };
-    // Where it would be split by facades, shown while the pointer is on
-    // the button: a stroke across it at each cut.
     let cuts = facades::cuts(ds, w, facades::REACH, facades::MIN_LENGTH);
     let nodes = &ds.way(w).nodes;
     let marks = cuts

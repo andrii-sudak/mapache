@@ -1,8 +1,3 @@
-//! Validator checks for buildings' 3D tags (Simple 3D Buildings): numbers
-//! that aren't, a part that starts above its top, a roof size without a
-//! shape, a height that doesn't fit the levels, parts outside any
-//! building, a building lower than its parts.
-
 use mapache_core::{plane, DataSet, Prim};
 use mapache_validator::{Fix, Issue, Severity};
 use serde_json::json;
@@ -24,6 +19,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("bld_roof_taller", "Roof taller than the building"),
     ("bld_roof_both", "Both roof height and roof angle"),
     ("bld_value", "3D tag with a value it doesn't take"),
+    ("bld_colour", "Color the 3D view doesn't take"),
     ("bld_material", "Material not known"),
     ("bld_wall", "A wall tagged as a building"),
     ("bld_parts_cover", "Parts don't cover the whole building"),
@@ -35,17 +31,27 @@ pub const CATALOG: &[(&str, &str)] = &[
 use mapache_validator::{issue, set_tags_fix as set_tags};
 
 pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
+    if !ds.is_live(p) {
+        return;
+    }
     if let Prim::Relation(r) = p {
-        if ds.is_live(p) && ds.tag(p, "type") == Some("building") {
+        if ds.tag(p, "type") == Some("building") {
             relation(ds, r, out);
+        }
+    }
+    for key in ["building:colour", "roof:colour"] {
+        if let Some(v) = ds.tag(p, key) {
+            if crate::model::colour(v).is_none() {
+                let bare = v.trim();
+                let fix = (bare.len() == 6 && bare.chars().all(|c| c.is_ascii_hexdigit())).then(|| set_tags(json!({ key: format!("#{bare}") }), "Add the # of a hexadecimal color")).flatten();
+                out.push(issue(Severity::Warning, "bld_colour", "Color the 3D view doesn't take", format!("{key} takes a colour as #rrggbb or a name (white, red, lightgrey…), not {v}"), vec![p], fix));
+            }
         }
     }
     let Some(k) = kind(ds, p) else { return };
     for &key in LEVEL_KEYS {
         if let Some(v) = ds.tag(p, key) {
             if whole(v).is_none() {
-                // "3.0" or "3 levels": the number it means (not "2,5" or
-                // "3;4": those don't say one).
                 let t = v.trim();
                 let t = ["levels", "level", "floors", "floor"].iter().find_map(|w| t.strip_suffix(w)).map(str::trim).unwrap_or(t);
                 let fix = t.parse::<f64>().ok().filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= 300.0).and_then(|n| set_tags(json!({ key: format!("{}", n as u32) }), "Use the whole number"));
@@ -55,17 +61,14 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
     for &key in HEIGHT_KEYS {
         if let Some(v) = ds.tag(p, key) {
-            // "12 m" is valid (a unit after a space); "12m" and "12,5" aren't.
             let glued = v.trim().strip_suffix('m').is_some_and(|n| !n.ends_with(' '));
             if meters(v).is_none() || glued {
-                // "12 m", "12m", "12,5": the number alone.
                 let n = meters(&v.replace(',', "."));
                 let fix = n.and_then(|n| set_tags(json!({ key: format!("{n}") }), "Use the number alone"));
                 out.push(issue(Severity::Warning, "bld_height", "Height isn't in meters", format!("{key}={v}; height is a number of meters, without units"), vec![p], fix));
             }
         }
     }
-    // Where it starts, below where it ends.
     let num = |key: &str| ds.tag(p, key).and_then(meters);
     if let (Some(min), Some(h)) = (num("min_height"), num("height")) {
         if min >= h {
@@ -78,12 +81,9 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
             out.push(issue(Severity::Error, "bld_starts_above", "Starts above its top", format!("building:min_level {min}, building:levels {l}"), vec![p], None));
         }
     }
-    // A roof alone with a height but no start: height counts from the
-    // ground, so it would end inside what it sits on.
     if ds.tag(p, "building:part") == Some("roof") && ds.tag(p, "height").is_some() && ds.tag(p, "min_height").is_none() && ds.tag(p, "building:min_level").is_none() {
         out.push(issue(Severity::Info, "bld_roof_start", "Roof alone without where it starts", "height counts from the ground, and min_height says where the roof starts (the top of what it sits on)".into(), vec![p], None));
     }
-    // A roof size needs its shape.
     let roof_size = lvl("roof:levels").is_some_and(|r| r > 0) || num("roof:height").is_some_and(|h| h > 0.0);
     match ds.tag(p, "roof:shape") {
         None if roof_size => out.push(issue(Severity::Warning, "bld_roof_shape", "Roof size without a roof shape", "roof:levels or roof:height, but no roof:shape".into(), vec![p], None)),
@@ -92,10 +92,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
     values(ds, p, out);
     footprint(ds, p, out);
-    // Height and levels that tell different stories (a level is 2–8 m).
-    // Levels count from the ground: those below where it starts (its
-    // min_level, or its min_height in levels) aren't in it; a roof's own
-    // height isn't either. One level can be any height (a hall).
     if let (Some(h), Some(l)) = (num("height"), lvl("building:levels")) {
         let start_m = num("min_height");
         let start_l = lvl("building:min_level").or_else(|| start_m.map(|m| (m / LEVEL_HEIGHT).round() as u32));
@@ -115,9 +111,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
             let Prim::Way(w) = p else { return };
             match building_of(ds, w) {
                 None => out.push(issue(Severity::Warning, "bld_part_outside", "Building part outside any building", "a building:part goes inside the building=* outline it is part of, or with it in a type=building relation (for overhangs)".into(), vec![p], None)),
-                // What a part changes shows on its building too (the
-                // validator checks what was edited; the same issue twice
-                // is shown once).
                 Some(b) => whole_building(ds, b, out),
             }
         }
@@ -125,8 +118,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
 }
 
-/// A building with its parts: what they leave uncovered or overlap, and
-/// an outline lower than its tallest part.
 fn whole_building(ds: &DataSet, b: Prim, out: &mut Vec<Issue>) {
     let parts = parts_of(ds, b);
     if parts.is_empty() {
@@ -137,15 +128,12 @@ fn whole_building(ds: &DataSet, b: Prim, out: &mut Vec<Issue>) {
     let tallest = parts.iter().filter_map(|&pw| height_of(ds, Prim::Way(pw)).map(|ph| (pw, ph))).max_by(|a, c| a.1.total_cmp(&c.1));
     if let Some((pw, ph)) = tallest {
         if ph > h + 0.5 {
-            // The fix on the building alone (not the part shown with it).
             let fix = mapache_validator::set_tags_fix_on(&[ds.osm_id(b).to_string()], json!({ "height": format!("{}", (ph * 100.0).round() / 100.0) }), "Use the tallest part's height");
             out.push(issue(Severity::Info, "bld_lower_than_parts", "Building lower than its parts", format!("{h} m, its tallest part {ph:.1} m; the outline's height is the whole building's"), vec![b, Prim::Way(pw)], fix));
         }
     }
 }
 
-/// Values and keys: roof shapes, misspelt keys, colours, materials,
-/// directions, angles; levels and roof heights that can't be.
 fn values(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     let num = |key: &str| ds.tag(p, key).and_then(meters);
     if let Some(v) = ds.tag(p, "roof:shape") {
@@ -153,14 +141,12 @@ fn values(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
             (Some("many"), _) | (None, Some("many")) => out.push(issue(Severity::Info, "bld_roof_value", "Several roof shapes in one", format!("roof:shape={v} is drawn flat; building parts, each with its own roof:shape, show them"), vec![p], None)),
             (Some(meant), _) => out.push(issue(Severity::Warning, "bld_roof_value", "Roof shape not known", format!("roof:shape={v} means {meant}"), vec![p], set_tags(json!({ "roof:shape": meant }), "Use the documented value"))),
             (None, None) => out.push(issue(Severity::Info, "bld_roof_value", "Roof shape not known", format!("roof:shape={v} is drawn flat"), vec![p], None)),
-            // "Gabled": the value is lower case.
             (None, Some(meant)) if meant != v => out.push(issue(Severity::Warning, "bld_roof_value", "Roof shape not known", format!("roof:shape={v} means {meant}"), vec![p], set_tags(json!({ "roof:shape": meant }), "Use the documented value"))),
             _ => {}
         }
     }
     for &(wrong, right) in KEY_MISTAKES {
         let Some(v) = ds.tag(p, wrong) else { continue };
-        // Moved to the right key (dropped if that one already says it).
         let fix = match ds.tag(p, right) {
             None => set_tags(json!({ wrong: null, right: v }), "Move to the right key"),
             Some(r) if r == v => set_tags(json!({ wrong: null }), "Remove the repeated tag"),
@@ -180,13 +166,6 @@ fn values(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
     if ds.tag(p, "roof:height").is_some() && ds.tag(p, "roof:angle").is_some() {
         out.push(issue(Severity::Info, "bld_roof_both", "Both roof height and roof angle", "one of them says it: roof:height is used".into(), vec![p], None));
-    }
-    for key in ["building:colour", "roof:colour"] {
-        if let Some(v) = ds.tag(p, key) {
-            if crate::model::colour(v).is_none() {
-                out.push(issue(Severity::Warning, "bld_value", "3D tag with a value it doesn't take", format!("{key} takes a colour as #rrggbb or a name (white, red, lightgrey…), not {v}"), vec![p], None));
-            }
-        }
     }
     if let Some(v) = ds.tag(p, "roof:direction") {
         if crate::direction(v).is_none() {
@@ -233,7 +212,6 @@ fn relation(ds: &DataSet, r: mapache_core::RelIdx, out: &mut Vec<Issue>) {
     }
 }
 
-/// Points spread over a ring's box (degrees), those inside it.
 fn samples(ring: &[mapache_core::LatLon], n: usize) -> Vec<mapache_core::LatLon> {
     let lat = ring.iter().map(|q| q.lat());
     let lon = ring.iter().map(|q| q.lon());
@@ -251,9 +229,6 @@ fn samples(ring: &[mapache_core::LatLon], n: usize) -> Vec<mapache_core::LatLon>
     out
 }
 
-/// A building drawn by its parts: what of it no part covers (in 3D the
-/// outline isn't drawn then: a hole), and parts whose volumes overlap.
-/// Not for hundreds of parts (a stadium's seats): too slow, too vague.
 fn coverage(ds: &DataSet, b: Prim, parts: &[mapache_core::WayIdx], out: &mut Vec<Issue>) {
     let body: Vec<mapache_core::WayIdx> = parts.iter().copied().filter(|&pw| ds.tag(Prim::Way(pw), "building:part") != Some("roof") && !crate::underground(ds, Prim::Way(pw))).collect();
     if body.is_empty() || body.len() > 200 {
@@ -268,14 +243,11 @@ fn coverage(ds: &DataSet, b: Prim, parts: &[mapache_core::WayIdx], out: &mut Vec
         let bare = pts.iter().filter(|&&q| !rings.iter().any(|r| crate::inside(r, q))).count();
         let pct = 100.0 * bare as f64 / pts.len() as f64;
         if pct >= 5.0 {
-            // A fix when the rest can be told from shared walls.
             use mapache_tools::Tool;
             let fix = crate::parts::FillParts.check(ds, &[b]).ok().map(|_| Fix::new("Make parts of what is left", "tool.building_fill_parts", json!({})));
             out.push(issue(Severity::Warning, "bld_parts_cover", "Parts don't cover the whole building", format!("about {pct:.0}% of it has no part. With parts the outline isn't drawn in 3D, so that piece is missing"), vec![b], fix));
         }
     }
-    // Volumes: footprints that overlap at heights that overlap, each pair
-    // once (from the smaller one).
     let shapes: Vec<crate::model::Shape> = body.iter().map(|&pw| crate::model::placed(ds, Prim::Way(pw))).collect();
     let areas: Vec<f64> = rings.iter().map(|r| plane::signed_area(&r.iter().map(|q| [q.lon(), q.lat()]).collect::<Vec<_>>()).abs()).collect();
     for i in 0..body.len() {
@@ -301,8 +273,6 @@ fn coverage(ds: &DataSet, b: Prim, parts: &[mapache_core::WayIdx], out: &mut Vec
     }
 }
 
-/// A roof shape that hardly fits the outline: a ridge or a single slope
-/// over a round building, a dome or onion over a long one.
 fn footprint(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     let Some(shape) = ds.tag(p, "roof:shape").and_then(crate::roof_shape) else { return };
     let Prim::Way(w) = p else { return };
@@ -315,7 +285,6 @@ fn footprint(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     if area <= 0.0 || b <= 0.0 {
         return;
     }
-    // Round: many corners, about as much area as the circle around it.
     let (n, mid) = (r.len(), plane::centroid(&r));
     let reach = r.iter().map(|q| (q[0] - mid[0]).hypot(q[1] - mid[1])).fold(0.0, f64::max);
     let round = n >= 10 && area / (std::f64::consts::PI * reach * reach) > 0.85;
@@ -323,7 +292,6 @@ fn footprint(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     if round && ridged {
         out.push(issue(Severity::Info, "bld_roof_footprint", "Roof shape that doesn't suit the outline", format!("roof:shape={shape} on a round building, rather than dome, cone, onion or pyramidal?"), vec![p], None));
     }
-    // Long: twice as long as wide or more.
     if matches!(shape, "dome" | "onion") && a / b > 2.0 {
         out.push(issue(Severity::Info, "bld_roof_footprint", "Roof shape that doesn't suit the outline", format!("roof:shape={shape} on a building {0:.1} times as long as wide. Maybe round (a barrel roof), or the dome as a part of its own?", a / b), vec![p], None));
     }

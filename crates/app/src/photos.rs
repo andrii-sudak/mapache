@@ -1,7 +1,3 @@
-//! Street-level photos as a map layer: Panoramax (open, federated) and
-//! Mapillary (needs a client token in settings). Photos in view load when
-//! zoomed in; clicking one opens it with its date, author and a link.
-
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use eframe::egui::{self, RichText, TextureHandle};
@@ -16,7 +12,6 @@ pub struct Photo {
     pub source: &'static str,
     pub id: String,
     pub at: LatLon,
-    /// Direction the camera faced, degrees clockwise from north.
     pub azimuth: Option<f32>,
     pub image: String,
     pub page: String,
@@ -25,15 +20,12 @@ pub struct Photo {
     pub license: String,
 }
 
-/// Panoramax photos load when zoomed in this far (meters per point).
 pub const MAX_SCALE: f64 = 8.0;
 
-/// A street photo source, shown as a layer of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Panoramax,
     Mapillary,
-    /// The user's own geotagged photos, from folders.
     Local,
 }
 
@@ -45,7 +37,6 @@ impl Source {
             Source::Local => "Your photos",
         }
     }
-    /// Photos load from this zoom in (meters per point).
     pub fn max_scale(self) -> f64 {
         match self {
             Source::Panoramax => MAX_SCALE,
@@ -57,50 +48,31 @@ impl Source {
 
 #[derive(Default)]
 pub struct Photos {
-    /// Photo layers added, in order, each with its visibility.
     pub layers: Vec<(Source, bool)>,
     pub mapillary_token: String,
-    /// The user's geotagged photos (shown with the others while their
-    /// layer is), and how many of the last folder had no position.
     pub local: Vec<Photo>,
     pub local_dirs: Vec<std::path::PathBuf>,
-    /// Photos of the visible layers.
     pub photos: Vec<Photo>,
-    /// Mapillary tiles already decoded.
     tiles: TileCache,
-    /// Area loaded, and which sources were asked for it.
     loaded_for: Option<(BBox, bool, bool)>,
     wanted: crate::throttle::Settle,
     rx: Option<Receiver<Msg>>,
-    /// The next part of a load replaces the photos shown (rather than
-    /// adding to them).
     fresh: bool,
     pub error: Option<String>,
-    /// The data was of another map than the Earth's last frame (ADR 0027).
     off_earth: bool,
-    /// The photo being looked at, and its picture once loaded.
     pub open: Option<usize>,
-    /// Pictures by URL: loaded (or why not), and the ones on the way.
-    /// Each loads on its own, so opening another photo never waits for
-    /// (or gets stuck behind) the previous one.
-    /// The 16 looked at last are kept.
     pictures: crate::cache::Recent<String, Result<TextureHandle, String>, 16>,
     loading: std::collections::HashSet<String>,
     picture_chan: Option<(std::sync::mpsc::Sender<(String, Result<egui::ColorImage, String>)>, Receiver<(String, Result<egui::ColorImage, String>)>)>,
-    /// Photo folders being read, each with whether to announce it.
     folders: Vec<(Receiver<(Vec<Photo>, usize)>, bool)>,
-    /// Photo folders read since the app last looked.
     pub folders_done: Vec<FolderDone>,
 }
 
-/// Requests give up after a while instead of hanging a load forever; one
-/// agent for all (its connections reused).
 fn http() -> &'static ureq::Agent {
     static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     A.get_or_init(|| mapache_io::http::timed(mapache_io::http::CONNECT, std::time::Duration::from_secs(25)))
 }
 
-/// A failed request in words (Mapillary answers 429 when asked too fast).
 fn why(e: ureq::Error) -> String {
     match e {
         ureq::Error::StatusCode(429) => crate::i18n::tr("The server is limiting requests. Try again in a moment").to_string(),
@@ -110,18 +82,15 @@ fn why(e: ureq::Error) -> String {
 }
 
 impl Photos {
-    /// Whether a photo's picture is loaded (shows at once when opened).
     pub fn is_cached(&self, p: &Photo) -> bool {
         matches!(self.pictures.get(&p.image), Some(Ok(_)))
     }
 
-    /// A new Mapillary token: load the view again with it.
     pub fn set_mapillary_token(&mut self, token: String) {
         self.mapillary_token = token;
         self.loaded_for = None;
     }
 
-    /// Add a source's layer (shown), unless it's there already.
     pub fn add(&mut self, source: Source) {
         match self.layers.iter_mut().find(|(s, _)| *s == source) {
             Some(l) => l.1 = true,
@@ -136,7 +105,6 @@ impl Photos {
         if source == Source::Local {
             self.local.clear();
             self.local_dirs.clear();
-            // Folders still being read don't bring it back.
             self.folders.clear();
         }
     }
@@ -155,11 +123,6 @@ impl Photos {
         }
     }
 
-    /// Add the geotagged JPEG photos of a folder (and its subfolders) as
-    /// the "Your photos" layer: placed by their EXIF position, facing
-    /// their direction. The folder is read in the background; what came
-    /// of it arrives in `folders_done` (`announce` passed along: the
-    /// app says so and frames them).
     pub fn add_folder(&mut self, dir: &std::path::Path, ctx: &egui::Context, announce: bool) {
         if !self.local_dirs.iter().any(|d| d == dir) {
             self.local_dirs.push(dir.to_path_buf());
@@ -174,7 +137,6 @@ impl Photos {
         self.folders.push((rx, announce));
     }
 
-    /// Folders read meanwhile: their photos join the layer.
     fn receive_folders(&mut self) {
         let mut done = Vec::new();
         self.folders.retain(|(rx, announce)| match rx.try_recv() {
@@ -199,16 +161,12 @@ impl Photos {
     }
 }
 
-/// A photo folder read: how many photos were placed and how many had no
-/// position.
 pub struct FolderDone {
     pub placed: usize,
     pub unplaced: usize,
     pub announce: bool,
 }
 
-/// The geotagged JPEG photos of a folder and its subfolders (up to about
-/// 5000 files), and how many had no position.
 fn scan_folder(dir: &std::path::Path) -> (Vec<Photo>, usize) {
     let mut files = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -229,7 +187,6 @@ fn scan_folder(dir: &std::path::Path) -> (Vec<Photo>, usize) {
     files.sort();
     let (mut placed, mut unplaced) = (Vec::new(), 0);
     for p in files {
-        // EXIF is at the start: no need to read the whole picture.
         let head = {
             use std::io::Read;
             let mut buf = Vec::new();
@@ -258,7 +215,6 @@ fn scan_folder(dir: &std::path::Path) -> (Vec<Photo>, usize) {
 }
 
 impl Photos {
-    /// Where the user's photos are, to frame them.
     pub fn local_bbox(&self) -> Option<BBox> {
         let mut b = BBox::EMPTY;
         self.local.iter().for_each(|p| b.extend(p.at));
@@ -269,8 +225,6 @@ impl Photos {
         self.layers.iter().any(|&(s, on)| s == source && on)
     }
 
-    /// Forget a source's photos (they come back from the server, or the
-    /// Mapillary tile cache, when shown again).
     fn drop_source(&mut self, source: Source) {
         let name = source.name();
         let open = self.open.and_then(|i| self.photos.get(i)).map(|p| p.id.clone());
@@ -323,19 +277,12 @@ pub fn parse_panoramax(v: &Value) -> Vec<Photo> {
         .collect()
 }
 
-
-/// Mapillary's photos come from its vector tiles (as in iD and JOSM): its
-/// search API refuses dense areas. Tiles at this zoom, fetched only when
-/// zoomed in this far (m/pt), at most this many around the view's center.
 const MLY_ZOOM: u8 = 14;
 pub const MLY_SCALE: f64 = 2.5;
 const MLY_MAX_TILES: usize = 9;
 
-/// Decoded Mapillary tiles: (x, y) → photos. The 64 used last are kept
-/// (a city's has thousands of photos; 9 make a view).
 pub type TileCache = std::sync::Arc<std::sync::Mutex<crate::cache::Recent<(u32, u32), Vec<Photo>, 64>>>;
 
-/// The z14 tiles covering `b`, those nearest its center first.
 fn mapillary_tiles(b: BBox) -> Vec<(u32, u32)> {
     use mapache_core::geo::tile_of;
     let ((x0, y0), (x1, y1)) = (tile_of(LatLon::from_degrees(b.max.lat(), b.min.lon()), MLY_ZOOM), tile_of(LatLon::from_degrees(b.min.lat(), b.max.lon()), MLY_ZOOM));
@@ -346,8 +293,6 @@ fn mapillary_tiles(b: BBox) -> Vec<(u32, u32)> {
     tiles
 }
 
-/// The photos of one Mapillary tile: the points of its "image" layer,
-/// thinned to about one per 10 m (sequences have one every meter or two).
 fn mapillary_tile(x: u32, y: u32, token: &str) -> Result<Vec<Photo>, String> {
     let url = format!("https://tiles.mapillary.com/maps/vtp/mly1_public/2/{MLY_ZOOM}/{x}/{y}?access_token={}", token.trim());
     let bytes = mapache_io::http::get_bytes(&url, 64 << 20, "tile")?;
@@ -366,7 +311,6 @@ fn mapillary_tile(x: u32, y: u32, token: &str) -> Result<Vec<Photo>, String> {
             source: "Mapillary",
             at: LatLon::from_degrees(lat, lon),
             azimuth: f.props.get("compass_angle").and_then(|v| v.as_f64()).map(|a| a as f32),
-            // The picture's URL is asked for when the photo is opened.
             image: format!("mapillary:{id}"),
             page: format!("https://www.mapillary.com/app/?pKey={id}"),
             date: if ms > 0 { mapache_core::timestamp::day(ms / 1000) } else { String::new() },
@@ -378,22 +322,16 @@ fn mapillary_tile(x: u32, y: u32, token: &str) -> Result<Vec<Photo>, String> {
     Ok(out)
 }
 
-/// The picture URL of a Mapillary photo ("mapillary:<id>").
 fn mapillary_picture(id: &str, token: &str) -> Result<String, String> {
     let v = get_json(&format!("https://graph.mapillary.com/{id}?fields=thumb_1024_url&access_token={}", token.trim()))?;
     v["thumb_1024_url"].as_str().map(str::to_string).ok_or_else(|| "no picture for this photo".into())
 }
 
-/// What a load sends back, as it comes: photos of one source or tile
-/// (shown at once), then the end, with any failure as a warning.
 enum Msg {
     Part(Vec<Photo>),
     Done(Option<String>),
 }
 
-/// Photos of the area from each source on its own, sent as they arrive:
-/// cached Mapillary tiles at once, then Panoramax and each new tile (the
-/// ones near the middle first). One source failing doesn't lose the others.
 fn fetch_streaming(b: BBox, panoramax: bool, mapillary: Option<(String, TileCache)>, tx: Sender<Msg>, ctx: Option<egui::Context>) {
     let send = move |tx: &Sender<Msg>, m: Msg| {
         let _ = tx.send(m);
@@ -442,7 +380,6 @@ fn fetch_streaming(b: BBox, panoramax: bool, mapillary: Option<(String, TileCach
     send(&tx, Msg::Done((!errors.is_empty()).then(|| errors.join("; "))));
 }
 
-/// The same, all at once (for tests): photos and the warning, if any.
 #[cfg(test)]
 fn fetch(b: BBox, panoramax: bool, mapillary: Option<(String, TileCache)>) -> Result<(Vec<Photo>, Option<String>), String> {
     let (tx, rx) = channel();
@@ -457,7 +394,6 @@ fn fetch(b: BBox, panoramax: bool, mapillary: Option<(String, TileCache)>) -> Re
     Err("no answer".into())
 }
 
-/// Just enough of Mapbox Vector Tiles (protobuf) to read point layers.
 mod mvt {
     use std::collections::HashMap;
 
@@ -514,7 +450,6 @@ mod mvt {
             }
             Err("bad varint".into())
         }
-        /// (field, wire type), or None at the end.
         fn key(&mut self) -> Result<Option<(u64, u64)>, String> {
             if self.i >= self.b.len() {
                 return Ok(None);
@@ -581,7 +516,6 @@ mod mvt {
         Ok(out)
     }
 
-    /// Points of the layer `name`, in tile coordinates (0..extent).
     pub fn points(tile: &[u8], name: &str) -> Result<Vec<Point>, String> {
         let mut r = Reader { b: tile, i: 0 };
         let mut out = Vec::new();
@@ -590,7 +524,6 @@ mod mvt {
                 r.skip(wire)?;
                 continue;
             }
-            // A layer: name, features, keys, values, extent.
             let mut l = Reader { b: r.bytes()?, i: 0 };
             let (mut lname, mut features, mut keys, mut values, mut extent) = (String::new(), Vec::new(), Vec::new(), Vec::new(), 4096.0);
             while let Some((f, w)) = l.key()? {
@@ -617,7 +550,6 @@ mod mvt {
                         (_, w) => fr.skip(w)?,
                     }
                 }
-                // MoveTo (command 1) with one point: zigzag dx, dy.
                 if geom.len() < 3 || geom[0] & 7 != 1 {
                     continue;
                 }
@@ -642,13 +574,9 @@ mod mvt {
 }
 
 impl Photos {
-    /// Keep the photos of the view loaded (debounced, zoomed in only).
-    /// `earth`: the data is of real places (ADR 0027); on another map the
-    /// street-level services have nothing, and aren't asked.
     pub fn tick(&mut self, ctx: &egui::Context, view: BBox, scale: f64, earth: bool) {
         self.receive_folders();
         if !earth {
-            // Said once, when a street-level layer is shown.
             if !self.off_earth && (self.visible(Source::Panoramax) || self.visible(Source::Mapillary)) {
                 self.error = Some(crate::i18n::tr("Street-level photos are of real places, so this map has none").to_string());
             }
@@ -659,14 +587,12 @@ impl Photos {
             return;
         }
         self.off_earth = false;
-        // Parts of the load in progress, shown as they come.
         let msgs: Vec<Msg> = self.rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         for m in msgs {
             match m {
                 Msg::Part(p) => {
                     if std::mem::take(&mut self.fresh) {
                         let open = self.open.and_then(|i| self.photos.get(i)).map(|p| p.id.clone());
-                        // The user's own stay.
                         self.photos.retain(|x| x.source == "Local");
                         self.photos.extend(p);
                         self.open = open.and_then(|id| self.photos.iter().position(|p| p.id == id));
@@ -684,8 +610,6 @@ impl Photos {
                 }
             }
         }
-        // Each visible source from its own zoom (Mapillary needs a closer
-        // one); zooming in to it asks again.
         let with_pano = self.visible(Source::Panoramax) && scale <= MAX_SCALE;
         let with_mly = self.visible(Source::Mapillary) && !self.mapillary_token.trim().is_empty() && scale <= MLY_SCALE;
         if !(with_pano || with_mly) || view.is_empty() {
@@ -695,7 +619,6 @@ impl Photos {
         if covered || self.rx.is_some() {
             return;
         }
-        // Wait for the view to settle before asking.
         if let Some(ask) = self.wanted.ready(view, ctx) {
             self.loaded_for = Some((ask, with_pano, with_mly));
             let (tx, rx) = channel();
@@ -707,23 +630,19 @@ impl Photos {
         }
     }
 
-    /// The photo viewer window.
     pub fn viewer(&mut self, ctx: &egui::Context) {
         let Some(i) = self.open else { return };
         let Some(p) = self.photos.get(i).cloned() else {
             self.open = None;
             return;
         };
-        // Pictures that came in, then this one's if it isn't here or on the way.
         let (tx, rx) = self.picture_chan.get_or_insert_with(channel);
         let tx = tx.clone();
         while let Ok((url, r)) = rx.try_recv() {
             self.loading.remove(&url);
             let tex = r.map(|img| ctx.load_texture(format!("photo-{url}"), img, egui::TextureOptions::LINEAR));
-            // Counted with the rest (it may have come in after another was opened).
             self.pictures.insert(url, tex);
         }
-        // This one is the latest seen; past the limit the oldest go.
         self.pictures.touch(&p.image);
         if !self.pictures.contains(&p.image) && self.loading.insert(p.image.clone()) {
             let url = p.image.clone();
@@ -731,14 +650,12 @@ impl Photos {
             let max_side = crate::pictures::max_side(ctx);
             crate::loader::reply(&tx, ctx, move || {
                 let r = (|| -> Result<egui::ColorImage, String> {
-                    // The user's photos come from disk, turned upright.
                     if let Some(path) = url.strip_prefix("file://") {
                         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
                         let orientation = mapache_io::exif::read(&bytes).map(|i| i.orientation).unwrap_or(1);
                         let img = crate::pictures::upright(crate::pictures::decode(&bytes)?, orientation);
                         return Ok(crate::pictures::color_image(&crate::pictures::fit(img, max_side).to_rgba8()));
                     }
-                    // Mapillary photos only know their id until opened.
                     let fetch_url = match url.strip_prefix("mapillary:") {
                         Some(id) => mapillary_picture(id, &token)?,
                         None => url.clone(),
@@ -809,8 +726,6 @@ mod tests {
         p.photos = vec![Photo { source: "Panoramax", id: "a".into(), at, ..Default::default() }, Photo { source: "Local", id: "b".into(), at, ..Default::default() }];
         let ctx = egui::Context::default();
         let view = BBox::around([at, LatLon::from_degrees(0.001, 0.001)]);
-        // Off the Earth: the street-level ones go, the user's own stay,
-        // and it says why once.
         p.tick(&ctx, view, 1.0, false);
         assert_eq!(p.photos.iter().map(|x| x.source).collect::<Vec<_>>(), ["Local"]);
         assert!(p.error.take().is_some_and(|e| e.contains("real places")));
@@ -818,17 +733,14 @@ mod tests {
         assert!(p.error.is_none() && p.rx.is_none(), "said once, nothing asked");
     }
 
-    /// Live: `MAPACHE_MAPILLARY_TOKEN=MLY|… cargo test -p mapache-app -- --ignored live_mapillary`.
     #[test]
     fn photo_folders_are_read_in_the_background() {
         let dir = std::env::temp_dir().join(format!("mapache-photos-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("day2")).unwrap();
-        // A picture with no GPS position, in a subfolder; not a photo.
         image::DynamicImage::new_rgb8(8, 8).save(dir.join("day2/a.JPG")).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         let mut p = Photos::default();
         p.add_folder(&dir, &egui::Context::default(), true);
-        // The layer is there at once; the photos come when read.
         assert!(p.visible(Source::Local) && p.local_dirs == [dir.clone()]);
         let t = Instant::now();
         while p.folders_done.is_empty() && t.elapsed() < Duration::from_secs(10) {
@@ -837,7 +749,6 @@ mod tests {
         }
         let done = p.folders_done.pop().expect("folder read");
         assert_eq!((done.placed, done.unplaced, done.announce), (0, 1, true));
-        // A folder still being read when the layer goes doesn't bring it back.
         p.add_folder(&dir, &egui::Context::default(), false);
         p.remove(Source::Local);
         std::thread::sleep(Duration::from_millis(100));
@@ -850,13 +761,11 @@ mod tests {
     #[ignore]
     fn live_mapillary() {
         let token = std::env::var("MAPACHE_MAPILLARY_TOKEN").expect("MAPACHE_MAPILLARY_TOKEN");
-        // Central Mexico City, about the area asked at street zoom.
         let b = BBox::from_degrees(19.425, -99.145, 19.440, -99.120);
         let (photos, warning) = fetch(b, true, Some((token, Default::default()))).unwrap();
         let mly = photos.iter().filter(|p| p.source == "Mapillary").count();
         eprintln!("{} photos, {mly} from Mapillary, warning {warning:?}", photos.len());
         assert!(mly > 0, "no Mapillary photos; warning {warning:?}");
-        // Opening one: its picture URL comes from the API.
         let first = photos.iter().find(|p| p.source == "Mapillary").unwrap();
         let url = mapillary_picture(first.image.strip_prefix("mapillary:").unwrap(), &std::env::var("MAPACHE_MAPILLARY_TOKEN").unwrap()).unwrap();
         assert!(url.starts_with("https://"), "{url}");
@@ -872,7 +781,6 @@ mod tests {
         assert!((p.at.lat() - 48.85).abs() < 1e-9);
     }
 
-    /// A one-point vector tile, encoded by hand, decodes to that point.
     #[test]
     fn reads_vector_tile_points() {
         fn varint(mut v: u64, out: &mut Vec<u8>) {
@@ -923,4 +831,3 @@ mod tests {
         assert!(mvt::points(&tile, "sequence").unwrap().is_empty());
     }
 }
-

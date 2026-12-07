@@ -1,18 +1,3 @@
-//! Splitting a sidewalk drawn as its own way where the building it faces
-//! changes: tool `sidewalk_split_facades` {way, reach: m, min_length: m}.
-//! One piece per facade, and one per stretch with no building in front
-//! (a gap, an empty lot).
-//!
-//! Which building a place faces: a line straight out from the sidewalk
-//! (every half metre), on the side away from its street (both sides when
-//! there is none), up to `reach`; the first building outline it meets.
-//! Hidden buildings don't count. A stretch shorter than `min_length` goes
-//! to its neighbour, so corners and small gaps make no pieces. Each cut
-//! falls at the foot of the facades' corner nearest it (the wall two
-//! buildings share), or at a node already there within a metre. The
-//! pieces keep the sidewalk's tags and its place in relations; nothing
-//! is tagged.
-
 use mapache_core::geodesy::Plane;
 use mapache_core::{Command, DataSet, EastNorth, Edit, LatLon, NodeIdx, Prim, WayIdx};
 use mapache_tools::{param_f64, Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
@@ -21,37 +6,23 @@ use serde_json::Value;
 
 use crate::shift::{is_sidewalk, street_beside};
 
-/// How far from the sidewalk a facade counts (m).
 pub const REACH: f64 = 25.0;
-/// The shortest piece (m).
 pub const MIN_LENGTH: f64 = 2.0;
-/// Between the places looked out from (m).
 const STEP: f64 = 0.5;
-/// A node this close to a cut (m) is cut at instead of a new one.
 const SAME_NODE: f64 = 1.0;
-/// How far a cut moves to a facade's corner (m).
 const SNAP: f64 = 3.0;
 
-/// Where a sidewalk is cut.
 #[derive(Clone, Copy, Debug)]
 pub struct Cut {
-    /// Metres from its start.
     pub along: f64,
     pub at: LatLon,
-    /// A node of it there already.
     pub node: Option<NodeIdx>,
-    /// The segment it falls in (index of its first node).
     pub seg: usize,
-    /// What makes the cut there: the facades' corner it falls in front
-    /// of, else the facade straight out from it.
     pub facade: Option<LatLon>,
 }
 
-
 use crate::shift::sub;
 
-
-/// Building outlines near sidewalk `w`, in metres on `plane`.
 fn buildings_near(ds: &DataSet, w: WayIdx, plane: &Plane, reach: f64) -> Vec<Vec<EastNorth>> {
     let Some(b) = ds.way_bbox(w) else { return Vec::new() };
     ds.ways_in(&mapache_core::geodesy::grown(&b, reach + 1.0))
@@ -61,13 +32,10 @@ fn buildings_near(ds: &DataSet, w: WayIdx, plane: &Plane, reach: f64) -> Vec<Vec
         .collect()
 }
 
-/// The first outline a ray from `p` along `dir` (unit) meets within
-/// `max` (m): its index.
 fn first_hit(rings: &[Vec<EastNorth>], p: EastNorth, dir: [f64; 2], max: f64) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64)> = None;
     for (i, ring) in rings.iter().enumerate() {
         for s in ring.windows(2) {
-            // `dir` is 1 long: u is in metres.
             let Some((u, v)) = mapache_core::plane::line_crossing(p.xy(), mapache_core::plane::add(p.xy(), dir), s[0].xy(), s[1].xy()) else { continue };
             if u > 0.0 && u <= max && (0.0..=1.0).contains(&v) && best.is_none_or(|b| u < b.1) {
                 best = Some((i, u));
@@ -77,20 +45,16 @@ fn first_hit(rings: &[Vec<EastNorth>], p: EastNorth, dir: [f64; 2], max: f64) ->
     best
 }
 
-/// Where `p`'s foot falls on the line: metres along it, metres away.
 fn foot(ps: &[EastNorth], p: EastNorth) -> (f64, f64) {
     let line: Vec<[f64; 2]> = ps.iter().map(|q| [q.x, q.y]).collect();
     mapache_core::plane::nearest_on_line(&line, [p.x, p.y]).map_or((0.0, f64::MAX), |n| (n.along, n.dist))
 }
 
-/// Where sidewalk `w` would be cut, in order along it: none when it
-/// faces one facade (or none) all along.
 pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
     if !is_sidewalk(ds, w) || ds.way(w).is_closed() {
         return Vec::new();
     }
     let nodes = &ds.way(w).nodes;
-    // Metres on the ground about its middle: cuts are new nodes.
     let Some(bb) = ds.way_bbox(w) else { return Vec::new() };
     let plane = Plane::new(bb.center());
     let ps: Vec<EastNorth> = nodes.iter().map(|&n| plane.en(ds.coord(n))).collect();
@@ -103,7 +67,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
     if rings.is_empty() {
         return Vec::new();
     }
-    // Away from the street: +1 the sidewalk's left.
     let sides: &[f64] = match street_beside(ds, w) {
         Some((.., away)) if away > 0.0 => &[1.0],
         Some(_) => &[-1.0],
@@ -115,7 +78,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
         let (a, b) = (ps[k], ps[k + 1]);
         (k, EastNorth::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
     };
-    // What each half metre faces: runs of (building, from, to).
     let n = (total / STEP).ceil().max(1.0) as usize;
     let cell = total / n as f64;
     let mut runs: Vec<(Option<usize>, f64, f64)> = Vec::new();
@@ -129,8 +91,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
             _ => runs.push((hit, i as f64 * cell, (i + 1) as f64 * cell)),
         }
     }
-    // Short stretches go to a neighbour: the one they lie between when
-    // both face the same, else the longer.
     while runs.len() > 1 {
         let Some(i) = (0..runs.len()).filter(|&i| runs[i].2 - runs[i].1 < min_length).min_by(|&a, &b| (runs[a].2 - runs[a].1).total_cmp(&(runs[b].2 - runs[b].1))) else { break };
         let (prev, next) = (i.checked_sub(1), (i + 1 < runs.len()).then_some(i + 1));
@@ -154,7 +114,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
             (None, None) => break,
         }
     }
-    // Each change at the foot of the facades' nearest corner.
     let mut out: Vec<Cut> = Vec::new();
     for r in runs.windows(2) {
         let raw = r[0].2;
@@ -170,7 +129,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
         if along - last < SAME_NODE || total - along < SAME_NODE {
             continue;
         }
-        // A node of it within a metre (not its ends).
         let node = (1..nodes.len() - 1).filter(|&k| (acc[k] - along).abs() <= SAME_NODE).min_by(|&a, &b| (acc[a] - along).abs().total_cmp(&(acc[b] - along).abs()));
         let mut cut = match node {
             Some(k) => Cut { along: acc[k], at: ds.coord(nodes[k]), node: Some(nodes[k]), seg: k.min(ps.len() - 2), facade: None },
@@ -179,7 +137,6 @@ pub fn cuts(ds: &DataSet, w: WayIdx, reach: f64, min_length: f64) -> Vec<Cut> {
                 Cut { along, at: plane.to_map([p.x, p.y]), node: None, seg, facade: None }
             }
         };
-        // Why there: the corner, else the facade straight out.
         cut.facade = match corner {
             Some((c, _)) => Some(plane.to_map([c.x, c.y])),
             None => {
@@ -241,7 +198,6 @@ impl Tool for SplitFacades {
         if cuts.is_empty() {
             return Err("This sidewalk faces one facade all along, so there is nothing to split".into());
         }
-        // The new nodes in place, from the last so indices hold.
         let mut put: Vec<Edit> = Vec::new();
         let mut list = ds.way(w).nodes.clone();
         let mut at: FxHashSet<NodeIdx> = FxHashSet::default();
@@ -260,8 +216,6 @@ impl Tool for SplitFacades {
         if list != ds.way(w).nodes {
             put.push(Edit::WayNodes { way: w, nodes: list });
         }
-        // Split with the nodes in place, then put things back: the
-        // command does it all again, in order.
         let undo = ds.apply_all(put.clone());
         let mut split = Command::new("");
         let mut sp = mapache_tools::split::Splitter::new();

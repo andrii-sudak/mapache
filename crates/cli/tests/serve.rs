@@ -1,6 +1,3 @@
-//! `mapache-cli serve`: actions as JSON lines on stdin, one answer per line
-//! on stdout, the same session from line to line.
-
 mod common;
 
 use serde_json::json;
@@ -32,7 +29,6 @@ fn a_session_over_stdin() {
     assert_eq!(answers[0]["ok"]["nodes"], 2);
     assert_eq!(answers[1]["ok"]["count"], 2);
     assert_eq!(answers[2]["ok"]["tags"], 1);
-    // The session lives on: the replacement is there for the next line.
     assert_eq!(answers[3]["ok"]["count"], 1, "{:?}", answers[3]);
     assert!(answers[4]["error"].as_str().is_some_and(|e| e.contains("no.such_action")));
     assert_eq!(answers[4]["id"], 5);

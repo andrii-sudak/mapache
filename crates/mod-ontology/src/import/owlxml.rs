@@ -1,15 +1,9 @@
-//! OWL 2 in its XML syntax (OWL/XML), as editors such as Onto4ALL write
-//! it, read into the same graph Turtle gives: declarations, subclasses,
-//! disjoint classes, annotations, property domains and ranges. Axioms of
-//! other kinds are counted for the conversion report.
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use rustc_hash::FxHashMap;
 
 use super::graph::{Graph, N, OWL, RDF, RDFS};
 
-/// An element: its local name, attributes and children (and text).
 #[derive(Debug, Default)]
 struct El {
     name: String,
@@ -58,8 +52,6 @@ fn parse(text: &str) -> Result<El, String> {
     root.children.pop().filter(|o| o.name == "Ontology").ok_or_else(|| "not OWL/XML: no <Ontology>".to_string())
 }
 
-/// The DTD entities OWL files use (`&rdf;`), then XML's own (named and
-/// numeric: `&#233;`).
 fn unescape(s: &str) -> String {
     let s = s.replace("&rdf;", RDF).replace("&rdfs;", RDFS).replace("&owl;", OWL).replace("&xsd;", super::graph::XSD);
     mapache_io::osm_xml::unescape(&s)
@@ -93,8 +85,6 @@ impl Ctx {
         }
     }
 
-    /// The IRI of an entity element (`<Class IRI="…"/>`) or of an
-    /// `<IRI>`/`<AbbreviatedIRI>` element.
     fn iri_of(&self, e: &El) -> Option<String> {
         match e.name.as_str() {
             "IRI" => Some(self.resolve(e.text.trim())),
@@ -116,8 +106,6 @@ impl Ctx {
     }
 }
 
-/// An OWL/XML file as a graph, and the axioms of kinds it doesn't take
-/// (counted, for the report).
 pub fn read(text: &str) -> Result<(Graph, Vec<(String, usize)>), String> {
     let root = parse(text)?;
     let ontology = root.attr("ontologyIRI").unwrap_or("urn:mapache:ontology").to_string();
@@ -172,8 +160,6 @@ pub fn read(text: &str) -> Result<(Graph, Vec<(String, usize)>), String> {
             }
             "AnnotationAssertion" if kids.len() >= 3 => {
                 let (Some(p), Some(s), Some(v)) = (cx.iri_of(&kids[0]), cx.node(&kids[1]), cx.node(&kids[2])) else { continue };
-                // Onto4ALL writes subclasses as an annotation too, the
-                // parent's name as a literal.
                 if super::graph::local_name(&p) == "SubClass_Of"
                     && let Some(parent) = v.literal()
                 {
@@ -198,7 +184,6 @@ pub fn read(text: &str) -> Result<(Graph, Vec<(String, usize)>), String> {
 mod tests {
     use super::*;
 
-    /// Written for the test in Onto4ALL's way (not a copy of an ontology).
     const OWL_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Ontology xmlns="http://www.w3.org/2002/07/owl#" xml:base="http://example.com/" ontologyIRI="http://example.com/paths">
   <Prefix name="rdfs" IRI="http://www.w3.org/2000/01/rdf-schema#"/>

@@ -1,23 +1,12 @@
-//! gettext PO files: reading, writing and plural rules.
-//!
-//! Enough of the format for the interface's translations and for the
-//! tools that keep them (Weblate, msgmerge): contexts, plurals, comments,
-//! references, the fuzzy flag. Obsolete entries (`#~`) are dropped.
-
-/// One message of a PO file. The header is the entry with an empty `id`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Entry {
-    /// Translator comments (`# …`).
     pub comments: Vec<String>,
-    /// Notes for translators, from the code (`#. …`).
     pub notes: Vec<String>,
-    /// Where the text is used (`#: file:line`).
     pub refs: Vec<String>,
     pub fuzzy: bool,
     pub ctxt: Option<String>,
     pub id: String,
     pub plural: Option<String>,
-    /// `msgstr`, or `msgstr[0]`, `msgstr[1]`… for a plural.
     pub strs: Vec<String>,
 }
 
@@ -27,18 +16,15 @@ impl Entry {
         Entry { ctxt: ctxt.map(str::to_string), id: id.to_string(), plural: plural.map(str::to_string), strs: vec![String::new(); if plural.is_some() { 2 } else { 1 }], ..Default::default() }
     }
 
-    /// Has a usable translation: not fuzzy and every form written.
     pub fn translated(&self) -> bool {
         !self.fuzzy && !self.strs.is_empty() && self.strs.iter().all(|s| !s.is_empty())
     }
 
-    /// The lookup key: the context and the text, as gettext joins them.
     pub fn key(&self) -> String {
         key(self.ctxt.as_deref(), &self.id)
     }
 }
 
-/// `ctxt` EOT `id`, or `id` alone.
 pub fn key(ctxt: Option<&str>, id: &str) -> String {
     match ctxt {
         Some(c) => format!("{c}\u{4}{id}"),
@@ -46,7 +32,6 @@ pub fn key(ctxt: Option<&str>, id: &str) -> String {
     }
 }
 
-/// A PO file's entries, the header first when it has one.
 pub fn parse(src: &str) -> Result<Vec<Entry>, String> {
     #[derive(PartialEq)]
     enum Field {
@@ -76,7 +61,6 @@ pub fn parse(src: &str) -> Result<Vec<Entry>, String> {
             continue;
         }
         if line.starts_with('#') {
-            // A comment after a message starts the next one.
             if matches!(field, Field::Str(_)) {
                 finish(&mut e, &mut has_id, &mut out);
                 field = Field::None;
@@ -175,8 +159,6 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// A keyword and its string, unwrapped: split only after line breaks, as
-/// `msgcat --no-wrap` writes it.
 #[cfg(test)]
 fn field(out: &mut String, word: &str, s: &str) {
     let inner = s.strip_suffix('\n').unwrap_or(s);
@@ -191,8 +173,7 @@ fn field(out: &mut String, word: &str, s: &str) {
     }
 }
 
-/// The entries as a PO file.
-#[cfg(test)] // writing files is the template test's job
+#[cfg(test)]
 pub fn write(entries: &[Entry]) -> String {
     let mut out = String::new();
     for (i, e) in entries.iter().enumerate() {
@@ -232,13 +213,11 @@ pub fn write(entries: &[Entry]) -> String {
     out
 }
 
-/// A header field ("Language", "Plural-Forms") of the entries.
 pub fn header<'a>(entries: &'a [Entry], name: &str) -> Option<&'a str> {
     let h = entries.iter().find(|e| e.id.is_empty() && e.ctxt.is_none())?;
     h.strs.first()?.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
 }
 
-/// A language's plural rule: which form a count takes.
 #[derive(Debug, Clone)]
 pub struct Plural {
     pub forms: usize,
@@ -246,14 +225,12 @@ pub struct Plural {
 }
 
 impl Default for Plural {
-    /// English's: one and other.
     fn default() -> Self {
         Plural::parse("nplurals=2; plural=(n != 1);").unwrap()
     }
 }
 
 impl Plural {
-    /// From a `Plural-Forms` header ("nplurals=3; plural=(n==1 ? 0 : …);").
     pub fn parse(header: &str) -> Option<Self> {
         let mut forms = None;
         let mut expr = None;
@@ -273,7 +250,6 @@ impl Plural {
         Some(Plural { forms: forms?, expr: expr? })
     }
 
-    /// The form for `n`, within the forms there are.
     pub fn index(&self, n: u64) -> usize {
         (self.expr.eval(n) as usize).min(self.forms.saturating_sub(1))
     }
@@ -334,7 +310,6 @@ impl Expr {
     }
 }
 
-/// C's expression syntax, as much as plural rules use.
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
@@ -367,7 +342,6 @@ impl Parser<'_> {
         Some(Expr::If(Box::new(c), Box::new(a), Box::new(b)))
     }
 
-    /// Binary operators by precedence level, lowest first.
     fn binary(&mut self, level: usize) -> Option<Expr> {
         const LEVELS: &[&[(&str, Op)]] = &[
             &[("||", Op::Or)],
@@ -421,11 +395,9 @@ mod tests {
         assert_eq!((en.index(0), en.index(1), en.index(2)), (1, 0, 1));
         let ja = Plural::parse("nplurals=1; plural=0;").unwrap();
         assert_eq!(ja.index(7), 0);
-        // Russian: 1, 21 → one; 2–4, 22 → few; 5–20, 11 → many.
         let ru = Plural::parse("nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);").unwrap();
         let forms: Vec<usize> = [1, 21, 2, 4, 22, 5, 11, 12, 20, 111].iter().map(|&n| ru.index(n)).collect();
         assert_eq!(forms, [0, 0, 1, 1, 1, 2, 2, 2, 2, 2]);
-        // Arabic, six forms.
         let ar = Plural::parse("nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);").unwrap();
         let forms: Vec<usize> = [0, 1, 2, 5, 15, 100].iter().map(|&n| ar.index(n)).collect();
         assert_eq!(forms, [0, 1, 2, 3, 4, 5]);
@@ -469,7 +441,6 @@ msgstr ""
         assert_eq!(entries[2].refs.len(), 2);
         assert_eq!(entries[3].id, "Say \"hi\"\nto all");
         assert!(entries[3].fuzzy && !entries[3].translated());
-        // Written back, it reads the same.
         assert_eq!(parse(&write(&entries)).unwrap(), entries);
         assert!(write(&entries).contains("msgid \"\"\n\"Say \\\"hi\\\"\\n\"\n\"to all\"\n"));
     }

@@ -1,18 +1,10 @@
-//! A session file (`.mapache`): a zip with the app's description of the
-//! session (`session.json`, whatever the app puts in it) and each data
-//! layer as an .osm file (`layers/N.osm`, edits included, as saved).
-
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
 use mapache_core::DataSet;
 
-/// The most `session.json` may unpack to.
 const MAX_JSON: u64 = 64 << 20;
 
-/// Write `json` and the data sets (in order) to `path`. The session is
-/// written beside it first and then put in its place, so a failed save
-/// leaves the previous one as it was.
 pub fn write(path: &Path, json: &str, layers: &[&DataSet]) -> Result<(), String> {
     crate::atomic::write(path, crate::atomic::Keep::Durable, |w| write_to(w, json, layers))
 }
@@ -29,7 +21,6 @@ fn write_to(w: &mut BufWriter<std::fs::File>, json: &str, layers: &[&DataSet]) -
     zip.finish().map_err(|e| e.to_string())?.flush().map_err(|e| e.to_string())
 }
 
-/// The session's json and its data layers, in order.
 pub fn read(path: &Path) -> Result<(String, Vec<DataSet>), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: not a session ({e})", path.display()))?;
@@ -68,8 +59,6 @@ mod tests {
         assert!(read(Path::new("/nonexistent.mapache")).is_err());
     }
 
-    /// The new session goes beside the old one and replaces it only when
-    /// complete: one that can't be written leaves the old one whole.
     #[test]
     fn a_failed_save_keeps_the_previous_session() {
         let dir = std::env::temp_dir().join(format!("mapache-session-save-{}", std::process::id()));
@@ -78,7 +67,6 @@ mod tests {
         let path = dir.join("work.mapache");
         write(&path, r#"{"version":1}"#, &[&DataSet::new()]).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
-        // The folder can't take a new file.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -94,7 +82,6 @@ mod tests {
     #[test]
     fn a_huge_session_json_is_refused() {
         let path = std::env::temp_dir().join(format!("mapache-session-big-{}.mapache", std::process::id()));
-        // A few hundred kB of zip that unpacks past the limit.
         write(&path, &" ".repeat(MAX_JSON as usize + 1), &[]).unwrap();
         let Err(e) = read(&path) else { panic!("read a session.json past the limit") };
         assert!(e.contains("too large"), "{e}");

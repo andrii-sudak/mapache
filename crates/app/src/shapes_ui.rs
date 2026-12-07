@@ -1,10 +1,3 @@
-//! The precision shapes window (shapes module): a plane in metres (x
-//! east, y north) with a grid, where shapes and their holes are drawn and
-//! set by numbers, lined up, spread, mirrored; then placed in the middle
-//! of the map (`tool.shape_place`). Its edits are its own (with their own
-//! undo) until placed. With the pointer over it, ⌘Z, ⇧⌘Z, Delete, Enter
-//! and Esc are its own (`keys`), not the map's.
-
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -18,12 +11,9 @@ use crate::i18n::{tr, trf};
 use crate::icons;
 use crate::theme::{size, space};
 
-/// A picture under the design: its middle on the plane, how wide (m), its
-/// turn (degrees counter-clockwise) and how opaque.
 struct Photo {
     name: String,
     texture: egui::TextureHandle,
-    /// Height over width, of the picture.
     aspect: f64,
     center: [f64; 2],
     width: f64,
@@ -32,8 +22,6 @@ struct Photo {
 }
 
 impl Photo {
-    /// Scaled about `a` so `a`–`b` (points on the plane, on the photo) is
-    /// `metres` long; `level`: also turned about `a` so `a`→`b` runs along x.
     fn calibrate(&mut self, a: [f64; 2], b: [f64; 2], metres: f64, level: bool) {
         let now = (b[0] - a[0]).hypot(b[1] - a[1]);
         if now < 1e-9 || !metres.is_finite() || metres <= 0.0 {
@@ -52,7 +40,6 @@ impl Photo {
     }
 }
 
-/// A design as it was, with how it lies on the map.
 #[derive(Clone)]
 struct Snapshot {
     design: Design,
@@ -60,84 +47,48 @@ struct Snapshot {
     rotation: f64,
 }
 
-/// Vertices and their mirrors across an axis (which, and where).
 type Pairs = (Vec<(Vertex, Vertex)>, Axis, f64);
 
-/// The grid steps offered (m).
 const GRIDS: [f64; 5] = [0.1, 0.25, 0.5, 1.0, 5.0];
-/// Undo steps kept.
 const UNDO: usize = 200;
-/// How near a vertex or a side the pointer must be (points).
 const NEAR_PT: f32 = 11.0;
 
 pub struct ShapesWindow {
     pub open: bool,
     design: Design,
     sel: BTreeSet<Vertex>,
-    /// The ring clicks add to, while drawing one.
     drawing: Option<(usize, usize)>,
-    /// The shape the buttons act on.
     active: usize,
     grid: f64,
     snap: bool,
-    /// The plane's point in the canvas's middle, and points per metre.
     center: [f64; 2],
     zoom: f64,
     fit: bool,
-    /// Undo steps: the design with its turn on the map (the axes, opened
-    /// from the map, or the turn to place it with), which turning the
-    /// plane changes along with it.
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// Vertices being dragged: where each was, and the one held.
-    /// The whole shape held (pressed inside it): moved by grid steps,
-    /// not snapped corner by corner.
     drag: Option<(Vec<(Vertex, [f64; 2])>, Vertex, Option<Pairs>, bool)>,
-    /// Symmetric editing: about which axis (through the design's middle);
-    /// a vertex moved, its mirror follows.
     symmetry: Option<Axis>,
-    /// Sides' lengths, angles and dimension lines shown.
     dims: bool,
-    /// The field whose number is being changed (dragged or typed): one
-    /// undo step for it all.
     tweaking: Option<egui::Id>,
     rect: [f64; 2],
     poly: (usize, f64),
     rotation: f64,
-    /// Transform: where it's measured from (column, row from the top), the
-    /// width and height kept in proportion, and the turn and slant given
-    /// to the shape picked (`shown_for`) so far.
     anchor: (u8, u8),
     lock: bool,
     turned: f64,
     slant: f64,
     shown_for: Option<usize>,
-    /// The point turning or slanting is about while its number is dragged
-    /// (the box moves as it turns).
     pivot: Option<[f64; 2]>,
-    /// Opened from the map (`shapes.edit`): where its origin is there and
-    /// how it is turned, to put it back.
     frame: Option<(LatLon, f64)>,
-    /// Asked to be placed by a click on the map (the app watches for it).
     pub want_click: bool,
-    /// Where the window was last drawn (its keys while the pointer is in).
     shown_at: Option<Rect>,
-    /// Filling `room` (below the top bar, above the status bar); again,
-    /// back as it was.
     maximized: bool,
     pub room: Rect,
-    /// Under the design: the map's imagery (where the design lies on the
-    /// map), and a photo of the user's (a plan to trace), each this opaque.
     bg_imagery: bool,
     bg_opacity: f32,
-    /// A new design's place on the map while the imagery shows under it
-    /// (its origin, its turn): set when the imagery is turned on, so what
-    /// is traced is placed where it was traced.
     bg_frame: Option<(LatLon, f64)>,
     photo: Option<Photo>,
     photo_error: Option<String>,
-    /// Calibrating the photo: the two points clicked on it (plane), the
-    /// distance they really are apart, and whether to lay them along x.
     calib: Option<(Option<[f64; 2]>, Option<[f64; 2]>)>,
     calib_m: f64,
     calib_level: bool,
@@ -176,7 +127,6 @@ impl Default for ShapesWindow {
             shown_at: None,
             maximized: false,
             room: Rect::NOTHING,
-            // Test hook: MAPACHE_SHAPES_IMAGERY=1, the map's imagery under it.
             bg_imagery: std::env::var_os("MAPACHE_SHAPES_IMAGERY").is_some(),
             bg_opacity: 0.8,
             bg_frame: None,
@@ -190,12 +140,9 @@ impl Default for ShapesWindow {
 }
 
 impl ShapesWindow {
-    /// Open it (`shapes.editor`), with a design to start from; from the
-    /// map (`shapes.edit`), with where it goes back.
     pub fn show_design(&mut self, design: Option<Design>, frame: Option<(LatLon, f64)>) {
         self.open = true;
         if design.is_some() || frame.is_some() {
-            // Another design: the undo of the one before doesn't apply.
             self.undo.clear();
             self.redo.clear();
             self.frame = frame;
@@ -209,7 +156,6 @@ impl ShapesWindow {
         }
     }
 
-    /// The design centred on its middle, to place at a point of the map.
     pub fn place_call(&self, at: LatLon) -> ActionCall {
         let mut d = self.design.clone();
         if let Some(b) = ops::bounds(&d) {
@@ -223,7 +169,6 @@ impl ShapesWindow {
         ActionCall::new("tool.shape_place", json!({ "design": d, "at": [at.lat(), at.lon()], "rotation": self.rotation }))
     }
 
-    /// Change the design as one undo step.
     fn change(&mut self, f: impl FnOnce(&mut Self)) {
         self.undo.push(self.snapshot());
         if self.undo.len() > UNDO {
@@ -238,7 +183,6 @@ impl ShapesWindow {
         if self.snap { [ops::snap(p[0], self.grid), ops::snap(p[1], self.grid)] } else { p }
     }
 
-    /// Where a new shape goes: right of what there is, else at the origin.
     fn beside(&self) -> [f64; 2] {
         match ops::bounds(&self.design) {
             Some(b) => [ops::snap(b[2] + 2.0, self.grid.max(1.0)), ops::snap(b[1], self.grid.max(1.0))],
@@ -248,7 +192,6 @@ impl ShapesWindow {
 
     fn add_shape(&mut self, ring: Ring) {
         let at = self.beside();
-        // Its lower left corner there.
         let (mx, my) = ring.pts.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p[0]), y.min(p[1])));
         let ring = Ring::new(ring.pts.iter().map(|p| [p[0] - mx + at[0], p[1] - my + at[1]]).collect());
         self.change(|w| {
@@ -260,8 +203,6 @@ impl ShapesWindow {
         self.fit = true;
     }
 
-    /// Done drawing: a ring of fewer than three points goes (a shape whose
-    /// outline goes, with it).
     fn finish(&mut self) {
         if let Some((s, r)) = self.drawing.take() {
             if self.design.shapes.get(s).and_then(|sh| sh.rings.get(r)).is_some_and(|ring| ring.pts.len() < 3) {
@@ -276,8 +217,6 @@ impl ShapesWindow {
         }
     }
 
-    /// The selected vertices (symmetry on: their mirrors too), a ring
-    /// keeping three at least.
     fn delete_selected(&mut self) {
         let mut all = self.sel.clone();
         if let Some((pairs, ..)) = self.pairs(&self.sel.iter().copied().collect::<Vec<_>>()) {
@@ -296,9 +235,6 @@ impl ShapesWindow {
         });
     }
 
-    /// Flip the shape picked in place across the plumb (or level) line
-    /// through its anchor, the point picked in its transform: that line
-    /// stays, the shape turns over it (from its middle, it stays put).
     fn mirror(&mut self, axis: Axis) {
         let Some(b) = self.design.shapes.get(self.active).and_then(ops::shape_bounds) else { return };
         let at = if axis == Axis::Vertical { b[0] + (b[2] - b[0]) * self.anchor.0 as f64 / 2.0 } else { b[1] + (b[3] - b[1]) * (1.0 - self.anchor.1 as f64 / 2.0) };
@@ -319,9 +255,6 @@ impl ShapesWindow {
         self.rotation = s.rotation;
     }
 
-    /// Turn the plane `degrees` counter-clockwise about its origin: the
-    /// drawing turns in the window, not on the map (its turn there, opened
-    /// from it or to place it with, takes the same turn back).
     fn turn_plane(&mut self, degrees: f64) {
         if !degrees.is_finite() || degrees == 0.0 {
             return;
@@ -341,20 +274,17 @@ impl ShapesWindow {
         self.fit = true;
     }
 
-    /// The symmetry axis, through the design's middle.
     fn axis(&self) -> Option<(Axis, f64)> {
         let a = self.symmetry?;
         let b = ops::bounds(&self.design)?;
         Some((a, if a == Axis::Vertical { (b[0] + b[2]) / 2.0 } else { (b[1] + b[3]) / 2.0 }))
     }
 
-    /// The mirrors of vertices about to move (symmetry on).
     fn pairs(&self, vs: &[Vertex]) -> Option<Pairs> {
         let (axis, at) = self.axis()?;
         Some((vs.iter().filter_map(|&v| ops::partner(&self.design, v, axis, at).map(|u| (v, u))).collect(), axis, at))
     }
 
-    /// Their mirrors after them.
     fn follow(&mut self, pairs: Option<Pairs>) {
         if let Some((pairs, axis, at)) = pairs {
             ops::follow(&mut self.design, &pairs, axis, at);
@@ -383,12 +313,10 @@ impl ShapesWindow {
         }
     }
 
-    /// The axes it was opened in from the map (origin, turn), if it was.
     pub fn axes(&self) -> Option<(LatLon, f64)> {
         self.frame
     }
 
-    /// The map's objects it edits (none for a new design).
     pub fn sources(&self) -> Vec<String> {
         if self.frame.is_none() {
             return Vec::new();
@@ -396,20 +324,15 @@ impl ShapesWindow {
         self.design.shapes.iter().filter_map(|s| s.source.clone()).collect()
     }
 
-    /// Closed (a ring being drawn finished first).
     pub fn close(&mut self) {
         self.finish();
         self.open = false;
     }
 
-    /// Whether the pointer is over the window (its keys are its own).
     pub fn hovered(&self, ctx: &egui::Context) -> bool {
         self.open && self.shown_at.zip(ctx.pointer_hover_pos()).is_some_and(|(r, p)| r.contains(p))
     }
 
-    /// Its keys, taken before the map's: ⌘Z and ⇧⌘Z undo and redo here,
-    /// Delete takes the selected vertices out, Enter finishes drawing,
-    /// Esc finishes drawing or clears the selection. True when one was.
     pub fn keys(&mut self, ctx: &egui::Context) -> bool {
         use egui::{Key, Modifiers};
         let (redo, undo, delete, enter, esc) = ctx.input_mut(|i| {
@@ -437,19 +360,14 @@ impl ShapesWindow {
         redo || undo || delete || enter || esc
     }
 
-    /// The window, if open; the actions it asks for (placing).
     pub fn ui(&mut self, ctx: &egui::Context, map_middle: LatLon, imagery: &mut crate::imagery::Imagery) -> Vec<ActionCall> {
         let mut out = Vec::new();
         if !self.open {
             return out;
         }
         let mut open = true;
-        // Maximized: another window (id) filling the room, so the one it
-        // was keeps its place and size to go back to.
         let id = egui::Id::unique("shapes_window");
         let max = self.maximized && self.room.is_positive();
-        // Its own title bar: maximize beside close, as the system's.
-        // Maximized, it fills its room (not placed as windows are).
         let w = if max { egui::Window::new(tr("Precision shapes")).id(id.with("max")).frame(crate::theme::window_frame(&ctx.global_style())) } else { crate::theme::plain_window(ctx, tr("Precision shapes"), id) }.title_bar(false);
         let w = if max { w.fixed_rect(self.room) } else { w.default_size([980.0, 640.0]).resizable(true) };
         let was = self.maximized;
@@ -540,8 +458,6 @@ impl ShapesWindow {
             }
             ui.separator();
             let any = !self.design.shapes.is_empty();
-            // Lucide's flip icons are drawn the other way from their names:
-            // "flip-vertical-2" shows a left–right flip.
             let lr = tr("Flip the shape picked left–right, in place, over the plumb line through its anchor (the point picked beside X and Y)");
             let tb = tr("Flip the shape picked top–bottom, in place, over the level line through its anchor (the point picked beside X and Y)");
             if ui.add_enabled(any, egui::Button::new(icons::with("flip-vertical-2", tr("Mirror")))).on_hover_text(lr).clicked() {
@@ -586,7 +502,6 @@ impl ShapesWindow {
             if ui.button(icons::with("scan", tr("Fit"))).on_hover_text(tr("Show the whole design")).clicked() {
                 self.fit = true;
             }
-
         });
     }
 
@@ -610,7 +525,6 @@ impl ShapesWindow {
         let to_plane = move |s: Pos2| [c[0] + (s.x - mid.x) as f64 / z, c[1] - (s.y - mid.y) as f64 / z];
         let pointer = resp.hover_pos().or(resp.interact_pointer_pos());
 
-        // Zoom at the pointer; pan with the right or middle button.
         if let Some(p) = resp.hover_pos() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
@@ -625,7 +539,6 @@ impl ShapesWindow {
             self.center = [self.center[0] - d.x as f64 / self.zoom, self.center[1] + d.y as f64 / self.zoom];
         }
 
-        // What the pointer is on: a vertex, else a side.
         let near_vertex = |p: Pos2, d: &Design| d.vertices().into_iter().map(|v| (v, to_screen(d.point(v).unwrap()).distance(p))).filter(|x| x.1 <= NEAR_PT).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
         let near_side = |p: Pos2, d: &Design| -> Option<(Vertex, [f64; 2])> {
             let mut best: Option<(f32, Vertex, [f64; 2])> = None;
@@ -641,14 +554,11 @@ impl ShapesWindow {
             best.map(|x| (x.1, x.2))
         };
         let hover_v = pointer.and_then(|p| near_vertex(p, &self.design));
-        // Over a shape (not a vertex): it can be dragged whole.
         if self.drawing.is_none() && (self.drag.as_ref().is_some_and(|d| d.3) || (hover_v.is_none() && resp.hovered() && pointer.is_some_and(|p| ops::shape_at(&self.design, to_plane(p)).is_some()))) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
         let shift = ui.input(|i| i.modifiers.shift);
 
-        // Press on a vertex: select it (Shift: toggle) and hold it.
-        // Calibrating the photo: clicks are its two points, nothing else.
         if let Some((a, b)) = &mut self.calib {
             if resp.clicked() && let Some(p) = pointer {
                 let q = to_plane(p);
@@ -663,8 +573,6 @@ impl ShapesWindow {
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary) && self.drawing.is_none() && self.calib.is_none() {
-            // Where the button went down: a drag starts only once the
-            // pointer has moved off it a little, maybe off the vertex too.
             let pressed = ui.input(|i| i.pointer.press_origin()).or(pointer);
             if let Some(v) = pressed.and_then(|p| near_vertex(p, &self.design)) {
                 if shift {
@@ -681,7 +589,6 @@ impl ShapesWindow {
                     self.drag = Some((held, v, pairs, false));
                 }
             } else if let Some(s) = pressed.and_then(|p| ops::shape_at(&self.design, to_plane(p))) {
-                // Inside a shape (not in a hole): the whole of it, picked.
                 self.active = s;
                 self.sel.clear();
                 let held: Vec<(Vertex, [f64; 2])> = self.design.vertices().into_iter().filter(|v| v.shape == s).filter_map(|v| self.design.point(v).map(|p| (v, p))).collect();
@@ -699,8 +606,6 @@ impl ShapesWindow {
                 let now = to_plane(p);
                 let raw = [now[0] - origin[0], now[1] - origin[1]];
                 let d = if whole {
-                    // By grid steps: where it was (off the grid, opened from
-                    // the map) is kept as it is.
                     if self.snap { [ops::snap(raw[0], self.grid), ops::snap(raw[1], self.grid)] } else { raw }
                 } else {
                     let want = self.snapped([start[0] + raw[0], start[1] + raw[1]]);
@@ -717,7 +622,6 @@ impl ShapesWindow {
         if resp.drag_stopped() {
             self.drag = None;
         }
-        // A click: drawing, a corner there; else select what's under it.
         if resp.clicked() && self.calib.is_none() {
             if let (Some((s, r)), Some(p)) = (self.drawing, pointer) {
                 let at = self.snapped(to_plane(p));
@@ -734,7 +638,6 @@ impl ShapesWindow {
                     Some(v) => self.sel = [v].into(),
                     None if !shift => {
                         self.sel.clear();
-                        // Inside a shape: that one picked.
                         if let Some(s) = pointer.and_then(|p| ops::shape_at(&self.design, to_plane(p))) {
                             self.active = s;
                         }
@@ -746,11 +649,9 @@ impl ShapesWindow {
                 }
             }
         }
-        // A double click on a side: a vertex there.
         if resp.double_clicked() && self.drawing.is_none() && hover_v.is_none() {
             if let Some((v, at)) = pointer.and_then(|p| near_side(p, &self.design)) {
                 let at = self.snapped(at);
-                // Symmetry on: its mirror on the mirrored side too.
                 let mirror = self.axis();
                 self.change(|w| {
                     let added = ops::insert_symmetric(&mut w.design, v, at, mirror);
@@ -759,10 +660,8 @@ impl ShapesWindow {
             }
         }
 
-        // ---- drawing
         let dark = ui.visuals().dark_mode;
         painter.rect_filled(rect, 0.0, if dark { Color32::from_gray(24) } else { Color32::from_gray(246) });
-        // Under it all: the map's imagery where the design lies, a photo.
         if self.bg_imagery {
             self.draw_imagery(&painter, rect, &to_plane, &to_screen, imagery);
         }
@@ -778,14 +677,12 @@ impl ShapesWindow {
             m.indices.extend([0, 1, 2, 0, 2, 3]);
             painter.add(egui::Shape::mesh(m));
         }
-        // Over imagery or a photo, see-through lines.
         let under = self.bg_imagery || self.photo.is_some();
         let (minor, major) = match (under, dark) {
             (true, _) => (Color32::from_black_alpha(40), Color32::from_black_alpha(90)),
             (false, true) => (Color32::from_gray(40), Color32::from_gray(62)),
             (false, false) => (Color32::from_gray(228), Color32::from_gray(200)),
         };
-        // Grid lines no closer than 6 points: coarser steps when zoomed out.
         let mut step = self.grid;
         while step * self.zoom < 6.0 {
             step *= 5.0;
@@ -805,7 +702,6 @@ impl ShapesWindow {
             painter.line_segment([Pos2::new(rect.left(), sy), Pos2::new(rect.right(), sy)], Stroke::new(1.0, if k % 5 == 0 { major } else { minor }));
             k += 1;
         }
-        // The axes through the origin.
         let o = to_screen([0.0, 0.0]);
         painter.line_segment([Pos2::new(rect.left(), o.y), Pos2::new(rect.right(), o.y)], Stroke::new(1.5, Color32::from_rgb(0xc8, 0x5a, 0x5a)));
         painter.line_segment([Pos2::new(o.x, rect.top()), Pos2::new(o.x, rect.bottom())], Stroke::new(1.5, Color32::from_rgb(0x5a, 0xa8, 0x6a)));
@@ -831,7 +727,6 @@ impl ShapesWindow {
                         painter.add(egui::Shape::line(line, stroke));
                     }
                 }
-                // Each side's length, where there is room.
                 if !open_ring && self.dims {
                     for i in 0..ring.pts.len() {
                         let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
@@ -845,7 +740,6 @@ impl ShapesWindow {
                         painter.text(at, egui::Align2::CENTER_CENTER, format!("{:.2}", ops::side(ring, i)), small.clone(), ink.gamma_multiply(0.85));
                     }
                 }
-                // The corner being drawn, to the pointer.
                 if open_ring && let (Some(last), Some(p)) = (ring.pts.last(), pointer) {
                     let to = to_screen(self.snapped(to_plane(p)));
                     painter.line_segment([to_screen(*last), to], Stroke::new(1.0, color.gamma_multiply(0.6)));
@@ -853,7 +747,6 @@ impl ShapesWindow {
                 }
             }
         }
-        // The symmetry axis, dashed across the plane.
         if let Some((axis, at)) = self.drag.as_ref().and_then(|d| d.2.as_ref().map(|p| (p.1, p.2))).or(self.axis()) {
             let line = if axis == Axis::Vertical {
                 let x = to_screen([at, 0.0]).x;
@@ -867,7 +760,6 @@ impl ShapesWindow {
         if self.dims {
             self.draw_dims(&painter, &to_screen, ink, accent);
         }
-        // The photo's two points being calibrated, and how far apart now.
         if let Some((a, b)) = self.calib {
             let mark = Color32::from_rgb(0xff, 0x9f, 0x1c);
             let b = b.or_else(|| a.and(pointer.map(to_plane)));
@@ -893,7 +785,6 @@ impl ShapesWindow {
                 painter.rect_stroke(r.expand(3.0), 2.0, Stroke::new(1.5, accent), egui::StrokeKind::Outside);
             }
         }
-        // Where the pointer is, and the grid's step.
         let at = pointer.map(|p| self.snapped(to_plane(p)));
         let mut note = trf("Grid {g} m", &[("g", &step)]);
         if let Some(a) = at {
@@ -907,27 +798,20 @@ impl ShapesWindow {
         }
     }
 
-    /// Where the plane lies on the map: opened from it, its axes; a new
-    /// design with the imagery under it, where that was set.
     fn on_map(&self) -> Option<(LatLon, f64)> {
         self.frame.or(self.bg_frame)
     }
 
-    /// The map's imagery under the plane: its tiles over what the canvas
-    /// shows, each turned to the plane's axes; its credits in a corner.
     fn draw_imagery(&self, painter: &egui::Painter, rect: Rect, to_plane: &impl Fn(Pos2) -> [f64; 2], to_screen: &impl Fn([f64; 2]) -> Pos2, imagery: &mut crate::imagery::Imagery) {
         use mapache_mod_shapes::place::{from_map, to_map};
         let Some((at, rotation)) = self.on_map() else { return };
-        // The canvas's corners on the map: the box of tiles to ask for.
         let corners: Vec<mapache_core::EastNorth> = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()].iter().map(|&p| to_map(at, rotation, to_plane(p)).project()).collect();
         let (x0, x1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), e| (a.min(e.x), b.max(e.x)));
         let (y0, y1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), e| (a.min(e.y), b.max(e.y)));
-        // Map metres a pixel: ground metres over the projection's scale.
         let (east, north) = mapache_core::geodesy::mercator_scales(at.lat());
         let mpp = (1.0 / self.zoom) / east.max(1e-6);
         let Some((tiles, off)) = imagery.ground(mapache_core::EastNorth::new(x0, y1), mapache_core::EastNorth::new(x1, y0), mpp) else { return };
         let tint = crate::theme::tint(self.bg_opacity);
-        // The offset is ground metres; the tiles are in the map's projection.
         let off = [off[0] / east.max(1e-6), off[1] / north.max(1e-6)];
         let screen = |x: f64, y: f64| to_screen(from_map(at, rotation, LatLon::from_en(mapache_core::EastNorth::new(x + off[0], y + off[1]))));
         for t in tiles {
@@ -945,12 +829,9 @@ impl ShapesWindow {
         }
     }
 
-    /// A picture under the design: as wide as the design (5 m at least, 20
-    /// with nothing drawn), in its middle.
     fn load_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) {
         match image::open(path) {
             Ok(img) => {
-                // Large pictures made smaller for the GPU.
                 let img = crate::pictures::fit(img, 4096);
                 let (w, h) = (img.width() as usize, img.height() as usize);
                 let texture = ctx.load_texture("shapes_photo", crate::pictures::color_image(&img.to_rgba8()), egui::TextureOptions::LINEAR);
@@ -971,13 +852,11 @@ impl ShapesWindow {
         }
     }
 
-    /// What lies under the design: the map's imagery, a photo of yours.
     fn background(&mut self, ui: &mut egui::Ui, map_middle: LatLon) {
         crate::theme::section_title(ui, tr("Under it"), None, |_| {});
         let mut on = self.bg_imagery;
         if ui.checkbox(&mut on, tr("The map's imagery")).on_hover_text(tr("The imagery layer shown on the map, where the design lies (a new one goes in the middle of the map, as it is now)")).changed() {
             self.bg_imagery = on;
-            // A new design: laid where its middle is the map's middle now.
             if on && self.frame.is_none() && self.bg_frame.is_none() {
                 let c = ops::bounds(&self.design).map_or([0.0, 0.0], |b| [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]);
                 let at = mapache_mod_shapes::place::to_map(map_middle, self.rotation, [-c[0], -c[1]]);
@@ -993,7 +872,6 @@ impl ShapesWindow {
                 ui.add(egui::Slider::new(&mut self.bg_opacity, 0.1..=1.0).show_value(false));
             });
         }
-        // Test hook: MAPACHE_SHAPES_PHOTO=path, that picture under it.
         if let Some(path) = std::env::var_os("MAPACHE_SHAPES_PHOTO").filter(|_| self.photo.is_none() && self.photo_error.is_none()) {
             self.load_photo(ui.ctx(), std::path::Path::new(&path));
         }
@@ -1027,7 +905,6 @@ impl ShapesWindow {
                     remove = true;
                 }
             });
-            // Its size from two points a known distance apart.
             match self.calib {
                 None => {
                     if ui.button(icons::with("ruler", tr("Calibrate"))).on_hover_text(tr("Click two points on the photo a known distance apart, then say that distance")).clicked() {
@@ -1067,9 +944,6 @@ impl ShapesWindow {
         ui.add_space(space::M);
     }
 
-    /// Angles inside the shape picked (a square at right angles), its width
-    /// and height as dimension lines, and the distance between two
-    /// selected vertices.
     fn draw_dims(&self, painter: &egui::Painter, to_screen: &impl Fn([f64; 2]) -> Pos2, ink: Color32, accent: Color32) {
         let small = egui::FontId::proportional(size::SMALL);
         let soft = ink.gamma_multiply(0.75);
@@ -1087,15 +961,12 @@ impl ShapesWindow {
                     }
                     let (a, b) = ((p - c).normalized(), (q - c).normalized());
                     let ang = ops::angle(ring, i);
-                    // Inside: along the bisector of its sides, or away from
-                    // it at a corner turning in (over 180°).
                     let mut mid = (a + b).normalized();
                     if mid.length() < 0.5 {
                         mid = Vec2::new(-a.y, a.x);
                     }
                     let inward = if ang > 180.0 { -mid } else { mid };
                     if (ang - 90.0).abs() < 0.05 {
-                        // A right angle: the small square of drawings.
                         let s = 9.0;
                         let corner = [c + a * s, c + a * s + b * s, c + b * s];
                         painter.add(egui::Shape::line(corner.to_vec(), Stroke::new(1.0, soft)));
@@ -1105,7 +976,6 @@ impl ShapesWindow {
                 }
             }
         }
-        // Width below and height to the left of the shape picked.
         if let Some(b) = ops::shape_bounds(shape) {
             let (lo, hi) = (to_screen([b[0], b[1]]), to_screen([b[2], b[3]]));
             let stroke = Stroke::new(1.0, soft);
@@ -1134,7 +1004,6 @@ impl ShapesWindow {
                 painter.add(crate::theme::turned(g.clone(), at - Vec2::new(g.size().y / 2.0, 0.0), -std::f32::consts::FRAC_PI_2, ink));
             }
         }
-        // Two vertices selected: how far apart.
         if self.sel.len() == 2 {
             let mut it = self.sel.iter().filter_map(|&v| self.design.point(v));
             if let (Some(a), Some(b)) = (it.next(), it.next()) {
@@ -1147,7 +1016,6 @@ impl ShapesWindow {
     }
 
     fn side(&mut self, ui: &mut egui::Ui, map_middle: LatLon, out: &mut Vec<ActionCall>) {
-        // One vertex: its coordinates, the side after it and its angle.
         if self.sel.len() == 1 {
             let v = *self.sel.iter().next().unwrap();
             if let Some(p) = self.design.point(v) {
@@ -1246,7 +1114,6 @@ impl ShapesWindow {
 
         ui.add_space(space::L);
         let problem = if self.drawing.is_some() { Some(tr("Finish drawing first").to_string()) } else { self.design.problem().map(|p| crate::i18n::tr_msg(&p)) };
-        // Opened from the map: put back where it was.
         if let Some((at, rotation)) = self.frame {
             let from: Vec<&str> = self.design.shapes.iter().filter_map(|s| s.source.as_deref()).collect();
             crate::theme::section_title(ui, tr("On the map"), None, |_| {});
@@ -1276,7 +1143,6 @@ impl ShapesWindow {
             ui.add(crate::theme::Number::new(&mut self.rotation).range(-360.0..=360.0).speed(0.5).fixed_decimals(1).suffix("°")).on_hover_text(tr("Degrees clockwise"));
         });
         let ok = problem.is_none();
-        // Traced over the imagery: placed where it was traced.
         if let (Some((at, rotation)), true) = (self.bg_frame, self.bg_imagery) {
             if ui.add_enabled(ok, egui::Button::new(icons::with("layers", tr("Place over the imagery")))).on_hover_text(tr("Where it lies on the imagery under it here")).clicked() {
                 out.push(ActionCall::new("tool.shape_place", json!({ "design": self.design, "at": [at.lat(), at.lon()], "rotation": rotation })));
@@ -1295,9 +1161,6 @@ impl ShapesWindow {
         }
     }
 
-    /// The shape picked as a whole: where its anchor is (X, Y), its size
-    /// (W, H, kept in proportion when locked), a turn (R, counter-clockwise)
-    /// and a slant (S), about the anchor.
     fn transform(&mut self, ui: &mut egui::Ui) {
         let Some(b) = self.design.shapes.get(self.active).and_then(ops::shape_bounds) else { return };
         if self.shown_for != Some(self.active) {
@@ -1308,7 +1171,6 @@ impl ShapesWindow {
         let at = [b[0] + w * fx, b[1] + h * fy];
         crate::theme::section_title(ui, trf("Shape {n}", &[("n", &(self.active + 1))]), None, |_| {});
         ui.horizontal_top(|ui| {
-            // Where it's measured from: a box with nine points.
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::click());
             let p = ui.painter_at(r);
             let inner = r.shrink(10.0);
@@ -1383,9 +1245,6 @@ impl ShapesWindow {
         ui.add_space(space::M);
     }
 
-    /// Turning the axes the shapes are measured in (they turn in the
-    /// window, not on the map): a quarter each way, so many degrees, or x
-    /// along the side after the one vertex selected.
     fn plane_turn(&mut self, ui: &mut egui::Ui) {
         if self.design.shapes.is_empty() {
             return;
@@ -1407,7 +1266,6 @@ impl ShapesWindow {
             if ui.button(tr("Turn")).on_hover_text(tr("Turn the axes so many degrees (the shapes turn as many counter-clockwise here)")).clicked() {
                 self.turn_plane(by);
             }
-            // The one vertex selected: its side to the next laid level.
             let level = (self.sel.len() == 1).then(|| *self.sel.iter().next().unwrap()).and_then(|v| {
                 let ring = &self.design.shapes.get(v.shape)?.rings.get(v.ring)?.pts;
                 let (a, b) = (ring[v.i], ring[(v.i + 1) % ring.len()]);
@@ -1422,8 +1280,6 @@ impl ShapesWindow {
         ui.add_space(space::M);
     }
 
-    /// A number changed in a field: one undo step for each field while it
-    /// is dragged or typed in (its first change), not one per frame.
     fn tweak(&mut self, r: &egui::Response) -> bool {
         if r.changed() {
             if self.tweaking != Some(r.id) {
@@ -1432,7 +1288,6 @@ impl ShapesWindow {
             }
             return true;
         }
-        // Dragged, typed or an arrow held: one undo step.
         if self.tweaking == Some(r.id) && !r.dragged() && !r.has_focus() && !r.is_pointer_button_down_on() {
             self.tweaking = None;
             self.pivot = None;
@@ -1455,13 +1310,11 @@ mod tests {
         let mut w = ShapesWindow::default();
         w.add_shape(Ring::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 4.0], [2.0, 4.0]]));
         let b = ops::shape_bounds(&w.design.shapes[0]).unwrap();
-        // From the middle: it stays where it was, turned over.
         w.anchor = (1, 1);
         w.mirror(Axis::Vertical);
         assert_eq!(w.design.shapes.len(), 1, "no copy");
         assert_eq!(ops::shape_bounds(&w.design.shapes[0]), Some(b));
         assert!(w.design.shapes[0].rings[0].pts.contains(&[b[0] + 8.0, b[1] + 4.0]), "the slanted side on the other hand");
-        // From the right side: over to the right of it.
         w.anchor = (2, 1);
         w.mirror(Axis::Vertical);
         assert_eq!(ops::shape_bounds(&w.design.shapes[0]), Some([b[2], b[1], b[2] + 10.0, b[3]]));
@@ -1478,7 +1331,6 @@ mod tests {
         let added = ops::insert_symmetric(&mut w.design, v, [x, 1.0], Some((axis, at)));
         assert_eq!(added.len(), 2);
         assert_eq!(w.design.shapes[0].rings[0].pts.len(), 6);
-        // One of them selected and taken out: its mirror goes too.
         w.sel = [added[0]].into();
         w.delete_selected();
         assert_eq!(w.design.shapes[0].rings[0].pts.len(), 4);
@@ -1501,7 +1353,6 @@ mod tests {
         assert_ne!(w.design.point(v), was, "turned here");
         let after = on_map(&w);
         assert!((before.lat() - after.lat()).abs() < 2e-7 && (before.lon() - after.lon()).abs() < 2e-7, "{before:?} {after:?}");
-        // Undone: the turn goes back with the points.
         w.step_back();
         assert_eq!(w.frame.map(|f| f.1), Some(-30.0));
         assert_eq!(w.design.point(v), was);
@@ -1512,12 +1363,10 @@ mod tests {
         let ctx = egui::Context::default();
         let texture = ctx.load_texture("t", egui::ColorImage::filled([4, 2], Color32::WHITE), egui::TextureOptions::LINEAR);
         let mut ph = Photo { name: String::new(), texture, aspect: 0.5, center: [10.0, 5.0], width: 20.0, turn: 0.0, opacity: 1.0 };
-        // A and B 4 m apart on it, really 6: half as large again, about A.
         let (a, b) = ([2.0, 1.0], [6.0, 1.0]);
         ph.calibrate(a, b, 6.0, false);
         assert!((ph.width - 30.0).abs() < 1e-9);
         assert!((ph.center[0] - 14.0).abs() < 1e-9 && (ph.center[1] - 7.0).abs() < 1e-9, "{:?}", ph.center);
-        // Askew: A→B laid along x, A where it was.
         let mut ph2 = Photo { name: String::new(), texture: ph.texture.clone(), aspect: 0.5, center: [3.0, 3.0], width: 10.0, turn: 0.0, opacity: 1.0 };
         ph2.calibrate([0.0, 0.0], [3.0, 3.0], 3.0 * 2f64.sqrt(), true);
         assert!((ph2.turn + 45.0).abs() < 1e-9, "{}", ph2.turn);
@@ -1536,11 +1385,9 @@ mod tests {
         assert!(used && w.design.shapes.len() == 1, "⌘Z undid the second shape");
         ctx.run_ui(press(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT), |ui| used = w.keys(ui.ctx())).textures_delta.clear();
         assert!(used && w.design.shapes.len() == 2, "⇧⌘Z redid it, not undid again");
-        // Delete: the selected vertex goes (a ring keeps three).
         w.sel = [Vertex { shape: 0, ring: 0, i: 0 }].into();
         ctx.run_ui(press(Key::Delete, Modifiers::NONE), |ui| used = w.keys(ui.ctx())).textures_delta.clear();
         assert_eq!(w.design.shapes[0].rings[0].pts.len(), 3);
-        // Nothing of its own: the key is left alone.
         ctx.run_ui(press(Key::A, Modifiers::NONE), |ui| used = w.keys(ui.ctx())).textures_delta.clear();
         assert!(!used);
     }

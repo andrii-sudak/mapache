@@ -1,13 +1,3 @@
-//! The analysis module's tab: how good the data is in an area (all, the
-//! view, the selection, inside a boundary), measured on request. The
-//! overview (objects, those with problems, untagged, age, editors), the
-//! issues by code, and per ontology class its objects, those that don't
-//! fit the pack, those lacking keys they should carry and the keys at
-//! fault; the quality elements (ISO 19157) and the ratings per profile.
-//! A click on a number selects the objects behind it. Coverage gaps:
-//! places where something is probably not mapped yet, gone through one by
-//! one.
-
 use eframe::egui::{self, RichText};
 use mapache_core::{BBox, DataSet, Prim};
 use mapache_editor::{ActionCall, Editor};
@@ -16,64 +6,50 @@ use crate::i18n::{tr, trf, trn, trnf};
 use crate::icons;
 use crate::ontology_ui::count;
 
-/// What a measure looks at.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Area {
     #[default]
     All,
     View,
     Selection,
-    /// Inside an area: a closed way, a multipolygon or a boundary.
     Inside(Prim),
 }
 
-/// What a measure in the background sends back.
 struct Measured {
     summary: mapache_mod_analysis::Summary,
     objects: Vec<Prim>,
     issues: Vec<mapache_validator::Issue>,
-    /// The data's generation it was measured on.
     generation: u64,
 }
 
-/// A measure or a search running in the background, on a copy of the
-/// data, so the window keeps answering.
 struct Running<T> {
     work: crate::loader::Pending<T>,
-    /// Started by a UI check's variable (finish its set-up when done).
     auto: bool,
 }
 
 impl<T: Send + 'static> Running<T> {
-    /// Its answer, once; an error if the work ended without one.
     fn poll(&mut self) -> Option<Result<T, String>> {
         self.work.poll()
     }
 }
 
-/// Run `f` on another thread; its answer comes back by `Running::poll`.
 fn spawn<T: Send + 'static>(ctx: &egui::Context, auto: bool, f: impl FnOnce() -> T + Send + 'static) -> Running<T> {
     Running { work: crate::loader::Pending::spawn(ctx, f), auto }
 }
 
-/// What the heatmap shows (kept while it's off, for when it's on again).
 #[derive(Clone, PartialEq, Default)]
 pub enum MapMeasure {
     Objects,
     #[default]
     Problems,
-    /// Every profile, or one pack's class.
     Incomplete(Option<(String, String)>),
-    /// Every class, or one pack's class.
     Unfit(Option<(String, String)>),
     Untagged,
     Age,
     Editors,
-    /// A pack's profile: the share it rates hard going.
     Rating(String, String),
 }
 
-/// The coverage rules offered.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum GapRule {
     #[default]
@@ -95,7 +71,6 @@ impl GapRule {
         }
     }
 
-    /// The default distance (metres), where the rule has one.
     fn within(self) -> Option<f64> {
         match self {
             GapRule::EmptyResidential | GapRule::StreetsWithoutSidewalks => None,
@@ -106,18 +81,14 @@ impl GapRule {
     }
 }
 
-/// Coverage gaps: the rule's settings and the places found.
 struct Gaps {
     rule: GapRule,
     within: f64,
     layer: usize,
     query: String,
-    /// The places, and the data's generation they were found for.
     found: Option<(Vec<mapache_mod_analysis::coverage::Candidate>, u64)>,
-    /// The place being looked at.
     at: usize,
     error: Option<String>,
-    /// A search running: the places, or why there are none.
     running: Option<Running<(Result<Vec<mapache_mod_analysis::coverage::Candidate>, String>, u64)>>,
 }
 
@@ -127,27 +98,17 @@ impl Default for Gaps {
     }
 }
 
-/// One ontology class as the tab shows it: its conformance and, when it
-/// has keys to carry, its completeness, in one.
 struct ClassLine {
     pack: String,
     pack_name: String,
     class: String,
     label: String,
     objects: Vec<Prim>,
-    /// A warning or an error about the class.
     unfit: Vec<Prim>,
-    /// For a class with keys to carry: its objects without all of them,
-    /// and the mean share they have (0–1).
     incomplete: Option<(Vec<Prim>, f64)>,
-    /// Per key, the objects at fault on it (lacking it, or a value that
-    /// doesn't fit), and whether it counts (an optional key lacking:
-    /// shown, not counted). Those that count first, most objects first.
     keys: Vec<(String, Vec<Prim>, bool)>,
 }
 
-/// The packs' classes: the conformance report's rows, each with its
-/// completeness when it has keys to carry.
 fn class_lines(s: &mapache_mod_analysis::Summary) -> Vec<ClassLine> {
     let mut out: Vec<ClassLine> = s
         .conformance
@@ -183,23 +144,16 @@ fn class_lines(s: &mapache_mod_analysis::Summary) -> Vec<ClassLine> {
     out
 }
 
-/// The objects behind the number clicked last, gone through one by one.
 struct Walk {
-    /// The number's text ("3 don't fit").
     title: String,
     prims: Vec<Prim>,
     at: usize,
 }
 
-/// Whether a class has something to do: objects that don't fit it, or
-/// without every key they should carry.
 fn to_check(l: &ClassLine) -> bool {
     !l.unfit.is_empty() || l.incomplete.as_ref().is_some_and(|(v, _)| !v.is_empty())
 }
 
-/// One class in the Classes section: its objects, how complete they are,
-/// those that don't fit or lack keys, and the keys at fault. Its first
-/// row goes to `rows` (for [`crate::theme::indent_marked`]).
 fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, picked: &mut Option<Walk>, rows: &mut Vec<egui::Rect>) {
     let first = ui.horizontal(|ui| {
         ui.add(egui::Label::new(&l.label).truncate());
@@ -207,8 +161,6 @@ fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<Ac
     });
     rows.push(first.response.rect);
     if let Some((_, share)) = &l.incomplete {
-        // The share written in it; filled grey, as the accent may be as
-        // dark as the track.
         let pct = format!("{:.0}", share * 100.0);
         let fill = if ui.visuals().dark_mode { egui::Color32::from_gray(90) } else { egui::Color32::from_gray(200) };
         let text = RichText::new(trf("{share} % of the keys", &[("share", &pct)])).size(crate::theme::size::SMALL).color(ui.visuals().strong_text_color());
@@ -240,16 +192,11 @@ fn class_line(ui: &mut egui::Ui, l: &ClassLine, ds: &DataSet, calls: &mut Vec<Ac
     ui.add_space(crate::theme::space::XS);
 }
 
-/// A number of the tab: it selects its objects, and when there are
-/// several they become the ones to go through, named by `what` they are
-/// of (a class, an issue) and the number.
 #[allow(clippy::too_many_arguments)]
 fn number(ui: &mut egui::Ui, text: String, tip: &str, framed: bool, prims: &[Prim], ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, what: &str, picked: &mut Option<Walk>) {
     number_shown(ui, text.clone().into(), text, tip, framed, prims, ds, calls, hover, what, picked);
 }
 
-/// [`number`] shown otherwise (a swatch before it): `text` names it in
-/// the walk.
 #[allow(clippy::too_many_arguments)]
 fn number_shown(ui: &mut egui::Ui, shown: egui::WidgetText, text: String, tip: &str, framed: bool, prims: &[Prim], ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, what: &str, picked: &mut Option<Walk>) {
     if count(ui, shown, tip, framed, prims, ds, calls, hover) && prims.len() > 1 {
@@ -258,19 +205,12 @@ fn number_shown(ui: &mut egui::Ui, shown: egui::WidgetText, text: String, tip: &
     }
 }
 
-/// What the card of [`walk_card`] was asked: go to one, or stop.
 #[derive(Default)]
 struct Stepped {
     go: Option<usize>,
     stop: bool,
 }
 
-/// A card to go through things one by one (the objects behind a number,
-/// the places a search found): what they are, and the cross to stop, on
-/// top; how far along between previous and next (pointing at it lights
-/// the one at hand up on the map, clicking frames it again; the right
-/// panel says what it is); then `more`, if any (given `hover` to light up
-/// what it points at).
 #[allow(clippy::too_many_arguments)]
 fn walk_card(ui: &mut egui::Ui, title: &str, stop_tip: &str, at: usize, n: usize, current: &[Prim], hover: &mut Vec<Prim>, more: Option<impl FnOnce(&mut egui::Ui, &mut Vec<Prim>)>) -> Stepped {
     let mut out = Stepped::default();
@@ -278,8 +218,6 @@ fn walk_card(ui: &mut egui::Ui, title: &str, stop_tip: &str, at: usize, n: usize
     crate::theme::block_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = crate::theme::space::S;
-        // What is on the right first, so what is left between takes only
-        // the room that remains (the panel doesn't widen).
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Min), |ui| {
             out.stop = crate::theme::icon_button(ui, "x").on_hover_text(stop_tip).clicked();
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
@@ -311,7 +249,6 @@ fn walk_card(ui: &mut egui::Ui, title: &str, stop_tip: &str, at: usize, n: usize
     out
 }
 
-/// The view framing a box, a little room around it.
 fn frame(calls: &mut Vec<ActionCall>, b: BBox) {
     calls.push(ActionCall::new("view.fit", serde_json::json!({ "points": [[b.min.lat(), b.min.lon()], [b.max.lat(), b.max.lon()]], "meters": 120 })));
 }
@@ -330,47 +267,29 @@ fn element_label(e: mapache_mod_ontology::pack::Element) -> &'static str {
     }
 }
 
-/// The heatmap's opacity (%) until changed.
 pub const HEATMAP_OPACITY: u8 = 40;
 
 pub struct AnalysisTab {
     area: Area,
-    /// The packs' classes of the last measures.
     lines: Vec<ClassLine>,
-    /// The objects being gone through one by one.
     walk: Option<Walk>,
-    /// An earlier measure (a JSON export) the measures are compared
-    /// with, and why one couldn't be read.
     before: Option<mapache_mod_analysis::compare::Figures>,
     before_error: Option<String>,
-    /// The last measures, and the data's generation, the area and the
-    /// enabled packs they were for.
     result: Option<(mapache_mod_analysis::Summary, u64, Area, usize)>,
-    /// What they were measured on: the objects and the whole data's issues.
     measured: Option<(Vec<Prim>, Vec<mapache_validator::Issue>)>,
     map: MapMeasure,
-    /// The heatmap is on (its measure, cells and opacity kept while off).
     heatmap: bool,
     zoom: u8,
-    /// The grid, following edits (only changed cells measured again).
     live: Option<mapache_mod_analysis::grid::LiveGrid>,
-    /// Its latest state, drawn on the map.
     pub grid: Option<std::sync::Arc<mapache_mod_analysis::grid::Grid>>,
     grid_error: Option<String>,
-    /// The area the grid was made for.
     grid_area: Option<mapache_mod_analysis::grid::Area>,
     gaps: Gaps,
-    /// How opaque the heatmap's cells are (%), and whether the slider
-    /// moved this frame or was let go (to keep it).
     pub heatmap_opacity: u8,
     pub heatmap_opacity_changed: bool,
     pub heatmap_opacity_done: bool,
-    /// A measure running, for the area and packs it was asked for.
     running: Option<(Running<Measured>, Area, usize, mapache_mod_analysis::grid::Area)>,
-    /// The places found, drawn on the map, and the one looked at.
     pub gap_marks: Option<(std::sync::Arc<Vec<BBox>>, usize)>,
-    /// The layer all of it is about (its uid): another layer active, it
-    /// goes (objects are indices into one layer's data).
     layer: Option<u64>,
 }
 
@@ -380,12 +299,9 @@ impl Default for AnalysisTab {
     }
 }
 
-/// A grid cell's value as read: a share in %, a count, an age.
 pub fn grid_value(m: &mapache_mod_analysis::grid::Measure, v: f64) -> String {
     use mapache_mod_analysis::grid::Measure as M;
     match m {
-        // Whole when it is ("20 %"), else two decimals: a few objects
-        // among hundreds aren't "0 %".
         M::Problems | M::Incomplete { .. } | M::Unfit { .. } | M::Rating { .. } => {
             let pct = v * 100.0;
             if (pct - pct.round()).abs() < 0.005 { format!("{pct:.0} %") } else { format!("{pct:.2} %") }
@@ -395,9 +311,6 @@ pub fn grid_value(m: &mapache_mod_analysis::grid::Measure, v: f64) -> String {
     }
 }
 
-/// What a heatmap cell says by the pointer: its value and what it means,
-/// how many objects a click selects (when not all of them), and how many
-/// it has ("50 % of the keys missing · 2 incomplete · 157 objects").
 pub fn cell_tag(c: &mapache_mod_analysis::grid::Cell, m: &mapache_mod_analysis::grid::Measure) -> String {
     use mapache_mod_analysis::grid::Measure as M;
     let v = grid_value(m, c.value);
@@ -417,11 +330,8 @@ pub fn cell_tag(c: &mapache_mod_analysis::grid::Cell, m: &mapache_mod_analysis::
     parts.join(" · ")
 }
 
-/// The five steps' colours, light to dark: one blue ramp (sequential;
-/// darker is more to do).
 pub const STEPS: [[u8; 3]; 5] = [[0xb7, 0xd3, 0xf6], [0x6d, 0xa7, 0xec], [0x39, 0x87, 0xe5], [0x1c, 0x5c, 0xab], [0x0d, 0x36, 0x6b]];
 
-/// Build the grid for the chosen measure from what was measured.
 fn rebuild_grid(t: &mut AnalysisTab, ds: &DataSet, packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>], ignored: impl Fn(&mapache_validator::Issue) -> bool) {
     use mapache_mod_analysis::grid::Measure as M;
     t.grid_error = None;
@@ -454,9 +364,6 @@ fn rebuild_grid(t: &mut AnalysisTab, ds: &DataSet, packs: &[std::sync::Arc<mapac
     }
 }
 
-/// Keep the grid up with the data (called every frame; cheap when
-/// nothing changed).
-/// Forget what was measured on another layer than the active one.
 fn on_layer(t: &mut AnalysisTab, layer: Option<u64>) {
     if t.layer == layer {
         return;
@@ -469,7 +376,7 @@ pub fn follow(t: &mut AnalysisTab, editor: &Editor) {
     on_layer(t, editor.layer().map(|l| l.uid));
     let (Some(live), Some(l)) = (t.live.as_mut(), editor.layer()) else { return };
     let packs = mapache_mod_ontology::enabled();
-    match live.update(&l.ds, &packs, |i| mapache_mod_analysis::ignored_by(&l.ds, &editor.ignored, i)) {
+    match live.update(&l.ds, &packs, |i| mapache_editor::is_ignored(&l.ds, &editor.ignored, i)) {
         Ok(true) => t.grid = Some(live.grid()),
         Ok(false) => {}
         Err(e) => {
@@ -490,15 +397,10 @@ fn objects(ds: &DataSet, area: Area, view: BBox, selection: &[Prim]) -> Vec<Prim
     }
 }
 
-/// The heatmap's controls: the measure, the cells' size, the legend and
-/// how opaque the cells are.
 fn heatmap(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, packs: &[std::sync::Arc<mapache_mod_ontology::Compiled>], editor: &Editor) {
     let profiles: Vec<(String, String, String)> = t.result.as_ref().map(|(s, ..)| s.profiles.iter().map(|r| (r.pack.clone(), r.class.clone(), r.label.clone())).collect()).unwrap_or_default();
-    // Classes with objects that don't fit, for the grid of one of them.
     let unfit: Vec<(String, String, String)> = t.lines.iter().filter(|l| !l.unfit.is_empty()).map(|l| (l.pack.clone(), l.class.clone(), l.label.clone())).collect();
     let name_of = |list: &[(String, String, String)], pk: &str, cl: &str| list.iter().find(|x| x.0 == pk && x.1 == cl).map(|x| x.2.clone()).unwrap_or_else(|| cl.to_string());
-    // Packs' profiles, for the grid of what each finds hard going: (pack,
-    // profile, "Unfavorable or worse: Wheelchair user").
     let lang = mapache_mod_ontology::language();
     let rated: Vec<(String, String, String)> = packs
         .iter()
@@ -524,7 +426,6 @@ fn heatmap(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, packs: &[std::s
         }
     };
     crate::theme::group_title(ui, tr("Heatmap"), None);
-    // The measure, as wide as the zoom buttons after it leave.
     let mut changed = false;
     ui.horizontal(|ui| {
         let zooms = [15u8, 16, 17];
@@ -554,13 +455,12 @@ fn heatmap(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, packs: &[std::s
         }
     });
     if changed {
-        rebuild_grid(t, ds, packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
+        rebuild_grid(t, ds, packs, |i| mapache_editor::is_ignored(ds, &editor.ignored, i));
     }
     if let Some(e) = &t.grid_error {
         ui.label(crate::theme::hint(crate::i18n::tr_msg(e)));
     }
     if let Some(g) = &t.grid {
-        // The legend: each step's colour and where it starts.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
             for (i, c) in STEPS.iter().enumerate() {
@@ -581,21 +481,15 @@ fn heatmap(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, packs: &[std::s
     }
 }
 
-/// How wide a button must be to show `text` on one line.
 fn button_width(ui: &egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, egui::Color32::WHITE).size().x) + 2.0 * ui.spacing().button_padding.x
 }
 
-/// How wide a list must be to show `text` whole (the panel widens
-/// rather than cut it).
 fn combo_width(ui: &egui::Ui, text: &str) -> f32 {
     button_width(ui, text) + ui.spacing().icon_width + ui.spacing().icon_spacing
 }
 
-/// What to measure, in a list as wide as `width`: all the data, the
-/// view, the selection, or inside an area (the one chosen, and the one
-/// selected if it's another).
 fn pick_area(ui: &mut egui::Ui, area: &mut Area, ds: &DataSet, selection: &[Prim], width: f32) {
     let chosen = match *area {
         Area::Inside(a) if ds.is_live(a) => Some(a),
@@ -623,13 +517,11 @@ fn pick_area(ui: &mut egui::Ui, area: &mut Area, ds: &DataSet, selection: &[Prim
 }
 
 impl AnalysisTab {
-    /// Whether something runs in the background (UI checks wait for it).
     pub fn busy(&self) -> bool {
         self.running.is_some() || self.gaps.running.is_some()
     }
 }
 
-/// A time span read at a glance: days, then months, then years.
 fn span(days: u32) -> String {
     match days {
         d if d < 60 => trn("{n} day", "{n} days", d as usize),
@@ -646,13 +538,11 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         return;
     };
     let ds = &l.ds;
-    // A new layer, or one emptied: nothing to measure.
     if !ds.has_live() {
         ui.label(RichText::new(tr("No data loaded in this layer")).weak());
         t.gap_marks = None;
         return;
     }
-    // What to measure, taking the room the Analyse button leaves.
     let mut clicked = false;
     ui.horizontal(|ui| {
         let analyse = icons::with("chart-no-axes-combined", tr("Analyse"));
@@ -664,10 +554,9 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
     let packs_key = std::sync::Arc::as_ptr(&packs) as usize;
     let onto = editor.modules().any(|(m, on)| m.id == "ontology" && on);
     if !onto || packs.is_empty() {
-        ui.label(crate::theme::hint(tr("Completeness needs the Ontologies module and a pack with profiles, such as Mapping basics (Settings → Modules → Ontologies).")));
+        ui.label(crate::theme::hint(tr("Completeness needs the Ontologies module and a pack with profiles, such as Mapping basics (Settings → Packs).")));
     }
     let stale = t.result.as_ref().is_some_and(|(_, generation, area, pk)| *generation != ds.generation() || *area != t.area || *pk != packs_key);
-    // A measure finished in the background.
     if let Some((got, area, pk, grid_area)) = t.running.as_mut().and_then(|(run, area, pk, ga)| run.poll().map(|m| (m, *area, *pk, ga.clone()))) {
         let auto = t.running.take().is_some_and(|(run, ..)| run.auto);
         let m = match got {
@@ -682,7 +571,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         t.result = Some((m.summary, m.generation, area, pk));
         t.grid_area = Some(grid_area);
         t.measured = Some((m.objects, m.issues));
-        // UI checks (MAPACHE_ANALYSIS_MAP=objects|problems|incomplete|unfit|untagged|age|editors).
         if auto && let Ok(m) = std::env::var("MAPACHE_ANALYSIS_MAP") {
             t.heatmap = true;
             t.map = match m.as_str() {
@@ -693,18 +581,14 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 "untagged" => MapMeasure::Untagged,
                 "age" => MapMeasure::Age,
                 "editors" => MapMeasure::Editors,
-                // The first pack's first profile.
                 "rating" => packs.iter().find_map(|c| c.assessment.as_ref().and_then(|a| a.profiles.first()).map(|p| MapMeasure::Rating(c.id().to_string(), p.id.clone()))).unwrap_or_default(),
                 _ => t.map.clone(),
             };
         }
-        rebuild_grid(t, ds, &packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
-        // UI checks (MAPACHE_ANALYSIS_COMPARE=<an earlier JSON export>).
+        rebuild_grid(t, ds, &packs, |i| mapache_editor::is_ignored(ds, &editor.ignored, i));
         if auto && let Some(path) = std::env::var_os("MAPACHE_ANALYSIS_COMPARE") {
             t.before = std::fs::read_to_string(path).ok().and_then(|text| mapache_mod_analysis::compare::Figures::read(&text).ok());
         }
-        // UI checks (MAPACHE_ANALYSIS_WALK=1): the first class's objects
-        // that don't fit, gone through from the first.
         if auto
             && std::env::var_os("MAPACHE_ANALYSIS_WALK").is_some()
             && let Some(l) = t.lines.iter().find(|l| !l.unfit.is_empty())
@@ -714,10 +598,8 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         }
     }
     {
-        // UI checks (MAPACHE_ANALYSIS): measured once without a click.
         let auto = t.result.is_none() && t.running.is_none() && std::env::var_os("MAPACHE_ANALYSIS").is_some();
         if (clicked && t.running.is_none()) || auto {
-            // Measured on a copy of the data, in the background.
             let copy = ds.copy_for_reading();
             let (area, selection, ignored, packs) = (t.area, l.selection.clone(), editor.ignored.clone(), packs.clone());
             let grid_area = match t.area {
@@ -730,12 +612,11 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 let ds = copy;
                 let objects = objects(&ds, area, view, &selection);
                 let issues = mapache_mod_analysis::all_issues(&ds, &packs);
-                let summary = mapache_mod_analysis::measure::summary(&ds, &objects, &packs, &issues, |i| mapache_mod_analysis::ignored_by(&ds, &ignored, i));
+                let summary = mapache_mod_analysis::measure::summary(&ds, &objects, &packs, &issues, |i| mapache_editor::is_ignored(&ds, &ignored, i));
                 Measured { summary, objects, issues, generation: ds.generation() }
             });
             t.running = Some((run, t.area, packs_key, grid_area));
         }
-        // Under them, a line only when there is something to say.
         if t.running.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -750,19 +631,14 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
         gaps(ui, t, editor, view, false, calls, hover);
         return;
     }
-    // Export, Compare and the heatmap, filling the row.
     let mut heatmap_toggled = false;
     ui.horizontal(|ui| {
-        // Each as wide as its text needs, and what's left of the row
-        // shared out evenly, the text centred.
-        let labels = [icons::with("file-output", tr("Export")), icons::with("git-compare", tr("Compare…")), icons::with("grid", tr("Heatmap"))];
+        let labels = [icons::with("download", tr("Export")), icons::with("git-compare", tr("Compare…")), icons::with("grid", tr("Heatmap"))];
         let need: Vec<f32> = labels.iter().map(|l| button_width(ui, l)).collect();
         let gaps = ui.spacing().item_spacing.x * (labels.len() - 1) as f32;
         let extra = ((ui.available_width() - gaps - need.iter().sum::<f32>()) / labels.len() as f32).max(0.0);
         let size = |i: usize| egui::vec2(need[i] + extra, crate::theme::ROW);
         let centred = |text: &String| (egui::Atom::grow(), text.clone(), egui::Atom::grow());
-        // Export: the measures as files (the action measures again, so the
-        // files say what the data is now).
         egui::containers::menu::MenuButton::from_button(egui::Button::new(centred(&labels[0])).min_size(size(0)).wrap_mode(egui::TextWrapMode::Extend)).ui(ui, |ui| {
             let area = match &t.grid_area {
                 Some(mapache_mod_analysis::grid::Area::Box(b)) => serde_json::json!(b.swne()),
@@ -770,7 +646,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 Some(mapache_mod_analysis::grid::Area::Inside(a)) => serde_json::json!({ "inside": ds.osm_id(*a).to_string() }),
                 _ => serde_json::json!("all"),
             };
-            // The grid's files only while the heatmap is on.
             let measure: Option<serde_json::Value> = t.heatmap.then(|| match &t.map {
                 MapMeasure::Objects => serde_json::json!({ "measure": "objects" }),
                 MapMeasure::Problems => serde_json::json!({ "measure": "problems" }),
@@ -831,13 +706,12 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
     });
     if heatmap_toggled {
         t.heatmap = !t.heatmap;
-        rebuild_grid(t, ds, &packs, |i| mapache_mod_analysis::ignored_by(ds, &editor.ignored, i));
+        rebuild_grid(t, ds, &packs, |i| mapache_editor::is_ignored(ds, &editor.ignored, i));
     }
     if let Some(e) = &t.before_error {
         ui.label(RichText::new(e).color(crate::theme::error(ui)));
     }
     walk(ui, t, ds, calls, hover);
-    // The heatmap, while on: a grid of one measure, in a box of its own.
     if t.heatmap {
         ui.add_space(crate::theme::space::M);
         crate::theme::block_frame(ui).show(ui, |ui| {
@@ -845,28 +719,22 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             heatmap(ui, t, ds, &packs, editor);
         });
     }
-    // Out while the scroll area lends the tab to the gaps section.
     let Some(result) = t.result.take() else { return };
     let s = &result.0;
     let mut picked: Option<Walk> = None;
-    // Room between the controls that stay and what slides under them.
     ui.add_space(crate::theme::space::M);
     crate::theme::scroll(ui, |ui| {
-        // The sections, a line between each and the next.
         let compared = t.before.is_some();
         if let Some(before) = &t.before
             && !changes(ui, s, before, &t.lines)
         {
             t.before = None;
         }
-        // Overview.
         if compared {
             crate::theme::section_after_rule(ui, tr("Overview"), None, |_| {});
         } else {
             crate::theme::section_title(ui, tr("Overview"), None, |_| {});
         }
-        // The objects, and under them what is said of them; the details
-        // behind a ⋯, under their line.
         ui.label(trn("{n} object", "{n} objects", s.objects));
         ui.spacing_mut().indent = crate::theme::space::L;
         ui.indent("analysis.overview", |ui| {
@@ -894,7 +762,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             }
         });
 
-        // Issues by code.
         if !s.issues.is_empty() {
             crate::theme::section_after_rule(ui, tr("Issues"), Some(s.issues.iter().map(|r| r.count).sum()), |_| {});
             for r in &s.issues {
@@ -907,12 +774,8 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
             }
         }
 
-        // Per class: conformance and completeness.
         if !t.lines.is_empty() {
             crate::theme::section_info_after_rule(ui, tr("Classes"), tr("Per ontology class: its objects, those that don't fit the pack (a warning or an error), those without every key they should carry, and the keys at fault."));
-            // Per pack, folding: the classes with something to do, and
-            // those with nothing folded in one line (a generated pack has
-            // thousands).
             let mut rest = &t.lines[..];
             while let Some(first) = rest.first() {
                 let n = rest.iter().take_while(|l| l.pack == first.pack).count();
@@ -925,8 +788,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 if !open {
                     continue;
                 }
-                // The pack's classes under it, indented; those with
-                // nothing to check one step further, under their fold.
                 ui.spacing_mut().indent = crate::theme::space::L;
                 crate::theme::indent_marked(ui, ("analysis.pack", &first.pack), |ui, rows| {
                     for l in todo {
@@ -952,7 +813,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 });
             }
         }
-        // Ratings: per pack's profile, objects per level.
         if c.ratings.iter().any(|x| !x.levels.is_empty()) {
             crate::theme::section_info_after_rule(ui, tr("Accessibility"), tr("How each profile rates the objects the pack's rules say something about. White means no rule matched what is mapped, not proof that it's fine."));
         }
@@ -969,8 +829,6 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
                 for (level, prims) in &row.levels {
                     let l = a.level(*level);
                     let name = l.and_then(|x| x.label.get(&lang)).map(str::to_string).unwrap_or_else(|| level.to_string());
-                    // The swatch in the button, so they wrap together (a
-                    // row inside the wrapping one widened the panel).
                     let text = format!("{name} {}", prims.len());
                     let mut job = egui::text::LayoutJob::default();
                     let font = egui::FontId::proportional(crate::theme::size::SMALL);
@@ -991,13 +849,10 @@ pub fn tab(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, 
     t.result = Some(result);
 }
 
-/// "+3", "−2".
 fn signed(d: i64) -> String {
     if d < 0 { format!("−{}", -d) } else { format!("+{d}") }
 }
 
-/// What changed since an earlier measure, from the counts that did.
-/// False: stop comparing.
 fn changes(ui: &mut egui::Ui, s: &mapache_mod_analysis::Summary, before: &mapache_mod_analysis::compare::Figures, lines: &[ClassLine]) -> bool {
     let d = mapache_mod_analysis::compare::compare(&mapache_mod_analysis::compare::Figures::of(s), before);
     let n = |v: &serde_json::Value| v.as_i64().unwrap_or(0);
@@ -1026,7 +881,7 @@ fn changes(ui: &mut egui::Ui, s: &mapache_mod_analysis::Summary, before: &mapach
     line(ui, tr("Overview").to_string(), overview);
     if let Some(issues) = d["issues"].as_object() {
         for (code, v) in issues {
-            let title = s.issues.iter().find(|r| r.code == code.as_str()).map(|r| r.title.to_string()).or_else(|| mapache_mod_analysis::measure::code_title(code).map(str::to_string)).unwrap_or_else(|| code.clone());
+            let title = s.issues.iter().find(|r| r.code == code.as_str()).map(|r| r.title.to_string()).or_else(|| mapache_validator::check_title(code).map(str::to_string)).unwrap_or_else(|| code.clone());
             line(ui, crate::i18n::tr_msg(&title), vec![signed(n(v))]);
         }
     }
@@ -1050,8 +905,6 @@ fn changes(ui: &mut egui::Ui, s: &mapache_mod_analysis::Summary, before: &mapach
     keep
 }
 
-/// Coverage gaps: pick a rule, find the places, go through them. After
-/// the measures (`after`), a line above it.
 fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, after: bool, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
     let Some(l) = editor.layer() else { return };
     let ds = &l.ds;
@@ -1103,7 +956,6 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, aft
         g.error = None;
         t.gap_marks = None;
     }
-    // A search finished in the background.
     if let Some(got) = g.running.as_mut().and_then(Running::poll) {
         g.running = None;
         let (answer, generation) = got.unwrap_or_else(|e| (Err(e), 0));
@@ -1123,7 +975,6 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, aft
     }
     let stale = g.found.as_ref().is_some_and(|(_, generation)| *generation != ds.generation());
     ui.horizontal(|ui| {
-        // UI checks (MAPACHE_ANALYSIS_GAPS=empty_residential|…): found once without a click.
         let auto = g.found.is_none() && g.error.is_none() && g.running.is_none() && std::env::var_os("MAPACHE_ANALYSIS_GAPS").is_some();
         if auto {
             g.rule = match std::env::var("MAPACHE_ANALYSIS_GAPS").as_deref() {
@@ -1138,7 +989,6 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, aft
         let clicked = ui.add_enabled(g.running.is_none(), egui::Button::new(icons::with("scan-search", tr("Find")))).on_hover_text(tr("Look for these places in the area chosen above")).clicked();
         if clicked || auto {
             use mapache_mod_analysis::coverage::Heuristic as H;
-            // The reference layer compared goes along as the only one.
             let layer = g.layer;
             let refs: Vec<mapache_editor::ReferenceLayer> = match (g.rule, editor.references().get(layer)) {
                 (GapRule::Reference, Some(r)) => vec![mapache_editor::ReferenceLayer { uid: r.uid, name: r.name.clone(), path: r.path.clone(), data: r.data.clone(), visible: r.visible, task: None }],
@@ -1208,11 +1058,8 @@ fn gaps(ui: &mut egui::Ui, t: &mut AnalysisTab, editor: &Editor, view: BBox, aft
     }
 }
 
-/// The objects behind the number clicked last, one by one: each framed
-/// and selected alone, so the panel says what it lacks.
 fn walk(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, calls: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
     let Some(w) = &mut t.walk else { return };
-    // Gone since (deleted, or undone).
     w.prims.retain(|&p| ds.is_live(p));
     if w.prims.is_empty() {
         t.walk = None;
@@ -1229,7 +1076,6 @@ fn walk(ui: &mut egui::Ui, t: &mut AnalysisTab, ds: &DataSet, calls: &mut Vec<Ac
     }
 }
 
-/// One object framed and selected alone.
 fn visit(ds: &DataSet, p: Prim, calls: &mut Vec<ActionCall>) {
     if let Some(b) = mapache_mod_ontology::spatial::bbox(ds, p) {
         frame(calls, b);

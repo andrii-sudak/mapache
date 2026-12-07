@@ -1,16 +1,3 @@
-//! Public transport module: PTv2 routes. Reads a route (stops, platforms,
-//! the ways in travel order), checks it, sorts its members, fixes roles,
-//! and describes it for the properties panel.
-//!
-//! The editor doesn't know about it: the app registers it as a module
-//! (`Editor::add_module`), and users can turn it off.
-//!
-//! Built: analysis, checks, sorting and roles, the route editor (stops,
-//! ways with gaps, map marks), gap filling by routing with splits
-//! (`routing`, `edit`), a map click mode to extend and add stops, reverse,
-//! lines (route masters: create, return routes, add and remove routes:
-//! `master`) and panels for stop areas and groups (`others`).
-
 pub mod checks;
 pub mod edit;
 pub mod master;
@@ -61,7 +48,6 @@ impl Module for PublicTransport {
     }
 
     fn inspect(&self, ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
-        // The first public transport relation selected.
         sel.iter().find_map(|&p| {
             let Prim::Relation(r) = p else { return None };
             if !ds.is_live(p) {
@@ -149,7 +135,6 @@ fn inspect_route(ds: &DataSet, r: RelIdx) -> Inspector {
     });
     let mut buttons = Vec::new();
     if a.incomplete {
-        // The route can only be checked and edited whole.
         let rid = ds.osm_id(rp).to_string();
         buttons.push(Button { label: "Download members".into(), icon: "cloud-download", action: "relation.download_members".into(), params: json!({ "ids": [rid] }), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false });
     }

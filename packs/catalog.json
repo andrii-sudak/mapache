@@ -1,6 +1,67 @@
 {
-  "format": "mapache-ontology-catalog/1",
+  "format": "mapache-pack-catalog/1",
   "entries": [
+    {
+      "id": "mapache",
+      "name": {
+        "en": "Mapache",
+        "es": "Mapache"
+      },
+      "description": {
+        "en": "Mapache's own checks on tags. A default pack: Mapache keeps it installed and up to date.",
+        "es": "Las comprobaciones de etiquetas propias de Mapache. Un pack por defecto: Mapache lo mantiene instalado y al día."
+      },
+      "licence": "CC0-1.0",
+      "attribution": "Mapache contributors",
+      "format": "native",
+      "url": "mapache/",
+      "files": [
+        "pack.json"
+      ],
+      "version": "2",
+      "default": true
+    },
+    {
+      "id": "id-tagging-schema",
+      "name": {
+        "en": "iD's presets",
+        "es": "Preajustes de iD"
+      },
+      "description": {
+        "en": "The presets, fields and outdated tags of the iD editor's tagging schema: the kinds of objects you pick and the fields you fill. A default pack: Mapache keeps it installed and up to date.",
+        "es": "Los preajustes, campos y etiquetas obsoletas del esquema de etiquetado del editor iD: los tipos de objeto que eliges y los campos que rellenas. Un pack por defecto: Mapache lo mantiene instalado y al día."
+      },
+      "licence": "ISC",
+      "attribution": "iD tagging schema contributors",
+      "format": "native",
+      "url": "id-tagging-schema/",
+      "files": [
+        "pack.json"
+      ],
+      "version": "7.3.0+1",
+      "homepage": "https://github.com/openstreetmap/id-tagging-schema",
+      "default": true
+    },
+    {
+      "id": "mapache-id",
+      "name": {
+        "en": "Mapache for iD's presets",
+        "es": "Mapache para los preajustes de iD"
+      },
+      "description": {
+        "en": "What Mapache adds to iD's presets: keys that hold several values and their numbered keys. A default pack: Mapache keeps it installed and up to date.",
+        "es": "Lo que Mapache añade a los preajustes de iD: claves con varios valores y sus claves numeradas. Un pack por defecto: Mapache lo mantiene instalado y al día."
+      },
+      "licence": "CC0-1.0",
+      "attribution": "Mapache contributors",
+      "format": "native",
+      "url": "mapache-id/",
+      "files": [
+        "pack.json"
+      ],
+      "version": "1",
+      "default": true
+    },
     {
       "id": "example-pedestrian",
       "name": {

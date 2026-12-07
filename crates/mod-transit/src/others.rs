@@ -1,7 +1,3 @@
-//! Panels for the other public transport relations: a line (route
-//! master) with its routes, a stop area with its members and the routes
-//! calling there, a group of stop areas.
-
 use mapache_core::{DataSet, Prim, RelIdx};
 use mapache_editor::module::{Button, Inspector, Item, List, Mark, Row, Status};
 use serde_json::json;
@@ -16,7 +12,6 @@ fn inspector(title: String, summary: String, rows: Vec<Row>, buttons: Vec<Button
     Inspector { title, summary, rows, buttons, lists, marks, replaces_members: true, ..Default::default() }
 }
 
-/// A route as a list item: name, from → to and size, its state.
 fn route_item(ds: &DataSet, r: RelIdx) -> Item {
     let p = Prim::Relation(r);
     let a = route::analyze(ds, r);
@@ -44,7 +39,6 @@ fn route_item(ds: &DataSet, r: RelIdx) -> Item {
     Item { icon, badge: String::new(), text: name_of(ds, p), detail: parts.join(" · "), status, prims: vec![p], buttons: Vec::new() }
 }
 
-/// The paths of routes (no stop numbers: several routes overlap).
 fn route_paths(ds: &DataSet, routes: &[RelIdx]) -> Vec<Mark> {
     let mut marks = Vec::new();
     for &r in routes {
@@ -60,7 +54,6 @@ fn route_paths(ds: &DataSet, routes: &[RelIdx]) -> Vec<Mark> {
     marks
 }
 
-/// A line: its routes (directions, variants) and whether they agree with it.
 pub fn master(ds: &DataSet, m: RelIdx) -> Inspector {
     let mp = Prim::Relation(m);
     let members: Vec<Prim> = ds.relation(m).members.iter().map(|x| x.prim).collect();
@@ -71,7 +64,6 @@ pub fn master(ds: &DataSet, m: RelIdx) -> Inspector {
     if ds.tag(mp, "name").is_none() && ds.tag(mp, "ref").is_none() {
         rows.push(Row::new("tag", "No name or ref", Status::Warning, vec![mp]));
     }
-    // Tags the routes should share with their line.
     for key in ["route_master", "ref", "network", "operator", "colour"] {
         let Some(want) = ds.tag(mp, key) else { continue };
         let route_key = if key == "route_master" { "route" } else { key };
@@ -84,7 +76,6 @@ pub fn master(ds: &DataSet, m: RelIdx) -> Inspector {
     if not_downloaded > 0 {
         rows.push(Row::new("cloud-download", "Some routes aren't downloaded", Status::Info, vec![]));
     }
-    // Nodes and ways are never routes, downloaded or not.
     let wrong: Vec<Prim> = others.iter().copied().filter(|&p| !matches!(p, Prim::Relation(_)) || ds.is_live(p)).collect();
     if !wrong.is_empty() {
         rows.push(Row::new("circle-help", "Members that aren't routes", Status::Warning, wrong));
@@ -126,7 +117,6 @@ pub fn master(ds: &DataSet, m: RelIdx) -> Inspector {
         })
         .collect();
     let mut lists = vec![List { id: "pt.routes", title: "Routes".into(), count: routes.len(), items, opens: false }];
-    // Routes of the same kind and ref that aren't in the line yet.
     let others = crate::master::candidates(ds, m);
     if !others.is_empty() {
         let items = others
@@ -142,8 +132,6 @@ pub fn master(ds: &DataSet, m: RelIdx) -> Inspector {
     inspector(name_of(ds, mp), summary, rows, buttons, lists, route_paths(ds, &routes))
 }
 
-/// A stop area: its stop positions, platforms and the rest, the routes
-/// calling there, and roles that don't fit.
 pub fn stop_area(ds: &DataSet, s: RelIdx) -> Inspector {
     let sp = Prim::Relation(s);
     let members = &ds.relation(s).members;
@@ -204,7 +192,6 @@ pub fn stop_area(ds: &DataSet, s: RelIdx) -> Inspector {
     inspector(name_of(ds, sp), summary, rows, buttons, lists, Vec::new())
 }
 
-/// Stop areas that form one interchange.
 pub fn group(ds: &DataSet, g: RelIdx) -> Inspector {
     let gp = Prim::Relation(g);
     let members = &ds.relation(g).members;

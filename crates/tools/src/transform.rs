@@ -1,14 +1,9 @@
-//! Transforms of the selection as a whole: scale, mirror, and spreading
-//! nodes evenly on a line. Like the geometry tools, they only move nodes.
-
 use mapache_core::{Command, DataSet, EastNorth, Edit, NodeIdx, Prim};
 use serde_json::Value;
 
 use crate::util::{centroid, collect_nodes, dist, signed_area, ways, Local};
 use crate::{param_f64, Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
 
-/// Move each node to `f(its position)` in metres of `l`, skipping those
-/// that stay.
 fn moved(ds: &DataSet, l: &Local, name: String, nodes: &[NodeIdx], f: impl Fn(EastNorth) -> EastNorth) -> Command {
     let mut cmd = Command::new(name);
     for &n in nodes {
@@ -28,9 +23,6 @@ fn two_nodes(ds: &DataSet, sel: &[Prim]) -> Result<(), String> {
     }
 }
 
-// ----------------------------------------------------------------- Scale
-
-/// Make the selection larger or smaller around its center.
 pub struct Scale;
 
 impl Tool for Scale {
@@ -62,18 +54,12 @@ impl Tool for Scale {
     }
 }
 
-// ---------------------------------------------------------------- Mirror
-
-/// Flip the selection around its center: east–west, or north–south (for
-/// scripts; [`MirrorVertical`] is that one on its own).
 pub struct Mirror;
 
 impl Tool for Mirror {
     fn info(&self) -> ToolInfo {
         ToolInfo {
             id: "mirror",
-            // Lucide's names go by the axis: this one draws the vertical
-            // axis, east and west swapping across it.
             icon: "flip-vertical-2",
             name: "Mirror horizontally",
             description: "Flip the selection around its center, east to west (or north to south)",
@@ -96,8 +82,6 @@ impl Tool for Mirror {
     }
 }
 
-/// [`Mirror`] north to south, as a tool of its own (beside it in the
-/// column and the menus).
 pub struct MirrorVertical;
 
 impl Tool for MirrorVertical {
@@ -120,15 +104,9 @@ impl Tool for MirrorVertical {
     }
 }
 
-// ------------------------------------------------------------ Distribute
-
-/// Space nodes evenly on the straight line between the two at its ends:
-/// an open way's nodes in their order, or selected points in the order
-/// they lie along that line.
 pub struct Distribute;
 
 impl Distribute {
-    /// The nodes in order, ends first and last.
     fn ordered(ds: &DataSet, sel: &[Prim]) -> Result<Vec<NodeIdx>, String> {
         let ws = ways(sel);
         if let [w] = ws[..] {
@@ -148,8 +126,6 @@ impl Distribute {
         if ns.len() < 3 {
             return Err("Select three points or more, or an open way".into());
         }
-        // The two farthest apart are the ends; the rest go by where they
-        // fall along the line between them.
         let l = Local::around(ds, &ns);
         let ps: Vec<EastNorth> = ns.iter().map(|&n| l.en(ds, n)).collect();
         let (mut a, mut b, mut best) = (0, 1, -1.0);
@@ -203,10 +179,6 @@ impl Tool for Distribute {
     }
 }
 
-// ---------------------------------------------------------------- Circle
-
-/// A circle through selected points: two (the ends of its diameter) or
-/// three (on its edge), the points kept and others added around it.
 pub struct CreateCircle;
 
 impl CreateCircle {
@@ -217,10 +189,7 @@ impl CreateCircle {
                 Some((c, dist(*a, c)))
             }
             [a, b, c] => {
-                // Where the perpendicular bisectors meet.
                 let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
-                // In a line: the triangle's area is next to nothing for
-                // its size (a millimetre off over its longest side).
                 let side = [(a, b), (b, c), (c, a)].iter().map(|(p, q)| dist(**p, **q)).fold(0.0, f64::max);
                 if d.abs() < 2.0 * 1e-3 * side {
                     return None;
@@ -273,8 +242,6 @@ impl Tool for CreateCircle {
         let (c, r) = Self::center_radius(&ps).expect("checked");
         let count = (param_f64(&self.info(), params, "nodes").round() as usize).max(ns.len() * 2);
         let angle = |p: EastNorth| (p.y - c.y).atan2(p.x - c.x);
-        // Evenly spaced slots, counterclockwise; each selected point takes
-        // the slot nearest its angle and stays where it is.
         let step = std::f64::consts::TAU / count as f64;
         let base = angle(ps[0]);
         let mut slots: Vec<Option<NodeIdx>> = vec![None; count];
@@ -305,15 +272,9 @@ impl Tool for CreateCircle {
     }
 }
 
-// --------------------------------------------------------------- Extrude
-
-/// Pull a way's segment (two of its nodes in a row) out sideways: two new
-/// nodes, square to it, so a building grows by a rectangle (JOSM's
-/// Extrude).
 pub struct Extrude;
 
 impl Extrude {
-    /// The way, and the segment's nodes in the way's order (positions).
     fn segment(ds: &DataSet, sel: &[Prim]) -> Result<(mapache_core::WayIdx, usize, usize), String> {
         let ns: Vec<NodeIdx> = sel.iter().filter_map(|p| p.node()).collect();
         let [a, b] = ns[..] else { return Err("Select two nodes in a row of a way (a wall to pull out)".into()) };
@@ -356,11 +317,9 @@ impl Tool for Extrude {
             return Err("The two nodes are on the same spot".into());
         };
         let d = param_f64(&self.info(), params, "distance");
-        // Left of a→b; for an area, outward (away from its inside).
         let [mut nx, mut ny] = mapache_core::plane::left_of(u);
         if ds.way(w).is_closed() {
             let ring: Vec<EastNorth> = ds.way(w).ring().iter().map(|&n| l.en(ds, n)).collect();
-            // Counterclockwise: the inside is on the left, so out is right.
             if signed_area(&ring) > 0.0 {
                 (nx, ny) = (-nx, -ny);
             }
@@ -416,7 +375,6 @@ mod tests {
         let mut b = B::new();
         let ps: Vec<NodeIdx> = [0.0, 0.0001, 0.0009, 0.001].iter().map(|&lon| b.point(0.0, lon)).collect();
         let line = b.way(&ps, &[]);
-        // Points out of order and off the line.
         let loose: Vec<NodeIdx> = [(0.01, 0.0), (0.0102, 0.0003), (0.01, 0.003)].iter().map(|&(la, lo)| b.point(la, lo)).collect();
         let mut ds = b.done();
         let out = Distribute.run(&mut ds, &[w(line)], &Value::Null).unwrap();
@@ -446,7 +404,6 @@ mod tests {
         let ring = &ds.way(c).nodes;
         assert_eq!(ring.len(), 13);
         assert!(ring.contains(&p) && ring.contains(&q), "the points stay on it");
-        // Every node at the same distance from the middle.
         let mid = crate::util::Local::around(&ds, &[mapache_core::NodeIdx(0)]).en(&ds, p);
         let mid = EastNorth::new((mid.x + en(&ds, q).x) / 2.0, (mid.y + en(&ds, q).y) / 2.0);
         let rad: Vec<f64> = ring.iter().map(|&x| { let e = en(&ds, x); ((e.x - mid.x).powi(2) + (e.y - mid.y).powi(2)).sqrt() }).collect();
@@ -461,7 +418,6 @@ mod tests {
         let c: Vec<NodeIdx> = [(0.0, 0.0), (0.0, 0.001), (0.001, 0.001), (0.001, 0.0)].iter().map(|&(la, lo)| b.point(la, lo)).collect();
         let house = b.way(&[c[0], c[1], c[2], c[3], c[0]], &[("building", "yes")]);
         let mut ds = b.done();
-        // Pull the east wall (c1–c2) out 10 m.
         let out = Extrude.run(&mut ds, &[n(c[1]), n(c[2])], &serde_json::json!({"distance": 10.0})).unwrap();
         ds.apply_all(out.command.edits);
         let nodes = &ds.way(house).nodes;

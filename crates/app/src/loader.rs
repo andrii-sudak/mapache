@@ -1,7 +1,3 @@
-//! Long tasks on a background thread (opening files, downloads, reading
-//! reference layers) with progress and cancellation, so the UI never
-//! blocks. Opening a file also prepares the GPU scene on all cores.
-
 use crate::i18n::{tr, trf};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,17 +11,11 @@ use mapache_io::vector::VectorLayer;
 use mapache_io::{Phase, Progress, ReadStats};
 use mapache_render::{Scene, Updates};
 
-/// One answer worked out on another thread while the interface goes on
-/// (a search, a download, an install): `poll` gives it once it comes. A
-/// thread that ends without one (it panicked) is an error then, so a
-/// window never shows "Loading…" for ever.
 pub struct Pending<T>(Receiver<T>);
 
-/// What a lost answer says.
 const LOST: &str = "the task stopped without an answer";
 
 impl<T: Send + 'static> Pending<T> {
-    /// Run `work` on a thread; the window repaints when it's done.
     pub fn spawn(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Pending<T> {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
@@ -36,7 +26,6 @@ impl<T: Send + 'static> Pending<T> {
         Pending(rx)
     }
 
-    /// The answer, once (None while it works).
     pub fn poll(&self) -> Option<Result<T, String>> {
         match self.0.try_recv() {
             Ok(t) => Some(Ok(t)),
@@ -47,22 +36,17 @@ impl<T: Send + 'static> Pending<T> {
 }
 
 impl<T> From<Receiver<T>> for Pending<T> {
-    /// An answer that another API sends (a callback writing to a channel).
     fn from(rx: Receiver<T>) -> Pending<T> {
         Pending(rx)
     }
 }
 
 impl<T: Send + 'static> Pending<Result<T, String>> {
-    /// The answer of work that may fail, once.
     pub fn take(&self) -> Option<Result<T, String>> {
         self.poll().map(|r| r.and_then(|x| x))
     }
 }
 
-/// `n` threads taking jobs from one queue: each answer comes back on the
-/// receiver and the window is repainted to take it. They end when the
-/// queue's sender (or the receiver) goes.
 pub fn workers<J: Send + 'static, R: Send + 'static>(ctx: &egui::Context, n: usize, work: impl Fn(J) -> R + Send + Sync + 'static) -> (std::sync::mpsc::Sender<J>, Receiver<R>) {
     let (jobs, job_rx) = channel::<J>();
     let (done_tx, done) = channel();
@@ -81,8 +65,6 @@ pub fn workers<J: Send + 'static, R: Send + 'static>(ctx: &egui::Context, n: usi
     (jobs, done)
 }
 
-/// Run `work` on a thread of its own: its answer goes to `tx` and the
-/// window is repainted to take it (the panels' many small fetches).
 pub fn reply<M: Send + 'static>(tx: &std::sync::mpsc::Sender<M>, ctx: &egui::Context, work: impl FnOnce() -> M + Send + 'static) {
     let (tx, ctx) = (tx.clone(), ctx.clone());
     std::thread::spawn(move || {
@@ -91,10 +73,6 @@ pub fn reply<M: Send + 'static>(tx: &std::sync::mpsc::Sender<M>, ctx: &egui::Con
     });
 }
 
-/// An action that only reaches servers or files (`Editor::detached`: the
-/// changeset and note actions, history, the wiki), run on a thread: its
-/// answer, through `then`, comes as a `Pending`. Windows use it so their
-/// work is the action's, with nothing written twice.
 pub fn detached<T: Send + 'static>(editor: &mapache_editor::Editor, ctx: &egui::Context, id: &str, params: serde_json::Value, then: impl FnOnce(Result<serde_json::Value, String>) -> T + Send + 'static) -> Pending<T> {
     let work = editor.detached(id, &params);
     Pending::spawn(ctx, move || {
@@ -114,9 +92,6 @@ pub struct Loaded {
     pub millis: u64,
 }
 
-/// What a reference layer is besides its file: the name it was given
-/// and, for a Tasking Manager task's boundary, the boundary's URL and the
-/// Tasking Manager's site (see `mapache_editor::tasking`).
 #[derive(Clone, Debug, Default)]
 pub struct RefMeta {
     pub name: Option<String>,
@@ -125,13 +100,11 @@ pub struct RefMeta {
 }
 
 impl RefMeta {
-    /// From `reference.open`'s parameters.
     pub fn from_params(p: &serde_json::Value) -> Self {
         let s = |k: &str| p.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
         RefMeta { name: s("name"), task_url: s("task_url"), site: s("site") }
     }
 
-    /// `reference.open`'s parameters for this file.
     pub fn params(&self, path: &std::path::Path) -> serde_json::Value {
         let mut v = serde_json::json!({ "path": path });
         for (k, x) in [("name", &self.name), ("task_url", &self.task_url), ("site", &self.site)] {
@@ -145,20 +118,14 @@ impl RefMeta {
 
 pub enum Done {
     Opened(Loaded),
-    /// A download action's work done: what came, to apply with
-    /// `Editor::apply_download`, and the call to journal (if `journal`).
     Fetched { call: mapache_editor::ActionCall, journal: bool, fetched: mapache_editor::download::Fetched },
     Reference { path: PathBuf, data: VectorLayer, meta: RefMeta },
-    SignedIn(mapache_editor::Account),
-    /// `error`: the upload stopped there; `results` (what went through)
-    /// still apply.
+    SignedIn(mapache_editor::Account, Option<mapache_editor::Account>),
     Uploaded { total: usize, sent: mapache_io::upload::Uploaded, server: String },
     Conflicts(mapache_io::conflicts::Fetched),
     History(mapache_core::OsmId, Result<Vec<mapache_io::history::Version>, String>),
-    Rules(usize, usize, usize),
-    /// A JOSM style installed in its folder.
+    JosmRules(usize, usize),
     StyleInstalled { id: String, title: String, url: String },
-    /// OSM data fetched from a URL into this file, ready to open.
     Imported(PathBuf),
 }
 
@@ -174,7 +141,6 @@ enum Kind {
     Rules,
 }
 
-/// Seconds of silence from an Overpass instance before another is offered.
 const SKIP_AFTER: u64 = 15;
 
 pub struct Loading {
@@ -184,11 +150,7 @@ pub struct Loading {
     pub started: Instant,
     kind: Kind,
     rx: Receiver<Result<Done, String>>,
-    /// A query being run (`osm.download_query`): back to its window if
-    /// it fails.
     pub query: Option<String>,
-    /// The ids of objects being downloaded (`osm.download_object`): back
-    /// to the Download objects window if it asked for them.
     pub objects: Option<serde_json::Value>,
 }
 
@@ -231,8 +193,6 @@ impl Loading {
         })
     }
 
-    /// A download action's network part (`Editor::plan_download`), its
-    /// title said as each kind of download says it.
     pub fn download(d: mapache_editor::download::Download, ctx: egui::Context) -> Self {
         let server = tr(&d.server.name).to_string();
         let label = d.label.clone();
@@ -266,8 +226,6 @@ impl Loading {
         })
     }
 
-    /// Data at a URL as a read-only reference layer (remote control's
-    /// `upload_policy=never`: a Tasking Manager task's boundary).
     pub fn import_reference(url: String, meta: RefMeta, ctx: egui::Context) -> Self {
         let name = trf("Fetching {url}", &[("url", &url)]);
         spawn(name, Kind::Download, ctx, move |_, _| {
@@ -283,9 +241,7 @@ impl Loading {
         })
     }
 
-    /// Sign in through the browser: open the server's page and wait for it
-    /// to call back (up to five minutes).
-    pub fn sign_in(server: mapache_io::osm_auth::Server, client_id: String, scopes: String, ctx: egui::Context) -> Self {
+    pub fn sign_in(server: mapache_io::osm_auth::Server, client_id: String, scopes: String, want: Option<mapache_editor::Account>, ctx: egui::Context) -> Self {
         let name = trf("Signing in to {server}", &[("server", &tr(&server.name))]);
         spawn(name, Kind::SignIn, ctx, move |progress, _| {
             let mut opened = Ok(());
@@ -298,12 +254,10 @@ impl Loading {
                 || progress.is_cancelled(),
             )?;
             opened?;
-            Ok(Done::SignedIn(mapache_editor::Account::from_token(&server, token)?))
+            Ok(Done::SignedIn(mapache_editor::Account::from_token(&server, token)?, want))
         })
     }
 
-    /// Send prepared changes. Not cancellable: once sent, the server
-    /// applies them or not, and the answer must be applied locally.
     pub fn upload(u: mapache_editor::upload::Upload, ctx: egui::Context) -> Self {
         let server = u.account.server();
         let name = trf("Uploading to {server}", &[("server", &tr(&server.name))]);
@@ -314,14 +268,11 @@ impl Loading {
         })
     }
 
-    /// Ask the server what changed under our edits.
     pub fn conflicts(api: String, objects: Vec<(mapache_core::OsmType, i64, u32)>, ctx: egui::Context) -> Self {
         let name = crate::i18n::trn("Checking {n} object on the server", "Checking {n} objects on the server", objects.len());
         spawn(name, Kind::Conflicts, ctx, move |_, _| Ok(Done::Conflicts(mapache_io::conflicts::fetch(&api, &objects)?)))
     }
 
-    /// OSM data from a URL (remote control's import), saved to a temporary
-    /// file that is then opened like any other.
     pub fn import(url: String, ctx: egui::Context) -> Self {
         let name = trf("Fetching {url}", &[("url", &url)]);
         spawn(name, Kind::Download, ctx, move |_, _| {
@@ -334,7 +285,6 @@ impl Loading {
         })
     }
 
-    /// `work`: the `osm.history` action's.
     pub fn history(work: Option<mapache_editor::Detached>, id: mapache_core::OsmId, ctx: egui::Context) -> Self {
         spawn(trf("History of {id}", &[("id", &id)]), Kind::History, ctx, move |_, _| {
             let versions = work.ok_or("no history action")?().and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
@@ -344,13 +294,11 @@ impl Loading {
 
     pub fn josm_rules(ctx: egui::Context) -> Self {
         spawn("Getting JOSM's validator rules".into(), Kind::Rules, ctx, move |_, _| {
-            mapache_editor::config::download_josm_rules()?;
-            let (f, r, s) = mapache_editor::config::load_rule_files();
-            Ok(Done::Rules(f, r, s))
+            let (rules, mapcss, _) = mapache_editor::config::download_josm_rules()?;
+            Ok(Done::JosmRules(rules, mapcss))
         })
     }
 
-    /// A JOSM style into its folder.
     pub fn install_style(url: String, id: String, title: String, ctx: egui::Context) -> Self {
         spawn(trf("Installing the style {title}", &[("title", &title)]), Kind::Rules, ctx, move |_, _| {
             let dir = mapache_editor::config::styles_dir().ok_or("no config folder")?.join(&id);
@@ -359,21 +307,10 @@ impl Loading {
         })
     }
 
-    /// A rule file from a web address, into the rule folder.
-    pub fn rules_url(url: String, ctx: egui::Context) -> Self {
-        spawn(trf("Getting rules from {url}", &[("url", &url)]), Kind::Rules, ctx, move |_, _| {
-            mapache_editor::config::download_rule_file(&url)?;
-            let (f, r, s) = mapache_editor::config::load_rule_files();
-            Ok(Done::Rules(f, r, s))
-        })
-    }
-
     pub fn cancellable(&self) -> bool {
         self.kind != Kind::Upload
     }
 
-    /// Whether to offer leaving the Overpass instance being waited for:
-    /// one has said nothing for a while.
     pub fn can_skip(&self) -> bool {
         self.kind == Kind::Download && self.progress.read.load(Ordering::Relaxed) == 0 && self.progress.source().is_some_and(|(_, waited)| waited.as_secs() >= SKIP_AFTER)
     }
@@ -382,7 +319,6 @@ impl Loading {
         self.kind == Kind::Upload
     }
 
-    /// An upload large enough to go in parts, so its progress is known.
     fn in_parts(&self) -> bool {
         self.kind == Kind::Upload && self.progress.total.load(Ordering::Relaxed) > mapache_io::upload::PART as u64
     }
@@ -391,7 +327,6 @@ impl Loading {
         self.rx.try_recv().ok()
     }
 
-    /// Human-readable stage.
     pub fn stage(&self) -> String {
         let mb = self.progress.read.load(Ordering::Relaxed) as f64 / 1e6;
         if self.preparing.load(Ordering::Relaxed) {
@@ -406,7 +341,6 @@ impl Loading {
             (Kind::Conflicts, _) => tr("Comparing versions").into(),
             (Kind::History, _) => tr("Asking the server").into(),
             (Kind::Rules, _) => tr("Downloading").into(),
-            // Overpass names the instance it asks.
             (Kind::Download, Phase::Reading) if mb < 0.001 => match self.progress.source() {
                 Some((host, _)) => trf("Waiting for {host}", &[("host", &host)]),
                 None => tr("Waiting for the server").into(),
@@ -422,7 +356,6 @@ impl Loading {
         }
     }
 
-    /// Overall fraction, or None when the size is unknown (downloads).
     pub fn fraction(&self) -> Option<f32> {
         if self.preparing.load(Ordering::Relaxed) {
             return Some(0.95);

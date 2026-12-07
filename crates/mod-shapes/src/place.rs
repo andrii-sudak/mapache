@@ -1,8 +1,3 @@
-//! Tool `shape_place`: a design put on the map at a place, turned, on the
-//! ground's scale there. A shape without holes becomes a closed way; one
-//! with holes a multipolygon of closed ways (its only tag `type`, what
-//! makes it one). Nothing else is tagged: its kind is chosen after.
-
 use mapache_core::geodesy::Plane;
 use mapache_core::{Command, DataSet, Edit, LatLon, Member, Prim};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
@@ -12,14 +7,10 @@ use crate::{Design, Shape};
 
 pub struct PlaceShape;
 
-/// Where a point of the map lands in a design whose origin is at `at`,
-/// turned `rotation` degrees clockwise (the inverse of [`to_map`]).
 pub fn from_map(at: LatLon, rotation: f64, p: LatLon) -> [f64; 2] {
     mapache_core::plane::rotate(Plane::new(at).to_plane(p), [0.0, 0.0], rotation.to_radians())
 }
 
-/// A shape as new objects: a closed way, or with holes a multipolygon of
-/// closed ways (tagged only `type`). Its edits go into `cmd`.
 pub fn new_objects(ds: &mut DataSet, cmd: &mut Command, shape: &Shape, at: LatLon, rotation: f64) -> Prim {
     let (outer, inner) = (ds.intern("outer"), ds.intern("inner"));
     let mut ways = Vec::new();
@@ -36,7 +27,6 @@ pub fn new_objects(ds: &mut DataSet, cmd: &mut Command, shape: &Shape, at: LatLo
     Prim::Relation(r)
 }
 
-/// A new closed way through new nodes at `pts`.
 pub fn new_ring(ds: &mut DataSet, cmd: &mut Command, pts: &[[f64; 2]], at: LatLon, rotation: f64) -> mapache_core::WayIdx {
     let mut nodes = Vec::with_capacity(pts.len() + 1);
     for &p in pts {
@@ -48,12 +38,7 @@ pub fn new_ring(ds: &mut DataSet, cmd: &mut Command, pts: &[[f64; 2]], at: LatLo
     w
 }
 
-/// Where a design's point `p` (metres east and north) lands with the
-/// design's origin at `at` and turned `rotation` degrees clockwise: on
-/// the ground's plane there ([`Plane`]), so its sizes and angles are
-/// true on the ellipsoid.
 pub fn to_map(at: LatLon, rotation: f64, p: [f64; 2]) -> LatLon {
-    // Clockwise: east goes south, north goes east.
     Plane::new(at).to_map(mapache_core::plane::rotate(p, [0.0, 0.0], -rotation.to_radians()))
 }
 
@@ -106,11 +91,9 @@ mod tests {
         let a = to_map(at, 0.0, [0.0, 0.0]);
         let b = to_map(at, 0.0, [10.0, 0.0]);
         assert!((metres(a, b) - 10.0).abs() < 0.01, "{}", metres(a, b));
-        // North too: the map's projection is 0.4 % short that way here.
         let n = to_map(at, 0.0, [0.0, 10.0]);
         assert!((metres(a, n) - 10.0).abs() < 0.01, "{}", metres(a, n));
         assert!((a.lat() - b.lat()).abs() < 1e-9 && b.lon() > a.lon(), "along x is east");
-        // Turned 90° clockwise, east goes south.
         let c = to_map(at, 90.0, [10.0, 0.0]);
         assert!(c.lat() < a.lat() && (c.lon() - a.lon()).abs() < 1e-9);
         assert!((metres(a, c) - 10.0).abs() < 0.01);
@@ -122,7 +105,6 @@ mod tests {
         for rot in [0.0, 33.0, -120.0] {
             let p = [12.5, -3.25];
             let q = from_map(at, rot, to_map(at, rot, p));
-            // Coordinates are kept in 1e-7 degrees: about a centimetre.
             assert!((q[0] - p[0]).abs() < 0.02 && (q[1] - p[1]).abs() < 0.02, "{rot}: {q:?}");
         }
     }

@@ -1,19 +1,8 @@
-//! An ontology graph (OWL + SHACL, from Turtle or OWL/XML) translated into
-//! a pack. OWL gives the classes: hierarchy, labels, disjoint classes
-//! (its cardinalities aren't read as required keys: OWL is open-world).
-//! SHACL gives the constraints on keys. `mapache:` terms say what neither
-//! can: which OSM tags a class is, `need` levels, reasons, replacements,
-//! units (the vocabulary is in `ontologies/README.md`).
-//!
-//! Every statement the translation reads is marked; the rest go to the
-//! conversion report, so an author sees what doesn't validate.
-
 use std::collections::BTreeMap;
 
 use super::graph::{local_name, short, Graph, N, DC, DCT, FOAF, MAPACHE, OWL, P1282, RDF, RDFS, SH, SKOS, XSD};
 use crate::pack::{At, Class, Connected, Constraint, Element, Geometry, Implies, Inside, Near, Need, NodesOf, OlderThan, On, Pack, PropertyRef, Replacement, Rule, Severity, Text, ValueType, FORMAT};
 
-/// OSM keys as IRIs: the wiki's key pages.
 const KEY_PAGES: [&str; 2] = ["https://wiki.openstreetmap.org/wiki/Key:", "http://wiki.openstreetmap.org/wiki/Key:"];
 
 fn iri(ns: &str, local: &str) -> String {
@@ -24,7 +13,6 @@ fn m(local: &str) -> String {
     iri(MAPACHE, local)
 }
 
-/// Literals in languages as a text (no language: English).
 fn text(nodes: &[&N]) -> Text {
     let mut t = Text::default();
     for n in nodes {
@@ -35,7 +23,6 @@ fn text(nodes: &[&N]) -> Text {
     t
 }
 
-/// A licence as an SPDX id when its IRI says one.
 fn licence(n: &N) -> String {
     match n {
         N::Iri(i) => {
@@ -49,16 +36,14 @@ fn licence(n: &N) -> String {
     }
 }
 
-/// The ontology graph as a pack, and what wasn't understood.
 pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
     let typ = iri(RDF, "type");
     let is_a = |t: &str| N::Iri(t.to_string());
     let mut report: Vec<String> = Vec::new();
 
-    // The ontology itself.
     let mut pack = Pack { format: FORMAT.into(), id: id.to_string(), ..Default::default() };
-    // A base's rules this one drops (it extends another).
     let mut dropped: Vec<Rule> = Vec::new();
+    let mut plain: Vec<Rule> = Vec::new();
     if let Some(o) = g.subjects(&typ, &is_a(&iri(OWL, "Ontology"))).first().map(|n| (*n).clone()) {
         let get = |ps: &[String]| -> Vec<&N> { ps.iter().flat_map(|p| g.objects(&o, p)).collect() };
         pack.iri = o.iri().unwrap_or_default().to_string();
@@ -81,12 +66,17 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
                 Err(e) => report.push(format!("mapache:assessments isn't the pack format's: {e}")),
             }
         }
+        if let Some(r) = get(&[m("plainRules")]).first().and_then(|n| n.literal()) {
+            match serde_json::from_str::<Vec<Rule>>(r) {
+                Ok(r) => plain = r,
+                Err(e) => report.push(format!("mapache:plainRules isn't the pack format's: {e}")),
+            }
+        }
     }
     if pack.name.is_empty() {
         pack.name = Text(BTreeMap::from([("en".to_string(), pack.id.clone())]));
     }
 
-    // Classes: declared, targeted by shapes, or in a subclass statement.
     let mut iris: Vec<String> = Vec::new();
     let mut push = |i: &str| {
         if !iris.iter().any(|x| x == i) {
@@ -113,7 +103,6 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
             push(c);
         }
     }
-    // Ids: local names (the whole IRI where two share one).
     let ids: BTreeMap<String, String> = iris
         .iter()
         .map(|i| {
@@ -122,8 +111,6 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
             (i.clone(), if clash { i.clone() } else { percent_decode(l) })
         })
         .collect();
-    // In a pack that extends another, a class it doesn't declare is the
-    // base's, by its local name.
     let open = pack.extends.is_some() || !pack.imports.is_empty();
     let id_of = |i: &str| ids.get(i).cloned().or_else(|| open.then(|| percent_decode(local_name(i))));
 
@@ -136,7 +123,6 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
         c.label = text(&[g.objects(&n, &iri(RDFS, "label")), g.objects(&n, &iri(SKOS, "prefLabel"))].concat());
         c.description = text(&[g.objects(&n, &iri(RDFS, "comment")), g.objects(&n, &iri(SKOS, "definition"))].concat());
         let mut parents: Vec<&str> = g.objects(&n, &iri(RDFS, "subClassOf")).into_iter().filter_map(N::iri).filter(|p| !is_thing(p)).collect();
-        // Said twice (an axiom and an editor's annotation): once.
         parents.sort_unstable();
         parents.dedup();
         if parents.len() > 1 {
@@ -179,8 +165,6 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
                 rules.push(Rule { disjoint: Some([c.id.clone(), other]), ..Default::default() });
             }
         }
-        // Graph rules: each a blank node with its other class(es), or the
-        // other class's IRI.
         let class_of = |x: &N| x.iri().and_then(id_of);
         for nb in g.objects(&n, &m("nodesOf")) {
             let node_class = g.object(nb, &m("nodeClass")).and_then(class_of);
@@ -241,7 +225,6 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
     }
     let _ = g.subjects(&typ, &is_a(&iri(OWL, "AllDisjointClasses")));
 
-    // SHACL shapes: a shape targeting a class, or a class that is a shape.
     let mut shapes: Vec<(N, String)> = Vec::new();
     for (s, c) in g.with_predicate(&iri(SH, "targetClass")) {
         if let Some(id) = c.iri().and_then(|c| ids.get(c)) {
@@ -275,12 +258,10 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
         }
     }
 
-    // Declarations and annotation statements read as part of the above.
     let _ = g.subjects(&typ, &is_a(&iri(OWL, "Thing")));
     for t in ["Class", "DatatypeProperty", "AnnotationProperty", "NamedIndividual"].map(|t| iri(OWL, t)).into_iter().chain([iri(RDFS, "Class"), iri(SH, "NodeShape"), iri(SH, "PropertyShape"), iri(RDF, "Property")]) {
         let _ = g.subjects(&typ, &is_a(&t));
     }
-    // OSM keys named by properties.
     let _ = g.with_predicate(&m("osmKey"));
 
     for (what, n) in g.unused() {
@@ -290,19 +271,16 @@ pub fn translate(g: &Graph, id: &str) -> (Pack, Vec<String>) {
         };
         report.push(format!("{what} ×{n} not understood{why}"));
     }
-    // In a pack that extends another, a base class named only as a parent
-    // says nothing of its own: no refinement.
     if pack.extends.is_some() || !pack.imports.is_empty() {
         classes.retain(|c| *c != Class { id: c.id.clone(), ..Default::default() });
     }
     pack.classes = classes;
     pack.rules = rules;
+    pack.rules.extend(plain);
     pack.rules.extend(dropped);
     (pack, report)
 }
 
-/// What a rule's blank node may add: its id, reason, severity, element,
-/// the module check it duplicates.
 fn extras(g: &Graph, n: &N) -> Rule {
     if !matches!(n, N::Blank(_)) {
         return Rule::default();
@@ -318,13 +296,10 @@ fn extras(g: &Graph, n: &N) -> Rule {
     }
 }
 
-/// The class of everything (`owl:Thing`, or an editor's `Thing`): no
-/// parent at all.
 fn is_thing(i: &str) -> bool {
     i == format!("{OWL}Thing") || local_name(i) == "Thing"
 }
 
-/// One SHACL property shape: its OSM key and constraint.
 fn property(g: &Graph, ps: &N, report: &mut Vec<String>) -> Option<(String, Constraint)> {
     let path = g.object(ps, &iri(SH, "path"))?.iri()?.to_string();
     let key = KEY_PAGES
@@ -375,7 +350,6 @@ fn property(g: &Graph, ps: &N, report: &mut Vec<String>) -> Option<(String, Cons
     if !reasons.is_empty() {
         c.reason = Some(text(&reasons));
     }
-    // What SHACL can't say.
     if let Some(n) = g.object(ps, &m("need")).and_then(N::text) {
         match serde_json::from_value::<Need>(serde_json::json!(n)) {
             Ok(need) => c.need = Some(need),

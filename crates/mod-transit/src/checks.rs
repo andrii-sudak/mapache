@@ -1,5 +1,3 @@
-//! Validator checks for PTv2 routes and route masters.
-
 use mapache_core::{DataSet, Prim, RelIdx};
 use mapache_validator::{issue, Fix, Issue, Severity};
 use serde_json::json;
@@ -42,7 +40,6 @@ pub(crate) fn version_fix() -> Option<Fix> {
     mapache_validator::set_tags_fix(json!({ "public_transport:version": "2" }), "Set version 2")
 }
 
-/// Would sorting the members close some gaps?
 pub(crate) fn sorting_helps(ds: &DataSet, r: RelIdx, a: &Analysis) -> bool {
     !a.incomplete && route::analyze_members(ds, r, &route::sorted_members(ds, r)).gaps.len() < a.gaps.len()
 }
@@ -68,7 +65,6 @@ fn route_checks(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
         let fix = Some(Fix::new("Create line", "tool.pt_create_master", json!({})));
         out.push(issue(Severity::Info, "pt_no_master", "Route not in a route master", "a route_master groups the directions and variants of a line".into(), vec![rp], fix));
     }
-    // The rest needs every member.
     if a.incomplete {
         return;
     }
@@ -103,8 +99,6 @@ fn route_checks(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
 fn master_checks(ds: &DataSet, r: RelIdx, out: &mut Vec<Issue>) {
     let mp = Prim::Relation(r);
     let mode = ds.tag(mp, "route_master");
-    // Members that aren't routes (stations, stops…: they go in stop
-    // areas): one issue, fixed by taking them out.
     let members = &ds.relation(r).members;
     let strays: Vec<usize> = members
         .iter()

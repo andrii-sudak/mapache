@@ -1,18 +1,8 @@
-//! Reading a public transport route (PTv2): its stops and platforms, the
-//! ways it drives along in order, and what's wrong with it.
-//!
-//! PTv2: `type=route`, `route=bus|tram|train|…`,
-//! `public_transport:version=2`; members are first the stops and
-//! platforms in travel order (roles `stop`, `platform`, and their
-//! `_entry_only`/`_exit_only` variants), then the ways in travel order
-//! (empty role), each continuing where the previous one ends.
-
 use mapache_core::{DataSet, LatLon, Member, NodeIdx, Prim, RelIdx, WayIdx};
 use rustc_hash::FxHashSet;
 
 pub const ROUTE_TYPES: &[&str] = &["bus", "minibus", "trolleybus", "tram", "train", "subway", "light_rail", "monorail", "ferry", "share_taxi", "coach", "funicular", "aerialway"];
 
-/// Route types that run on roads (and must keep to what buses may use).
 pub const ROAD_MODES: &[&str] = &["bus", "minibus", "trolleybus", "coach", "share_taxi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,20 +31,14 @@ pub fn is_route_master(ds: &DataSet, r: RelIdx) -> bool {
     ds.tag(Prim::Relation(r), "type") == Some("route_master")
 }
 
-/// A stop area: a stop or station with its platforms, stop positions,
-/// entrances…
 pub fn is_stop_area(ds: &DataSet, r: RelIdx) -> bool {
     ds.tag(Prim::Relation(r), "public_transport") == Some("stop_area")
 }
 
-/// Stop areas that belong together (an interchange).
 pub fn is_stop_area_group(ds: &DataSet, r: RelIdx) -> bool {
     ds.tag(Prim::Relation(r), "public_transport") == Some("stop_area_group")
 }
 
-/// Members of a stop area whose role doesn't fit: stop positions take
-/// "stop", platforms "platform", the rest (station, entrances) none.
-/// (member index, object, the role it should have).
 pub fn stop_area_wrong_roles(ds: &DataSet, r: RelIdx) -> Vec<(usize, Prim, &'static str)> {
     let mut out = Vec::new();
     for (i, m) in ds.relation(r).members.iter().enumerate() {
@@ -75,8 +59,6 @@ pub fn stop_area_wrong_roles(ds: &DataSet, r: RelIdx) -> Vec<(usize, Prim, &'sta
     out
 }
 
-/// The routes that call at an object (a stop, a platform) or at any
-/// member of a stop area.
 pub fn routes_at(ds: &DataSet, p: Prim) -> Vec<RelIdx> {
     let objects: Vec<Prim> = match p {
         Prim::Relation(r) => ds.relation(r).members.iter().map(|m| m.prim).collect(),
@@ -93,12 +75,10 @@ pub fn routes_at(ds: &DataSet, p: Prim) -> Vec<RelIdx> {
     out
 }
 
-/// PTv1 routes (version=1) follow other rules; they aren't checked.
 pub fn is_ptv1(ds: &DataSet, r: RelIdx) -> bool {
     ds.tag(Prim::Relation(r), "public_transport:version") == Some("1")
 }
 
-/// The first route among the selection.
 pub fn selected_route(ds: &DataSet, sel: &[Prim]) -> Option<RelIdx> {
     sel.iter().find_map(|&p| match p {
         Prim::Relation(r) if ds.is_live(p) && is_route(ds, r) => Some(r),
@@ -106,8 +86,6 @@ pub fn selected_route(ds: &DataSet, sel: &[Prim]) -> Option<RelIdx> {
     })
 }
 
-/// The role a member should have, from its tags: "stop", "platform" or
-/// "" (a way to drive along). None: nothing to say.
 pub fn guess_role(ds: &DataSet, p: Prim) -> Option<&'static str> {
     let t = |k| ds.tag(p, k);
     if t("public_transport") == Some("stop_position") || (matches!(p, Prim::Node(_)) && matches!(t("railway"), Some("stop" | "halt" | "tram_stop"))) {
@@ -121,49 +99,31 @@ pub fn guess_role(ds: &DataSet, p: Prim) -> Option<&'static str> {
     }
 }
 
-/// How a way is driven: from its first node to its last, or back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
     Forward,
     Backward,
-    /// A closed way (roundabout) entered and left at some nodes.
     Around,
     Unknown,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Analysis {
-    /// (member index, object, stop or platform), in member order.
     pub stops: Vec<(usize, Prim, Role)>,
-    /// (member index, way, direction).
     pub ways: Vec<(usize, WayIdx, Dir)>,
-    /// The route's nodes in travel order.
     pub chain: Vec<NodeIdx>,
-    /// For each of `ways`: where in `chain` it starts and ends.
     pub spans: Vec<(usize, usize)>,
-    /// Where in `chain` the route goes on after a gap.
     pub breaks: Vec<usize>,
-    /// Positions in `ways` that don't continue the previous way.
     pub gap_before: Vec<usize>,
-    /// Pairs of consecutive way members that don't connect.
     pub gaps: Vec<(WayIdx, WayIdx)>,
-    /// One-way streets driven the wrong way.
     pub against_oneway: Vec<WayIdx>,
-    /// Ways buses may not use (footways, railways, …).
     pub not_for_mode: Vec<WayIdx>,
-    /// Stop positions not on any of the route's ways.
     pub stops_off_route: Vec<Prim>,
-    /// A stop or platform listed after the ways.
     pub stops_after_ways: bool,
-    /// Stops and platforms whose place in the list doesn't match where
-    /// they are along the route.
     pub out_of_order: Vec<Prim>,
-    /// (member index, object, the role it should have).
     pub wrong_roles: Vec<(usize, Prim, &'static str)>,
-    /// Members not downloaded: the analysis is partial.
     pub incomplete: bool,
     pub length_m: f64,
-    /// Stretches left out of `length_m`: they touch a node not downloaded.
     pub length_partial: bool,
     pub missing_tags: Vec<&'static str>,
 }
@@ -172,31 +132,20 @@ pub fn dist_m(p: LatLon, q: LatLon) -> f64 {
     mapache_core::geodesy::distance(p, q)
 }
 
-/// Metres along `nodes`, and whether stretches were left out: those
-/// touching a node not downloaded, whose place isn't known (its
-/// placeholder sits at 0°, 0°, thousands of kilometres away).
 use mapache_core::measure::path_length_partial as nodes_length;
 
-/// A way's length in metres, and whether part of it is unknown (see
-/// `nodes_length`).
 pub fn way_length(ds: &DataSet, w: WayIdx) -> (f64, bool) {
     nodes_length(ds, &ds.way(w).nodes)
 }
 
-/// Kilometres as shown, "≥ " before them when part is unknown.
 pub fn km(m: f64, partial: bool) -> String {
     format!("{}{:.1}", if partial { "≥ " } else { "" }, m / 1000.0)
 }
 
-/// Where a stop or platform is (a platform drawn as a way: its middle;
-/// not a relation).
 pub fn place(ds: &DataSet, p: Prim) -> Option<LatLon> {
     ds.point_of(p).filter(|_| !matches!(p, Prim::Relation(_)))
 }
 
-/// Is the way one-way, and in which sense? Some(true): only
-/// first→last; Some(false): only last→first (the reading every module
-/// shares, `mapache_core::highway::oneway`).
 fn oneway(ds: &DataSet, w: WayIdx) -> Option<bool> {
     match mapache_core::highway::oneway(ds, w) {
         1 => Some(true),
@@ -205,11 +154,6 @@ fn oneway(ds: &DataSet, w: WayIdx) -> Option<bool> {
     }
 }
 
-/// May this vehicle drive the way against its one-way sense? A
-/// contraflow lane or access for buses: `oneway:bus=no`,
-/// `bus:backward=designated`, `bus:lanes:backward=designated`,
-/// `lanes:psv:backward=1`, `busway=opposite_lane`… (`backward` is the
-/// sense against the way, here the sense the route drives).
 fn contraflow(ds: &DataSet, w: WayIdx, mode: &str, sense: &str) -> bool {
     if !ROAD_MODES.contains(&mode) {
         return false;
@@ -230,9 +174,6 @@ fn contraflow(ds: &DataSet, w: WayIdx, mode: &str, sense: &str) -> bool {
         || opposite(t("busway:both"))
 }
 
-/// Can the route's vehicle drive along the way in this sense (first→last
-/// node when `forward`)? For finding paths: buses on roads they may use,
-/// trams on tram tracks, trains on railways.
 pub fn can_drive(ds: &DataSet, w: WayIdx, mode: &str, forward: bool) -> bool {
     let t = |k| ds.tag(Prim::Way(w), k);
     let fits = if ROAD_MODES.contains(&mode) {
@@ -256,7 +197,6 @@ pub fn can_drive(ds: &DataSet, w: WayIdx, mode: &str, forward: bool) -> bool {
     }
 }
 
-/// Can a bus (or the route's vehicle) drive here?
 fn usable(ds: &DataSet, w: WayIdx, mode: &str) -> bool {
     if !ROAD_MODES.contains(&mode) {
         return true;
@@ -270,7 +210,6 @@ fn usable(ds: &DataSet, w: WayIdx, mode: &str) -> bool {
     }
 }
 
-/// The nodes of a closed way from `a` to `b`, in its node order.
 fn arc(nodes: &[NodeIdx], a: NodeIdx, b: NodeIdx) -> Vec<NodeIdx> {
     let ring = &nodes[..nodes.len() - 1];
     let Some(i) = ring.iter().position(|&n| n == a) else { return nodes.to_vec() };
@@ -289,8 +228,6 @@ pub fn analyze(ds: &DataSet, r: RelIdx) -> Analysis {
     analyze_members(ds, r, &ds.relation(r).members)
 }
 
-/// The analysis of route `r` as if it had these members (to compare
-/// orders before changing anything).
 pub fn analyze_members(ds: &DataSet, r: RelIdx, members: &[Member]) -> Analysis {
     let rp = Prim::Relation(r);
     let mode = ds.tag(rp, "route").unwrap_or("bus");
@@ -326,7 +263,6 @@ pub fn analyze_members(ds: &DataSet, r: RelIdx, members: &[Member]) -> Analysis 
             }
             Role::Way => {
                 if guess == Some("platform") {
-                    // A platform drawn as a way, without its role.
                     a.wrong_roles.push((i, m.prim, "platform"));
                     a.stops.push((i, m.prim, Role::Platform));
                     continue;
@@ -342,7 +278,6 @@ pub fn analyze_members(ds: &DataSet, r: RelIdx, members: &[Member]) -> Analysis 
                 }
             }
             Role::Other => {
-                // A stop or platform with no role (or a typo).
                 if let Some(g @ ("stop" | "platform")) = guess {
                     a.wrong_roles.push((i, m.prim, g));
                     a.stops.push((i, m.prim, if g == "stop" { Role::Stop } else { Role::Platform }));
@@ -354,7 +289,6 @@ pub fn analyze_members(ds: &DataSet, r: RelIdx, members: &[Member]) -> Analysis 
         }
     }
     walk(ds, mode, &mut a);
-    // Stop positions belong on the route's ways.
     let route_nodes: FxHashSet<NodeIdx> = a.chain.iter().copied().collect();
     for &(_, p, role) in &a.stops {
         if let (Role::Stop, Prim::Node(n)) = (role, p) {
@@ -375,7 +309,6 @@ pub fn analyze_members(ds: &DataSet, r: RelIdx, members: &[Member]) -> Analysis 
     a
 }
 
-/// Interned role strings live as long as the program (there are few).
 fn leak(s: &str) -> &'static str {
     match s {
         "stop" => "stop",
@@ -388,8 +321,6 @@ fn leak(s: &str) -> &'static str {
     }
 }
 
-/// Follow the ways in member order: each must start where the last one
-/// ended. Fills directions, chain, gaps, one-way and usability problems.
 fn walk(ds: &DataSet, mode: &str, a: &mut Analysis) {
     let mut cur: Option<NodeIdx> = None;
     for k in 0..a.ways.len() {
@@ -402,7 +333,6 @@ fn walk(ds: &DataSet, mode: &str, a: &mut Analysis) {
         let mut seg: Vec<NodeIdx>;
         let dir = match cur {
             Some(c) if closed && nodes.contains(&c) => {
-                // Leave the roundabout where the next way joins it.
                 let exit = nodes.iter().copied().find(|&n| n != c && touches_next(n)).unwrap_or(c);
                 seg = arc(&nodes, c, exit);
                 cur = Some(exit);
@@ -424,7 +354,6 @@ fn walk(ds: &DataSet, mode: &str, a: &mut Analysis) {
                     a.gap_before.push(k);
                     a.breaks.push(a.chain.len());
                 }
-                // Start (again): orient towards the next way.
                 if closed {
                     let exit = nodes.iter().copied().find(|&n| touches_next(n)).unwrap_or(first);
                     seg = arc(&nodes, first, exit);
@@ -446,8 +375,6 @@ fn walk(ds: &DataSet, mode: &str, a: &mut Analysis) {
             }
         };
         a.ways[k].2 = dir;
-        // A closed roundabout is driven in part: which sense the route
-        // takes it in isn't its node order, so it isn't judged here.
         match (dir, oneway(ds, w).filter(|_| !ds.way(w).is_closed())) {
             (Dir::Backward, Some(true)) if !contraflow(ds, w, mode, "backward") => a.against_oneway.push(w),
             (Dir::Forward, Some(false)) if !contraflow(ds, w, mode, "forward") => a.against_oneway.push(w),
@@ -470,10 +397,6 @@ fn walk(ds: &DataSet, mode: &str, a: &mut Analysis) {
     }
 }
 
-/// Stops listed in an order that doesn't follow the route: walking the
-/// list, each stop should be found ahead of the previous one. A stop is
-/// out of order when the nearest route point ahead is much farther than
-/// the nearest one overall (it lies behind).
 pub fn out_of_order(ds: &DataSet, chain: &[NodeIdx], stops: &[Prim]) -> Vec<Prim> {
     if chain.is_empty() {
         return Vec::new();
@@ -491,21 +414,14 @@ pub fn out_of_order(ds: &DataSet, chain: &[NodeIdx], stops: &[Prim]) -> Vec<Prim
     out
 }
 
-/// The node of `chain[from..]` nearest `at`: its index in the chain and
-/// how far it is (m).
 pub fn nearest_node(ds: &DataSet, chain: &[NodeIdx], from: usize, at: LatLon) -> Option<(usize, f64)> {
     (from..chain.len()).map(|i| (i, dist_m(ds.coord(chain[i]), at))).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// Where along the chain a stop is (index of the nearest node).
 pub fn position_along(ds: &DataSet, chain: &[NodeIdx], p: Prim) -> usize {
     place(ds, p).and_then(|at| nearest_node(ds, chain, 0, at)).map_or(usize::MAX, |(i, _)| i)
 }
 
-/// Chain ways end to end: start at a loose end (near the first stop when
-/// there are several), then always the way touching the current end; at a
-/// gap, the way whose end is nearest. Returns the order (indices into
-/// `ways`) and the nodes in travel order.
 fn chain_ways(ds: &DataSet, ways: &[WayIdx], first_stop: Option<LatLon>) -> (Vec<usize>, Vec<NodeIdx>) {
     if ways.is_empty() {
         return (Vec::new(), Vec::new());
@@ -515,7 +431,6 @@ fn chain_ways(ds: &DataSet, ways: &[WayIdx], first_stop: Option<LatLon>) -> (Vec
         (ns[0], *ns.last().unwrap())
     };
     let on_other = |n: NodeIdx, me: usize| ways.iter().enumerate().any(|(j, &o)| j != me && ds.way(o).nodes.contains(&n));
-    // Loose ends: where the route starts or ends.
     let mut loose: Vec<(usize, NodeIdx)> = Vec::new();
     for (i, &w) in ways.iter().enumerate() {
         if ds.way(w).is_closed() {
@@ -555,7 +470,6 @@ fn chain_ways(ds: &DataSet, ways: &[WayIdx], first_stop: Option<LatLon>) -> (Vec
         };
         cur = *seg.last().unwrap();
         chain.extend(seg);
-        // The next way: one touching the current end, else the nearest.
         next = ways
             .iter()
             .enumerate()
@@ -576,9 +490,6 @@ fn chain_ways(ds: &DataSet, ways: &[WayIdx], first_stop: Option<LatLon>) -> (Vec
     (order, chain)
 }
 
-/// Members in PTv2 order: stops and platforms along the route, then the
-/// ways in travel order, anything else at the end. Ways that already
-/// connect keep their order; stops already in order keep theirs.
 pub fn sorted_members(ds: &DataSet, r: RelIdx) -> Vec<Member> {
     let members = ds.relation(r).members.clone();
     let a = analyze_members(ds, r, &members);
@@ -593,8 +504,6 @@ pub fn sorted_members(ds: &DataSet, r: RelIdx) -> Vec<Member> {
         let first_stop = a.stops.first().and_then(|s| place(ds, s.1));
         let (order, chain) = chain_ways(ds, &ws, first_stop);
         let forward: Vec<Member> = order.iter().map(|&i| members[a.ways[i].0]).collect();
-        // Which way round? The one that keeps to one-way streets (the
-        // stops' order may be the very thing being fixed).
         let backward: Vec<Member> = forward.iter().rev().copied().collect();
         let wrong = |ways: &[Member]| analyze_members(ds, r, ways).against_oneway.len();
         if wrong(&backward) < wrong(&forward) {
@@ -605,7 +514,6 @@ pub fn sorted_members(ds: &DataSet, r: RelIdx) -> Vec<Member> {
     };
     let prims: Vec<Prim> = stops.iter().map(|m| m.prim).collect();
     if !out_of_order(ds, &chain, &prims).is_empty() {
-        // A stop before its platform when both are at the same place.
         stops.sort_by_key(|m| (position_along(ds, &chain, m.prim), (role_of(ds.str(m.role), m.prim) == Role::Platform) as u8));
     }
     stops.into_iter().chain(ways).chain(other).collect()

@@ -1,19 +1,8 @@
-//! Upload conflicts: someone changed on the server what you changed here.
-//!
-//! For each such object we compare three states — the version your edit
-//! started from (base), the server's current one (theirs) and yours
-//! (mine) — part by part: each tag, a node's position, a way's node list,
-//! a relation's members, and whether it exists. A part changed on one side
-//! only takes that side; changed on both to different values it is a real
-//! conflict and you choose. Then the object is rebased on the server's
-//! version so the next upload goes through.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use mapache_core::{DataSet, Edit, LatLon, OsmId, OsmType, Prim};
 use serde::Serialize;
 
-/// One object's state, independent of a data set.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Snap {
     pub exists: bool,
@@ -94,7 +83,6 @@ pub enum Side {
     Theirs,
 }
 
-/// A part changed on both sides.
 #[derive(Clone, Debug, Serialize)]
 pub struct Clash {
     pub part: Part,
@@ -109,7 +97,6 @@ pub struct Conflict {
     pub id: OsmId,
     pub mine: Snap,
     pub theirs: Snap,
-    /// Non-clashing parts merged; clashing ones still as mine.
     pub merged: Snap,
     pub clashes: Vec<Clash>,
 }
@@ -132,16 +119,11 @@ fn show_list<T>(v: &Option<Vec<T>>, what: &str) -> String {
     v.as_ref().map(|l| format!("{} {what}", l.len())).unwrap_or_default()
 }
 
-/// Merge one object. `base` is None when unknown (then any difference
-/// between mine and theirs is a clash).
 pub fn merge(base: Option<&Snap>, mine: &Snap, theirs: &Snap) -> (Snap, Vec<Clash>) {
     let mut merged = mine.clone();
     merged.version = theirs.version;
     let mut clashes = Vec::new();
-    // Existence first: if one side deleted, the rest hardly matters.
     if mine.exists != theirs.exists {
-        // Any change counts here: editing what the other side deleted is a
-        // clash, not something to drop quietly.
         let same = |a: &Snap, b: &Snap| Snap { version: 0, ..a.clone() } == Snap { version: 0, ..b.clone() };
         let changed_mine = base.is_none_or(|b| !same(b, mine));
         let changed_theirs = base.is_none_or(|b| !same(b, theirs));
@@ -160,9 +142,8 @@ pub fn merge(base: Option<&Snap>, mine: &Snap, theirs: &Snap) -> (Snap, Vec<Clas
         }
     }
     if !mine.exists {
-        return (merged, clashes); // both deleted
+        return (merged, clashes);
     }
-    // Generic three-way rule for one part.
     fn pick<T: PartialEq + Clone>(base: Option<&T>, mine: &T, theirs: &T) -> Result<T, ()> {
         if mine == theirs {
             Ok(mine.clone())
@@ -205,7 +186,6 @@ pub fn merge(base: Option<&Snap>, mine: &Snap, theirs: &Snap) -> (Snap, Vec<Clas
     (merged, clashes)
 }
 
-/// The final state of a conflict with the choices made.
 pub fn resolved(c: &Conflict) -> Snap {
     let mut s = c.merged.clone();
     for cl in &c.clashes {
@@ -238,8 +218,6 @@ pub fn resolved(c: &Conflict) -> Snap {
     s
 }
 
-/// Find conflicts between local edits and what the server returned, and
-/// bring in what the server added (e.g. nodes of changed ways).
 pub fn find(ds: &mut DataSet, current: &DataSet, base: &DataSet) -> Vec<Conflict> {
     let find_in = |d: &DataSet, kind: OsmType, id: i64| match kind {
         OsmType::Node => d.find_node(id).map(Prim::Node),
@@ -259,7 +237,6 @@ pub fn find(ds: &mut DataSet, current: &DataSet, base: &DataSet) -> Vec<Conflict
         let bp = find_in(base, id.kind, id.id);
         found.push((p, id, snap(current, sp), bp.map(|b| snap(base, b))));
     }
-    // Objects the merged results may refer to.
     ds.merge(current);
     for (p, id, theirs, base_snap) in found {
         let mine = snap(ds, p);
@@ -269,16 +246,11 @@ pub fn find(ds: &mut DataSet, current: &DataSet, base: &DataSet) -> Vec<Conflict
     out
 }
 
-/// Edits that turn the local object into `target`, plus whether anything
-/// of ours is left to upload.
 pub fn edits_for(ds: &mut DataSet, p: Prim, target: &Snap, theirs: &Snap) -> (Vec<Edit>, bool) {
     let mut edits = Vec::new();
     let flags = ds.meta(p).flags;
     let deleted = mapache_core::flags::DELETED;
     if !target.exists {
-        // Deleted: nothing of it to take (a deleted node has no position;
-        // the server's says 0, 0). Its local parents are seen to apart
-        // (`detach`).
         if flags & deleted == 0 {
             edits.push(Edit::Flags { prim: p, flags: flags | deleted });
         }
@@ -321,20 +293,12 @@ pub fn edits_for(ds: &mut DataSet, p: Prim, target: &Snap, theirs: &Snap) -> (Ve
     if flags & deleted != 0 {
         edits.push(Edit::Flags { prim: p, flags: flags & !deleted });
     }
-    // Same as the server: nothing of ours to upload.
     let mut same = target.clone();
     same.version = theirs.version;
     let ours_left = same != *theirs;
     (edits, ours_left)
 }
 
-/// Edits that take `gone` (objects now deleted, as on the server) out of
-/// the local ways and relations that still hold them: the server took
-/// them out of its own, and a parent still listing them would be refused
-/// on upload. One edit per parent, for all of `gone` in it; a closed way
-/// that lost its first node stays closed, and a way left with too few
-/// nodes to be one is deleted (and taken out of its relations) as the
-/// server would refuse it.
 pub fn detach(ds: &DataSet, gone: &[Prim]) -> Vec<Edit> {
     let mut set: BTreeSet<Prim> = gone.iter().copied().collect();
     let mut ways: Vec<mapache_core::WayIdx> = gone.iter().filter_map(|&p| if let Prim::Node(n) = p { Some(ds.parent_ways(n)) } else { None }).flatten().collect();
@@ -374,8 +338,6 @@ mod tests {
         let r = b.rel(&[(Prim::Way(short), "")], &[("type", "route")]);
         let ds = b.done();
         let edits = detach(&ds, &[Prim::Node(x)]);
-        // The one with a node left goes, and leaves its relation; the
-        // other keeps its two.
         assert!(edits.iter().any(|e| matches!(e, Edit::Flags { prim, flags } if *prim == Prim::Way(short) && flags & mapache_core::flags::DELETED != 0)));
         assert!(edits.iter().any(|e| matches!(e, Edit::WayNodes { way, nodes } if *way == long && *nodes == vec![y, z])));
         assert!(edits.iter().any(|e| matches!(e, Edit::Members { rel, members } if *rel == r && members.is_empty())));
@@ -410,7 +372,6 @@ mod tests {
         let theirs = Snap { exists: false, version: 2, ..Default::default() };
         let (_, clashes) = merge(Some(&base), &mine, &theirs);
         assert_eq!(clashes[0].part, Part::Existence);
-        // Unchanged here and deleted there: just take the deletion.
         let (m, clashes) = merge(Some(&base), &base, &theirs);
         assert!(clashes.is_empty() && !m.exists);
     }

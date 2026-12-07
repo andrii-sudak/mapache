@@ -1,8 +1,3 @@
-//! A junction's crossings (sidewalks module): the roads around the node
-//! as arms, a crossing drawn over each one that has one (zebra stripes,
-//! a dashed band when unmarked, a light when signalled), a "+" where
-//! there is none. Click one to pick it; below, its kind and kerbs.
-
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use mapache_core::Prim;
 use mapache_editor::module::Crossings;
@@ -17,7 +12,6 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     if c.arms.is_empty() {
         return;
     }
-    // A selected crossing opens at its own road.
     let key = egui::Id::unique(("crossings_pick", c.node.as_str(), c.pick.as_deref()));
     let first = c.pick.as_ref().and_then(|p| c.arms.iter().position(|a| &a.id == p)).unwrap_or(0);
     let mut pick: usize = ui.data(|d| d.get_temp(key)).filter(|&i: &usize| i < c.arms.len()).unwrap_or(first);
@@ -25,7 +19,6 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     let road_w = 22.0;
     let crate::junction_ui::Arms { p, c: center, r } = crate::junction_ui::arms(ui, 220.0, road_w, c.arms.iter().map(|a| (a.bearing, a.label.as_str())));
     let edge = ui.visuals().widgets.inactive.bg_stroke.color;
-    // Crossings (or a + where there's none).
     for (i, a) in c.arms.iter().enumerate() {
         let d = dir(a.bearing);
         let n = Vec2::new(-d.y, d.x);
@@ -46,10 +39,8 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
             p.circle(at, 8.0, ui.visuals().extreme_bg_color, Stroke::new(1.0, edge));
             p.text(at, egui::Align2::CENTER_CENTER, icons::icon("plus"), egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
         } else {
-            // Stripes across the road, along its direction.
             let half_across = road_w / 2.0;
             let depth = 4.0;
-            // Painted as on the map: each kind of markings its own way.
             use crate::map::CrossingPaint as Cp;
             let paint = if a.crossing == "unknown" { None } else { crate::map::crossing_paint(Some(a.crossing.as_str()), Some(a.markings.as_str()).filter(|m| !m.is_empty())) };
             let rail = |sgn: f32| [at - n * half_across + d * (depth * sgn), at + n * half_across + d * (depth * sgn)];
@@ -111,7 +102,6 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     }
     ui.data_mut(|d| d.insert_temp(key, pick));
 
-    // ---- the picked road's crossing
     let a = &c.arms[pick];
     let call = |k: &str, v: Option<&str>| ActionCall::new(&c.action, json!({ "node": c.node, "arm": a.id, "key": k, "value": v }));
     ui.add_space(crate::theme::space::S);
@@ -120,7 +110,6 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     if a.crossing.is_empty() {
         return;
     }
-    // crossing:markings, said apart (with traffic lights too).
     choices(ui, tr("Markings"), &[("zebra", tr("Zebra")), ("lines", tr("Lines")), ("ladder", tr("Ladder")), ("yes", tr("Other kind")), ("no", tr("None")), ("", tr("Unknown"))], a.markings.as_str(), &mut |v| out.push(call("markings", v)));
     if !a.drawn {
         ui.label(crate::theme::hint(tr("Only a node on the road. Choosing a kind draws the crossing and its kerbs.")));
@@ -130,9 +119,6 @@ pub fn show(ui: &mut egui::Ui, c: &Crossings, out: &mut Vec<ActionCall>, hover: 
     choices(ui, tr("Tactile paving"), &[("yes", tr("Yes")), ("no", tr("No")), ("", tr("Unknown"))], a.tactile.as_str(), &mut |v| out.push(call("tactile", v)));
 }
 
-/// One attribute: its name above, its values together in a box below
-/// (so each value reads as that attribute's, not one cloud of words).
-/// `pick` gets the value clicked (None: "" removes the tag).
 fn choices(ui: &mut egui::Ui, title: &str, options: &[(&str, &str)], current: &str, pick: &mut dyn FnMut(Option<&str>)) {
     ui.add_space(crate::theme::space::S);
     ui.label(egui::RichText::new(title).size(crate::theme::size::SMALL).color(ui.visuals().weak_text_color()));

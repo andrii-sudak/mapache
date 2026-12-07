@@ -1,7 +1,3 @@
-//! The barriers layer: walls, fences, hedges and the like standing along
-//! their ways, `height` tall (else their kind's usual height, marked as
-//! guessed) and as thick as their kind usually is.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::Mesh3d;
 
@@ -9,7 +5,6 @@ use crate::geom::{metres, V2};
 use crate::lines::{self, V3};
 use crate::Scope;
 
-/// A kind: its usual height and thickness (m) and its colour.
 fn kind(v: &str) -> Option<(f64, f64, [u8; 3])> {
     Some(match v {
         "wall" => (2.0, 0.3, [0xb5, 0xaa, 0x9a]),
@@ -38,7 +33,6 @@ pub fn barriers(ds: &DataSet, s: &Scope) -> Mesh3d {
         let tagged = ds.tag(p, "height").and_then(metres).filter(|h| *h < 100.0);
         let h = tagged.unwrap_or(usual);
         let top: Vec<V3> = line.iter().map(|q| [q[0], q[1], h]).collect();
-        // On uneven ground, following it between its points too.
         let top = if s.area.relief { crate::terrain::along_ground(&top) } else { top };
         let (lid, sides) = lines::slab(&top, ds.tag(p, "width").and_then(metres).filter(|w| *w < 20.0).unwrap_or(thick), h, false, &|q| s.holds(q));
         m.objects += s.owns(&line);
@@ -73,7 +67,6 @@ mod tests {
     #[test]
     fn walls_follow_uneven_ground_between_their_points() {
         let mut ds = DataSet::new();
-        // A wall 55 m long, two points.
         let a = node(&mut ds, 0.0, 0.0, &[]);
         let b = node(&mut ds, 0.0, 0.0005, &[]);
         let wall = way(&mut ds, &[a, b], &[("barrier", "wall"), ("height", "2")]);
@@ -82,10 +75,6 @@ mod tests {
         let mut s = scope(false);
         s.area.relief = true;
         let uneven = barriers(&ds, &s);
-        // On flat ground as it was (a top, two sides, two ends); with
-        // relief, a piece between each two of the ground's grid lines it
-        // crosses: every 10 m (it runs along one, the diagonals meeting it
-        // there too), six pieces.
         assert_eq!(flat.tris.len(), 10);
         assert_eq!(uneven.tris.len(), 6 * 6 + 4);
         assert!(uneven.tris.iter().all(|t| t.prim == wall));

@@ -1,11 +1,3 @@
-//! AI agents in Settings > Automation (also `app.agents`, Automation
-//! menu): whether agents may work on the open data and with what access,
-//! the ones connected (each can be cut off, as in the status bar), what
-//! they did lately, and what to put in an MCP client's config to connect
-//! one: `mapache-cli mcp` with the path of the `mapache-cli` beside this
-//! build and the access chosen here. The path of `mapache-cli` closes it,
-//! for scripts.
-
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
@@ -13,57 +5,37 @@ use eframe::egui::{self, RichText};
 use crate::i18n::tr;
 use crate::icons;
 
-/// What the user did in the window, for the app to apply.
 pub enum Out {
-    /// Let agents work on the open data, or not.
     SetOn(bool),
-    /// Cut this connection off.
     Disconnect(u64),
-    /// What agents may do besides the open data, and whether to ask
-    /// before letting one in.
     SetAccess { files: bool, network: bool, ask: bool },
-    /// Ask again before letting this client in.
     Untrust(String),
 }
 
-/// An agent's call as the window lists it.
 pub struct ActivityRow {
     pub at: std::time::SystemTime,
     pub client: String,
-    /// The action's name as menus show it.
     pub label: String,
     pub error: Option<String>,
 }
 
-/// What the window shows of the app.
 pub struct State {
     pub on: bool,
-    /// What agents may do besides the open data: open and save files, use
-    /// the network (also the `--allow` of the client config).
     pub files: bool,
     pub network: bool,
-    /// Ask before letting each agent in (with that access, which the
-    /// dialog lets change for that one).
     pub ask: bool,
-    /// Another Mapache window serves agents.
     pub elsewhere: bool,
-    /// Connections allowed: (conn, client).
     pub connected: Vec<(u64, String)>,
-    /// Clients let in without asking.
     pub trusted: Vec<String>,
-    /// What agents did lately, newest first.
     pub activity: Vec<ActivityRow>,
 }
 
-/// The `mapache-cli` handed out with this build: beside the executable
-/// (Linux, Windows; inside the bundle on macOS).
 pub fn cli_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let p = exe.parent()?.join(format!("mapache-cli{}", std::env::consts::EXE_SUFFIX));
     p.is_file().then_some(p)
 }
 
-/// The `--allow` value for the access chosen.
 fn allow(files: bool, network: bool) -> &'static str {
     match (files, network) {
         (true, true) => "files,network",
@@ -73,8 +45,6 @@ fn allow(files: bool, network: bool) -> &'static str {
     }
 }
 
-/// An MCP client's config entry for Mapache, laid out by hand: the
-/// command before its arguments, and these on one line.
 fn client_config(command: &str, allow: &str) -> String {
     let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
     format!(
@@ -84,10 +54,6 @@ fn client_config(command: &str, allow: &str) -> String {
     )
 }
 
-/// A block of text to copy: in monospace, its lines unbroken (scrolling
-/// sideways when wider), its copy button inside at the right (a check for
-/// a moment once copied). `name` tells it apart from another block with
-/// the same text (the command, and the path for scripts).
 fn copy_block(ui: &mut egui::Ui, name: &str, text: &str) {
     let id = ui.make_persistent_id(("copy_block", name));
     egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -102,8 +68,6 @@ fn copy_block(ui: &mut egui::Ui, name: &str, text: &str) {
                     ui.ctx().data_mut(|d| d.insert_temp(id, now));
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(1600));
                 }
-                // Lines as they are (a path cut in two would be copied
-                // right but read wrong): wider than the block, it scrolls.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     egui::ScrollArea::horizontal().id_salt(id.with("scroll")).show(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(text).monospace()).extend());
@@ -114,8 +78,6 @@ fn copy_block(ui: &mut egui::Ui, name: &str, text: &str) {
     });
 }
 
-/// Whether AI agents may work on the open data, and with what access
-/// (files, network, asking first; the clients let in without asking).
 fn permissions(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let mut on = st.on;
     ui.horizontal(|ui| {
@@ -150,9 +112,6 @@ fn permissions(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-/// The AI agents part of Settings > Automation: what they may do, the
-/// ones connected, what they did lately (folded), how to connect a client
-/// (folded) and the path of `mapache-cli` for scripts.
 pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let cli = cli_path();
     permissions(ui, st, out);
@@ -194,7 +153,6 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 
     crate::theme::group_gap(ui);
-    // Open while nothing has connected yet: what to do first.
     let first = st.connected.is_empty() && st.activity.is_empty();
     if crate::theme::collapsible_with(ui, "settings.agents.connect", tr("Connect an MCP client"), None, first, |_| {}) {
         ui.horizontal(|ui| {
@@ -202,8 +160,6 @@ pub fn section(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             crate::theme::info(ui, tr("With the access chosen above. With Mapache closed, the agent works on a session of its own."));
         });
         ui.add_space(crate::theme::space::S);
-        // As the client asks for it: a JSON config, or a command and its
-        // arguments (one at a time; the choice kept while the app runs).
         let id = egui::Id::unique("agents_config_as_command");
         let mut as_command = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         if crate::theme::switch(ui, &mut as_command, "JSON", tr("Command and arguments")).changed() {

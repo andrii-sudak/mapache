@@ -1,6 +1,3 @@
-//! String interning. Each distinct tag key, tag value, role or user name is
-//! stored once; primitives hold 4-byte `Sym` handles.
-
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -9,7 +6,6 @@ use rustc_hash::FxHashMap;
 pub struct Sym(pub u32);
 
 impl Sym {
-    /// The empty string. Also used for "no user" and "no role".
     pub const EMPTY: Sym = Sym(0);
 }
 
@@ -42,7 +38,6 @@ impl Interner {
         sym
     }
 
-    /// Look up without inserting.
     pub fn get(&self, s: &str) -> Option<Sym> {
         self.map.get(s).copied()
     }
@@ -51,8 +46,6 @@ impl Interner {
         &self.strings[sym.0 as usize]
     }
 
-    /// Approximate heap bytes: string data, Arc headers, the vector and
-    /// the hash map (key + value + control byte, at ~7/8 load).
     pub fn heap_bytes(&self) -> usize {
         let data: usize = self.strings.iter().map(|s| s.len() + 16).sum();
         data + self.strings.capacity() * 16 + self.map.capacity() * (16 + 4 + 1)

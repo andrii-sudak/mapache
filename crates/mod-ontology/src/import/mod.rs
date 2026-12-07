@@ -1,10 +1,3 @@
-//! Ontologies in other formats converted into packs on the user's
-//! machine: OWL + SHACL in Turtle or OWL/XML (`owl`), JSON Schema in the
-//! OpenSidewalks way (`jsonschema`), each optionally with a mapping file
-//! (`Mapping`) that says what the ontology doesn't: the OSM tags of its
-//! classes, constraints, rules. Every conversion comes with a report of
-//! what wasn't understood (ADR 0010).
-
 pub mod graph;
 pub mod jsonschema;
 pub mod owl;
@@ -16,11 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::pack::{Class, Constraint, Geometry, Pack, PropertyRef, Rule, Text};
 
-/// The formats packs come in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Format {
-    /// Mapache's own (`mapache-ontology/1`).
     Native,
     Turtle,
     OwlXml,
@@ -32,7 +23,6 @@ impl Format {
         serde_json::from_value(serde_json::json!(s)).ok()
     }
 
-    /// The extension its original is kept under.
     pub fn extension(self) -> &'static str {
         match self {
             Format::Native | Format::JsonschemaOsw => "json",
@@ -42,11 +32,19 @@ impl Format {
     }
 }
 
-/// The format of a file, from its text (and name).
+pub fn importer(text: &str, at: &str, format: Option<&str>, id: &str, mapping: Option<&str>) -> Result<mapache_packs::manage::Converted, String> {
+    let f = match format {
+        Some(f) => Format::parse(f).ok_or_else(|| format!("unknown format \"{f}\" (native, turtle, owl-xml, jsonschema-osw)"))?,
+        None => detect(text, at).ok_or_else(|| format!("{at}: not a format Mapache reads (pass \"format\")"))?,
+    };
+    let (pack, report) = import(text, f, id, mapping)?;
+    Ok((pack, report, f.extension()))
+}
+
 pub fn detect(text: &str, name: &str) -> Option<Format> {
     let t = text.trim_start_matches('\u{feff}').trim_start();
     if t.starts_with('{') {
-        if t.contains("\"mapache-ontology/1\"") {
+        if mapache_packs::manage::is_native(t) {
             return Some(Format::Native);
         }
         if t.contains("\"definitions\"") {
@@ -63,26 +61,18 @@ pub fn detect(text: &str, name: &str) -> Option<Format> {
     None
 }
 
-/// What a mapping file says about an ontology: its classes' OSM tags and
-/// whatever else the ontology doesn't (`mapache-ontology-mapping/1`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mapping {
     pub format: String,
-    /// Pack fields to set (`name`, `licence`, `attribution`…).
     #[serde(default)]
     pub pack: BTreeMap<String, serde_json::Value>,
-    /// Per class id: fields to set or add; ids the ontology lacks are
-    /// added as classes.
     #[serde(default)]
     pub classes: BTreeMap<String, MappedClass>,
     #[serde(default)]
     pub properties: BTreeMap<String, Constraint>,
     #[serde(default)]
     pub rules: Vec<Rule>,
-    /// Statements known not to matter (an editor's own annotations, as
-    /// the report names them: `rdfs:domain`, `http://example.com/IRI`):
-    /// left out of the report.
     #[serde(default)]
     pub ignore: Vec<String>,
 }
@@ -115,7 +105,6 @@ impl Mapping {
         Ok(m)
     }
 
-    /// Put it over a converted pack.
     pub fn apply(&self, pack: &mut Pack) -> Result<(), String> {
         if !self.pack.is_empty() {
             let mut v = serde_json::to_value(&*pack).map_err(|e| e.to_string())?;
@@ -173,8 +162,6 @@ impl Mapping {
     }
 }
 
-/// Classes no object can ever be: not abstract, no children, and no OSM
-/// tags of their own or their parents'.
 fn untagged_leaves(pack: &Pack) -> Vec<String> {
     let mut out = Vec::new();
     for c in &pack.classes {
@@ -190,8 +177,6 @@ fn untagged_leaves(pack: &Pack) -> Vec<String> {
             guard += 1;
             at = x.parent.as_ref().filter(|_| guard < 64).and_then(|p| pack.classes.iter().find(|y| &y.id == p));
         }
-        // A class that may be a base's (refined, or a parent's child),
-        // its tags in the base: said once resolved over it.
         let base_class = (pack.extends.is_some() || !pack.imports.is_empty()) && at.is_none_or(|x| x.parent.is_some());
         if !c.is_abstract && !has_child && !tagged && !base_class {
             out.push(format!("{}: no OSM tags (mapache:osmTag, P1282 or a mapping file): never matched", c.id));
@@ -200,8 +185,6 @@ fn untagged_leaves(pack: &Pack) -> Vec<String> {
     out
 }
 
-/// A file converted into a pack (with `id` unless the ontology names its
-/// own), with a mapping put over it, and what wasn't understood.
 pub fn import(text: &str, format: Format, id: &str, mapping: Option<&str>) -> Result<(Pack, Vec<String>), String> {
     let (mut pack, mut report) = match format {
         Format::Native => (Pack::parse(text)?, Vec::new()),
@@ -225,6 +208,9 @@ pub fn import(text: &str, format: Format, id: &str, mapping: Option<&str>) -> Re
     if format != Format::Native {
         report.extend(untagged_leaves(&pack));
     }
+    if format != Format::Native || pack.format == crate::pack::OLD_FORMAT {
+        pack.name_rules();
+    }
     pack.validate()?;
     Ok((pack, report))
 }
@@ -232,7 +218,7 @@ pub fn import(text: &str, format: Format, id: &str, mapping: Option<&str>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::tests::B;
+    use mapache_packs::testkit::B;
     use crate::compile::Compiled;
     use mapache_core::Prim;
 
@@ -245,7 +231,6 @@ mod tests {
         assert_eq!(detect("hello", "a.txt"), None);
     }
 
-    /// Written for the test: OWL classes, SHACL shapes, mapache: terms.
     pub const TURTLE: &str = r#"
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -290,12 +275,10 @@ mod tests {
         let keys: Vec<&String> = sw.properties.keys().collect();
         assert_eq!(keys, ["crossing", "kerb", "material", "sidewalk:left", "surface", "width"]);
         assert!(pack.rules.iter().any(|r| r.disjoint.is_some()));
-        // What isn't understood: the leaf without tags, an exclusive bound.
         assert!(report.iter().any(|r| r.starts_with("Lonely:")), "{report:?}");
         assert!(report.iter().any(|r| r.contains("sh:minExclusive ×1")), "{report:?}");
         assert_eq!(report.len(), 2, "{report:?}");
 
-        // And it checks as the native example does.
         let c = Compiled::new(pack);
         let mut b = B::new();
         let w = b.way(&[("highway", "footway"), ("footway", "sidewalk"), ("kerb", "raised"), ("width", "80 m"), ("crossing", "zebra"), ("sidewalk:left", "yes")]);

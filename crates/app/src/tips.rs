@@ -1,10 +1,5 @@
-//! Tips the start window shows, one each time the app opens. Keys are
-//! placeholders, filled as the app shows keys ({shift}, {alt}) or as the
-//! keymap has a command's ({palette}, {undo}, {review}).
-
 use crate::i18n::trf;
 
-/// Every tip, in the order they come.
 pub const TIPS: &[&str] = &[
     "Right-click anything on the map for the radial menu, with the tools that fit it around the pointer.",
     "{palette} opens the command palette, with every command, preset and tag by name. Type a place to go there.",
@@ -33,7 +28,6 @@ pub const TIPS: &[&str] = &[
     "Mirror horizontally and Mirror vertically flip the selection around its middle, each with its own button.",
 ];
 
-/// Tip `i` (any number: they go round), translated, its keys filled in.
 pub fn tip(i: usize) -> String {
     let shown = |id: &str, fallback: &str| crate::keymap::shown(id, fallback);
     let key = crate::icons::shortcut;

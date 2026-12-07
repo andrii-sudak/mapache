@@ -1,21 +1,3 @@
-//! The interface's texts for translators: `crates/app/locales/mapache.pot`.
-//!
-//! Gathered from the sources and from what the app lists at run time:
-//! - `tr`/`trf`/`trn`/`trc` calls in the app, with the `// TRANSLATORS:`
-//!   comment above them as a note;
-//! - names of tools, actions, categories, palette commands, keys, modules
-//!   and servers;
-//! - messages built in other crates (editor, tools, validator, io, the
-//!   modules), translated by template with `tr_msg`;
-//! - texts that reach `tr` through a variable (a category's name, a value
-//!   of a tag): those the Spanish translation has and the sources still
-//!   write. Spanish is kept by the project, so a new one of these goes into
-//!   `es.po` by hand and stays in the template while the code uses it.
-//!
-//! `MAPACHE_UPDATE_POT=1 cargo test -p mapache-app i18n` writes the
-//! template and brings every `locales/*.po` in line with it (new texts
-//! empty, gone ones dropped), as msgmerge does.
-
 use super::po::{self, Entry};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,14 +10,12 @@ pub fn locales() -> PathBuf {
     root().join("crates/app/locales")
 }
 
-/// The texts, sorted by context and text, each with the files that use it.
 pub fn template() -> Vec<Entry> {
     let es = std::fs::read_to_string(locales().join("es.po")).unwrap_or_default().replace("\r\n", "\n");
     let es = po::parse(&es).unwrap();
     template_with(es.iter().filter(|e| e.ctxt.is_none() && e.plural.is_none()).map(|e| e.id.as_str()))
 }
 
-/// The template, with `known` texts that the sources write.
 pub fn template_with<'a>(known: impl Iterator<Item = &'a str>) -> Vec<Entry> {
     let mut c = Collector::default();
     app_calls(&mut c);
@@ -76,8 +56,6 @@ pub fn template_with<'a>(known: impl Iterator<Item = &'a str>) -> Vec<Entry> {
     entries
 }
 
-/// A translation brought in line with the template: its header and its
-/// translations kept, plurals with as many forms as the language has.
 pub fn merge(old: &[Entry], template: &[Entry]) -> Vec<Entry> {
     let forms = po::header(old, "Plural-Forms").and_then(po::Plural::parse).map(|p| p.forms).unwrap_or(2);
     let by_key: HashMap<String, &Entry> = old.iter().map(|e| (e.key(), e)).collect();
@@ -103,8 +81,6 @@ pub fn merge(old: &[Entry], template: &[Entry]) -> Vec<Entry> {
         .collect()
 }
 
-/// Texts no source writes as they are shown: tag values made readable
-/// ("paving_stones" → "paving stones") and errors of the regex crate.
 const MADE_AT_RUN_TIME: &[(&str, &str)] = &[
     ("concrete plates", "crates/app/src/profile_ui.rs"),
     ("paving stones", "crates/app/src/profile_ui.rs"),
@@ -146,8 +122,6 @@ impl Collector {
     }
 }
 
-/// A string literal's text from just after its opening quote, and the
-/// bytes it took up to the closing quote.
 pub fn literal(s: &str) -> (String, usize) {
     let mut out = String::new();
     let mut chars = s.char_indices();
@@ -158,7 +132,6 @@ pub fn literal(s: &str) -> (String, usize) {
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
                 Some('0') => out.push('\0'),
-                // A line continuation: the break and the next line's indent go.
                 Some('\n') => {
                     let rest = chars.as_str();
                     let skip = rest.len() - rest.trim_start().len();
@@ -179,12 +152,9 @@ fn rel(path: &Path) -> String {
     path.strip_prefix(root()).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
-/// The code without its test modules (each `#[cfg(test)] mod … {` up to
-/// the `}` that closes it at the start of a line).
 fn code(src: &str) -> String {
     let mut out = String::new();
     let mut rest = src;
-    // A test module, private or not (`mod`, `pub mod`, `pub(crate) mod`).
     let next = |r: &str| ["#[cfg(test)]\nmod ", "#[cfg(test)]\npub mod ", "#[cfg(test)]\npub(crate) mod "].iter().filter_map(|m| r.find(m)).min();
     while let Some(i) = next(rest) {
         out.push_str(&rest[..i]);
@@ -197,8 +167,6 @@ fn code(src: &str) -> String {
     out
 }
 
-/// `tr("…")`, `trf("…", …)`, `trn("one", "other", n)`, `trnf(…)` and
-/// `trc("context", "…")` in the app's sources.
 fn app_calls(c: &mut Collector) {
     let dir = root().join("crates/app/src");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs") && !p.ends_with("i18n.rs")).collect();
@@ -210,8 +178,6 @@ fn app_calls(c: &mut Collector) {
     }
 }
 
-/// The calls of these functions (name, string literals they take) in
-/// `src`, added to the template; where each call's text is (start, end).
 fn calls(c: &mut Collector, file: &str, src: &str, names: &[(&str, usize)]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     for &(name, args) in names {
@@ -219,7 +185,6 @@ fn calls(c: &mut Collector, file: &str, src: &str, names: &[(&str, usize)]) -> V
         let mut from = 0;
         while let Some(i) = src[from..].find(&start).map(|i| from + i) {
             from = i + start.len();
-            // Only the functions, not words ending in tr/trf.
             if src[..i].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
                 continue;
             }
@@ -234,7 +199,6 @@ fn calls(c: &mut Collector, file: &str, src: &str, names: &[(&str, usize)]) -> V
                 end = src.len() - r.len() + used;
             }
             spans.push((i, end));
-            // Symbols alone ("—", "×") need no translation.
             if !lits.iter().any(|l| l.chars().any(char::is_alphabetic)) {
                 continue;
             }
@@ -250,7 +214,6 @@ fn calls(c: &mut Collector, file: &str, src: &str, names: &[(&str, usize)]) -> V
     spans
 }
 
-/// The `// TRANSLATORS:` comment on the lines just above `at`, if any.
 fn translators_note(src: &str, at: usize) -> Option<String> {
     let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
     let mut lines: Vec<&str> = Vec::new();
@@ -265,7 +228,6 @@ fn translators_note(src: &str, at: usize) -> Option<String> {
     None
 }
 
-/// Names the app lists at run time.
 fn listed_names(c: &mut Collector) {
     let ed = mapache_editor::Editor::new();
     for tool in mapache_tools::builtin() {
@@ -308,7 +270,6 @@ fn listed_names(c: &mut Collector) {
     for s in [mapache_io::osm_auth::Server::dev().name, mapache_io::osm_auth::Server::live().name] {
         c.text(&s);
     }
-    // Titles and fix labels of the validator's built-in checks.
     let path = root().join("crates/validator/src/lib.rs");
     let src = read_src(&path);
     for start in ["message: \"", "label: \""] {
@@ -318,8 +279,6 @@ fn listed_names(c: &mut Collector) {
     }
 }
 
-/// Messages of the editor, tools, validator and server code that users see
-/// (errors of script parameters, with quotes or "missing …", stay English).
 fn built_messages(c: &mut Collector) {
     let crates = root().join("crates");
     let mut files = Vec::new();
@@ -335,17 +294,13 @@ fn built_messages(c: &mut Collector) {
     for path in files.iter().filter(|p| p.extension().is_some_and(|x| x == "rs")) {
         let src = read_src(path);
         let mut src = code(&src);
-        // Counts (`core::text::trn`) are plural entries, and their texts
-        // not single ones.
         for (a, b) in calls(c, &rel(path), &src, &[("trn", 2), ("trnf", 2)]) {
             src.replace_range(a..b, &" ".repeat(b - a));
         }
         let src = &src;
-        // A check's issue (`validator::issue`): its message and detail.
         for (msg, file) in issue_texts(src).into_iter().map(|m| (m, rel(path))) {
             c.add(None, &msg, None, Some(&file), None);
         }
-        // (A server status and its words: `http::refused`'s pairs.)
         for start in ["Command::new(format!(\"", "Command::new(\"", "Event::Message(format!(\"", "Some(format!(\"", "Err(format!(\"", "Err(\"", "detail: format!(\"", "detail: \"", ".ok_or(\"", "401, \"", "403, \"", "404, \"", "409, \"", "410, \""] {
             for chunk in src.split(start).skip(1) {
                 let lit = template_of(&literal(chunk).0);
@@ -360,16 +315,12 @@ fn built_messages(c: &mut Collector) {
     }
 }
 
-/// The message and detail of each `issue(severity, code, message,
-/// detail, …)` call in `src`, when written out (a literal, `format!` or
-/// `&format!`); a variable reaches `tr_msg` as itself.
 fn issue_texts(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, _) in src.match_indices("issue(") {
         if src[..i].chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
             continue;
         }
-        // The top-level arguments, up to the call's closing parenthesis.
         let (mut args, mut depth, mut cur, mut quoted, mut esc) = (Vec::new(), 0i32, String::new(), false, false);
         for c in src[i + 6..].chars() {
             if quoted {
@@ -415,9 +366,6 @@ fn issue_texts(src: &str) -> Vec<String> {
     out
 }
 
-/// The modules' texts (issue titles and details, inspector rows, tool
-/// messages), and the validator's Wikidata checks': every literal that
-/// reads as words.
 fn module_texts(c: &mut Collector) {
     let crates = root().join("crates");
     let files = ["lib.rs", "checks.rs", "tools.rs", "panel.rs", "edit.rs", "routing.rs", "others.rs", "master.rs"].map(|f| ("mod-transit", f)).into_iter().chain(["lib.rs", "checks.rs", "tools.rs", "junction.rs"].map(|f| ("mod-turns", f))).chain(["lib.rs", "tools.rs", "tags.rs", "crossings.rs", "draw.rs", "generate.rs", "checks.rs", "shift.rs", "facades.rs"].map(|f| ("mod-sidewalks", f)))
@@ -426,6 +374,7 @@ fn module_texts(c: &mut Collector) {
         .chain(["lib.rs", "tools.rs"].map(|f| ("mod-hours", f)))
         .chain(["lib.rs", "tools.rs", "checks.rs"].map(|f| ("mod-brands", f)))
         .chain(["lib.rs", "checks.rs"].map(|f| ("mod-ontology", f)))
+        .chain(["checks.rs"].map(|f| ("packs", f)))
         .chain(["lib.rs"].map(|f| ("mod-analysis", f)))
         .chain(["lib.rs"].map(|f| ("mod-view3d", f)))
         .chain(["lib.rs"].map(|f| ("mod-shapes", f)))
@@ -435,8 +384,6 @@ fn module_texts(c: &mut Collector) {
         let path = crates.join(dir).join("src").join(f);
         let src = read_src(&path);
         let mut code: String = code(&src).lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-        // Counts (`mapache_editor::trn`) are plural entries, and their
-        // texts not single ones.
         for (a, b) in calls(c, &rel(&path), &code, &[("trn", 2), ("trnf", 2)]) {
             code.replace_range(a..b, &" ".repeat(b - a));
         }
@@ -444,8 +391,6 @@ fn module_texts(c: &mut Collector) {
         while let Some(i) = rest.find('"') {
             let (raw, used) = literal(&rest[i + 1..]);
             rest = &rest[i + 1 + used..];
-            // Words: a space, or a capitalized word ("Route"); not keys, ids
-            // or icon names.
             let words = raw.chars().filter(|c| c.is_alphabetic()).count() >= 2 && (raw.contains(' ') || raw.starts_with(|c: char| c.is_uppercase()));
             if words {
                 c.add(None, &template_of(&raw), None, Some(&rel(&path)), None);
@@ -454,20 +399,16 @@ fn module_texts(c: &mut Collector) {
     }
 }
 
-/// A source file as text with Unix line ends (a Windows checkout has
-/// \r\n: the scanners look for "#[cfg(test)]\nmod " and the like).
 fn read_src(path: impl AsRef<std::path::Path>) -> String {
     std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
-/// A Rust format string as a template: {} → {0}, {x:.1} → {x}.
 pub fn template_of(fmt: &str) -> String {
     let mut out = String::new();
     let mut n = 0;
     let mut rest = fmt;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
-        // A "{" that nothing closes is text.
         let Some(j) = rest[i..].find('}').map(|j| i + j) else {
             out.push_str(&rest[i..]);
             return out;
@@ -486,8 +427,19 @@ pub fn template_of(fmt: &str) -> String {
     out
 }
 
-/// The first file of the workspace that writes each string literal (also
-/// as a template), for texts gathered at run time.
+fn block_comment_end(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut depth, mut i) = (1, 2);
+    while depth > 0 {
+        match b.get(i..i + 2)? {
+            b"/*" => (depth, i) = (depth + 1, i + 2),
+            b"*/" => (depth, i) = (depth - 1, i + 2),
+            _ => i += 1,
+        }
+    }
+    Some(i)
+}
+
 struct LiteralIndex(HashMap<String, String>);
 
 impl LiteralIndex {
@@ -504,8 +456,19 @@ impl LiteralIndex {
                 let file = rel(&path);
                 let code = code(&src);
                 let mut rest = code.as_str();
-                while let Some(i) = rest.find('"') {
-                    // A quote as a character ('"') opens no string.
+                while let Some(i) = rest.find(['"', '/']) {
+                    if rest[i..].starts_with("//") {
+                        rest = rest[i..].find('\n').map_or("", |j| &rest[i + j..]);
+                        continue;
+                    }
+                    if rest[i..].starts_with("/*") {
+                        rest = block_comment_end(&rest[i..]).map_or("", |j| &rest[i + j..]);
+                        continue;
+                    }
+                    if rest.as_bytes()[i] == b'/' {
+                        rest = &rest[i + 1..];
+                        continue;
+                    }
                     if rest[..i].ends_with('\'') && rest[i + 1..].starts_with('\'') {
                         rest = &rest[i + 2..];
                         continue;
@@ -528,6 +491,14 @@ impl LiteralIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_comments_end_where_they_close() {
+        assert_eq!(block_comment_end("/* a */ b"), Some(7));
+        assert_eq!(block_comment_end("/*/ a */ b"), Some(8));
+        assert_eq!(block_comment_end("/* a /* b */ c */ d"), Some(17));
+        assert_eq!(block_comment_end("/* open"), None);
+    }
 
     #[test]
     fn a_brace_nothing_closes_is_text() {

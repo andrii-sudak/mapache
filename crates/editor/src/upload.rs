@@ -1,36 +1,20 @@
-//! The upload as a plan, as downloads are (`download.rs`): `osm.upload`'s
-//! checks on the session (`Editor::plan_upload`), the sending apart
-//! (`Upload::send`, which may run on another thread and also checks the
-//! changeset to upload into, a question to the server), and the server's
-//! answer applied (`Editor::upload_done`). `Editor::run` does the three in
-//! a row; the app sends on its loader thread. Never journaled: replaying
-//! a script must not upload again.
-
 use mapache_io::upload::{Prepared, Tags, Target, Uploaded};
 use serde_json::{json, Value};
 
 use crate::{Account, Editor};
 
-/// Changes ready to send.
 pub struct Upload {
     pub account: Account,
     pub osc: Prepared,
     pub tags: Tags,
-    /// An open changeset of the mapper's to upload into, checked when
-    /// sent.
     pub into: Option<u64>,
     pub keep_open: bool,
-    /// How many changes.
     pub total: usize,
 }
 
 impl Upload {
-    /// Send it (blocks: off the interface's thread). `progress` hears
-    /// (changes sent, total) after each part.
     pub fn send(&self, progress: &mut dyn FnMut(usize, usize)) -> Result<Uploaded, String> {
         let server = self.account.server();
-        // Into an open changeset of the mapper's, when given: it must be
-        // theirs and open; its size counts against the limit.
         let into = match self.into {
             Some(id) => {
                 let (cs, _) = mapache_io::changesets::discussion(&server, id)?;
@@ -45,19 +29,15 @@ impl Upload {
     }
 }
 
-/// What an upload did.
 pub struct UploadOutcome {
     pub changesets: Vec<u64>,
-    /// Changes that went through, of `total`.
     pub uploaded: usize,
     pub total: usize,
-    /// Why it stopped before the end (what went through is applied).
     pub error: Option<String>,
     pub server: String,
 }
 
 impl UploadOutcome {
-    /// As `osm.upload` answers.
     pub fn into_result(self) -> Result<Value, String> {
         match self.error {
             Some(e) => {
@@ -71,16 +51,11 @@ impl UploadOutcome {
 }
 
 impl Editor {
-    /// `osm.upload`'s checks, and its changes ready to send: a comment, no
-    /// conflicts waiting, an account, changes (all of the active layer's,
-    /// or of `ids`), a server they may go to, no validation errors.
     pub fn plan_upload(&self, p: &Value) -> Result<Upload, String> {
         let comment = crate::actions::str_param(p, "comment").unwrap_or("").trim().to_string();
         if comment.is_empty() {
             return Err("a changeset comment is required".into());
         }
-        // What clashed with the server last time would clash again (or,
-        // uploaded over, undo someone's edit): decided first.
         if !self.conflicts.is_empty() {
             return Err("resolve the conflicts with the server first (conflict.choose, conflict.apply)".into());
         }
@@ -118,10 +93,6 @@ impl Editor {
         })
     }
 
-    /// The server's answer applied to the active layer: what went through
-    /// first (kept or not, the unsure part mustn't cost the parts before
-    /// it their ids), then an unsure part noted, so uploads stop until it
-    /// is checked.
     pub fn upload_done(&mut self, total: usize, up: Uploaded, server: &str) -> UploadOutcome {
         self.finish_upload(&up.changesets, &up.results);
         let kept = up.unsure.clone().map(crate::config::keep_unsure).transpose();
@@ -162,7 +133,6 @@ mod tests {
         let Ok(u) = e.plan_upload(&p) else { panic!("a plan") };
         assert_eq!((u.total, u.into, u.keep_open), (1, Some(42), true), "the changeset to go into is checked when sent");
         assert!(u.tags.iter().any(|(k, v)| k == "hashtags" && v == "#x"));
-        // What came back, all through: the answer as osm.upload gives it.
         let up = Uploaded { changesets: vec![7], results: Vec::new(), error: None, unsure: None };
         let v = e.upload_done(1, up, &Server::dev().web).into_result().unwrap();
         assert_eq!(v["changesets"], json!([7]));

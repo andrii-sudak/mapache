@@ -1,30 +1,19 @@
-//! GPS traces on an OSM server: the signed-in mapper's own (listed and
-//! downloaded with a token that has the read_gpx permission) and the
-//! points of every public trace in an area (no sign-in), as GPX for a
-//! reference layer.
-
 use mapache_core::BBox;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use crate::osm_auth::Server;
 
-/// One of the mapper's traces, as the server lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     pub id: u64,
-    /// The file's name as uploaded.
     pub name: String,
     pub description: String,
     pub tags: Vec<String>,
-    /// private, trackable, public or identifiable.
     pub visibility: String,
-    /// When uploaded (ISO 8601).
     pub timestamp: String,
-    /// Where it starts, when the server says.
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-    /// Still being processed by the server (no points yet).
     pub pending: bool,
 }
 
@@ -37,9 +26,7 @@ impl Trace {
     }
 }
 
-/// How many points a page of `trackpoints` holds (the API's own size).
 pub const PAGE: usize = 5000;
-/// The largest area `trackpoints` serves, in square degrees.
 pub const MAX_AREA: f64 = 0.25;
 
 const SIGN_IN: (u16, &str) = (401, "the server refused, so sign in again, allowing Mapache to read your GPS traces");
@@ -49,7 +36,6 @@ fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64, 
     crate::http::ok_body(r, limit, "GPS traces", known)
 }
 
-/// The mapper's traces, newest first. Blocks.
 pub fn mine(server: &Server, token: &str) -> Result<Vec<Trace>, String> {
     let r = crate::http::status_agent().get(&format!("{}/user/gpx_files", server.api())).header("Authorization", &format!("Bearer {token}")).call();
     let mut list = parse_list(&answer(r, 20 << 20, &[SIGN_IN, FORBIDDEN])?)?;
@@ -57,16 +43,11 @@ pub fn mine(server: &Server, token: &str) -> Result<Vec<Trace>, String> {
     Ok(list)
 }
 
-/// One trace's points as GPX (the server's conversion of the file
-/// uploaded, whatever its format). Blocks.
 pub fn data(server: &Server, token: &str, id: u64) -> Result<String, String> {
     let r = crate::http::status_agent().get(&format!("{}/gpx/{id}/data.gpx", server.api())).header("Authorization", &format!("Bearer {token}")).call();
     answer(r, 200 << 20, &[SIGN_IN, FORBIDDEN, (404, "no such trace on this server"), (410, "this trace was deleted")])
 }
 
-/// The points of the public traces in `bbox`, page by page (at most
-/// `pages`), each page GPX; the last one has fewer than `PAGE` points.
-/// Blocks.
 pub fn in_area(server: &Server, bbox: BBox, pages: usize) -> Result<Vec<String>, String> {
     let [s, w, n, e] = bbox.swne();
     if (n - s) * (e - w) > MAX_AREA {
@@ -85,11 +66,6 @@ pub fn in_area(server: &Server, bbox: BBox, pages: usize) -> Result<Vec<String>,
     Ok(out)
 }
 
-/// A `trackpoints` page with its anonymous points as waypoints: the server
-/// sends the points of traces that aren't identifiable in segments
-/// without times, sorted by place (so no one's route can be read), and
-/// joined as a line they would zigzag across the area. Segments with
-/// times (identifiable and trackable traces, in their order) stay lines.
 fn points_apart(gpx: &str) -> String {
     let mut out = String::with_capacity(gpx.len());
     let mut points = String::new();
@@ -102,7 +78,6 @@ fn points_apart(gpx: &str) -> String {
         if seg.contains("<time>") {
             out.push_str(seg);
         } else {
-            // Each <trkpt lat=… lon=…> as a <wpt> at the end.
             let mut s = seg;
             while let Some(p) = s.find("<trkpt") {
                 let Some(end) = s[p..].find('>') else { break };
@@ -124,12 +99,10 @@ fn points_apart(gpx: &str) -> String {
     out
 }
 
-/// `GET /user/gpx_files`'s list.
 fn parse_list(xml: &str) -> Result<Vec<Trace>, String> {
     let mut r = Reader::from_str(xml);
     let mut out = Vec::new();
     let mut cur: Option<Trace> = None;
-    // Which element's text is being read: a description or a tag.
     let mut text_of: Option<bool> = None;
     let mut text = String::new();
     loop {

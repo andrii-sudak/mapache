@@ -1,11 +1,3 @@
-//! The roads layer: each highway a ribbon of its width (`width`, else its
-//! lanes, else its class's usual width), round where it bends and where
-//! roads meet, so they join without gaps. Paths first and big roads last,
-//! so a junction shows the bigger road. Squares and other highway areas
-//! are drawn flat under them; steps in bands across. Bridges stand as
-//! decks raised by their `layer`, ramping down where they meet the
-//! ground; tunnels run below it (shown with what is below ground).
-
 use mapache_core::{DataSet, NodeIdx, Prim};
 use mapache_editor::module::{Mesh3d, Tri3d};
 use rustc_hash::FxHashMap;
@@ -14,9 +6,6 @@ use crate::geom::{self, V2};
 use crate::lines::{self, Level};
 use crate::{flat, Scope};
 
-
-/// A class: its usual width (a display default, never written), its
-/// colour, and where it is drawn (higher on top).
 fn class(v: &str) -> Option<(f64, [u8; 3], u8)> {
     let main = [0x5f, 0x62, 0x69];
     let street = [0x72, 0x75, 0x7c];
@@ -43,12 +32,10 @@ fn class(v: &str) -> Option<(f64, [u8; 3], u8)> {
     })
 }
 
-/// Drawn as a road (not a square: `area=yes`).
 fn is_road(ds: &DataSet, p: Prim) -> bool {
     matches!(p, Prim::Way(_)) && ds.tag(p, "highway").is_some_and(|v| class(v).is_some()) && ds.tag(p, "area") != Some("yes")
 }
 
-/// A pedestrian square or a road's surface drawn as an area.
 fn is_road_area(ds: &DataSet, p: Prim) -> bool {
     (ds.tag(p, "area") == Some("yes") && ds.tag(p, "highway").is_some()) || ds.tag(p, "area:highway").is_some()
 }
@@ -57,31 +44,23 @@ pub fn wanted(ds: &DataSet, p: Prim) -> bool {
     is_road(ds, p) || is_road_area(ds, p)
 }
 
-/// How wide a road is drawn: as tagged, else by its lanes, else its
-/// class's usual width.
 pub fn width(ds: &DataSet, p: Prim) -> Option<f64> {
     width_guessed(ds, p).map(|w| w.0)
 }
 
-/// The width, and whether it is the class's usual one (not tagged).
 fn width_guessed(ds: &DataSet, p: Prim) -> Option<(f64, bool)> {
     let (usual, _, _) = class(ds.tag(p, "highway")?)?;
     let tagged = p.way().and_then(|w| mapache_core::highway::tagged_width(ds, w));
     Some((tagged.unwrap_or(usual), tagged.is_none()))
 }
 
-/// A deck's sides and underside.
 pub const DECK: [u8; 3] = [0x9a, 0x95, 0x8c];
-/// How deep a bridge's deck is.
 pub const DECK_DEPTH: f64 = 0.8;
-/// Steps: bands this long, in two shades.
 const STEP_BAND: f64 = 0.6;
 
-/// The roads on the ground (flat), and bridges and tunnels (standing).
 pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
     let mut m = flat("roads", 2);
     let mut up = Mesh3d { layer: "roads", ..Default::default() };
-    // Squares first, under the roads.
     let colour = [0xc9, 0xc3, 0xb8];
     for p in s.areas(ds, |p| is_road_area(ds, p)) {
         let polys = geom::polygons(ds, p, &s.frame);
@@ -94,13 +73,10 @@ pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
         .into_iter()
         .map(Prim::Way)
         .filter(|&p| ds.is_live(p) && is_road(ds, p))
-        // In a tunnel: under the ground, shown only with what is below.
         .filter(|&p| s.below || !matches!(lines::level(ds, p), Level::Tunnel { .. }))
         .filter_map(|p| Some((class(ds.tag(p, "highway")?)?.2, p)))
         .collect();
     ways.sort_by_key(|(rank, p)| (*rank, *p));
-    // Where roads meet: round there. (Each way once at a node: a closed
-    // one, a roundabout, meets only itself where it closes.)
     let mut ends: FxHashMap<NodeIdx, u8> = FxHashMap::default();
     for &(_, p) in &ways {
         let Prim::Way(w) = p else { continue };
@@ -116,7 +92,6 @@ pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
         let (Some((width, guessed)), Some((_, colour, _))) = (width_guessed(ds, p), ds.tag(p, "highway").and_then(class)) else { continue };
         let nodes = &ds.way(w).nodes;
         let line: Vec<V2> = s.line(ds, w);
-        // Counted by the tile holding its first point.
         let owned = s.owns(&line);
         match lines::level(ds, p) {
             Level::Ground => {
@@ -143,7 +118,6 @@ pub fn roads(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
     vec![m, up]
 }
 
-/// Steps on the ground: bands across, in two shades.
 fn steps(line: &[V2], width: f64, colour: [u8; 3], inside: &dyn Fn(V2) -> bool) -> Vec<([V2; 3], [u8; 3])> {
     let dark = colour.map(|c| (c as f64 * 0.82) as u8);
     let mut out = Vec::new();
@@ -162,7 +136,6 @@ fn steps(line: &[V2], width: f64, colour: [u8; 3], inside: &dyn Fn(V2) -> bool) 
     }
     out
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -210,7 +183,6 @@ mod tests {
     #[test]
     fn a_roundabout_meets_only_other_roads_round() {
         let mut ds = DataSet::new();
-        // A square ring (as a roundabout) and a road meeting it at a corner.
         let c = [(0.0, 0.0), (0.0, 0.0002), (0.0002, 0.0002), (0.0002, 0.0)].map(|(la, lo)| node(&mut ds, la, lo, &[]));
         let ring = way(&mut ds, &[c[0], c[1], c[2], c[3], c[0]], &[("highway", "residential"), ("junction", "roundabout")]);
         let far = node(&mut ds, 0.0006, 0.0002, &[]);
@@ -218,8 +190,6 @@ mod tests {
         ds.finish_load();
         let m = &roads(&ds, &scope(false))[0];
         let n = m.tris.iter().filter(|t| t.prim == ring).count();
-        // Four sides, three bends filled outside, a whole round joint
-        // where the road meets it; not one where it closes on itself.
         assert_eq!(n, 4 * 2 + 3 * 3 + 12);
     }
 
@@ -238,10 +208,8 @@ mod tests {
         assert!(up.tris.iter().all(|t| t.prim == bridge));
         let top = up.tris.iter().flat_map(|t| t.p).map(|q| q[2]).fold(0.0f32, f32::max);
         assert!((top - lines::STEP as f32).abs() < 1e-3);
-        // Tagged: not guessed; the residential street's width is.
         assert!(up.tris.iter().all(|t| !t.guessed));
         assert!(flat_m.tris.iter().filter(|t| t.prim == plain).all(|t| t.guessed));
-        // Steps in two shades.
         let shades: std::collections::BTreeSet<[u8; 3]> = flat_m.tris.iter().filter(|t| t.prim == steps_way).map(|t| t.color).collect();
         assert_eq!(shades.len(), 2);
     }

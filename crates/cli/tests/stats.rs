@@ -1,6 +1,3 @@
-//! `mapache-cli stats`: a file that doesn't read is a failure (exit code),
-//! after the others are measured.
-
 use std::process::Command;
 
 #[test]
@@ -18,7 +15,6 @@ fn stats_fails_when_a_file_does_not_read() {
 
     let bad = run(&[&missing, &good]);
     assert!(!bad.status.success());
-    // The file that reads is still measured.
     assert!(String::from_utf8_lossy(&bad.stdout).contains("1 nodes"));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("1 of 2 files could not be read"));
     let _ = std::fs::remove_dir_all(&dir);

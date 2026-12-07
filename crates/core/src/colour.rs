@@ -1,8 +1,3 @@
-//! Colours written as text: one reading of hex colours for map styles,
-//! the settings, building colours and ontology packs.
-
-/// `#rgb`, `#rrggbb` or `#rrggbbaa` (either case) as red, green, blue and
-/// alpha; anything else (no `#`, another length, a sign) is None.
 pub fn hex(s: &str) -> Option<[u8; 4]> {
     let h = s.trim().strip_prefix('#')?;
     if !h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -17,7 +12,6 @@ pub fn hex(s: &str) -> Option<[u8; 4]> {
     }
 }
 
-/// An sRGB byte as linear light (0…1).
 pub fn linear(c: u8) -> f32 {
     let c = c as f32 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }

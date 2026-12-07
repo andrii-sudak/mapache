@@ -1,67 +1,34 @@
-//! The part of the `opening_hours` syntax a week can show: rules of
-//! weekdays (`Mo-Fr`, `Sa,Su`), public holidays (`PH`), time spans
-//! (`09:00-14:00,17:00-20:30`, `22:00-02:00` into the next day), `off` /
-//! `closed` and `24/7`, joined by `;` (a later rule replaces the days it
-//! names) or `,` before days (an added rule); open ends (`17:00+`); the
-//! sun's times (`sunrise`, `sunset`, `dawn`, `dusk`, offsets as
-//! `(sunrise+01:00)`); a rule's comment (`Mo-Fr 09:00-18:00 "by
-//! appointment"`); and seasons: rules that start with a period (months
-//! `Jun-Sep`, `Nov-Feb`, `Jan,Mar`; dates `Dec 24`, `Dec 24-Jan 06`;
-//! weeks of the year `week 01-10`, `week 01-52/2`; school holidays `SH`),
-//! each a week of its own over the rest of the year (`Hours`). Anything
-//! else (years, comments alone, fallback rules) is not read: the value
-//! stays as it is, to edit as text.
-//!
-//! `format` writes a week back in one tidy form: days with the same hours
-//! together, ranges of three days or more with `-`, spans in order and
-//! merged where they overlap or touch.
-
 use mapache_editor::module::DayHours;
 
-/// Monday to Sunday, then public holidays.
 pub type Week = [DayHours; 8];
 
-/// Where public holidays are in a week.
 pub const PH: usize = 7;
 
-/// A span's end that isn't said (`17:00+`, open end).
 pub const OPEN_END: u16 = u16::MAX;
 
-/// The sun's times, by name and where they usually are (minutes).
 const EVENTS: [(&str, u16); 4] = [("dawn", 330), ("sunrise", 360), ("sunset", 1200), ("dusk", 1230)];
-/// Where the sun's times start among span ends; each has 1000 values,
-/// its offset in minutes from -499 to +499 (`sun`).
 const SUN_BASE: u16 = 60000;
-/// The sun's times with no offset.
 pub const DAWN: u16 = SUN_BASE + 500;
 pub const SUNRISE: u16 = SUN_BASE + 1500;
 pub const SUNSET: u16 = SUN_BASE + 2500;
 pub const DUSK: u16 = SUN_BASE + 3500;
 
-/// The sun's time `which` (0 dawn, 1 sunrise, 2 sunset, 3 dusk), `off`
-/// minutes later (earlier when negative; within ±499).
 pub fn sun(which: usize, off: i16) -> Option<u16> {
     (which < 4 && off.abs() < 500).then(|| SUN_BASE + which as u16 * 1000 + (off + 500) as u16)
 }
 
-/// Which of the sun's times a span end is, and its offset.
 pub fn sun_parts(m: u16) -> Option<(usize, i16)> {
     (SUN_BASE..SUN_BASE + 4000).contains(&m).then(|| (((m - SUN_BASE) / 1000) as usize, ((m - SUN_BASE) % 1000) as i16 - 500))
 }
 
-/// The sun's time's name (`sunrise`).
 pub fn sun_name(which: usize) -> &'static str {
     EVENTS[which].0
 }
 
-/// Whether a time is the sun's or an end not said (not minutes).
 pub fn is_event(m: u16) -> bool {
     m >= SUN_BASE
 }
 
-/// Minutes a time stands for, roughly (the sun's at a typical day's
-/// time, with its offset; an end not said at midnight): for drawing and
-/// ordering.
 pub fn approx(m: u16) -> u16 {
     if m == OPEN_END {
         return 1440;
@@ -72,9 +39,6 @@ pub fn approx(m: u16) -> u16 {
     }
 }
 
-/// Whether a span can be written: from a time of the day (or the sun's)
-/// to a later one within a day, into the next; or to the sun's time or an
-/// end not said.
 pub fn valid_span(s: [u16; 2]) -> bool {
     let start = if is_event(s[0]) { s[0] != OPEN_END } else { s[0] < 1440 };
     let end = is_event(s[1]) || (is_event(s[0]) && s[1] <= 2880) || (s[1] > s[0] && s[1] - s[0] <= 1440 && s[1] <= 2880);
@@ -84,34 +48,24 @@ pub fn valid_span(s: [u16; 2]) -> bool {
 const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// Months as bits, January first.
 pub type Months = u16;
 
-/// A date: month (0 January) and day.
 pub type Date = (u8, u8);
 
-/// What a season is about.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Period {
     Months(Months),
-    /// School holidays (`SH`).
     Sh,
-    /// Dates or ranges of dates (`Dec 24`, `Dec 24-Jan 06`): from, to.
     Dates(Vec<[Date; 2]>),
-    /// Weeks of the year (`week 01-10/2`): from, to, every how many.
     Weeks(Vec<(u8, u8, u8)>),
 }
 
-/// A value as weeks: the rest of the year, and each season's, in the
-/// order they first appear. A season's days left unset follow the rest
-/// of the year's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hours {
     pub base: Week,
     pub seasons: Vec<(Period, Week)>,
 }
 
-/// A week with nothing said.
 pub fn empty() -> Week {
     std::array::from_fn(|_| DayHours::Unset)
 }
@@ -129,9 +83,7 @@ enum Tok {
     Month(usize),
     Plus,
     Sh,
-    /// A comment, by its place in the comments read.
     Comment(usize),
-    /// A number alone (a day of the month, a week).
     Num(u16),
     Week,
     Slash,
@@ -152,8 +104,6 @@ fn tokens(s: &str, comments: &mut Vec<String>) -> Option<Vec<Tok>> {
             out.push(Tok::AllWeek);
             i += 4;
         } else if c.is_ascii_digit() {
-            // H:MM or HH:MM; hours up to 48 (an end in the next day). Else
-            // a number alone (a day, a week).
             let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
             if b.get(i + digits) != Some(&b':') {
                 if digits > 2 {
@@ -193,7 +143,6 @@ fn tokens(s: &str, comments: &mut Vec<String>) -> Option<Vec<Tok>> {
             out.push(Tok::Slash);
             i += 1;
         } else if c == b'(' {
-            // The sun's time with an offset: `(sunrise+01:00)`.
             let end = s[i..].find(')')? + i;
             let inner = &s[i + 1..end];
             let at = inner.find(['+', '-'])?;
@@ -237,7 +186,6 @@ fn tokens(s: &str, comments: &mut Vec<String>) -> Option<Vec<Tok>> {
     Some(out)
 }
 
-/// What one rule says for its days.
 enum Body {
     Off,
     Spans(Vec<[u16; 2]>),
@@ -261,7 +209,6 @@ impl Parser {
         t
     }
 
-    /// Days: `Mo`, `Mo-Fr`, `Fr-Mo` (round the week), `PH`, joined by `,`.
     fn days(&mut self) -> Option<Vec<usize>> {
         let mut out = Vec::new();
         loop {
@@ -286,9 +233,6 @@ impl Parser {
                 _ => return None,
             }
             if self.peek() == Some(Tok::Comma) && matches!(self.peek2(), Some(Tok::Day(_) | Tok::Ph)) {
-                // `Mo,We` (days go on) or `…, Sa 10:00…` (a new rule):
-                // days go on only while no time has come yet, which is
-                // the case here.
                 self.i += 1;
                 continue;
             }
@@ -296,8 +240,6 @@ impl Parser {
         }
     }
 
-    /// Months: `Jun`, `Jun-Sep`, `Nov-Feb` (round the year), joined by `,`.
-    /// A period at a rule's start: months, dates, weeks or `SH`.
     fn period(&mut self) -> Option<Period> {
         match self.peek()? {
             Tok::Sh if self.peek2() != Some(Tok::Comma) => {
@@ -308,14 +250,12 @@ impl Parser {
                 self.i += 1;
                 self.weeks().map(Period::Weeks)
             }
-            // A month and a day: dates.
             Tok::Month(_) if matches!(self.peek2(), Some(Tok::Num(_))) => self.dates().map(Period::Dates),
             Tok::Month(_) => self.months().map(Period::Months),
             _ => None,
         }
     }
 
-    /// `Dec 24`, `Dec 24-26`, `Dec 24-Jan 06`, joined by `,`.
     fn dates(&mut self) -> Option<Vec<[Date; 2]>> {
         let mut out = Vec::new();
         let date = |m: usize, d: u16| (1..=31).contains(&d).then_some((m as u8, d as u8));
@@ -345,7 +285,6 @@ impl Parser {
         }
     }
 
-    /// `01-10`, `05`, `01-52/2`, joined by `,` (after `week`).
     fn weeks(&mut self) -> Option<Vec<(u8, u8, u8)>> {
         let mut out = Vec::new();
         let week = |n: u16| (1..=53).contains(&n).then_some(n as u8);
@@ -404,8 +343,6 @@ impl Parser {
         }
     }
 
-    /// `09:00-14:00,17:00-20:00`, `17:00+`, `sunrise-sunset`; stops
-    /// before `, Sa …`.
     fn spans(&mut self) -> Option<Vec<[u16; 2]>> {
         let mut out = Vec::new();
         loop {
@@ -426,8 +363,6 @@ impl Parser {
                 return None;
             }
             let Tok::Time(b) = self.next()? else { return None };
-            // An end before the start runs into the next day (when both
-            // are clock times).
             let b = if !is_event(a) && !is_event(b) && b <= a { b + 1440 } else { b };
             if !valid_span([a, b]) {
                 return None;
@@ -442,21 +377,16 @@ impl Parser {
     }
 }
 
-/// The week an `opening_hours` value says, if one week can show it (no
-/// seasons).
 pub fn parse(value: &str) -> Option<Week> {
     parse_all(value).filter(|h| h.seasons.is_empty()).map(|h| h.base)
 }
 
-/// The weeks an `opening_hours` value says, if weeks can show it.
 pub fn parse_all(value: &str) -> Option<Hours> {
     let mut comments = Vec::new();
     let mut p = Parser { t: tokens(value, &mut comments)?, i: 0 };
     let mut hours = Hours { base: empty(), seasons: Vec::new() };
     let mut added = false;
     while p.peek().is_some() {
-        // The months the rule is about (a season), or school holidays
-        // (`SH Mo-Fr …`, `SH off`; not `SH,PH`), if it says.
         let season = match p.peek() {
             Some(Tok::Month(_) | Tok::Sh | Tok::Week) => Some(p.period()?),
             _ => None,
@@ -470,7 +400,6 @@ pub fn parse_all(value: &str) -> Option<Hours> {
                 &mut hours.seasons.iter_mut().find(|s| s.0 == m).expect("added above").1
             }
         };
-        // The days the rule is about; `None`: every day.
         let (days, body) = if p.peek() == Some(Tok::AllWeek) {
             p.i += 1;
             (None, Body::Spans(vec![[0, 1440]]))
@@ -482,15 +411,12 @@ pub fn parse_all(value: &str) -> Option<Hours> {
                     Body::Off
                 }
                 Some(Tok::Time(_)) => Body::Spans(p.spans()?),
-                // A comment alone says nothing of hours (unknown).
                 Some(Tok::Comment(_)) => return None,
-                // Days alone: open all day.
                 _ if days.is_some() => Body::Spans(vec![[0, 1440]]),
                 _ => return None,
             };
             (days, body)
         };
-        // The rule's comment.
         let comment = match p.peek() {
             Some(Tok::Comment(c)) => {
                 p.i += 1;
@@ -512,7 +438,6 @@ pub fn parse_all(value: &str) -> Option<Hours> {
                 }
             }
             None => {
-                // Every weekday; holidays then follow their weekday.
                 for d in week.iter_mut().take(7) {
                     *d = state.clone();
                 }
@@ -523,7 +448,6 @@ pub fn parse_all(value: &str) -> Option<Hours> {
             None => break,
             Some(Tok::Semi) => {
                 added = false;
-                // A `;` at the very end.
                 if p.peek().is_none() {
                     break;
                 }
@@ -539,14 +463,11 @@ pub fn parse_all(value: &str) -> Option<Hours> {
     Some(hours)
 }
 
-/// Months written back: `Jun-Sep`, `Nov-Feb`, `Jan,Mar-Apr`; runs of three
-/// or more with `-`.
 pub fn months_label(m: Months) -> String {
     let m = m & 0x0fff;
     if m == 0x0fff {
         return "Jan-Dec".into();
     }
-    // From January, unless a run goes round the new year: from its start.
     let on = |i: usize| m & (1 << i) != 0;
     let start = if on(0) && on(11) { (1..12).rev().find(|&i| !on(i - 1)).unwrap_or(0) } else { 0 };
     let mut parts = Vec::new();
@@ -572,7 +493,6 @@ pub fn months_label(m: Months) -> String {
     parts.join(",")
 }
 
-/// A period written back: months, `SH`, `Dec 24-Jan 06`, `week 01-10/2`.
 pub fn period_label(p: &Period) -> String {
     let date = |d: Date| format!("{} {:02}", MONTHS[d.0 as usize], d.1);
     match p {
@@ -606,20 +526,12 @@ pub fn period_label(p: &Period) -> String {
     }
 }
 
-/// A period from how it is written (`Jun-Sep`, `SH`, `Dec 24`,
-/// `week 01-10`).
 pub fn parse_period(s: &str) -> Option<Period> {
     let mut p = Parser { t: tokens(s, &mut Vec::new())?, i: 0 };
     let period = p.period()?;
     p.peek().is_none().then_some(period)
 }
 
-/// The value for weeks: the rest of the year, then each season, its
-/// rules led by its months.
-///
-/// With seasons, public holidays' rules come last (the rest of the year's,
-/// then each season's): a later rule wins, and `PH off` is meant for every
-/// holiday, school holidays' and summer's too.
 pub fn format_all(h: &Hours) -> String {
     if h.seasons.is_empty() {
         return format(&h.base);
@@ -638,9 +550,7 @@ pub fn format_all(h: &Hours) -> String {
         let label = period_label(p);
         rules(w)
             .into_iter()
-            // `24/7` reads as all year: a season says its days and hours.
             .map(|r| if r == "24/7" { "Mo-Su 00:00-24:00".to_string() } else { r })
-            // Dates go without every day's `Mo-Su`.
             .map(|r| match (p, r.strip_prefix("Mo-Su ")) {
                 (Period::Dates(_), Some(rest)) => rest.to_string(),
                 _ => r,
@@ -659,15 +569,12 @@ pub fn format_all(h: &Hours) -> String {
     parts.join("; ")
 }
 
-/// Spans in order, merged where they overlap or touch; open with no
-/// spans is not said.
 pub fn tidy(d: DayHours) -> DayHours {
     let DayHours::Open { mut spans, comment } = d else { return d };
     spans.sort_by_key(|s| (approx(s[0]), approx(s[1])));
     let mut out: Vec<[u16; 2]> = Vec::with_capacity(spans.len());
     for s in spans {
         match out.last_mut() {
-            // Only clock times merge: the sun's and an end not said move.
             Some(last) if !is_event(s[0]) && !is_event(s[1]) && !is_event(last[1]) && s[0] <= last[1] => last[1] = last[1].max(s[1]),
             _ => out.push(s),
         }
@@ -679,8 +586,6 @@ fn time(m: u16) -> String {
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
-/// A time as written: `09:30`, or the sun's (`sunrise`,
-/// `(sunset-00:30)`).
 fn moment(m: u16) -> String {
     match sun_parts(m) {
         Some((w, 0)) => EVENTS[w].0.to_string(),
@@ -696,8 +601,6 @@ fn span(s: [u16; 2]) -> String {
     if is_event(s[0]) || is_event(s[1]) {
         return format!("{}-{}", moment(s[0]), moment(s[1]));
     }
-    // Into the next day: written as the clock reads (22:00-02:00) when
-    // that can't be read as the same day; 24:00 as is.
     let end = if s[1] > 1440 && s[1] - 1440 < s[0] { s[1] - 1440 } else { s[1] };
     format!("{}-{}", time(s[0]), time(end))
 }
@@ -724,15 +627,12 @@ fn days(ds: &[usize]) -> String {
     parts.join(",")
 }
 
-/// The value for a week; empty when nothing is said.
 pub fn format(week: &Week) -> String {
     rules(week).join("; ")
 }
 
-/// A week's rules, in the order `format` writes them.
 fn rules(week: &Week) -> Vec<String> {
     let week: Vec<DayHours> = week.iter().cloned().map(tidy).collect();
-    // Days with the same hours, in the order of their first day.
     let mut groups: Vec<(DayHours, Vec<usize>)> = Vec::new();
     for (d, h) in week.iter().enumerate() {
         if *h == DayHours::Unset {
@@ -846,7 +746,6 @@ mod tests {
         assert_eq!(format(&parse("24/7").unwrap()), "24/7");
         assert_eq!(format(&parse("Mo-Su 00:00-24:00; PH off").unwrap()), "24/7; PH off");
         assert_eq!(format(&empty()), "");
-        // Into the next day as the clock reads, unless that reads as the same day.
         let mut w = empty();
         w[0] = open(&[[600, 1500]]);
         assert_eq!(format(&w), "Mo 10:00-01:00");
@@ -866,7 +765,6 @@ mod tests {
         assert_eq!(h.seasons[1].0, Period::Months(0b1100_0000_0011));
         assert_eq!(h.seasons[1].1[5], DayHours::CLOSED);
         assert!(parse("Jul-Aug Mo-Fr 09:00-14:00").is_none(), "one week can't show a season");
-        // Days alone in a season, and every day.
         assert_eq!(parse_all("Jun-Sep 10:00-22:00").unwrap().seasons[0].1[6], open(&[[600, 1320]]));
         let h = parse_all("Mo-Sa 09:00-14:00,17:00+").unwrap();
         assert_eq!(h.base[0], open(&[[540, 840], [1020, OPEN_END]]));
@@ -923,18 +821,15 @@ mod tests {
             assert_eq!(format_all(&h), v);
             assert_eq!(parse_all(&format_all(&h)).unwrap(), h);
         }
-        // A dated rule open all day.
         assert_eq!(format_all(&parse_all("Mo-Fr 09:00-18:00; Dec 31 24/7").unwrap()), "Mo-Fr 09:00-18:00; Dec 31 00:00-24:00");
     }
 
     #[test]
     fn with_seasons_holidays_come_last() {
-        // `PH off` after the school holidays' rule keeps winning.
         let h = parse_all("Tu-Su 10:00-18:00; Su,PH off; SH Tu-Su 10:00-20:00").unwrap();
         assert_eq!(format_all(&h), "Tu-Sa 10:00-18:00; Su off; SH Tu-Su 10:00-20:00; PH off");
         let v = "Mo-Fr 09:00-18:00; SH Tu-Su 10:00-20:00; PH off \"except Easter\"";
         assert_eq!(format_all(&parse_all(v).unwrap()), v);
-        // A comment holding "; " stays whole.
         let v = "Mo-Fr 09:00-18:00 \"a; b\"; Jul,Aug Mo-Fr 09:00-14:00";
         assert_eq!(format_all(&parse_all(v).unwrap()), v);
     }
@@ -952,7 +847,6 @@ mod tests {
             assert_eq!(format_all(&h), v);
             assert_eq!(parse_all(&format_all(&h)).unwrap(), h);
         }
-        // Same hours, different comments: not one rule.
         assert_eq!(format_all(&parse_all("Mo 09:00-12:00 \"a\"; Tu 09:00-12:00 \"b\"").unwrap()), "Mo 09:00-12:00 \"a\"; Tu 09:00-12:00 \"b\"");
         assert_eq!(period_label(&Period::Sh), "SH");
         assert_eq!(parse_period("SH"), Some(Period::Sh));

@@ -1,54 +1,32 @@
-//! Moving a sidewalk drawn as its own way sideways, keeping its shape and
-//! its connections: tool `sidewalk_shift` {way, by: metres (positive:
-//! further from the street beside it; without one, to the way's left) or
-//! at: [lat, lon] (to pass there)}. A node it shares with another way (a
-//! crossing, the sidewalk round the corner, a footway) slides along that
-//! way, so the connection stays and the other way stays straight; one
-//! shared with a way going on in line with it moves with the sidewalk.
-//!
-//! Tool `sidewalk_parallel` {way}: the sidewalk made parallel to the
-//! street beside it, at the distance of its nearest point: the points
-//! further away come closer (connections sliding along as above).
-
 use mapache_core::geodesy::{Flat, Plane};
 use mapache_core::{Command, DataSet, Edit, EastNorth, LatLon, NodeIdx, Prim, WayIdx};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use serde_json::Value;
 
-/// A sidewalk drawn as its own way.
 pub fn is_sidewalk(ds: &DataSet, w: WayIdx) -> bool {
     let p = Prim::Way(w);
     ds.is_live(p) && ds.tag(p, "footway") == Some("sidewalk") && ds.way(w).nodes.len() >= 2
 }
 
-/// Metres on the ground about sidewalk `w`'s middle (x east, y north):
-/// where it moves by stated distances. The map's projection has
-/// different scales north and east on the ellipsoid.
 fn ground(ds: &DataSet, w: WayIdx) -> Plane {
     ds.way_bbox(w).map_or(Plane::at(0.0, 0.0), |b| Plane::new(b.center()))
 }
 
-
 use mapache_core::plane::{cross, len};
 
-/// `a − b`.
 pub(crate) fn sub(a: EastNorth, b: EastNorth) -> [f64; 2] {
     mapache_core::plane::sub(a.xy(), b.xy())
 }
 
-/// `v` 1 long (nothing for a direction of nothing).
 fn unit(v: [f64; 2]) -> [f64; 2] {
     mapache_core::plane::unit(v).unwrap_or_default()
 }
 
-/// The point of polyline `ps` nearest `p`, and how far.
 fn nearest(ps: &[EastNorth], p: EastNorth) -> (EastNorth, f64) {
     let (q, d, _) = foot(ps, p);
     (q, d)
 }
 
-/// The middle of a polyline's longest segment, and its direction: a
-/// place that moves straight sideways when the line does.
 fn middle(ps: &[EastNorth]) -> (EastNorth, [f64; 2]) {
     let s = ps.windows(2).max_by(|a, b| {
         let l = |s: &[EastNorth]| len(sub(s[1], s[0]));
@@ -60,9 +38,6 @@ fn middle(ps: &[EastNorth]) -> (EastNorth, [f64; 2]) {
     }
 }
 
-/// The street beside sidewalk `w` (within 30 m of the middle of its
-/// longest stretch): it, how far its axis is there (m), and which way is
-/// further from it (1: the sidewalk's left, -1: its right).
 pub fn street_beside(ds: &DataSet, w: WayIdx) -> Option<(WayIdx, f64, f64)> {
     let plane = ground(ds, w);
     let ps: Vec<EastNorth> = ds.way(w).nodes.iter().map(|&n| plane.en(ds.coord(n))).collect();
@@ -78,13 +53,10 @@ pub fn street_beside(ds: &DataSet, w: WayIdx) -> Option<(WayIdx, f64, f64)> {
     if d > r {
         return None;
     }
-    // From the street to the sidewalk, against the sidewalk's left.
     let away = cross(dir, sub(mid, at));
     Some((street, d, if away >= 0.0 { 1.0 } else { -1.0 }))
 }
 
-/// Which way on the map sidewalk `w` moves further from the street
-/// beside it: a unit vector (east, north) across its longest stretch.
 pub fn further_direction(ds: &DataSet, w: WayIdx) -> Option<(f64, f64)> {
     let (.., away) = street_beside(ds, w)?;
     let plane = ground(ds, w);
@@ -93,16 +65,12 @@ pub fn further_direction(ds: &DataSet, w: WayIdx) -> Option<(f64, f64)> {
     Some((-dir[1] * away, dir[0] * away))
 }
 
-/// The Lucide arrow nearest a direction (east, north).
 pub fn arrow(d: (f64, f64)) -> &'static str {
     const ARROWS: [&str; 8] = ["arrow-right", "arrow-up-right", "arrow-up", "arrow-up-left", "arrow-left", "arrow-down-left", "arrow-down", "arrow-down-right"];
     let a = d.1.atan2(d.0).rem_euclid(std::f64::consts::TAU);
     ARROWS[((a / std::f64::consts::FRAC_PI_4).round() as usize) % 8]
 }
 
-/// Where node `k` of the sidewalk goes, moved to `q` along with the
-/// sidewalk (direction `t` there): along a way it shares the node with,
-/// where that way meets the moved sidewalk.
 fn slide(plane: &Plane, ds: &DataSet, w: WayIdx, k: usize, q: EastNorth, t: [f64; 2]) -> EastNorth {
     let nodes = &ds.way(w).nodes;
     let n = nodes[k];
@@ -113,15 +81,12 @@ fn slide(plane: &Plane, ds: &DataSet, w: WayIdx, k: usize, q: EastNorth, t: [f64
             continue;
         }
         let on = &ds.way(o).nodes;
-        // Its segments at the node: slide along one across the sidewalk.
         for i in (0..on.len()).filter(|&i| on[i] == n) {
             for j in [i.checked_sub(1), (i + 1 < on.len()).then_some(i + 1)].into_iter().flatten() {
                 let u = unit(sub(plane.en(ds.coord(on[j])), p));
-                // In line with the sidewalk: it moves with it.
                 if cross(u, t).abs() < 0.4 {
                     continue;
                 }
-                // p + s·u on the moved line through q along t.
                 let s = cross(sub(q, p), t) / cross(u, t);
                 if s.abs() <= moved * 3.0 + 1e-9 {
                     return EastNorth::new(p.x + u[0] * s, p.y + u[1] * s);
@@ -132,7 +97,6 @@ fn slide(plane: &Plane, ds: &DataSet, w: WayIdx, k: usize, q: EastNorth, t: [f64
     q
 }
 
-/// The moves that put sidewalk `w` `d` metres to its left.
 pub fn shifted(ds: &DataSet, w: WayIdx, d: f64) -> Vec<(NodeIdx, LatLon)> {
     let plane = ground(ds, w);
     let way = ds.way(w);
@@ -173,13 +137,11 @@ impl Tool for ShiftSidewalk {
         if !is_sidewalk(ds, w) {
             return Err("Not a sidewalk drawn as its own way".into());
         }
-        // To its left, metres.
         let d = if let Some(at) = mapache_tools::latlon_param(params, "at")? {
             let plane = ground(ds, w);
             let [x, y] = plane.to_plane(at);
             let p = EastNorth::new(x, y);
             let ps: Vec<EastNorth> = ds.way(w).nodes.iter().map(|&n| plane.en(ds.coord(n))).collect();
-            // Signed: the click's distance to it, + on its left.
             let mut best = (f64::MAX, 0.0);
             for s in ps.windows(2) {
                 let (q, dist) = nearest(s, p);
@@ -208,8 +170,6 @@ impl Tool for ShiftSidewalk {
     }
 }
 
-/// The point of polyline `ps` nearest `p`, and whether it falls past the
-/// polyline's ends (then the point isn't beside it).
 fn foot(ps: &[EastNorth], p: EastNorth) -> (EastNorth, f64, bool) {
     let line: Vec<[f64; 2]> = ps.iter().map(|q| [q.x, q.y]).collect();
     mapache_core::plane::nearest_on_line(&line, [p.x, p.y]).map_or((ps[0], f64::MAX, true), |n| (EastNorth::new(n.at[0], n.at[1]), n.dist, n.past_end))
@@ -246,8 +206,6 @@ impl Tool for ParallelSidewalk {
         let closed = way.is_closed();
         let nodes: Vec<NodeIdx> = way.ring().to_vec();
         let ps: Vec<EastNorth> = nodes.iter().map(|&n| plane.en(ds.coord(n))).collect();
-        // Each point's foot on the street; those past its ends (round a
-        // corner) aren't beside it and stay.
         let feet: Vec<(EastNorth, f64, bool)> = ps.iter().map(|&p| foot(&line, p)).collect();
         let target = feet.iter().filter(|f| !f.2).map(|f| f.1).fold(f64::MAX, f64::min);
         if target == f64::MAX {
@@ -256,7 +214,6 @@ impl Tool for ParallelSidewalk {
         let mut cmd = Command::new("Make a sidewalk parallel to its street");
         for k in 0..nodes.len() {
             let (q, d, past) = feet[k];
-            // Within 5 cm already, or not beside the street.
             if past || d - target < 0.05 {
                 continue;
             }

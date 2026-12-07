@@ -5,14 +5,11 @@ use serde_json::Value;
 
 use crate::route::{self, Dir};
 
-/// Builds small datasets.
 use mapache_core::testkit::Builder as B;
 
 const ROAD: &[(&str, &str)] = &[("highway", "residential")];
 const BUS: &[(&str, &str)] = &[("type", "route"), ("route", "bus"), ("public_transport:version", "2"), ("name", "Bus 1: A → B"), ("ref", "1"), ("from", "A"), ("to", "B")];
 
-/// An east-going street of four ways (n0..n8), stop positions at n2 and
-/// n6, platforms a bit north of them.
 struct Street {
     b: B,
     n: Vec<NodeIdx>,
@@ -69,7 +66,6 @@ fn a_good_route_has_nothing_to_report() {
 #[test]
 fn a_node_not_downloaded_leaves_its_stretches_out_of_the_length() {
     let mut s = street();
-    // A way through a node only referenced (a placeholder at 0°, 0°).
     let missing = s.b.ds.load_node_ref(9999);
     let last = *s.n.last().unwrap();
     let far = s.b.node(19.0, -98.990, &[]);
@@ -90,7 +86,7 @@ fn a_node_not_downloaded_leaves_its_stretches_out_of_the_length() {
 fn shuffled_ways_make_gaps_and_sorting_fixes_them() {
     let mut s = street();
     let mut m = ok_members(&s);
-    m.swap(4, 6); // w0 w1 w2 w3 → w2 w1 w0 w3
+    m.swap(4, 6);
     let r = s.b.rel(&m, BUS);
     s.b.ds.finish_load();
     let c = codes(&s.b.ds, r);
@@ -123,9 +119,9 @@ fn ways_listed_backwards_are_a_valid_route_the_other_way() {
 fn stops_out_of_order_and_after_the_ways() {
     let mut s = street();
     let mut m = ok_members(&s);
-    m.swap(0, 2); // second stop first
+    m.swap(0, 2);
     let platform = m.remove(3);
-    m.push(platform); // a platform after the ways
+    m.push(platform);
     let r = s.b.rel(&m, BUS);
     s.b.ds.finish_load();
     let a = route::analyze(&s.b.ds, r);
@@ -143,9 +139,9 @@ fn stops_out_of_order_and_after_the_ways() {
 fn wrong_roles_are_found_and_fixed() {
     let mut s = street();
     let mut m = ok_members(&s);
-    m[1].1 = "stop"; // a platform as stop
-    m[2].1 = ""; // a stop position without role
-    m[5].1 = "forward"; // PTv1 way role
+    m[1].1 = "stop";
+    m[2].1 = "";
+    m[5].1 = "forward";
     let r = s.b.rel(&m, BUS);
     s.b.ds.finish_load();
     let a = route::analyze(&s.b.ds, r);
@@ -172,11 +168,9 @@ fn oneway_footway_and_stops_off_the_route() {
     for code in ["pt_oneway", "pt_not_for_bus", "pt_stop_off_route"] {
         assert!(c.contains(&code), "{code} in {c:?}");
     }
-    // Buses may use the one-way street both ways.
     let t = s.b.ds.make_tags([("highway", "residential"), ("oneway", "-1"), ("oneway:bus", "no")]);
     s.b.ds.apply_all(vec![mapache_core::Edit::Tags { prim: Prim::Way(s.w[1]), tags: t }]);
     assert!(!codes(&s.b.ds, r).contains(&"pt_oneway"));
-    // A contraflow bus lane (as on Mexico City's ejes viales).
     let t = s.b.ds.make_tags([("highway", "primary"), ("oneway", "-1"), ("bus:lanes:forward", "designated")]);
     s.b.ds.apply_all(vec![mapache_core::Edit::Tags { prim: Prim::Way(s.w[1]), tags: t }]);
     assert!(!codes(&s.b.ds, r).contains(&"pt_oneway"));
@@ -188,7 +182,6 @@ fn oneway_footway_and_stops_off_the_route() {
 #[test]
 fn through_a_roundabout() {
     let mut b = B::new();
-    // West road → roundabout (4 nodes) → east road.
     let a0 = b.node(19.0, -99.010, &[]);
     let r_w = b.node(19.0, -99.005, &[]);
     let r_n = b.node(19.0005, -99.0045, &[]);
@@ -204,7 +197,6 @@ fn through_a_roundabout() {
     assert!(a.gaps.is_empty(), "{:?}", a.gaps);
     assert_eq!(a.ways[1].2, Dir::Around);
     assert_eq!(a.chain, [a0, r_w, r_s, r_e, e0]);
-    // Shuffled, sorting finds the way through.
     let mut b2 = B::new();
     let ns: Vec<NodeIdx> = [(19.0, -99.010), (19.0, -99.005), (18.9995, -99.0045), (19.0, -99.004), (19.0005, -99.0045), (19.0, -99.000)].iter().map(|&(la, lo)| b2.node(la, lo, &[])).collect();
     let west = b2.way(&[ns[0], ns[1]], ROAD);
@@ -265,14 +257,12 @@ fn checks_run_in_the_validator() {
     assert!(issues.iter().any(|i| i.code == "pt_gaps"));
 }
 
-/// The route editor through a real editor: lists, marks, and the item
-/// buttons run as actions.
 #[test]
 fn route_panel_lists_and_buttons() {
     use mapache_editor::module::{List, Mark};
     let mut s = street();
     let mut m = ok_members(&s);
-    m.swap(5, 6); // w0 w2 w1 w3: two gaps
+    m.swap(5, 6);
     let r = s.b.rel(&m, BUS);
     s.b.ds.finish_load();
     let mut e = mapache_editor::Editor::new();
@@ -293,25 +283,21 @@ fn route_panel_lists_and_buttons() {
     assert_eq!(ways.items.iter().filter(|i| i.text == "Gap").count(), 2);
     assert_eq!(ins.marks.iter().filter(|m| matches!(m, Mark::Gap { .. })).count(), 2);
     assert_eq!(ins.marks.iter().filter(|m| matches!(m, Mark::Spot { .. })).count(), 2);
-    // Move the first stop down: both of its members go after the second.
     let down = stops.items[0].buttons.iter().find(|b| b.icon == "chevron-down").unwrap();
     e.run_id(&down.action, down.params.clone()).unwrap();
     let ds = &e.layer().unwrap().ds;
     let first: Vec<Prim> = ds.relation(r).members[..4].iter().map(|m| m.prim).collect();
     assert_eq!(first, [Prim::Node(s.n[6]), Prim::Node(s.platform[1]), Prim::Node(s.n[2]), Prim::Node(s.platform[0])]);
-    // And back up.
     let stops = e.inspectors().remove(0).lists.remove(0);
     let up = stops.items[1].buttons.iter().find(|b| b.icon == "chevron-up").unwrap();
     e.run_id(&up.action, up.params.clone()).unwrap();
     let ds = &e.layer().unwrap().ds;
     assert_eq!(ds.relation(r).members[0].prim, Prim::Node(s.n[2]));
-    // Remove a stretch of road: its ways leave the route.
     let ways = e.inspectors().remove(0).lists.remove(1);
     let stretch = ways.items.iter().find(|i| i.text != "Gap").unwrap();
     let remove = stretch.buttons.iter().find(|b| b.icon == "x").unwrap();
     e.run_id(&remove.action, remove.params.clone()).unwrap();
     assert_eq!(e.layer().unwrap().ds.relation(r).members.len(), 8 - stretch.prims.len());
-    // data.inspect reports item ids for scripts.
     let v = e.run_id("data.inspect", Value::Null).unwrap();
     assert_eq!(v[0]["lists"][0]["items"][0]["ids"][0], s_id(&e, s.n[2]));
 }
@@ -322,7 +308,6 @@ fn s_id(e: &mapache_editor::Editor, n: NodeIdx) -> String {
 
 #[test]
 fn stops_without_platforms_and_platform_routes() {
-    // Platforms only (like Mexico City's trolleybus routes): each is a stop.
     let mut s = street();
     let r = s.b.rel(&[(Prim::Node(s.platform[0]), "platform"), (Prim::Node(s.platform[1]), "platform_exit_only"), (Prim::Way(s.w[0]), "")], BUS);
     s.b.ds.finish_load();
@@ -334,15 +319,6 @@ fn stops_without_platforms_and_platform_routes() {
     assert!(!list.items[0].buttons[0].enabled);
 }
 
-/// A small street grid:
-///
-/// ```text
-///            m1 ── t            (north street, "Norte")
-///            │ V1
-/// s ── n0 ── n1 ── n2 ── n3 ── q   ("Main": n0..n3 one way)
-///      │                 │
-///      s1 ────────────── s2     (south detour)
-/// ```
 struct Grid {
     b: B,
     n: [NodeIdx; 4],
@@ -380,8 +356,6 @@ fn way_members(ds: &DataSet, r: RelIdx) -> Vec<WayIdx> {
 #[test]
 fn filling_a_gap_finds_the_path_and_splits_where_the_route_turns() {
     let mut g = grid(&[("highway", "residential"), ("name", "Main")]);
-    // Route 1: west, then (gap) the north street. Route 2 drives Main
-    // westwards, whole.
     let r = g.b.rel(&[(Prim::Way(g.west), ""), (Prim::Way(g.north), "")], BUS);
     let r2 = g.b.rel(&[(Prim::Way(g.east), ""), (Prim::Way(g.main), ""), (Prim::Way(g.west), "")], BUS);
     g.b.ds.finish_load();
@@ -395,7 +369,6 @@ fn filling_a_gap_finds_the_path_and_splits_where_the_route_turns() {
     assert_eq!(ws[1], g.main);
     assert_eq!(ds.way(g.main).nodes, [g.n[0], g.n[1]], "Main was split at the turn");
     assert_eq!(ws[2], g.v1);
-    // The other route has both pieces, in its own (westward) order.
     let a2 = route::analyze(ds, r2);
     assert!(a2.gaps.is_empty(), "{:?}", a2.gaps);
     assert_eq!(way_members(ds, r2).len(), 4);
@@ -404,7 +377,6 @@ fn filling_a_gap_finds_the_path_and_splits_where_the_route_turns() {
 
 #[test]
 fn filling_respects_one_ways() {
-    // Main only westwards: going east the bus takes the southern detour.
     let mut g = grid(&[("highway", "residential"), ("oneway", "-1")]);
     let r = g.b.rel(&[(Prim::Way(g.west), ""), (Prim::Way(g.east), "")], BUS);
     g.b.ds.finish_load();
@@ -412,7 +384,6 @@ fn filling_respects_one_ways() {
     let ws = way_members(&g.b.ds, r);
     assert_eq!(ws, [g.west, g.detour[0], g.detour[1], g.detour[2], g.east]);
     assert!(route::analyze(&g.b.ds, r).against_oneway.is_empty());
-    // With a contraflow bus lane it goes straight.
     let mut g = grid(&[("highway", "residential"), ("oneway", "-1"), ("oneway:bus", "no")]);
     let r = g.b.rel(&[(Prim::Way(g.west), ""), (Prim::Way(g.east), "")], BUS);
     g.b.ds.finish_load();
@@ -422,10 +393,8 @@ fn filling_respects_one_ways() {
 
 #[test]
 fn turning_in_the_middle_of_a_way_splits_it() {
-    // The route lists Main whole, then V1, which leaves Main at n1.
     let mut g = grid(&[("highway", "residential")]);
     let r = g.b.rel(&[(Prim::Way(g.west), ""), (Prim::Way(g.main), ""), (Prim::Way(g.v1), "")], BUS);
-    // No U-turn from Main onto East at Main's far end.
     let turn = g.b.rel(&[(Prim::Way(g.main), "from"), (Prim::Node(g.n[3]), "via"), (Prim::Way(g.east), "to")], &[("type", "restriction"), ("restriction", "no_u_turn")]);
     g.b.ds.finish_load();
     assert_eq!(route::analyze(&g.b.ds, r).gaps.len(), 1);
@@ -434,7 +403,6 @@ fn turning_in_the_middle_of_a_way_splits_it() {
     assert!(route::analyze(ds, r).gaps.is_empty());
     assert_eq!(way_members(ds, r), [g.west, g.main, g.v1]);
     assert_eq!(ds.way(g.main).nodes, [g.n[0], g.n[1]]);
-    // The restriction keeps only the piece of Main at its via.
     let from = way_members(ds, turn);
     assert_eq!(from.len(), 2);
     assert_ne!(from[0], g.main);
@@ -451,7 +419,6 @@ fn extending_to_a_clicked_way_and_adding_stops() {
     g.b.ds.finish_load();
     let sel = [Prim::Relation(r)];
     let id = |ds: &DataSet, p: Prim| ds.osm_id(p).to_string();
-    // Click the north street near its east end.
     let params = serde_json::json!({ "target": id(&g.b.ds, Prim::Way(g.north)), "at": [19.002, -99.0041] });
     let out = crate::tools::ExtendRoute.run(&mut g.b.ds, &sel, &params).unwrap();
     g.b.ds.apply_all(out.command.edits);
@@ -460,14 +427,12 @@ fn extending_to_a_clicked_way_and_adding_stops() {
     assert!(route::analyze(ds, r).gaps.is_empty());
     assert_eq!(*route::analyze(ds, r).chain.last().unwrap(), ds.way(g.north).nodes[1]);
     let _ = g.m1;
-    // A platform along the way goes after the first stop, before the ways.
     let params = serde_json::json!({ "target": id(&g.b.ds, Prim::Node(platform)) });
     let out = crate::tools::ExtendRoute.run(&mut g.b.ds, &sel, &params).unwrap();
     g.b.ds.apply_all(out.command.edits);
     let ms = &g.b.ds.relation(r).members;
     assert_eq!((ms[1].prim, g.b.ds.str(ms[1].role)), (Prim::Node(platform), "platform"));
     assert!(matches!(ms[2].prim, Prim::Way(_)));
-    // Clicking it again: already there.
     assert!(crate::tools::ExtendRoute.run(&mut g.b.ds, &sel, &params).is_err());
 }
 
@@ -501,21 +466,18 @@ fn route_masters_stop_areas_and_groups_have_panels() {
     let r = s.b.rel(&m, BUS);
     let r2 = s.b.rel(&m, &[("type", "route"), ("route", "bus"), ("public_transport:version", "2"), ("ref", "9")]);
     let station = s.b.node(19.0002, -98.998, &[("public_transport", "station"), ("name", "Centro")]);
-    // A stop area: the platform with the wrong role, the stop position right.
     let area = s.b.rel(&[(Prim::Node(s.platform[0]), "stop"), (Prim::Node(s.n[2]), "stop"), (Prim::Node(station), "")], &[("type", "public_transport"), ("public_transport", "stop_area"), ("name", "Centro")]);
     let group = s.b.rel(&[(Prim::Relation(area), ""), (Prim::Way(s.w[0]), "")], &[("type", "public_transport"), ("public_transport", "stop_area_group")]);
     let master = s.b.rel(&[(Prim::Relation(r), ""), (Prim::Relation(r2), ""), (Prim::Way(s.w[1]), "")], &[("type", "route_master"), ("route_master", "bus"), ("ref", "1"), ("name", "Line 1")]);
     s.b.ds.finish_load();
     let ds = &mut s.b.ds;
     let ins = |ds: &DataSet, p: RelIdx| crate::PublicTransport.inspect(ds, &[Prim::Relation(p)]).expect("a panel");
-    // The line: two routes, one with another ref; a way among them.
     let i = ins(ds, master);
     assert_eq!(i.summary, "2 routes");
     assert!(i.rows.iter().any(|r| r.text == "ref differs in some routes" && r.prims == [Prim::Relation(r2)]));
     assert!(i.rows.iter().any(|r| r.text == "Members that aren't routes"));
     assert_eq!(i.lists[0].items[0].detail, "A → B · 2 stops · 0.8 km");
     assert!(!i.marks.is_empty(), "the routes' paths");
-    // The stop area: members, a wrong role, the routes calling there.
     let i = ins(ds, area);
     assert_eq!(i.summary, "1 stop positions · 1 platforms · 1 other");
     assert!(i.rows.iter().any(|r| r.text == "1 wrong role"));
@@ -527,7 +489,6 @@ fn route_masters_stop_areas_and_groups_have_panels() {
     ds.apply_all(fixed.command.edits);
     assert_eq!(ds.str(ds.relation(area).members[0].role), "platform");
     assert!(route::stop_area_wrong_roles(ds, area).is_empty());
-    // The group: one stop area and something else.
     let i = ins(ds, group);
     assert_eq!(i.summary, "2 stop areas");
     assert!(i.rows.iter().any(|r| r.text == "Members that aren't stop areas"));
@@ -565,21 +526,17 @@ fn creating_a_line_and_a_return_route() {
     let mut e = mapache_editor::Editor::new();
     e.add_module(Box::new(crate::PublicTransport), true);
     e.add_layer(mapache_editor::Layer::new("t", s.b.ds, None));
-    // A line for the route: selected afterwards, tags from the route.
     e.set_selection(vec![Prim::Relation(r)]);
     e.run_id("tool.pt_create_master", Value::Null).unwrap();
     let ds = &e.layer().unwrap().ds;
     let Prim::Relation(line) = e.selection()[0] else { panic!() };
     let lp = Prim::Relation(line);
     assert_eq!((ds.tag(lp, "type"), ds.tag(lp, "route_master"), ds.tag(lp, "ref"), ds.tag(lp, "name"), ds.tag(lp, "colour")), (Some("route_master"), Some("bus"), Some("1"), Some("Bus 1"), Some("#f00")));
-    // Again: the route already has a line.
     e.set_selection(vec![Prim::Relation(r)]);
     assert!(e.run_id("tool.pt_create_master", Value::Null).is_err());
-    // The return route, from the line's panel.
     e.set_selection(vec![lp]);
     let ins = e.inspectors().remove(0);
     let back_button = ins.lists[0].items[0].buttons.iter().find(|b| b.action == "tool.pt_create_return").unwrap().clone();
-    // The other route (same ref and network) could join.
     let join = ins.lists.iter().find(|l| l.id == "pt.candidates").expect("candidates").items[0].clone();
     assert_eq!(join.prims, [Prim::Relation(other)]);
     e.run_id(&back_button.action, back_button.params).unwrap();
@@ -591,14 +548,11 @@ fn creating_a_line_and_a_return_route() {
     let a = route::analyze(ds, back);
     assert!(a.gaps.is_empty() && a.out_of_order.is_empty());
     assert_eq!(a.ways[0].1, s.w[3], "it starts where the other ends");
-    // Add the other route from the list.
     e.set_selection(vec![lp]);
     e.run_id(&join.buttons[0].action, join.buttons[0].params.clone()).unwrap();
     assert_eq!(e.layer().unwrap().ds.relation(line).members.len(), 3);
 }
 
-/// The street, with named platforms by n3 and n7 (mid-way: the route
-/// starts and ends in the middle of w1 and w3).
 fn named_stops() -> (Street, [NodeIdx; 2]) {
     let mut s = street();
     let pl = |name| [("highway", "bus_stop"), ("public_transport", "platform"), ("name", name)];
@@ -616,7 +570,6 @@ fn a_new_route_traced_stop_by_stop() {
     e.add_module(Box::new(crate::PublicTransport), true);
     e.add_layer(mapache_editor::Layer::new("t", s.b.ds, None));
     let id = |e: &mapache_editor::Editor, p: Prim| e.layer().unwrap().ds.osm_id(p).to_string();
-    // From the first stop: tagged, named, the stop its first member.
     e.set_selection(vec![Prim::Node(a)]);
     assert!(e.check("tool.pt_new_route").is_ok());
     e.run_id("tool.pt_new_route", serde_json::json!({ "ref": " 7 ", "network": "RTP" })).unwrap();
@@ -634,11 +587,8 @@ fn a_new_route_traced_stop_by_stop() {
     let ds = &e.layer().unwrap().ds;
     assert_eq!(ds.relation(r).members.len(), 1);
     assert_eq!(ds.str(ds.relation(r).members[0].role), "platform");
-    // Its panel traces it on the map right away.
     let ins = e.inspectors().remove(0);
     assert!(ins.map_modes[0].start);
-    // The next stop: the path between them along the street, the ways
-    // split where it starts and ends.
     let target = id(&e, Prim::Node(b));
     e.run_id("tool.pt_extend_route", serde_json::json!({ "target": target })).unwrap();
     let ds = &e.layer().unwrap().ds;
@@ -653,11 +603,9 @@ fn a_new_route_traced_stop_by_stop() {
     assert_eq!(tag(&e, "to").as_deref(), Some("Dos"));
     assert_eq!(tag(&e, "name").as_deref(), Some("Bus 7: Uno → Dos"));
     assert!(!e.inspectors().remove(0).map_modes[0].start);
-    // Undone in one step.
     e.run_id("edit.undo", Value::Null).unwrap();
     assert_eq!(e.layer().unwrap().ds.relation(r).members.len(), 1);
     assert_eq!(tag(&e, "name").as_deref(), Some("Bus 7"));
-    // Only a stop (or nothing) to start from.
     e.set_selection(vec![Prim::Way(w[0])]);
     assert!(e.check("tool.pt_new_route").is_err());
 }
@@ -668,7 +616,6 @@ fn route_names_follow_the_end_stops_unless_written_by_hand() {
     assert_eq!(route_name("bus", Some("7"), Some("A"), Some("B")), "Bus 7: A → B");
     assert_eq!(route_name("light_rail", None, Some("A"), Some("B")), "Light rail: A → B");
     assert_eq!(route_name("tram", Some("2"), Some("A"), None), "Tram 2");
-    // Reversing understands it.
     assert_eq!(crate::edit::swap_name("Bus 7: A → B", Some("A"), Some("B")), "Bus 7: B → A");
     let (mut s, [a, b]) = named_stops();
     let tags = [("type", "route"), ("route", "bus"), ("ref", "3"), ("name", "Ruta 3 Centro"), ("from", "Uno")];
@@ -686,7 +633,6 @@ fn route_names_follow_the_end_stops_unless_written_by_hand() {
 #[test]
 fn a_stop_with_no_path_to_it_is_still_added() {
     let (mut s, [a, _]) = named_stops();
-    // Far away, on an island street.
     let i0 = s.b.node(19.1, -99.0, &[]);
     let i1 = s.b.node(19.1, -98.999, &[]);
     s.b.way(&[i0, i1], ROAD);
@@ -716,8 +662,6 @@ fn rerouting_between_two_stops_through_a_clicked_street() {
         g.b.ds.apply_all(out.command.edits);
         Ok::<_, String>(())
     };
-    // The south street, between the two stops: Main is left out, the
-    // route goes down and back up.
     let (south, main) = (g.detour[1], g.main);
     click(&mut g, south, [18.998, -99.0065]).unwrap();
     let ds = &g.b.ds;
@@ -725,10 +669,8 @@ fn rerouting_between_two_stops_through_a_clicked_street() {
     let a = route::analyze(ds, r);
     assert!(a.gaps.is_empty() && a.out_of_order.is_empty());
     assert_eq!(ds.relation(r).members[0].prim, Prim::Node(first), "the stops stay");
-    // Main again: back as it was.
     click(&mut g, main, [19.0, -99.0055]).unwrap();
     assert_eq!(way_members(&g.b.ds, r), [g.west, g.main, g.east]);
-    // A dead end can't be driven through and back.
     let v1 = g.v1;
     assert!(click(&mut g, v1, [19.001, -99.006]).is_err());
 }
@@ -736,8 +678,6 @@ fn rerouting_between_two_stops_through_a_clicked_street() {
 #[test]
 fn a_detour_leaving_and_rejoining_mid_way_splits_the_ways_there() {
     let mut s = street();
-    // A street to the north, joined to the main one at n3 and n5 (both in
-    // the middle of a way).
     let a = s.b.node(19.001, -98.997, &[]);
     let b = s.b.node(19.001, -98.995, &[]);
     let (n3, n5) = (s.n[3], s.n[5]);
@@ -768,7 +708,6 @@ fn a_detour_leaving_and_rejoining_mid_way_splits_the_ways_there() {
 #[test]
 fn extending_along_a_one_way_street_the_wrong_way_is_refused() {
     let mut s = street();
-    // The last way only goes west (back towards the route).
     let w3 = s.w[3];
     let t = s.b.ds.make_tags([("highway", "residential"), ("oneway", "-1")]);
     s.b.ds.apply_all(vec![mapache_core::Edit::Tags { prim: Prim::Way(w3), tags: t }]);

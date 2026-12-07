@@ -1,6 +1,3 @@
-//! GPU side: wgpu pipelines and per-chunk buffers, drawn inside egui's
-//! render pass through a paint callback.
-
 use std::sync::{Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
@@ -176,12 +173,8 @@ pub struct ViewUniform {
     pub ppp: f32,
     pub viewport: [f32; 2],
     pub show_vertices: f32,
-    /// Multiplier for point marker size; 0 hides them.
     pub point_scale: f32,
-    /// Whole-layer opacity.
     pub alpha: f32,
-    /// 1: every draw layer shows at any zoom (a layer with little data:
-    /// hiding small things zoomed out only helps with a lot of it).
     pub every_layer: f32,
     pub _pad: [f32; 2],
 }
@@ -194,7 +187,6 @@ struct GpuSegs {
     fill_layers: [(u32, u32); LAYERS],
     bbox: [f32; 4],
     origin: [f64; 2],
-    /// Its origin's entry in `LayerGpu::frames`.
     frame: usize,
 }
 
@@ -207,24 +199,17 @@ struct GpuPts {
     frame: usize,
 }
 
-/// The view uniform for the chunks built around one origin.
 struct Frame {
     origin: [f64; 2],
-    /// The view's center relative to `origin`.
     center: [f32; 2],
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
 
-/// The view's center relative to a chunk's origin, from the center
-/// relative to the scene's: shifted in f64, so chunks built around an
-/// older origin are drawn where they belong.
 pub(crate) fn center_in(center: [f32; 2], scene: [f64; 2], chunk: [f64; 2]) -> [f32; 2] {
     [(center[0] as f64 + (scene[0] - chunk[0])) as f32, (center[1] as f64 + (scene[1] - chunk[1])) as f32]
 }
 
-/// What the map's pipelines (its own and the lanes') start from: a
-/// WGSL shader and a layout of one uniform buffer for the vertex stage.
 pub(crate) struct Kit {
     module: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
@@ -239,8 +224,6 @@ impl Kit {
         Kit { module, layout, bgl }
     }
 
-    /// A pipeline of the shader's `vs` and `fs` entry points over one
-    /// vertex buffer, drawn over what is there (premultiplied alpha).
     pub fn pipeline(&self, device: &wgpu::Device, format: wgpu::TextureFormat, vs: &str, fs: &str, stride: usize, attrs: &[wgpu::VertexAttribute], step: wgpu::VertexStepMode) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(vs),
@@ -266,7 +249,6 @@ impl Kit {
     }
 }
 
-/// A layout of one uniform buffer for the vertex stage.
 pub fn uniform_layout(device: &wgpu::Device, name: &str) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(name),
@@ -279,33 +261,26 @@ pub fn uniform_layout(device: &wgpu::Device, name: &str) -> wgpu::BindGroupLayou
     })
 }
 
-/// A buffer holding `bytes` (vertices, indices…); None for none.
 pub fn buffer(device: &wgpu::Device, label: &str, bytes: &[u8], usage: wgpu::BufferUsages) -> Option<wgpu::Buffer> {
     (!bytes.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage }))
 }
 
-/// A uniform buffer of `size` bytes and its bind group in `bgl`.
 pub fn uniform(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, label: &str, size: usize) -> (wgpu::Buffer, wgpu::BindGroup) {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout: bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
     (buffer, group)
 }
 
-/// Lives in egui-wgpu's callback resources for the app's lifetime.
 pub struct MapGpu {
     seg_pipeline: wgpu::RenderPipeline,
     pt_pipeline: wgpu::RenderPipeline,
     fill_pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
-    /// One per data layer (by layer uid).
     layers: std::collections::HashMap<u64, LayerGpu>,
 }
 
-/// GPU data and view uniforms of one data layer.
 struct LayerGpu {
-    /// The scene's origin: the view's center comes relative to it.
     origin: [f64; 2],
-    /// One per origin the chunks were built around.
     frames: Vec<Frame>,
     segs: Vec<GpuSegs>,
     pts: Vec<GpuPts>,
@@ -330,8 +305,6 @@ impl MapGpu {
 }
 
 impl LayerGpu {
-    /// A view uniform per origin the chunks use (made or dropped as they
-    /// come and go), each with the view's center relative to it.
     fn sync_frames(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bgl: &wgpu::BindGroupLayout, view: &ViewUniform) {
         let mut origins: Vec<[f64; 2]> = Vec::new();
         for o in self.segs.iter().map(|c| c.origin).chain(self.pts.iter().map(|c| c.origin)) {
@@ -410,22 +383,15 @@ impl LayerGpu {
     }
 }
 
-/// Updates waiting for the GPU, per layer uid. Shared between frames: egui
-/// may run a UI pass twice and discard the first one's paint callbacks, so
-/// updates must stay queued until a `prepare` actually consumes them.
 pub type UpdateQueue = Arc<Mutex<Vec<(u64, Updates)>>>;
 
-/// One data layer to draw this frame.
 pub struct LayerDraw {
     pub uid: u64,
     pub view: ViewUniform,
 }
 
-/// The per-frame paint callback: layers are drawn in order (inactive ones
-/// first, dimmed; the active one last).
 pub struct MapPaint {
     pub draws: Vec<LayerDraw>,
-    /// Uids of all existing layers; GPU data of any other layer is freed.
     pub live: Vec<u64>,
     pub updates: UpdateQueue,
     pub format: wgpu::TextureFormat,
@@ -475,14 +441,11 @@ impl egui_wgpu::CallbackTrait for MapPaint {
 
 fn draw_layer(gpu: &MapGpu, layer: &LayerGpu, v: &ViewUniform, pass: &mut wgpu::RenderPass<'static>) {
     let Some(first) = layer.frames.first() else { return };
-    // Visible area around the center (with a margin for line widths), in
-    // a chunk's coordinates: its frame's center.
     let (hw, hh) = (v.viewport[0] * 0.5 * v.mpp * 1.05, v.viewport[1] * 0.5 * v.mpp * 1.05);
     let visible = |b: &[f32; 4], frame: usize| {
         let c = layer.frames.get(frame).unwrap_or(first).center;
         b[0] <= c[0] + hw && b[2] >= c[0] - hw && b[1] <= c[1] + hh && b[3] >= c[1] - hh
     };
-    // The bind group of the chunk's origin, set when it changes.
     let mut bound = usize::MAX;
     let mut bind = |frame: usize, pass: &mut wgpu::RenderPass<'static>| {
         if frame != bound {
@@ -495,7 +458,6 @@ fn draw_layer(gpu: &MapGpu, layer: &LayerGpu, v: &ViewUniform, pass: &mut wgpu::
         if v.every_layer < 0.5 && scale > crate::style::layer_max_scale(l) {
             continue;
         }
-        // Areas of this layer, then its lines on top.
         pass.set_pipeline(&gpu.fill_pipeline);
         for c in layer.segs.iter().filter(|c| visible(&c.bbox, c.frame)) {
             let (s, e) = c.fill_layers[l];
@@ -537,11 +499,8 @@ mod tests {
 
     #[test]
     fn a_chunk_built_around_another_origin_is_drawn_in_place() {
-        // The scene's origin moved 3 000 km east; a chunk built around the
-        // old one still has the view's center where it belongs, to the
-        // millimeter (the uniform shift is done in f64).
         let (old, scene) = ([-400_000.0, 4_900_000.0], [2_600_000.0, 4_900_000.0]);
-        let point_old = [3_000_123.456f64, 1.5]; // a vertex, relative to `old`
+        let point_old = [3_000_123.456f64, 1.5];
         let center_scene = [(point_old[0] + old[0] - scene[0]) as f32, (point_old[1] + old[1] - scene[1]) as f32];
         let c = center_in(center_scene, scene, old);
         assert!((c[0] as f64 - point_old[0]).abs() < 0.25 && (c[1] as f64 - point_old[1]).abs() < 1e-3, "{c:?}");

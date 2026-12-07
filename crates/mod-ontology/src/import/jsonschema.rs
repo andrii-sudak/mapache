@@ -1,27 +1,13 @@
-//! A JSON Schema in the OpenSidewalks way (draft-07, one file,
-//! `definitions`): each feature a definition whose `geometry` is a
-//! GeoJSON type and whose `properties` are a `…Fields` definition of OSM
-//! keys. Each feature becomes a class: its required keys with one value
-//! are its tags; other required keys are required; `enum`, `type`,
-//! `minimum`, `maximum` and `pattern` become constraints (enums closed,
-//! as OSW means them); `additionalProperties: false` closes the class.
-//!
-//! OSW's own keys (`_id`, `_u_id`, `_v_id`: its graph serialization) and
-//! `ext:*` are left out. OSW's numbers are bare (metres, a ratio); OSM
-//! writes `2 m` and `5%`, so lengths take metres and `incline` a ratio.
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use crate::pack::{Class, Constraint, Geometry, Need, Pack, PropertyRef, Text, ValueType, FORMAT};
 
-/// Keys measured in metres, and as a ratio.
 const METRES: &[&str] = &["width", "length", "height", "maxheight", "maxwidth", "est_width"];
 const RATIO: &[&str] = &["incline"];
 
 fn name_of(def: &str) -> String {
-    // "CurbRamp" → "Curb ramp".
     let mut out = String::new();
     for (i, ch) in def.chars().enumerate() {
         if ch.is_uppercase() && i > 0 {
@@ -41,7 +27,6 @@ fn resolve<'a>(root: &'a Value, v: &'a Value) -> &'a Value {
     }
 }
 
-/// The schema as a pack, and what wasn't taken.
 pub fn translate(text: &str, id: &str) -> Result<(Pack, Vec<String>), String> {
     let root: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
     let defs = root.get("definitions").and_then(Value::as_object).ok_or("not an OpenSidewalks-style schema: no \"definitions\"")?;
@@ -77,8 +62,6 @@ pub fn translate(text: &str, id: &str) -> Result<(Pack, Vec<String>), String> {
         };
         let mut conditions: Vec<String> = required.iter().filter_map(|k| one_value(k).map(|v| format!("{k}={v}"))).collect();
         if conditions.is_empty() {
-            // No key with one value: its required keys' lists, else the
-            // keys themselves.
             conditions = required.iter().filter_map(|k| enum_of(k).filter(|v| !v.is_empty()).map(|v| format!("{k}={}", v.join("|")))).collect();
         }
         if conditions.is_empty() {
@@ -164,8 +147,6 @@ pub fn translate(text: &str, id: &str) -> Result<(Pack, Vec<String>), String> {
 mod tests {
     use super::*;
 
-    /// Written for the test in the OpenSidewalks way (not a copy of OSW,
-    /// whose licence forbids derivatives).
     const SCHEMA: &str = r##"{
       "$id": "https://example.org/walks/1.0/schema.json",
       "definitions": {

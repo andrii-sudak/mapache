@@ -1,9 +1,3 @@
-//! The module's actions (`view3d.*`): open the 3D view, set its camera,
-//! its layers and how it draws. They only ask the app to show something
-//! (`ActionOutput::show`): without a window (the CLI) they answer with
-//! what they would set. `view3d.export` writes the 3D layers of an area
-//! as a file, with no window needed.
-
 use mapache_editor::module::{ActionContext, ActionOutput};
 use mapache_editor::ActionSpec;
 use serde_json::{json, Map, Value};
@@ -12,10 +6,7 @@ fn spec(id: &str, name: &str, desc: &str, params: &[(&str, &str, bool)]) -> Acti
     let export = id == "view3d.export";
     ActionSpec {
         access: if export { vec!["files".into()] } else { Vec::new() },
-        // With elevation it downloads.
         access_if: if export { vec![("terrain".into(), "network".into())] } else { Vec::new() },
-        // Their params are what they set: none, nothing to set. Opening it
-        // is the app's "3D view around the selection" already.
         scripts_only: matches!(id, "view3d.open" | "view3d.camera" | "view3d.layers" | "view3d.options"),
         ..ActionSpec::new(id, name, "3D view", "box", desc, params)
     }
@@ -63,7 +54,6 @@ pub fn run(id: &str, p: &Value, cx: &ActionContext) -> Result<ActionOutput, Stri
                 None => selection_middle(cx),
                 Some(a) => Some([a.lat(), a.lon()]),
             };
-            // No place and nothing selected: the app opens it at the map's middle.
             json!({ "at": at })
         }
         "view3d.camera" => {
@@ -146,7 +136,6 @@ pub fn run(id: &str, p: &Value, cx: &ActionContext) -> Result<ActionOutput, Stri
     Ok(ActionOutput::show(value))
 }
 
-/// `view3d.export`: the area's tiles made by every module on, written.
 fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
     use crate::export::{self, Format};
     let path = mapache_editor::str_param(p, "path")?;
@@ -180,12 +169,10 @@ fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
         Some(Value::Bool(true)) => Some(crate::terrain::Source::Tiles),
         Some(v) => Some(v.as_str().and_then(crate::terrain::Source::parse).ok_or("\"terrain\" is true, tiles or ign")?),
     };
-    // Elevation is of real places (ADR 0027): another map's ground is flat.
     if terrain.is_some() && !mapache_io::osm_auth::on_earth(cx.ds.and_then(|d| d.server.as_deref())) {
         return Err("the terrain is of real places, and this map's aren't: export without it".into());
     }
     let source = cx.meshes.ok_or("the 3D layers can't be reached here")?;
-    // The area's tiles, as the view makes them (full detail).
     let origin = mapache_core::LatLon::from_degrees(at[0], at[1]);
     let tile = 200.0;
     let n = (reach / tile).ceil() as i32;
@@ -198,15 +185,11 @@ fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
             jobs.extend(source(&area, &|l| layers.as_ref().is_none_or(|ls| ls.iter().any(|x| x == l))));
         }
     }
-    // On as many threads as there are cores (not one each: hundreds at
-    // the longest reach); a job that fails leaves its layer out.
     use rayon::prelude::*;
     let mut meshes: Vec<mapache_editor::module::Mesh3d> = jobs.into_par_iter().filter_map(|j| std::panic::catch_unwind(std::panic::AssertUnwindSafe(j)).ok()).flatten().collect();
-    // On the ground's elevation: its surface too (coarser the bigger).
     if let Some(source) = terrain {
         use crate::terrain::{apply, load, surface, Ground};
         let whole = mapache_editor::module::Area3d { origin, min: [-reach, -reach], max: [reach, reach], below, far: false, relief: true };
-        // Buildings and roads owned inside may reach out of the square.
         let sampler = load(&whole.bbox(200.0), source)?;
         let datum = sampler.elevation(origin).ok_or("elevation: none where the export is")?;
         let g = Ground { sampler, origin, datum };
@@ -225,7 +208,6 @@ fn export(p: &Value, cx: &ActionContext) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The middle of what is selected, if anything.
 fn selection_middle(cx: &ActionContext) -> Option<[f64; 2]> {
     let b = cx.ds?.bbox_of(cx.selection);
     (!b.is_empty()).then(|| [b.center().lat(), b.center().lon()])

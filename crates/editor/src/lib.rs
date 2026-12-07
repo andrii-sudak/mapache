@@ -1,17 +1,3 @@
-//! The editing session and the action registry.
-//!
-//! Everything a user can do is an action with a stable id and JSON
-//! parameters. The UI, the CLI and (later) scripts and remote control call
-//! the same `Editor::run`. Successful mutating calls are journaled, so a
-//! session can be replayed or turned into a script.
-//!
-//! Where things are: actions, their specs and param types (`actions`,
-//! `param_schema`), layers and the session (here), settings and config
-//! (`config`), the review before upload (`review`), conflicts
-//! (`conflict`), what agents may reach (`grants`, `Editor::run_with`) and
-//! the `Module` interface (`module`: tools, checks, inspectors, a module's
-//! own actions, 3D layers and meshes).
-
 mod actions;
 pub mod clipboard;
 pub mod module;
@@ -20,7 +6,6 @@ pub mod conflict;
 pub mod download;
 pub mod grants;
 pub use mapache_core::query;
-pub mod preset_packs;
 pub mod replace;
 pub mod review;
 pub mod tasking;
@@ -35,11 +20,10 @@ use mapache_tools::Tool;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use actions::{tag_wiki, ActionSpec, Detached, Param};
+pub use actions::{tag_wiki, tags_from_text, ActionSpec, Detached, Param};
 pub use mapache_tools::{bbox, bbox_param, bool_param, lat_lon_params, latlon, latlon_param, num_param, str_param, u64_param};
 pub use grants::Grants;
 
-/// One action invocation: what the journal stores and scripts send.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ActionCall {
     pub action: String,
@@ -53,24 +37,15 @@ impl ActionCall {
     }
 }
 
-/// One loaded data set (JOSM: `OsmDataLayer`).
 pub struct Layer {
-    /// Unique for the process; lets views tell layers apart across
-    /// closes and reopens.
     pub uid: u64,
     pub name: String,
     pub path: Option<PathBuf>,
     pub ds: DataSet,
     pub history: History,
-    /// Selected primitives, in the order they were selected.
     pub selection: Vec<Prim>,
-    /// Drawn on the map (hidden layers keep their data).
     pub visible: bool,
-    /// `history.len_done()` when last saved.
     saved_at: Option<usize>,
-    /// The queries that brought data into it (`osm.download_query`: the
-    /// text and its area), asked again by `osm.update_areas`. Not saved
-    /// with the layer.
     pub queries: Vec<(String, mapache_core::BBox)>,
 }
 
@@ -91,16 +66,11 @@ impl Layer {
         }
     }
 
-    /// The server its objects came from (see `DataSet::server`).
     pub fn server(&self) -> Option<&str> {
         self.ds.server.as_deref()
     }
 
-    /// Why this layer can't be uploaded to `target`, if it can't: its
-    /// existing objects (positive ids) must come from that same server.
     pub fn upload_blocker(&self, target: &mapache_io::osm_auth::Server) -> Option<String> {
-        // A part of an earlier upload may have gone through: until it is
-        // checked, uploading again may create objects twice.
         if let Some(u) = config::unsure_uploads().into_iter().find(|u| u.server == target.web) {
             return Some(format!(
                 "an earlier upload may have reached changeset {} on the {}, and it isn't known whether it did; check it first (Review → Check the changeset again), or new objects may be created twice",
@@ -110,8 +80,6 @@ impl Layer {
         if self.ds.upload_never {
             return Some("this layer is marked never to be uploaded (reference data, such as a task's boundary)".into());
         }
-        // Data of another world never goes there, new objects included
-        // (pasted from it, invariant U10).
         if let Some(from) = &self.ds.server
             && !mapache_io::osm_auth::same_world(from, &target.web)
         {
@@ -129,8 +97,6 @@ impl Layer {
             None => format!("this layer's data comes from a file that doesn't say its server, so it can't be uploaded to {} until checked against it", server_label(&target.web)),
         })
     }
-    /// Make the steps since `since` one, named `name` (a batch). A save
-    /// in between no longer matches a step: the layer counts as unsaved.
     pub fn squash_history(&mut self, since: usize, name: &str) -> bool {
         let squashed = self.history.squash(since, name);
         if squashed && self.saved_at.is_some_and(|s| s > since) {
@@ -139,33 +105,23 @@ impl Layer {
         squashed
     }
 
-    /// Unsaved changes since opening or the last save.
     pub fn is_dirty(&self) -> bool {
         self.saved_at != Some(self.history.len_done())
     }
-    /// Edits that closing would lose: not saved since, and not on the
-    /// server either (something still to upload). What closing a layer,
-    /// quitting and a new session ask about. A new layer with nothing
-    /// drawn, or one whose edits are all uploaded, has none.
     pub fn has_unsaved_edits(&self) -> bool {
         self.is_dirty() && self.ds.has_changes_to_upload()
     }
-    /// Treat the current state as unsaved (e.g. recovered from an
-    /// autosave).
     pub fn mark_unsaved(&mut self) {
         self.saved_at = None;
     }
 }
 
-/// A read-only reference layer (GeoJSON, KML, Shapefile) used to show
-/// context and to pick areas to download.
 pub struct ReferenceLayer {
     pub uid: u64,
     pub name: String,
     pub path: std::path::PathBuf,
     pub data: mapache_io::vector::VectorLayer,
     pub visible: bool,
-    /// The Tasking Manager task whose boundary this is.
     pub task: Option<tasking::TaskArea>,
 }
 
@@ -174,133 +130,88 @@ pub enum Event {
     LayersChanged,
     DataChanged,
     SelectionChanged,
-    /// Something the user should read (status bar / toast).
     Message(String),
-    /// An action that failed, and why: what [`Editor::run`] returned,
-    /// for callers that don't show the error themselves. The app shows
-    /// it as a warning.
     Error(String),
-    /// A module's action asks the app to show something (`ActionOutput::show`):
-    /// the action's id and what it returned.
     Show(String, serde_json::Value),
 }
 
 pub struct Editor {
-    /// The last preview's objects (allocated, never created): forgotten
-    /// at the next preview, so previews don't pile up in the data.
     preview_allocs: Option<(u64, mapache_core::AllocMark, mapache_core::AllocMark)>,
-    /// The agent whose call is running (`run_as`): its steps are marked
-    /// as its own.
     acting: Option<String>,
     layers: Vec<Layer>,
     active: Option<usize>,
     tools: Vec<Box<dyn Tool>>,
-    /// The tools in sections ([`Editor::tool_sections`]), worked out
-    /// again when the tools change (a module turned on or off).
     tool_sections: Vec<(&'static str, Vec<mapache_tools::ToolInfo>)>,
-    /// Whether an enabled module draws in 3D ([`Editor::has_3d`]).
     has_3d: bool,
-    /// Registered modules and whether each is on.
     modules: Vec<(Box<dyn module::Module>, bool)>,
     pub presets: PresetIndex,
-    /// Load the user's preset packs (config folder) with the built-in
-    /// ones: set by the app and the CLI, not by tests.
     user_presets: bool,
     events: Vec<Event>,
     journal: Vec<ActionCall>,
     references: Vec<ReferenceLayer>,
-    /// Selected reference feature: (layer index, feature index).
     ref_selection: Option<(usize, usize)>,
-    /// Last validation: issues and the (layer uid, data generation) they
-    /// describe.
     issues: Vec<mapache_validator::Issue>,
     issues_for: Option<(u64, u64)>,
-    /// Warnings and notes the user ignores (JOSM's ignore list): a kind
-    /// (`code|message`) or one issue (`code|message|ids`). Errors can't be.
     pub ignored: std::collections::BTreeSet<String>,
-    /// How many issues the last validation left out as ignored.
     pub ignored_hidden: usize,
-    /// The OSM accounts signed in, on every server, in the order added;
-    /// on each one is the default ([`Editor::account`] picks).
     pub accounts: Vec<Account>,
-    /// Where uploads go (settings.json "server"; the development server
-    /// unless it says "live").
     pub server: mapache_io::osm_auth::Server,
-    /// Where downloads come from by default ("download_server").
     pub download_server: mapache_io::osm_auth::Server,
-    /// Objects copied with data.copy, for edit.paste (any layer).
     pub clipboard: Option<clipboard::Clip>,
-    /// How the map looks: style and view filters.
     pub view: View,
-    /// Upload conflicts waiting for a decision, and the layer they're in.
     pub conflicts: Vec<conflict::Conflict>,
     conflicts_layer: Option<u64>,
-    /// Inside `edit.batch`: the layers closed so far, kept until the batch
-    /// ends (put back if it fails).
     batch_closed: Option<Vec<Layer>>,
 }
 
-/// Map style and filters. `version` grows on every change so views know
-/// when to redraw.
 #[derive(Clone, Debug, Default)]
 pub struct View {
-    /// "dark", "light" or the path of a MapCSS file.
     pub style: String,
     pub filters: mapache_core::filter::FilterSet,
     pub version: u64,
 }
 
-/// An OSM account the editor can upload with.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     pub server: String,
-    /// The user's id on the server: who it is for good (0: not known, an
-    /// account kept before ids were).
     #[serde(default)]
     pub uid: u64,
-    /// Their display name when signed in (they may change it).
     pub user: String,
+    #[serde(default)]
     pub token: String,
-    /// What the token allows (allow_write_api, allow_write_notes…), as
-    /// the server reported at sign-in.
     #[serde(default)]
     pub permissions: Vec<String>,
-    /// Its server's default account (else the first of the server's is):
-    /// marked apart so the list keeps the order they were added in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default: bool,
 }
 
-/// The default of the accounts on the server at `web`: the one marked,
-/// else the first added.
 pub fn default_account<'a>(all: &'a [Account], web: &str) -> Option<&'a Account> {
-    all.iter().filter(|a| a.server == web).nth(default_index(all, web))
+    let here = || all.iter().filter(move |a| a.server == web);
+    here().find(|a| a.default).or_else(|| here().find(|a| a.signed_in())).or_else(|| here().next())
 }
 
-/// Where the default is among the accounts on the server at `web`, in
-/// the order they were added (0 when none is marked).
-pub fn default_index(all: &[Account], web: &str) -> usize {
-    all.iter().filter(|a| a.server == web).position(|a| a.default).unwrap_or(0)
+pub fn default_index(all: &[Account], web: &str) -> Option<usize> {
+    let d = default_account(all, web)?;
+    all.iter().filter(|a| a.server == web && a.signed_in()).position(|a| a.same_as(d))
 }
 
 impl Account {
-    /// The account a token is on `server`: who (asked of the server, which
-    /// also checks the token works) and what it may do.
     pub fn from_token(server: &mapache_io::osm_auth::Server, token: String) -> Result<Account, String> {
         let (uid, user) = mapache_io::osm_auth::user_details(server, &token)?;
         let permissions = mapache_io::osm_auth::permissions(server, &token).unwrap_or_default();
         Ok(Account { server: server.web.clone(), uid, user, token, permissions, default: false })
     }
 
-    /// Whether `other` is the same account (same server and person).
     pub fn same_as(&self, other: &Account) -> bool {
         self.server == other.server && self.is(other.uid, &other.user)
     }
 
-    /// Whether `uid`/`user` (a changeset's, a note's) is this account:
-    /// by id when both are known, else by name.
     pub fn is(&self, uid: u64, user: &str) -> bool {
-        if self.uid != 0 && uid != 0 { self.uid == uid } else { self.user == user }
+        if self.uid != 0 && uid != 0 { self.uid == uid } else { self.user.to_lowercase() == user.to_lowercase() }
+    }
+
+    pub fn signed_in(&self) -> bool {
+        !self.token.is_empty()
     }
 
     pub fn can(&self, permission: &str) -> bool {
@@ -314,7 +225,6 @@ impl Account {
     }
 }
 
-/// [`Editor::tool_sections`] for these tools and modules.
 fn sections_of(tools: &[Box<dyn Tool>], modules: &[(Box<dyn module::Module>, bool)]) -> Vec<(&'static str, Vec<mapache_tools::ToolInfo>)> {
     use mapache_tools::Category;
     let by_module: Vec<(&'static str, Vec<&'static str>)> = modules
@@ -334,29 +244,24 @@ fn sections_of(tools: &[Box<dyn Tool>], modules: &[(Box<dyn module::Module>, boo
 }
 
 impl Editor {
-    /// The account to reach the configured server with: of those signed
-    /// in there, the one `name` names (display name or id), else the
-    /// default ([`default_account`]). A name that isn't signed in is an
-    /// error, never another account.
     pub fn account(&self, name: Option<&str>) -> Result<Account, String> {
-        let mut here = self.accounts.iter().filter(|a| a.server == self.server.web);
+        let mut here = self.accounts.iter().filter(|a| a.server == self.server.web && a.signed_in());
         match name.map(str::trim).filter(|n| !n.is_empty()) {
-            None => default_account(&self.accounts, &self.server.web).cloned().ok_or_else(|| "sign in to OpenStreetMap first".into()),
-            Some(n) => here.find(|a| a.user == n || a.uid.to_string() == n).cloned().ok_or_else(|| format!("no account \"{n}\" signed in on the {}", self.server.name)),
+            None => match default_account(&self.accounts, &self.server.web) {
+                None => Err("sign in to OpenStreetMap first".into()),
+                Some(a) if !a.signed_in() => Err(format!("sign in as {} first (Settings → Services)", a.user)),
+                Some(a) => Ok(a.clone()),
+            },
+            Some(n) => here.find(|a| a.is(0, n) || a.uid.to_string() == n).cloned().ok_or_else(|| format!("no account \"{n}\" signed in on the {}", self.server.name)),
         }
     }
 
-    /// [`Editor::account`] by an action's `"account"` param (a name or an
-    /// id).
     pub fn account_param(&self, p: &serde_json::Value) -> Result<Account, String> {
         let name = p.get("account").filter(|v| !v.is_null()).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
         self.account(name.as_deref())
     }
 }
 
-/// Validation errors that block uploading `changes`: those about the
-/// objects sent (an upload of the selection isn't held back by errors
-/// elsewhere).
 pub fn upload_errors(ds: &DataSet, changes: &mapache_core::Changes) -> usize {
     let sent: std::collections::HashSet<Prim> = changes.created.iter().chain(&changes.modified).chain(&changes.deleted).copied().collect();
     mapache_validator::validate(ds, mapache_validator::Scope::Changes)
@@ -365,16 +270,11 @@ pub fn upload_errors(ds: &DataSet, changes: &mapache_core::Changes) -> usize {
         .count()
 }
 
-/// Objects as a GeoJSON FeatureCollection, a closed way a polygon when
-/// its tags make it an area (as the presets decide).
 pub fn geojson(ds: &DataSet, prims: &[Prim]) -> serde_json::Value {
     let is_area = |ds: &DataSet, w: mapache_core::WayIdx| mapache_presets::geometry_of(ds, Prim::Way(w)) == mapache_presets::Geometry::Area;
     mapache_io::geojson::features(ds, prims, &is_area)
 }
 
-/// A name for the layer of a download of `area`: the named place
-/// (neighbourhood, suburb, town…) closest to its middle, else the suburb
-/// or city its addresses name most, else its coordinates.
 pub fn download_name(ds: &DataSet, area: &mapache_core::BBox) -> String {
     let flat = mapache_core::geodesy::Flat::new(area.center());
     const PLACES: &[&str] = &["neighbourhood", "quarter", "suburb", "hamlet", "village", "town", "city"];
@@ -406,19 +306,10 @@ pub fn download_name(ds: &DataSet, area: &mapache_core::BBox) -> String {
     format!("Download {:.4}, {:.4}", area.center().lat(), area.center().lon())
 }
 
-/// How an issue is remembered when ignored: its kind (check and message),
-/// or that and the objects it is about (`all` false), by their OSM ids so
-/// it holds across sessions.
-/// What a merge would do besides adding tags ([`Editor::merge_report`]):
-/// nothing here, it is made without asking.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct MergeReport {
-    /// Keys both have with other values: (key, the target's, the source's).
     pub collisions: Vec<(String, String, String)>,
-    /// The target's feature type, before and after.
     pub kind: Option<(String, String)>,
-    /// Issues the merge would bring: message and detail (the validator's
-    /// words, to translate).
     pub issues: Vec<(String, String)>,
 }
 
@@ -429,31 +320,63 @@ impl MergeReport {
 }
 
 pub fn issue_key(ds: &DataSet, issue: &mapache_validator::Issue, all: bool) -> String {
-    let kind = format!("{}|{}", issue.code, issue.message);
+    let kind = format!("{}|{}", issue_head(issue), issue.message);
     if all {
         return kind;
     }
+    format!("{kind}|{}", issue_ids(ds, issue))
+}
+
+fn issue_head(issue: &mapache_validator::Issue) -> String {
+    match &issue.source {
+        Some(s) => format!("{}@{}/{}", issue.code, s.pack, s.rule),
+        None => issue.code.to_string(),
+    }
+}
+
+fn issue_ids(ds: &DataSet, issue: &mapache_validator::Issue) -> String {
     let mut ids: Vec<String> = ds.id_strings(issue.prims.iter().copied());
     ids.sort();
-    format!("{kind}|{}", ids.join(","))
+    ids.join(",")
+}
+
+pub fn is_ignored(ds: &DataSet, ignored: &std::collections::BTreeSet<String>, issue: &mapache_validator::Issue) -> bool {
+    if ignored.is_empty() {
+        return false;
+    }
+    if issue.source.is_none() {
+        return ignored.contains(&issue_key(ds, issue, true)) || ignored.contains(&issue_key(ds, issue, false));
+    }
+    let head = format!("{}|", issue_head(issue));
+    let ids = std::cell::OnceCell::new();
+    ignored.range(head.clone()..).take_while(|k| k.starts_with(&head)).any(|k| match ignored_parts(k).1 {
+        None => true,
+        Some(these) => these == ids.get_or_init(|| issue_ids(ds, issue)).as_str(),
+    })
+}
+
+pub fn ignored_parts(key: &str) -> (&str, Option<&str>) {
+    let rest = key.split_once('|').map_or(key, |(_, r)| r);
+    let is_id = |s: &str| s.len() > 1 && matches!(s.as_bytes()[0], b'n' | b'w' | b'r') && s[1..].trim_start_matches('-').parse::<u64>().is_ok();
+    match rest.rsplit_once('|') {
+        Some((title, ids)) if ids.split(',').all(is_id) => (title, Some(ids)),
+        _ => (rest, None),
+    }
 }
 
 pub use mapache_core::text::{trn, trnf};
 
-/// "openstreetmap.org", "the OSM development server"… for messages.
 pub fn server_label(web: &str) -> String {
     if web == mapache_io::osm_auth::Server::live().web {
         "openstreetmap.org".into()
     } else if web == mapache_io::osm_auth::Server::dev().web {
         "the OSM development server".into()
     } else {
-        // A server a module adds: its name; any other, its address.
         let s = mapache_io::osm_auth::Server::by_web(web);
         if s.name != s.web { s.name } else { web.trim_start_matches("https://").to_string() }
     }
 }
 
-/// A server by its web URL.
 pub fn server_by_web(web: &str) -> mapache_io::osm_auth::Server {
     mapache_io::osm_auth::Server::by_web(web)
 }
@@ -466,14 +389,22 @@ impl Default for Editor {
 
 impl Editor {
     pub fn new() -> Self {
+        Self::with_presets(PresetIndex::new(mapache_packs::manage::bundled_presets("en")), false)
+    }
+
+    pub fn for_user(lang: &str) -> Self {
+        let mut ed = Self::with_presets(PresetIndex::default(), true);
+        ed.presets.lang = lang.to_string();
+        ed.rebuild_presets();
+        ed
+    }
+
+    fn with_presets(presets: PresetIndex, user_presets: bool) -> Self {
         let settings = crate::config::Settings::load();
         mapache_io::overpass::set_endpoint(&settings.overpass);
         mapache_io::overpass::set_fallback(!settings.overpass_no_fallback);
-        // Places from the server in use (until modules add theirs:
-        // `use_server` again then).
         mapache_io::geocode::set_endpoint(settings.server().nominatim());
         mapache_io::osm_auth::set_in_use(&settings.server());
-        // A rule's `inside("FR")` only on a map of real places (ADR 0027).
         mapache_mapcss::matching::set_real_places(mapache_io::osm_auth::on_earth);
         Editor {
             preview_allocs: None,
@@ -484,8 +415,8 @@ impl Editor {
             tool_sections: sections_of(&mapache_tools::builtin(), &[]),
             has_3d: false,
             modules: Vec::new(),
-            presets: PresetIndex::builtin(),
-            user_presets: false,
+            presets,
+            user_presets,
             events: Vec::new(),
             journal: Vec::new(),
             references: Vec::new(),
@@ -505,8 +436,6 @@ impl Editor {
         }
     }
 
-    // ---------- layers ----------
-
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
@@ -522,11 +451,6 @@ impl Editor {
     pub fn layer_mut(&mut self) -> Option<&mut Layer> {
         self.active.map(|i| &mut self.layers[i])
     }
-    /// Run `f` with the layer `uid` as the active one, then the one
-    /// active before again: for results of background work asked for on
-    /// that layer (an update, conflicts, members), which must not land in
-    /// whichever layer is active when they arrive. None (and `f` not run)
-    /// when that layer is closed.
     pub fn with_layer<R>(&mut self, uid: u64, f: impl FnOnce(&mut Editor) -> R) -> Option<R> {
         let i = self.layers.iter().position(|l| l.uid == uid)?;
         let before = self.layer().map(|l| l.uid);
@@ -555,15 +479,11 @@ impl Editor {
     pub fn reference_selection(&self) -> Option<(usize, usize)> {
         self.ref_selection
     }
-    /// The selected reference feature, if any.
     pub fn selected_feature(&self) -> Option<&mapache_io::vector::Feature> {
         let (l, f) = self.ref_selection?;
         self.references.get(l)?.data.features.get(f)
     }
 
-    // ---------- modules ----------
-
-    /// Make a module available (on unless `enabled` is false).
     pub fn add_module(&mut self, m: Box<dyn module::Module>, enabled: bool) {
         self.modules.push((m, enabled));
         self.rebuild_modules();
@@ -580,8 +500,6 @@ impl Editor {
         Ok(())
     }
 
-    /// The 3D view's layers from the modules on, each once: a module's
-    /// own before another's fallback (ADR 0015).
     pub fn layers_3d(&self) -> Vec<module::Layer3d> {
         let mut out: Vec<module::Layer3d> = Vec::new();
         for l in self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.layers_3d()) {
@@ -594,9 +512,6 @@ impl Editor {
         out
     }
 
-    /// The jobs that make the active layer's meshes in `area`, for the 3D
-    /// layers `on` says: each layer asked of the module that gives it
-    /// (`layers_3d`), the data copied now.
     pub fn mesh_jobs(&self, area: &module::Area3d, on: impl Fn(&str) -> bool) -> Vec<module::MeshJob> {
         let Some(l) = self.layer() else { return Vec::new() };
         let chosen = self.layers_3d();
@@ -613,19 +528,13 @@ impl Editor {
             .collect()
     }
 
-    /// The enabled module that has this action of its own.
     fn module_with_action(&self, id: &str) -> Option<usize> {
         self.modules.iter().position(|(m, on)| *on && m.actions().iter().any(|s| s.id == id))
     }
 
-    /// Tools and checks follow the enabled modules.
     fn rebuild_modules(&mut self) {
-        // The servers of the modules on, in the table; those of the ones
-        // off, out of it (ADR 0027).
         for (m, on) in &self.modules {
             let servers = m.servers();
-            // Their sites known on or off: a link from one while it is off
-            // says so (it isn't openstreetmap.org's).
             mapache_io::osm_auth::set_sites(m.info().id, m.info().name, servers.iter().flat_map(|s| s.sites.clone()).collect());
             mapache_io::osm_auth::set_servers(m.info().id, if *on { servers } else { Vec::new() });
         }
@@ -634,6 +543,7 @@ impl Editor {
         let mut catalog = Vec::new();
         let mut quiet = Vec::new();
         for (m, on) in &self.modules {
+            m.set_on(*on);
             if *on {
                 self.tools.extend(m.tools());
                 checks.extend(m.checks());
@@ -648,25 +558,18 @@ impl Editor {
         self.issues_for = None;
     }
 
-    /// The checks of each module on, by module (name, codes and titles):
-    /// those with none left out.
     pub fn module_checks(&self) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
         self.modules.iter().filter(|(_, on)| *on).map(|(m, _)| (m.info().name, m.check_catalog())).filter(|(_, c)| !c.is_empty()).collect()
     }
 
-    /// The keys of the servers module `id` adds (on or off).
     pub fn module_server_keys(&self, id: &str) -> Vec<String> {
         self.modules.iter().filter(|(m, _)| m.info().id == id).flat_map(|(m, _)| m.servers()).map(|s| s.key).collect()
     }
 
-    /// Whether module `id` works with real places only.
     pub fn module_earth_only(&self, id: &str) -> bool {
         self.modules.iter().any(|(m, _)| m.info().id == id && m.earth_only())
     }
 
-    /// The background maps the modules on add, each with the world it is
-    /// a map of: that of the module's servers (ADR 0028), else
-    /// OpenStreetMap's.
     pub fn module_imagery(&self) -> Vec<(module::Imagery, String)> {
         self.modules
             .iter()
@@ -678,9 +581,6 @@ impl Editor {
             .collect()
     }
 
-    /// Use the server the settings say for downloads, uploads and place
-    /// searches. Again whenever the table may have changed (modules
-    /// registered, turned on or off) or the setting did.
     pub fn use_server(&mut self, settings: &config::Settings) {
         self.server = settings.server();
         self.download_server = settings.download_server();
@@ -688,21 +588,16 @@ impl Editor {
         mapache_io::osm_auth::set_in_use(&self.server);
     }
 
-    /// Whether the active layer's data (else the server in use's) is of
-    /// real places: services of the real world are off where it isn't
-    /// (ADR 0027).
     pub fn on_earth(&self) -> bool {
         mapache_io::osm_auth::on_earth(self.layer().and_then(|l| l.server()))
     }
 
-    /// Panels the enabled modules have for the selection.
     pub fn inspectors(&self) -> Vec<module::Inspector> {
         let Some(l) = self.layer() else { return Vec::new() };
         if l.selection.is_empty() {
             return Vec::new();
         }
         let mut list: Vec<module::Inspector> = self.modules.iter().filter(|(_, on)| *on).filter_map(|(m, _)| m.inspect(&l.ds, &l.selection)).collect();
-        // Those asking to go first, then the rest, each in modules' order.
         list.sort_by_key(|i| !i.first);
         list
     }
@@ -710,25 +605,16 @@ impl Editor {
     pub fn tools(&self) -> &[Box<dyn Tool>] {
         &self.tools
     }
-    /// The tools in sections, as the Tools menu, the tool column and the
-    /// radial menu show them: the built-in ones by category (Edit,
-    /// Transform, Geometry, Topology, Relations), then each enabled
-    /// module's under its name; the section's title (English) and its
-    /// tools. Panel tools are left out, and so are empty sections.
     pub fn tool_sections(&self) -> &[(&'static str, Vec<mapache_tools::ToolInfo>)] {
         &self.tool_sections
     }
 
-    /// Whether an enabled module draws in 3D (3D view, Buildings): without
-    /// one the 3D view has nothing to show.
     pub fn has_3d(&self) -> bool {
         self.has_3d
     }
     pub fn tool(&self, id: &str) -> Option<&dyn Tool> {
         self.tools.iter().find(|t| t.info().id == id).map(|t| t.as_ref())
     }
-
-    // ---------- selection ----------
 
     pub fn selection(&self) -> &[Prim] {
         self.layer().map_or(&[], |l| l.selection.as_slice())
@@ -742,11 +628,7 @@ impl Editor {
         }
     }
 
-    // ---------- commands ----------
-
-    /// Apply a command to the active layer as one undo step.
     pub fn commit(&mut self, cmd: Command, select: Option<Vec<Prim>>) -> bool {
-        // A preview's command committed: its objects stay.
         self.preview_allocs = None;
         let by = self.acting.clone();
         let Some(l) = self.layer_mut() else { return false };
@@ -769,56 +651,48 @@ impl Editor {
         l.selection.retain(|&p| ds.is_live(p));
     }
 
-    /// Preset names, fields and options in `lang` ("en", "es").
     pub fn set_language(&mut self, lang: &str) {
-        self.presets.lang = lang.to_string();
-        self.rebuild_presets();
+        if self.presets.lang != lang {
+            self.presets.lang = lang.to_string();
+            self.rebuild_presets();
+        }
+        mapache_packs::manage::set_language(lang);
         for (m, _) in &self.modules {
             m.set_language(lang);
         }
         self.emit(Event::DataChanged);
     }
 
-    /// The user's settings that the session's parts read: the checks
-    /// turned off, and every module's own (on or off: turned on later,
-    /// it already has them). At start, and when they change.
     pub fn apply_settings(&mut self, s: &config::Settings) {
-        mapache_validator::set_disabled(s.disabled_checks.clone());
         for (m, _) in &self.modules {
             m.apply_settings(s);
         }
     }
 
-    /// From now on, the user's preset packs (JOSM XML or Mapache JSON in
-    /// the config folder) come with the built-in ones.
     pub fn load_user_presets(&mut self) {
         self.user_presets = true;
         self.rebuild_presets();
     }
 
-    /// The built-in packs (and the user's) in the current language, with
-    /// the ones turned off, off.
-    fn rebuild_presets(&mut self) {
-        let lang = if self.presets.lang.is_empty() { "en".to_string() } else { self.presets.lang.clone() };
-        self.presets = PresetIndex::builtin_in(&lang);
+    pub fn packs_changed(&mut self) {
         if self.user_presets {
-            for p in preset_packs::load(&lang) {
-                self.presets.add_pack(p);
-            }
-            for id in preset_packs::off() {
-                self.presets.set_enabled(&id, false);
-            }
+            self.rebuild_presets();
         }
     }
 
-    /// Compute what a tool would do without applying it (for previews).
-    /// The returned command can later be passed to `commit`.
+    fn rebuild_presets(&mut self) {
+        let lang = if self.presets.lang.is_empty() { "en".to_string() } else { self.presets.lang.clone() };
+        let packs = if self.user_presets { mapache_packs::manage::enabled_presets(&lang) } else { mapache_packs::manage::bundled_presets(&lang) };
+        self.presets = PresetIndex::new(packs);
+        self.presets.lang = lang;
+        mapache_validator::use_presets(&self.presets);
+        mapache_validator::packs::register();
+    }
 
     pub fn preview_tool(&mut self, id: &str, params: &Value) -> Result<(Command, Option<Vec<Prim>>), String> {
         let ti = self.tools.iter().position(|t| t.info().id == id).ok_or("unknown tool")?;
         mapache_tools::check_params(&self.tools[ti].info(), params)?;
         let l = self.active.ok_or("no data open")?;
-        // The previous preview's new objects go (unless used since).
         if let Some((uid, from, to)) = self.preview_allocs.take() {
             if let Some(layer) = self.layers.iter_mut().find(|x| x.uid == uid) {
                 layer.ds.forget_allocs(&from, &to);
@@ -833,21 +707,15 @@ impl Editor {
         Ok((out.command, out.select))
     }
 
-    // ---------- events & journal ----------
-
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
     }
     pub fn journal(&self) -> &[ActionCall] {
         &self.journal
     }
-    /// Journal an action the UI carried out itself (e.g. a download run on
-    /// a background thread), so exported sessions replay it.
     pub fn record(&mut self, call: ActionCall) {
         self.journal.push(call);
     }
-    /// Take the active layer back to `done` applied steps, leaving
-    /// nothing to redo (an agent's change the user hasn't allowed yet).
     pub fn take_back_to(&mut self, done: usize) {
         if let Some(l) = self.layer_mut() {
             l.history.go_to(&mut l.ds, done);
@@ -862,10 +730,6 @@ impl Editor {
         self.events.push(e);
     }
 
-    // ---------- validation ----------
-
-    /// Issues of the last validation, if it still describes the active
-    /// layer's data.
     pub fn issues(&self) -> &[mapache_validator::Issue] {
         match (self.layer(), self.issues_for) {
             (Some(l), Some((uid, _))) if l.uid == uid => &self.issues,
@@ -873,17 +737,10 @@ impl Editor {
         }
     }
 
-    /// The checks changed (rules, what is on): validate again.
     pub fn invalidate_issues(&mut self) {
         self.issues_for = None;
     }
 
-    /// What merging `source` into `target` (`edit.merge_into`) would do
-    /// besides adding tags: the keys whose value changes, the target's
-    /// feature type changing, and the issues the active checks would find
-    /// on the target and its relations that they don't now (the merge is
-    /// made on the data, checked, and taken back: the place around counts,
-    /// a building now crossing a road). Ignored issues stay out.
     pub fn merge_report(&mut self, source: Prim, target: Prim) -> Result<MergeReport, String> {
         let l = self.active.ok_or("no data open")?;
         let ds = &mut self.layers[l].ds;
@@ -897,7 +754,7 @@ impl Editor {
             v.dedup();
             v
         };
-        let ignored = |ds: &DataSet, i: &mapache_validator::Issue| self.ignored.contains(&issue_key(ds, i, true)) || self.ignored.contains(&issue_key(ds, i, false));
+        let ignored = |ds: &DataSet, i: &mapache_validator::Issue| is_ignored(ds, &self.ignored, i);
         let before_kind = kind(ds);
         let had: std::collections::BTreeSet<String> = mapache_validator::validate_objects(ds, &around(ds, source)).iter().map(|i| issue_key(ds, i, false)).collect();
         let undo = ds.apply_all(cmd.edits);
@@ -909,7 +766,6 @@ impl Editor {
             .collect();
         ds.apply_all(undo);
         issues.dedup();
-        // From nothing to a type is what merging into an untagged outline is for.
         let kind = match (before_kind, after_kind) {
             (Some(a), Some(b)) if a != b && !ds.tags(target).is_empty() => Some((a, b)),
             _ => None,
@@ -917,7 +773,6 @@ impl Editor {
         Ok(MergeReport { collisions, kind, issues })
     }
 
-    /// True when the active layer changed since the last validation.
     pub fn issues_stale(&self) -> bool {
         match self.layer() {
             Some(l) => self.issues_for != Some((l.uid, l.ds.generation())),
@@ -925,13 +780,12 @@ impl Editor {
         }
     }
 
-    /// Validate the active layer's pending changes and keep the result.
     pub fn validate(&mut self, scope: mapache_validator::Scope) -> &[mapache_validator::Issue] {
         let (issues, hidden, key) = match self.layer() {
             Some(l) => {
                 let mut found = mapache_validator::validate(&l.ds, scope);
                 let before = found.len();
-                found.retain(|i| i.severity == mapache_validator::Severity::Error || !(self.ignored.contains(&issue_key(&l.ds, i, true)) || self.ignored.contains(&issue_key(&l.ds, i, false))));
+                found.retain(|i| i.severity == mapache_validator::Severity::Error || !is_ignored(&l.ds, &self.ignored, i));
                 let hidden = before - found.len();
                 (found, hidden, Some((l.uid, l.ds.generation())))
             }
@@ -943,16 +797,7 @@ impl Editor {
         &self.issues
     }
 
-    // ---------- upload ----------
-
-    /// Apply a finished upload to the active layer: real ids and versions,
-    /// nothing pending. The undo history is cleared, since undoing would
-    /// now mean new edits to uploaded data.
-    /// An upload that stopped halfway passes what went through: that much
-    /// is applied the same way, and the rest stays pending.
     pub fn finish_upload(&mut self, changesets: &[u64], results: &[mapache_core::UploadResult]) {
-        // Nothing went through (a part whose fate isn't known): the data
-        // and its history stay as they are.
         if results.is_empty() {
             return;
         }
@@ -974,13 +819,8 @@ impl Editor {
         self.emit(Event::Message(msg));
     }
 
-    // ---------- conflicts ----------
-
-    /// The server API and the objects to check after a refused upload:
-    /// everything modified or deleted locally that exists on the server.
     pub fn conflict_query(&self) -> Option<(String, Vec<(mapache_core::OsmType, i64, u32)>)> {
         let l = self.layer()?;
-        // Where its objects came from, else where uploads go.
         let api = l.ds.server.as_deref().map(server_by_web).unwrap_or_else(|| self.server.clone()).api();
         let c = l.ds.changes();
         let objs = c
@@ -994,9 +834,6 @@ impl Editor {
         Some((api, objs))
     }
 
-    /// Merge what the server returned. Objects changed on one side only are
-    /// merged right away (one undo step); real clashes wait in
-    /// `conflicts`. Returns (merged automatically, waiting).
     pub fn load_conflicts(&mut self, fetched: mapache_io::conflicts::Fetched) -> (usize, usize) {
         let Some(l) = self.layer_mut() else { return (0, 0) };
         let uid = l.uid;
@@ -1010,10 +847,6 @@ impl Editor {
         (n, self.conflicts.len())
     }
 
-    /// Apply finished resolutions as one undoable step that also rebases
-    /// each object on the server's version: undoing it puts back the
-    /// version the local content was based on, so a later upload meets
-    /// the conflict again instead of overwriting the server's change.
     fn apply_resolutions(&mut self, done: Vec<conflict::Conflict>) {
         if done.is_empty() {
             return;
@@ -1028,8 +861,6 @@ impl Editor {
                 gone.push(c.prim);
             }
             let (edits, ours_left) = conflict::edits_for(&mut l.ds, c.prim, &target, &c.theirs);
-            // The flags once resolved: deleted or not as the edits say,
-            // modified only if something of ours is left to upload.
             let base = edits.iter().rev().find_map(|e| match e {
                 Edit::Flags { prim, flags } if *prim == c.prim => Some(*flags),
                 _ => None,
@@ -1042,9 +873,6 @@ impl Editor {
             cmd.push(Edit::Flags { prim: c.prim, flags });
         }
         self.commit(cmd, None);
-        // What is deleted now goes from the local ways and relations that
-        // still hold it (worked out on the merged state, so a parent merged
-        // above keeps its merge), in the same undo step.
         let by = self.acting.clone();
         if let Some(l) = self.layer_mut().filter(|_| !gone.is_empty()) {
             let mut out = mapache_core::Command::new("Merge server changes");
@@ -1056,7 +884,6 @@ impl Editor {
         self.issues_for = None;
     }
 
-    /// Apply the conflicts that have every clash decided.
     pub fn apply_conflicts(&mut self) -> usize {
         if self.layer().map(|l| l.uid) != self.conflicts_layer {
             self.conflicts.clear();
@@ -1069,8 +896,6 @@ impl Editor {
         self.emit(Event::DataChanged);
         n
     }
-
-    // ---------- ids ----------
 
     pub fn osm_id(&self, p: Prim) -> Option<OsmId> {
         self.layer().map(|l| l.ds.osm_id(p))
@@ -1091,11 +916,38 @@ mod tests {
     }
 
     #[test]
+    fn ignore_keys_read_back() {
+        assert_eq!(ignored_parts("crossing_ways|Buildings overlap"), ("Buildings overlap", None));
+        assert_eq!(ignored_parts("fixme|Marked fixme|w-5,n12"), ("Marked fixme", Some("w-5,n12")));
+        assert_eq!(ignored_parts("rule|a|b"), ("a|b", None));
+        assert_eq!(ignored_parts("rule|a|b|w3"), ("a|b", Some("w3")));
+        assert_eq!(ignored_parts("onto_required@city/street/name|City: name missing|w3"), ("City: name missing", Some("w3")));
+    }
+
+    #[test]
+    fn a_packs_issue_stays_ignored_whatever_its_message() {
+        use mapache_validator::{issue, Severity};
+        let ds = data(r#"<osm><way id="3" version="1"/><way id="4" version="1"/></osm>"#);
+        let w = |id| ds.find(OsmId { kind: mapache_core::OsmType::Way, id }).unwrap();
+        let found = |message: &str, on: i64| issue(Severity::Warning, "onto_required", message, String::new(), vec![w(on)], None).from_rule("city", "street/name");
+        let mut ignored = std::collections::BTreeSet::new();
+        ignored.insert(issue_key(&ds, &found("City: name missing", 3), false));
+        assert_eq!(ignored.first().unwrap(), "onto_required@city/street/name|City: name missing|w3");
+        assert!(is_ignored(&ds, &ignored, &found("Ciudad: falta name", 3)));
+        assert!(!is_ignored(&ds, &ignored, &found("City: name missing", 4)));
+        assert!(!is_ignored(&ds, &ignored, &found("City: name missing", 3).from_rule("city", "street/ref")));
+        ignored.insert(issue_key(&ds, &found("City: name missing", 3), true));
+        assert!(is_ignored(&ds, &ignored, &found("Ciudad: falta name", 4)));
+        let plain = |message: &str| issue(Severity::Warning, "fixme", message, String::new(), vec![w(3)], None);
+        ignored.insert(issue_key(&ds, &plain("Marked fixme"), true));
+        assert!(is_ignored(&ds, &ignored, &plain("Marked fixme")) && !is_ignored(&ds, &ignored, &plain("Other")));
+    }
+
+    #[test]
     fn background_results_go_to_the_layer_they_were_asked_for() {
         let mut ed = Editor::new();
         ed.add_layer(Layer::new("asked", data(r#"<osm><node id="1" version="1" lat="1" lon="1"/></osm>"#), None));
         let asked = ed.layer().unwrap().uid;
-        // The user went on to another layer meanwhile.
         ed.add_layer(Layer::new("other", data(r#"<osm><node id="1" version="3" lat="2" lon="2"/></osm>"#), None));
         let other = ed.layer().unwrap().uid;
         let fresh = data(r#"<osm><node id="1" version="2" lat="1" lon="1"><tag k="name" v="New"/></node></osm>"#);
@@ -1107,11 +959,9 @@ mod tests {
         assert_eq!(name(&ed, asked).as_deref(), Some("New"));
         assert_eq!(name(&ed, other), None);
         assert_eq!(ed.layer().unwrap().uid, other);
-        // Its layer closed: nothing is applied anywhere.
         assert!(ed.with_layer(u64::MAX, |_| unreachable!()).is_none());
     }
 
-    /// A module with a panel, `first` or not.
     struct Panel(&'static str, bool);
     impl module::Module for Panel {
         fn info(&self) -> module::ModuleInfo {

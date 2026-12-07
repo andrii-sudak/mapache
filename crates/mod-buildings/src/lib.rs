@@ -1,20 +1,3 @@
-//! Buildings module (opt-in): a selected building, or several, as a form
-//! of its 3D tags (Simple 3D Buildings: levels, height, roof shape and
-//! size, where it starts for a part, colours, materials) and its parts;
-//! checks for those tags (numbers that aren't, parts outside any
-//! building, a height that doesn't fit the levels…). Editing several
-//! buildings at once copies a value to all of them.
-//!
-//! The editor doesn't know about it: the app registers it as a module,
-//! off until the user turns it on (Settings → Modules).
-//!
-//! Where things are: parts in their building or a `type=building`
-//! relation and the part tools (`parts`), drawing tools (`draw`), tag
-//! values (`values`), checks (`checks`), the 3D model as solids of
-//! triangles (`model`), which is the 3D view's buildings layer
-//! (`Module::meshes`). The app draws its side view and fields
-//! (`building_ui.rs`).
-
 pub mod checks;
 pub mod draw;
 pub mod model;
@@ -29,7 +12,6 @@ use mapache_editor::module::{BuildingField, BuildingForm, Inspector, Item, List,
 
 pub struct Buildings;
 
-/// The tags the form edits, in its order.
 pub const FIELDS: &[&str] = &[
     "building:levels",
     "height",
@@ -48,13 +30,9 @@ pub const FIELDS: &[&str] = &[
     "building:levels:underground",
 ];
 
-/// Whole numbers of levels.
 pub const LEVEL_KEYS: &[&str] = &["building:levels", "roof:levels", "building:min_level", "building:levels:underground"];
-/// Meters.
 pub const HEIGHT_KEYS: &[&str] = &["height", "min_height", "roof:height"];
 
-/// Roof shapes drawn (roof:shape=*: Simple 3D Buildings and the values
-/// documented for the key), in the picker's order.
 pub const ROOF_SHAPES: &[&str] = &[
     "flat",
     "skillion",
@@ -80,10 +58,7 @@ pub const ROOF_SHAPES: &[&str] = &[
     "concave",
 ];
 
-/// The picker's groups: a name and how many shapes of `ROOF_SHAPES`, in
-/// order, it holds.
 pub const ROOF_GROUPS: &[(&str, usize)] = &[("Common", 5), ("Gables and hips", 10), ("Several slopes", 2), ("Curved and pointed", 5)];
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -91,8 +66,6 @@ pub enum Kind {
     Part,
 }
 
-/// A building (building=*) or a building part (building:part=*): a
-/// closed way or a multipolygon.
 pub fn kind(ds: &DataSet, p: Prim) -> Option<Kind> {
     if !ds.is_live(p) {
         return None;
@@ -115,18 +88,10 @@ pub fn kind(ds: &DataSet, p: Prim) -> Option<Kind> {
     }
 }
 
-/// A value in meters as height=* takes it (feet and inches too):
-/// [`mapache_core::measure::metres`].
 pub use mapache_core::measure::metres as meters;
 
-
-/// Levels and heights as tags say them, shared with the 3D view
-/// (`core::building`).
 pub use mapache_core::building::{estimate, height as height_of, levels as whole, LEVEL_HEIGHT};
 
-// ---- geometry: which parts are in which building
-
-/// A way's outline: its nodes' places (those not downloaded left out).
 fn outline(ds: &DataSet, w: WayIdx) -> Vec<LatLon> {
     ds.placed(&ds.way(w).nodes)
 }
@@ -135,11 +100,8 @@ fn bbox(pts: &[LatLon]) -> BBox {
     BBox::around(pts.iter().copied())
 }
 
-/// Ray casting in degrees (fine at building scale).
 pub(crate) use mapache_core::geo::ring_contains as inside;
 
-/// A building's outer rings (a way's, a multipolygon's outers) and its
-/// courtyards, as points.
 pub(crate) fn rings_of(ds: &DataSet, b: Prim) -> (Vec<Vec<LatLon>>, Vec<Vec<LatLon>>) {
     let pts = |r: &[mapache_core::NodeIdx]| ds.placed(r);
     match b {
@@ -152,18 +114,14 @@ pub(crate) fn rings_of(ds: &DataSet, b: Prim) -> (Vec<Vec<LatLon>>, Vec<Vec<LatL
     }
 }
 
-/// Whether a point is inside a building (an outer ring, not a courtyard).
 pub(crate) use mapache_core::multipolygon::area_contains as inside_building;
 
-/// A building's footprint, in square degrees (to find the smallest).
 fn area_of(ds: &DataSet, b: Prim) -> f64 {
     let a = |r: &Vec<LatLon>| plane::signed_area(&r.iter().map(|q| [q.lon(), q.lat()]).collect::<Vec<_>>()).abs();
     let (outer, inner) = rings_of(ds, b);
     outer.iter().map(a).sum::<f64>() - inner.iter().map(a).sum::<f64>()
 }
 
-/// Whether part `part` lies in building `b`: its middle is inside, or
-/// every node is shared with the outline or inside it.
 pub fn part_in(ds: &DataSet, part: WayIdx, b: Prim) -> bool {
     let (outer, _) = rings_of(ds, b);
     let unique = ds.way(part).ring();
@@ -175,9 +133,6 @@ pub fn part_in(ds: &DataSet, part: WayIdx, b: Prim) -> bool {
     inside_building(ds, b, mid) || unique.iter().all(|&n| shared(n) || outer.iter().any(|r| inside(r, ds.coord(n))))
 }
 
-/// Whether building parts are drawn inside this ring (node list, first
-/// == last) of building `b`.
-/// `body`: only parts that stand (not roofs alone, building:part=roof).
 pub fn has_parts(ds: &DataSet, ring: &[mapache_core::NodeIdx], b: Prim, body: bool) -> bool {
     let standing = |w: WayIdx| kind(ds, Prim::Way(w)) == Some(Kind::Part) && !(body && (ds.tag(Prim::Way(w), "building:part") == Some("roof") || underground(ds, Prim::Way(w))));
     if let Some(r) = building_relation(ds, b).filter(|&r| ds.relation(r).members.iter().any(|m| m.prim == b && ds.str(m.role) == "outline")) {
@@ -191,22 +146,18 @@ pub fn has_parts(ds: &DataSet, ring: &[mapache_core::NodeIdx], b: Prim, body: bo
     })
 }
 
-/// The type=building relation `p` is a member of (outline or part).
 pub fn building_relation(ds: &DataSet, p: Prim) -> Option<mapache_core::RelIdx> {
     ds.relations_of(p).iter().copied().find(|&r| ds.is_live(Prim::Relation(r)) && ds.tag(Prim::Relation(r), "type") == Some("building"))
 }
 
-/// The members of a building relation with this role (ways).
 fn members_as(ds: &DataSet, r: mapache_core::RelIdx, role: &str) -> Vec<WayIdx> {
     ds.way_members(r, role)
 }
 
-/// A building relation's outline (a way or a multipolygon).
 fn outline_member(ds: &DataSet, r: mapache_core::RelIdx) -> Option<Prim> {
     ds.relation(r).members.iter().find(|m| ds.str(m.role) == "outline" && kind(ds, m.prim) == Some(Kind::Building)).map(|m| m.prim)
 }
 
-/// Buildings (ways, multipolygons) with something in this box.
 fn buildings_in(ds: &DataSet, bb: &BBox) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     for w in ds.ways_in(bb) {
@@ -224,9 +175,6 @@ fn buildings_in(ds: &DataSet, bb: &BBox) -> Vec<Prim> {
     out
 }
 
-/// The building a part (drawn as a way) belongs to: its building
-/// relation's outline, else the smallest building it lies in (a kiosk
-/// under a canopy, a block in a campus).
 pub fn building_of(ds: &DataSet, part: WayIdx) -> Option<Prim> {
     if let Some(o) = building_relation(ds, Prim::Way(part)).and_then(|r| outline_member(ds, r)) {
         return Some(o);
@@ -235,9 +183,6 @@ pub fn building_of(ds: &DataSet, part: WayIdx) -> Option<Prim> {
     buildings_in(ds, &b).into_iter().filter(|&p| p != Prim::Way(part) && part_in(ds, part, p)).min_by(|&a, &c| area_of(ds, a).total_cmp(&area_of(ds, c)))
 }
 
-/// The parts of a building (a way or a multipolygon): those drawn inside
-/// it (and not in a smaller building inside it) and its building
-/// relation's parts (outside it too: overhangs, below ground).
 pub fn parts_of(ds: &DataSet, b: Prim) -> Vec<WayIdx> {
     let (outer, _) = rings_of(ds, b);
     let mut bb = BBox::EMPTY;
@@ -255,9 +200,6 @@ pub fn parts_of(ds: &DataSet, b: Prim) -> Vec<WayIdx> {
 
 pub use mapache_core::building::underground;
 
-// ---- the panel
-
-/// "3 levels · 9 m"
 fn summary_of(ds: &DataSet, p: Prim) -> String {
     let mut parts = Vec::new();
     if let Some(l) = ds.tag(p, "building:levels") {
@@ -271,8 +213,6 @@ fn summary_of(ds: &DataSet, p: Prim) -> String {
     parts.join(" · ")
 }
 
-/// From where to where a part stands, as its tags say ("6 → 10 m"), or
-/// its summary when it starts on the ground.
 fn range_of(ds: &DataSet, p: Prim) -> String {
     match (mapache_core::building::base(ds, p), height_of(ds, p)) {
         (b, Some(t)) if b > 0.0 => format!("{b} → {t} m"),
@@ -300,15 +240,12 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     let drawn = one.as_ref().map(|s| [s.base, s.eaves, s.top]);
     let roof_only = one.as_ref().is_some_and(|s| s.roof_only);
     let host = if sel.len() == 1 { model::host(ds, sel[0]).map(|b| model::placed(ds, b)).map(|s| [s.base, s.eaves, s.top]) } else { None };
-    // One object: the height as drawn (a roof by its angle counts).
     let estimated_height = match (estimated_height, drawn) {
         (Some(_), Some([_, _, top])) => Some(top),
         (e, _) => e,
     };
     let form = BuildingForm { parts, splittable, count: sel.len(), fields, estimated_height, drawn, roof_only, host, action: "tool.building_set".into() };
 
-    // What the panel is, as other modules' titles say, not the building's
-    // name (its own field has it): a module's section, not the object.
     let title = match (sel.len(), first) {
         (1, Kind::Part) => "Building part".into(),
         (1, _) => "Building".into(),
@@ -317,7 +254,6 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
     };
     let summary = if sel.len() == 1 { summary_of(ds, sel[0]) } else { "Changes apply to all of them".into() };
 
-    // What the checks say about them.
     let mut rows = Vec::new();
     let mut issues = Vec::new();
     for &p in sel {
@@ -342,8 +278,6 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
                         .iter()
                         .map(|&pw| {
                             let p = Prim::Way(pw);
-                            // Its worst issue, and what it says (a part
-                            // starting above its top shows here).
                             let mut issues = Vec::new();
                             checks::check(ds, p, &mut issues);
                             let worst = issues.iter().map(|i| i.severity).min();
@@ -373,7 +307,6 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         }
     }
 
-    // What can be done with them: parts, heights, relations, copies.
     let button = |label: &str, icon: &'static str, action: &str| mapache_editor::module::Button { label: label.into(), icon, action: format!("tool.{action}"), params: serde_json::json!({}), enabled: true, hint: String::new(), new_row: false, marks: Vec::new(), preview: false };
     let mut buttons = Vec::new();
     use mapache_tools::Tool;
@@ -424,12 +357,10 @@ pub fn inspect(ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
         buttons.push(button("Merge parts", "merge", "building_merge_parts"));
     }
 
-    // Where the roof faces, as an arrow over it on the map.
     let mut marks = Vec::new();
     if let [p @ Prim::Way(w)] = sel {
         let ring = ds.way(*w).ring();
         if let (Some(d), Some(mid)) = (ds.tag(*p, "roof:direction").and_then(direction), ds.mean_of(ring)) {
-            // Metres about its middle (a mark: the local scales do).
             let flat = mapache_core::geodesy::Flat::new(mid);
             let reach = ring.iter().map(|&x| {
                 let [x, y] = flat.to_xy(ds.coord(x));
@@ -484,7 +415,6 @@ impl Module for Buildings {
     }
 
     fn meshes(&self, ds: &DataSet, area: &mapache_editor::module::Area3d, _layers: &[&'static str]) -> Option<mapache_editor::module::MeshJob> {
-        // Copied with a margin: a building in the tile may reach out of it.
         let snap = model::snapshot_in(ds, &area.bbox(30.0));
         let area = *area;
         Some(Box::new(move || vec![snap.mesh(&area, model::MAX_SOLIDS)]))

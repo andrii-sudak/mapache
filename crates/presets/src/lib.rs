@@ -1,13 +1,3 @@
-//! Presets: typed descriptions of map features ("Building", "Bus
-//! stop") that tell the UI how to show and edit a set of tags.
-//!
-//! Presets come in *packs* (modules) that can be enabled per user or
-//! project. The JSON format is Mapache's own, close to iD's
-//! `id-tagging-schema` so an importer is straightforward; JOSM's XML
-//! presets are read too (`josm`). Whether a closed way is an area
-//! (`geometry_of`) is decided as iD decides it, from the built-in iD
-//! presets (`area`, ADR 0023).
-
 use std::collections::BTreeMap;
 
 use mapache_core::{DataSet, Prim};
@@ -16,9 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Geometry {
-    /// A node on its own.
     Point,
-    /// A node that is part of a way.
     Vertex,
     Line,
     Area,
@@ -42,50 +30,29 @@ impl Geometry {
 pub enum FieldKind {
     Text,
     Number,
-    /// One value from `options` (free text allowed).
     Combo,
-    /// yes / no / unset.
     Check,
-    /// Several values from `options`, stored `a;b;c`.
     #[serde(rename = "multicombo")]
     MultiCombo,
-    /// Few options shown as buttons.
     Radio,
     Textarea,
     Url,
     Tel,
     Email,
-    /// Several `addr:*` keys (see `Field::keys`).
     Address,
-    /// One of a few yes/no keys at most (bridge, tunnel, embankment…: see
-    /// `Field::keys`), as iD's structure field.
     Structure,
-    /// Several yes/no keys, each on or off: `keys` (iD's manyCombo:
-    /// `male`, `female`, `unisex`), or `key` as a prefix and `options` as
-    /// what follows it (iD's multiCombo: `payment:` + `cash`, `cards`…).
     Checks,
-    /// A name and the same name in other languages (`name`, `name:fr`…).
     Localized,
-    /// A Wikidata item (`wikidata`, `brand:wikidata`…), with its
-    /// Wikipedia key in `keys` (`[wikidata, wikipedia]`).
     Wikidata,
-    /// A date (`check_date`, `start_date`…).
     Date,
-    /// A colour name or `#rrggbb` (`colour`, `roof:colour`…).
     Colour,
-    /// An id in an outside service (`contact:instagram`, `ref:vatin`…),
-    /// with its `pattern` and `url_format`.
     Identifier,
-    /// Who may go: `keys` are for everyone (`access`) and each mode
-    /// (`foot`, `motor_vehicle`, `bicycle`, `horse`), each one value from
-    /// `options`; their names in `key_labels` (iD's access field).
     Access,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Field {
     pub key: String,
-    /// For fields that edit several keys (addresses).
     #[serde(default)]
     pub keys: Vec<String>,
     pub label: String,
@@ -93,55 +60,47 @@ pub struct Field {
     pub kind: FieldKind,
     #[serde(default)]
     pub options: Vec<String>,
-    /// Human labels for option values.
     #[serde(default)]
     pub option_labels: BTreeMap<String, String>,
-    /// What an option value means, where the presets say (`dismount`:
-    /// "Access allowed but rider must dismount").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub option_descriptions: BTreeMap<String, String>,
-    /// Names of `keys` (an access field's modes: All, Foot, Bicycles…).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_labels: BTreeMap<String, String>,
     #[serde(default)]
     pub placeholder: String,
-    /// Offered on every preset (address, phone, website, wheelchair…).
     #[serde(default)]
     pub universal: bool,
-    /// Shown only with this tag (iD's prerequisiteTag): a tunnel's name
-    /// only on a tunnel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requires>,
-    /// Made for some countries only (iD's `locationSet` without the whole
-    /// planet): a variant of a field for everywhere else, on the same key.
-    /// Where a preset has both, the one for everywhere is shown (the
-    /// object's country isn't known here), so the key appears once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub regional: bool,
-    /// Where a value is seen (`https://instagram.com/{value}`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_format: Option<String>,
-    /// What a valid value looks like (a regular expression).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub numbered: bool,
 }
 
-/// The tag a field needs to make sense: `key` there (and not `no`), with
-/// `value` or other than `value_not` when given; or `key_not` absent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Requires {
     #[serde(default)]
     pub key: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_not: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_not: Option<String>,
 }
 
-/// One field per key (and keys): a regional variant gives way to the one
-/// for everywhere; otherwise the first stays.
+pub fn numbered_base(key: &str) -> Option<&str> {
+    let (base, n) = key.rsplit_once(':')?;
+    (!base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
 fn once_per_key(fields: Vec<&Field>) -> Vec<&Field> {
     let same = |a: &Field, b: &Field| a.key == b.key && a.keys == b.keys;
     let mut out: Vec<&Field> = Vec::with_capacity(fields.len());
@@ -156,7 +115,6 @@ fn once_per_key(fields: Vec<&Field>) -> Vec<&Field> {
 }
 
 impl Field {
-    /// The address where a value is seen (`url_format` with it).
     pub fn link(&self, value: &str) -> Option<String> {
         let v: String = value
             .trim()
@@ -166,17 +124,24 @@ impl Field {
         Some(self.url_format.as_ref()?.replace("{value}", &v))
     }
 
-    /// Whether a value looks right (`pattern`); true when the field says
-    /// nothing or its pattern can't be read.
+    pub fn values<'a>(&self, value: &'a str) -> Vec<&'a str> {
+        match self.separator.as_deref().filter(|s| !s.is_empty()) {
+            Some(sep) => value.split(sep).map(str::trim).filter(|v| !v.is_empty()).collect(),
+            None => vec![value.trim()],
+        }
+    }
+
     pub fn valid(&self, value: &str) -> bool {
         match self.pattern.as_deref().map(regex::Regex::new) {
-            Some(Ok(r)) => r.is_match(value.trim()),
+            Some(Ok(r)) => self.values(value).iter().all(|v| r.is_match(v)),
             _ => true,
         }
     }
 
-    /// The id in an address of the field's service, when one was pasted
-    /// (`https://www.instagram.com/foo/` → `foo`).
+    pub fn has_key(&self, key: &str) -> bool {
+        key == self.key || (self.numbered && numbered_base(key) == Some(self.key.as_str()))
+    }
+
     pub fn id_in_url(&self, value: &str) -> Option<String> {
         let bare = |s: &str| {
             let s = s.trim();
@@ -189,9 +154,6 @@ impl Field {
         (!id.is_empty() && !id.contains('/') && id != value.trim()).then(|| id.to_string())
     }
 
-    /// A Checks field's keys: (key, option) for each of its options, and
-    /// for each of `present` (the object's keys) under its prefix that no
-    /// option names (`payment:bizum`).
     pub fn check_keys<'a>(&self, present: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
         if !self.keys.is_empty() {
             return self.keys.iter().map(|k| (k.clone(), k.clone())).collect();
@@ -210,22 +172,18 @@ impl Field {
         out
     }
 
-    /// Whether an object with these keys has a value for the field: one
-    /// of its keys, or (a Checks field's prefix) any key under it.
     pub fn in_use<'a>(&self, mut present: impl Iterator<Item = &'a str>) -> bool {
         let prefix = self.kind == FieldKind::Checks && self.keys.is_empty() && !self.key.is_empty();
         let localized = self.kind == FieldKind::Localized && !self.key.is_empty();
         present.any(|k| {
             (!self.key.is_empty() && k == self.key)
+                || (self.numbered && self.has_key(k))
                 || self.keys.iter().any(|x| x == k)
                 || (prefix && k.len() > self.key.len() && k.starts_with(self.key.as_str()))
                 || (localized && k.strip_prefix(self.key.as_str()).and_then(|r| r.strip_prefix(':')).is_some_and(languages::is_language_code))
         })
     }
 
-    /// Whether to show the field for an object with these tags (`tag`
-    /// gives a key's value): always when one of its keys has a value,
-    /// else when what it requires is there.
     pub fn applies<'a>(&self, tag: impl Fn(&str) -> Option<&'a str>) -> bool {
         if (!self.key.is_empty() && tag(&self.key).is_some()) || self.keys.iter().any(|k| tag(k).is_some()) {
             return true;
@@ -249,12 +207,10 @@ impl Field {
     }
 }
 
-/// A valid role for relation members (e.g. `stop`, `platform`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Role {
     pub role: String,
     pub label: String,
-    /// Allowed member types: "node", "way", "relation". Empty = any.
     #[serde(default)]
     pub types: Vec<String>,
 }
@@ -266,23 +222,17 @@ pub struct Preset {
     #[serde(default)]
     pub terms: Vec<String>,
     pub geometry: Vec<Geometry>,
-    /// Tags that identify the preset. Value `*` matches any value.
     pub tags: BTreeMap<String, String>,
-    /// Tags written when applying; defaults to `tags` (with `*` → `yes`).
     #[serde(default)]
     pub add_tags: BTreeMap<String, String>,
-    /// Field ids from the pack's `fields`.
     #[serde(default)]
     pub fields: Vec<String>,
-    /// Less common fields, offered on demand.
     #[serde(default)]
     pub more_fields: Vec<String>,
-    /// Tags removed when changing away from this preset (default: `tags`).
     #[serde(default)]
     pub remove_tags: BTreeMap<String, String>,
     #[serde(default)]
     pub aliases: Vec<String>,
-    /// False: used to recognise objects but not offered in search.
     #[serde(default = "yes")]
     pub searchable: bool,
     #[serde(default = "one")]
@@ -291,9 +241,6 @@ pub struct Preset {
     pub roles: Vec<Role>,
     #[serde(default)]
     pub icon: Option<String>,
-    /// Presets usual on this one's vertices (a power line's towers, a
-    /// house's entrance), by id in the same pack, most usual first: iD's
-    /// `related.expectedVertices`. Suggestions, not rules.
     #[serde(default)]
     pub expected_vertices: Vec<String>,
 }
@@ -316,19 +263,27 @@ pub struct Pack {
     #[serde(default)]
     pub fields: BTreeMap<String, Field>,
     pub presets: Vec<Preset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deprecated: Vec<Deprecation>,
+    #[serde(skip)]
+    pub from_packs: bool,
 }
 
-/// The id of the pack Mapache comes with (iD's tagging schema).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Deprecation {
+    pub old: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub replace: BTreeMap<String, String>,
+}
+
 pub const BUILT_IN: &str = "id-tagging-schema";
 
 impl Pack {
-    /// The pack Mapache comes with (iD's tagging schema).
     pub fn is_built_in(&self) -> bool {
         self.id == BUILT_IN
     }
 
-    /// Its name beside each of its presets: short for the built-in one
-    /// ("iD"), else the pack's own.
     pub fn short_name(&self) -> &str {
         if self.is_built_in() { "iD" } else { &self.name }
     }
@@ -338,29 +293,27 @@ impl Pack {
     }
 }
 
-/// Built-in packs shipped with Mapache: iD's community tagging schema.
-/// (`packs/examples/` shows the native pack format for custom packs.)
+#[cfg(any(test, feature = "bundled-id"))]
 pub fn builtin_packs() -> Vec<Pack> {
     builtin_packs_in("en")
 }
 
-/// Languages the built-in presets come in.
 pub const LANGUAGES: &[&str] = &["en", "es"];
 
-/// The built-in packs with names and labels in `lang` ("en", "es"; others
-/// fall back to English).
+#[cfg(any(test, feature = "bundled-id"))]
 pub fn builtin_packs_in(lang: &str) -> Vec<Pack> {
     let local = match lang {
         "es" => Some(include_str!("../data/id-tagging-schema/es.min.json")),
         _ => None,
     };
-    vec![idschema::import_localized(
+    let id = idschema::import_localized(
         include_str!("../data/id-tagging-schema/presets.min.json"),
         include_str!("../data/id-tagging-schema/fields.min.json"),
         include_str!("../data/id-tagging-schema/en.min.json"),
         local,
     )
-    .expect("bundled iD tagging schema is valid")]
+    .expect("bundled iD tagging schema is valid");
+    vec![id]
 }
 
 pub mod area;
@@ -368,19 +321,18 @@ pub mod idschema;
 pub mod languages;
 pub mod josm;
 
-/// Reference to a preset inside an index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PresetRef {
     pub pack: usize,
     pub preset: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PresetIndex {
     packs: Vec<(Pack, bool)>,
-    /// Tag key → presets that require it, for fast matching.
     by_key: std::collections::HashMap<String, Vec<PresetRef>>,
-    /// Language of the names ("en", "es").
+    value_fields: std::collections::HashMap<String, (usize, String)>,
+    generation: u64,
     pub lang: String,
 }
 
@@ -393,7 +345,6 @@ pub fn geometry_of(ds: &DataSet, p: Prim) -> Geometry {
                 Geometry::Vertex
             }
         }
-        // A closed way with a tag that makes it an area, as iD decides.
         Prim::Way(w) => {
             if ds.way(w).is_closed() && area::tag_suggesting_area(ds.tag_pairs(p)).is_some() {
                 Geometry::Area
@@ -401,17 +352,11 @@ pub fn geometry_of(ds: &DataSet, p: Prim) -> Geometry {
                 Geometry::Line
             }
         }
-        // A multipolygon is an area (as in iD): `landuse=forest` on one is
-        // a forest.
         Prim::Relation(_) if ds.tag(p, "type") == Some("multipolygon") => Geometry::Area,
         Prim::Relation(_) => Geometry::Relation,
     }
 }
 
-/// The geometries whose presets an object can take: its own, and for a
-/// closed way that isn't an area yet (untagged, or a line feature drawn
-/// round), areas too: a building is drawn as a closed way before it has
-/// its tags.
 pub fn geometries_for(ds: &DataSet, p: Prim) -> Vec<Geometry> {
     let g = geometry_of(ds, p);
     match p {
@@ -420,9 +365,6 @@ pub fn geometries_for(ds: &DataSet, p: Prim) -> Vec<Geometry> {
     }
 }
 
-/// Whether presets for `preset` geometries apply to an object of
-/// geometry `geom`: a multipolygon (an area) takes relation presets too
-/// (the generic Multipolygon one).
 fn fits(preset: &[Geometry], geom: Geometry, p: Prim) -> bool {
     preset.contains(&geom) || (geom == Geometry::Area && matches!(p, Prim::Relation(_)) && preset.contains(&Geometry::Relation))
 }
@@ -431,7 +373,7 @@ pub use mapache_core::text::fold;
 
 impl PresetIndex {
     pub fn new(packs: Vec<Pack>) -> Self {
-        let mut idx = PresetIndex { packs: packs.into_iter().map(|p| (p, true)).collect(), by_key: Default::default(), lang: "en".into() };
+        let mut idx = PresetIndex { packs: packs.into_iter().map(|p| (p, true)).collect(), by_key: Default::default(), value_fields: Default::default(), generation: 0, lang: "en".into() };
         idx.reindex();
         idx
     }
@@ -439,20 +381,52 @@ impl PresetIndex {
     fn reindex(&mut self) {
         let mut by_key: std::collections::HashMap<String, Vec<PresetRef>> = Default::default();
         for r in self.all() {
-            // Index under the preset's first key: every candidate must
-            // have all its keys, so one is enough to find it.
             if let Some(k) = self.get(r).tags.keys().next() {
                 by_key.entry(k.clone()).or_default().push(r);
             }
         }
         self.by_key = by_key;
+        let mut value_fields: std::collections::HashMap<String, (usize, String, bool)> = Default::default();
+        for (pi, (p, enabled)) in self.packs.iter().enumerate() {
+            if !*enabled {
+                continue;
+            }
+            for (id, f) in &p.fields {
+                if f.key.is_empty() || (f.pattern.is_none() && f.url_format.is_none()) {
+                    continue;
+                }
+                match value_fields.get(&f.key) {
+                    Some((_, _, regional)) if !(*regional && !f.regional) => {}
+                    _ => {
+                        value_fields.insert(f.key.clone(), (pi, id.clone(), f.regional));
+                    }
+                }
+            }
+        }
+        self.value_fields = value_fields.into_iter().map(|(k, (pi, id, _))| (k, (pi, id))).collect();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn value_field(&self, key: &str) -> Option<&Field> {
+        let get = |k: &str| self.value_fields.get(k).and_then(|(pi, id)| self.packs[*pi].0.fields.get(id));
+        get(key).or_else(|| get(numbered_base(key)?).filter(|f| f.numbered))
+    }
+
+    pub fn value_fields(&self) -> impl Iterator<Item = &Field> {
+        self.value_fields.values().filter_map(|(pi, id)| self.packs[*pi].0.fields.get(id))
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    #[cfg(any(test, feature = "bundled-id"))]
     pub fn builtin() -> Self {
         Self::new(builtin_packs())
     }
 
-    /// The built-in presets in a language (see `LANGUAGES`).
+    #[cfg(any(test, feature = "bundled-id"))]
     pub fn builtin_in(lang: &str) -> Self {
         let mut idx = Self::new(builtin_packs_in(lang));
         idx.lang = lang.into();
@@ -472,7 +446,6 @@ impl PresetIndex {
         self.reindex();
     }
 
-    /// Take a pack out (false if there was none with that id).
     pub fn remove_pack(&mut self, pack_id: &str) -> bool {
         let before = self.packs.len();
         self.packs.retain(|(p, _)| p.id != pack_id);
@@ -498,11 +471,6 @@ impl PresetIndex {
         self.all().find(|&r| self.get(r).id == id)
     }
 
-    /// The presets usual on vertex `n`, from the presets of its ways (a
-    /// way without tags in a multipolygon: the multipolygon's), as their
-    /// `expected_vertices` list them: those more of them list first, then
-    /// by their place in the lists (as iD's schema asks). Only searchable
-    /// vertex presets. With the presets whose lists gave some.
     pub fn expected_vertices(&self, ds: &DataSet, n: mapache_core::NodeIdx) -> (Vec<PresetRef>, Vec<PresetRef>) {
         let mut parents: Vec<PresetRef> = Vec::new();
         for w in ds.parent_ways(n) {
@@ -512,12 +480,10 @@ impl PresetIndex {
             } else {
                 Some(way)
             };
-            // The same preset twice (a line split there) counts once.
             if let Some(r) = owner.and_then(|o| self.match_prim(ds, o)).filter(|r| !parents.contains(r)) {
                 parents.push(r);
             }
         }
-        // (preset, how many parents list it, its best place in a list)
         let mut found: Vec<(PresetRef, usize, usize)> = Vec::new();
         let mut on = Vec::new();
         for &parent in &parents {
@@ -544,15 +510,11 @@ impl PresetIndex {
         (found.into_iter().map(|e| e.0).collect(), on)
     }
 
-    /// Fields of a preset, resolved from its pack: each key once (see
-    /// `Field::regional`).
     pub fn fields(&self, r: PresetRef) -> Vec<&Field> {
         let pack = self.pack_of(r);
         once_per_key(self.get(r).fields.iter().filter_map(|f| pack.fields.get(f)).collect())
     }
 
-    /// The preset's extra fields plus the universal ones, excluding those
-    /// already in `fields`.
     pub fn more_fields(&self, r: PresetRef) -> Vec<&Field> {
         let pack = self.pack_of(r);
         let p = self.get(r);
@@ -566,7 +528,6 @@ impl PresetIndex {
         once_per_key(out)
     }
 
-    /// Number of presets in enabled packs.
     pub fn len(&self) -> usize {
         self.all().count()
     }
@@ -583,14 +544,10 @@ impl PresetIndex {
             .flat_map(|(pi, (p, _))| (0..p.presets.len()).map(move |i| PresetRef { pack: pi, preset: i }))
     }
 
-    /// Best preset for a primitive, like iD: every preset tag must match;
-    /// exact values score 1, wildcards 0.5; times `match_score`.
     pub fn match_prim(&self, ds: &DataSet, p: Prim) -> Option<PresetRef> {
         self.best_match(ds, p, true).map(|(_, r)| r)
     }
 
-    /// Best preset by tags; with `same_geometry`, only presets for the
-    /// object's geometry.
     fn best_match(&self, ds: &DataSet, p: Prim, same_geometry: bool) -> Option<(f32, PresetRef)> {
         let geom = geometry_of(ds, p);
         let mut best: Option<(f32, PresetRef)> = None;
@@ -623,7 +580,6 @@ impl PresetIndex {
         best
     }
 
-    /// Known values for a key, from the fields of enabled packs.
     pub fn options_for_key(&self, key: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for (pack, on) in &self.packs {
@@ -641,8 +597,6 @@ impl PresetIndex {
         out
     }
 
-    /// When the tags fit a preset for another geometry better than any for
-    /// this one (a building drawn as a point): that preset.
     pub fn geometry_mismatch(&self, ds: &DataSet, p: Prim) -> Option<PresetRef> {
         let (any_score, any) = self.best_match(ds, p, false)?;
         let geom = geometry_of(ds, p);
@@ -655,7 +609,6 @@ impl PresetIndex {
         }
     }
 
-    /// Search by name and terms, prefix matches first.
     pub fn search(&self, query: &str, geometry: Option<Geometry>) -> Vec<PresetRef> {
         let q = fold(query.trim());
         let mut hits: Vec<(u8, PresetRef)> = Vec::new();
@@ -684,15 +637,11 @@ impl PresetIndex {
         hits.into_iter().map(|(_, r)| r).collect()
     }
 
-    /// Tag changes to turn a primitive currently matching `old` into `new`:
-    /// removes the old preset's identifying tags, adds the new ones.
     pub fn apply_changes(&self, old: Option<PresetRef>, new: PresetRef) -> Vec<(String, Option<String>)> {
         let mut changes: Vec<(String, Option<String>)> = Vec::new();
         if let Some(old) = old {
             let o = self.get(old);
             let remove = if o.remove_tags.is_empty() { &o.tags } else { &o.remove_tags };
-            // A multipolygon stays one whatever area it becomes (iD's
-            // Multipolygon preset removes nothing).
             for (k, _) in remove.iter().filter(|&(k, v)| !(k == "type" && v == "multipolygon")) {
                 changes.push((k.clone(), None));
             }
@@ -718,9 +667,6 @@ mod tests {
         use mapache_core::testkit::Builder;
         let idx = PresetIndex::builtin();
         let ids = |v: &[PresetRef]| v.iter().map(|&r| idx.get(r).id.clone()).collect::<Vec<_>>();
-        // A power line split at node y (one preset, counted once), with a
-        // minor line joining there or not; a house with a node on its
-        // wall; a multipolygon house whose outer way has no tags; a road.
         let build = |minor_line: bool| {
             let mut b = Builder::new();
             let (x, y, z, m) = (b.point(0.0, 0.0), b.point(0.0, 0.001), b.point(0.0, 0.002), b.point(0.001, 0.001));
@@ -739,19 +685,13 @@ mod tests {
             (b.done(), y, wall, edge, lone)
         };
         let (ds, y, wall, edge, lone) = build(false);
-        // On the line: its list as it is, towers first.
         let (on_line, by) = idx.expected_vertices(&ds, y);
         assert_eq!(ids(&on_line)[..3], ["power/tower", "power/portal", "power/pole"]);
         assert_eq!(ids(&by), ["power/line"]);
-        // A house's wall, and a multipolygon house's untagged outer way.
         assert_eq!(ids(&idx.expected_vertices(&ds, wall).0), ["entrance"]);
         assert_eq!(ids(&idx.expected_vertices(&ds, edge).0), ["entrance"]);
-        // A road lists none (yet): nothing.
         let (none, by) = idx.expected_vertices(&ds, lone);
         assert!(none.is_empty() && by.is_empty());
-        // A minor line joins: what both list comes before what one does
-        // (the switch only on the line, the street lamp only on the
-        // minor line), each once.
         let (ds, y, ..) = build(true);
         let (both, by) = idx.expected_vertices(&ds, y);
         let both = ids(&both);
@@ -760,8 +700,6 @@ mod tests {
         for shared in ["power/tower", "power/pole", "power/transformer", "power/portal"] {
             assert!(at(shared) < at("power/switch") && at(shared) < at("highway/street_lamp"), "{both:?}");
         }
-        // The pole, first on the minor line, ahead of the portal, second
-        // on the line.
         assert!(at("power/pole") < at("power/portal"), "{both:?}");
         assert_eq!(both.iter().filter(|x| *x == "power/pole").count(), 1, "each once");
     }
@@ -782,29 +720,21 @@ mod tests {
     fn fields_of_several_yes_no_keys() {
         let idx = PresetIndex::builtin();
         let field = |id: &str| idx.packs().find_map(|(p, _)| p.fields.get(id).cloned()).unwrap();
-        // A prefix and its options (payment:cash=yes…), and the object's
-        // own keys under it.
         let pay = field("payment_multi");
         assert_eq!((pay.kind, pay.key.as_str()), (FieldKind::Checks, "payment:"));
         let keys = pay.check_keys(["payment:cash", "payment:bizum", "name"].into_iter());
         assert!(keys.contains(&("payment:cash".into(), "cash".into())));
         assert!(keys.contains(&("payment:bizum".into(), "bizum".into())));
         assert!(!keys.iter().any(|(k, _)| k == "name"));
-        // A list of keys (gender: male, female, unisex), no longer dropped.
         let gender = field("gender");
         assert_eq!(gender.kind, FieldKind::Checks);
         assert_eq!(gender.check_keys(std::iter::empty()).len(), 3);
-        // In use (shown with the main fields) with any key under it.
         assert!(pay.in_use(["payment:bizum"].into_iter()) && !pay.in_use(["name"].into_iter()));
         assert!(gender.in_use(["unisex"].into_iter()));
-        // A name and its languages.
         let name = field("name");
         assert_eq!(name.kind, FieldKind::Localized);
         let official = field("official_name");
         assert!(official.in_use(["official_name:eu"].into_iter()) && !official.in_use(["official_name:etymology"].into_iter()));
-        // A Wikidata item, with its Wikipedia key.
-        // Ids of outside services: their address, what they look like,
-        // and the id of a pasted address.
         let insta = field("contact/instagram");
         assert_eq!(insta.kind, FieldKind::Identifier);
         assert_eq!(insta.link("museo guggen").as_deref(), Some("https://instagram.com/museo%20guggen"));
@@ -817,7 +747,6 @@ mod tests {
         let wd = field("wikidata");
         assert_eq!((wd.kind, wd.key.as_str()), (FieldKind::Wikidata, "wikidata"));
         assert_eq!(wd.keys, ["wikidata", "wikipedia"]);
-        // Shown on the presets that list them.
         let toilets = idx.find("amenity/toilets").unwrap();
         assert!(idx.fields(toilets).iter().chain(idx.more_fields(toilets).iter()).any(|f| f.keys.contains(&"unisex".to_string())));
     }
@@ -830,7 +759,6 @@ mod tests {
         assert_eq!(idx.get(r).name, "Edificio");
         let name = &idx.pack_of(r).fields["name"];
         assert_eq!(name.label, "Nombre");
-        // Either language finds it.
         for q in ["edificio", "building"] {
             assert!(idx.search(q, None).iter().any(|&h| idx.get(h).id == "building"), "{q}");
         }
@@ -842,10 +770,8 @@ mod tests {
             let (ds, p) = ds_with(tags, closed);
             geometries_for(&ds, p)
         };
-        // Just drawn round: a building (an area preset) is offered too.
         assert_eq!(geoms(&[], true), [Geometry::Line, Geometry::Area]);
         assert_eq!(geoms(&[("highway", "pedestrian")], true), [Geometry::Line, Geometry::Area]);
-        // Open, an area already, or said not to be one: its own only.
         assert_eq!(geoms(&[], false), [Geometry::Line]);
         assert_eq!(geoms(&[("building", "yes")], true), [Geometry::Area]);
         assert_eq!(geoms(&[("area", "no")], true), [Geometry::Line]);
@@ -907,14 +833,12 @@ mod tests {
         let structure = fields.iter().find(|f| f.kind == FieldKind::Structure).unwrap();
         assert!(structure.keys.contains(&"bridge".to_string()) && structure.keys.contains(&"tunnel".to_string()));
         assert_eq!(structure.option_label("bridge"), "Bridge");
-        // Access: everyone and each mode, each its own value (iD's).
         let access = fields.iter().find(|f| f.kind == FieldKind::Access).expect("an access field");
         assert_eq!(access.keys, ["access", "foot", "motor_vehicle", "bicycle", "horse"]);
         assert_eq!(access.key_labels.get("bicycle").map(String::as_str), Some("Bicycles"));
         assert!(access.options.contains(&"dismount".to_string()));
         assert_eq!(access.option_label("dismount"), "Dismount");
         assert!(access.option_descriptions.get("dismount").is_some_and(|d| d.contains("dismount")));
-        // In use with a mode's value alone (bicycle=dismount).
         assert!(access.in_use(["highway", "bicycle"].into_iter()));
     }
 
@@ -922,17 +846,14 @@ mod tests {
     fn id_schema_is_complete() {
         let idx = PresetIndex::builtin();
         assert!(idx.len() > 1500, "{} presets", idx.len());
-        // Fields come with labels, options and option labels.
         let bench = idx.find("amenity/bench").unwrap();
         let labels: Vec<&str> = idx.fields(bench).iter().map(|f| f.label.as_str()).collect();
         assert!(labels.contains(&"Backrest"), "{labels:?}");
         let surface = idx.fields(idx.find("highway/residential").unwrap()).into_iter().find(|f| f.key == "surface").unwrap();
         assert!(surface.options.contains(&"asphalt".to_string()));
         assert_eq!(surface.option_label("paving_stones"), "Paving Stones");
-        // Universal fields are offered everywhere.
         let more = idx.more_fields(bench);
         assert!(more.iter().any(|f| f.key == "website" || f.key == "wheelchair"));
-        // Address is one field editing several keys.
         let house = idx.find("building/house").unwrap();
         let addr = idx.fields(house).into_iter().find(|f| f.kind == FieldKind::Address).unwrap();
         assert!(addr.keys.contains(&"addr:street".to_string()) && addr.keys.contains(&"addr:housenumber".to_string()));
@@ -940,8 +861,6 @@ mod tests {
 
     #[test]
     fn a_key_is_one_field() {
-        // iD has crossing:markings for everywhere and for BG, DE-AT-CH, PL:
-        // shown once, the one for everywhere.
         let idx = PresetIndex::builtin();
         for id in ["highway/crossing/marked", "highway/crossing/zebra"] {
             let r = idx.find(id).unwrap();
@@ -986,14 +905,11 @@ mod tests {
         let m = idx.match_prim(&ds, forest).unwrap();
         assert_eq!(idx.get(m).id, "landuse/forest");
         assert!(idx.geometry_mismatch(&ds, forest).is_none());
-        // One without area tags is still a Multipolygon, and giving it a
-        // type of area keeps it one.
         let (ds, bare) = rel(&[("type", "multipolygon")]);
         let m = idx.match_prim(&ds, bare).unwrap();
         assert_eq!(idx.get(m).id, "type/multipolygon");
         let ch = idx.apply_changes(Some(m), idx.find("landuse/forest").unwrap());
         assert_eq!(ch, vec![("landuse".to_string(), Some("forest".to_string()))]);
-        // Other relations stay relations.
         let (ds, route) = rel(&[("type", "route"), ("route", "bus")]);
         assert_eq!(geometry_of(&ds, route), Geometry::Relation);
     }
@@ -1005,5 +921,52 @@ mod tests {
         let new = idx.find("building/house").unwrap();
         let ch = idx.apply_changes(Some(old), new);
         assert_eq!(ch, vec![("building".to_string(), Some("house".to_string()))]);
+    }
+
+    #[test]
+    fn several_values_and_numbered_keys() {
+        let mut packs = builtin_packs();
+        for f in packs[0].fields.values_mut().filter(|f| f.key == "panoramax") {
+            f.separator = Some(";".into());
+            f.numbered = true;
+        }
+        let idx = PresetIndex::new(packs);
+        let f = idx.value_field("panoramax").expect("iD's panoramax field");
+        let (a, b) = ("0c5a7f3e-1d2b-4c3a-9e8f-7a6b5c4d3e2f", "1d6b8a4f-2e3c-5d4b-af90-8b7c6d5e4f30");
+        assert!(f.valid(&format!("{a};{b}")));
+        assert!(f.valid(&format!("{a} ; {b}")));
+        assert!(!f.valid(&format!("{a};nope")));
+        assert_eq!(f.values(&format!("{a};{b};")), [a, b]);
+        assert!(f.link(b).unwrap().ends_with(b));
+        assert!(idx.value_field("panoramax:1").is_some_and(|g| g.key == "panoramax"));
+        assert!(f.has_key("panoramax:12") && !f.has_key("panoramax:x") && !f.has_key("panoramax:"));
+        assert!(idx.value_field("panoramax:x").is_none());
+        assert!(f.in_use(["amenity", "panoramax:1"].into_iter()) && !f.in_use(["panoramax:x"].into_iter()));
+        let ig = idx.value_field("contact:instagram").unwrap();
+        assert_eq!(ig.values("a;b"), ["a;b"]);
+        assert!(idx.value_field("contact:instagram:1").is_none());
+        assert_eq!(numbered_base("ref:FR:SIRET"), None);
+        assert_eq!(numbered_base("name:1"), Some("name"));
+    }
+
+    #[test]
+    fn value_fields_follow_the_enabled_packs() {
+        let mut idx = PresetIndex::builtin();
+        let g = idx.generation();
+        idx.set_enabled(BUILT_IN, false);
+        assert!(idx.value_field("panoramax").is_none());
+        assert_ne!(idx.generation(), g);
+        idx.set_enabled(BUILT_IN, true);
+        assert!(idx.value_field("panoramax").is_some());
+    }
+
+    #[test]
+    fn every_value_pattern_reads() {
+        let idx = PresetIndex::builtin();
+        for f in idx.value_fields() {
+            if let Some(p) = &f.pattern {
+                assert!(regex::Regex::new(p).is_ok(), "{}: {p}", f.key);
+            }
+        }
     }
 }

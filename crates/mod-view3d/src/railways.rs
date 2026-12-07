@@ -1,7 +1,3 @@
-//! The railways layer: tracks on their ballast with two rails at their
-//! `gauge` (trams' rails alone, laid in the street), on bridges raised by
-//! `layer` and in tunnels below the ground, as roads are.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::Mesh3d;
 
@@ -13,7 +9,6 @@ const BALLAST: [u8; 3] = [0x9a, 0x91, 0x87];
 const RAIL: [u8; 3] = [0x5a, 0x5c, 0x60];
 const RAIL_WIDTH: f64 = 0.12;
 
-/// A kind of track: whether it lies on ballast, and its usual gauge (m).
 fn kind(v: &str) -> Option<(bool, f64)> {
     Some(match v {
         "rail" | "light_rail" | "subway" | "preserved" => (true, 1.435),
@@ -27,14 +22,10 @@ pub fn wanted(ds: &DataSet, p: Prim) -> bool {
     matches!(p, Prim::Way(_)) && ds.tag(p, "railway").is_some_and(|v| kind(v).is_some())
 }
 
-/// The gauge in metres: `gauge` in millimetres (the first of several),
-/// else the kind's usual one.
 fn gauge(ds: &DataSet, p: Prim, usual: f64) -> f64 {
     ds.tag(p, "gauge").and_then(|g| g.split(';').next()?.trim().parse::<f64>().ok()).filter(|g| (300.0..3000.0).contains(g)).map_or(usual, |g| g / 1000.0)
 }
 
-/// A line moved sideways by `d` metres (left of its way), its heights
-/// kept: mitred at bends, so a rail stays the gauge from its pair.
 fn beside(line: &[V3], d: f64) -> Vec<V3> {
     let flat: Vec<[f64; 2]> = line.iter().map(|p| [p[0], p[1]]).collect();
     mapache_core::plane::offset(&flat, d, false, 4.0).into_iter().zip(line).map(|(q, p)| [q[0], q[1], p[2]]).collect()
@@ -52,7 +43,6 @@ pub fn railways(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
         let line: Vec<V2> = s.line(ds, w);
         let g = gauge(ds, p, usual);
         let width = if ballast { g + 1.6 } else { g + RAIL_WIDTH };
-        // The track's line in space, and the mesh it goes in.
         let (path, under, high_guess, target) = match lines::level(ds, p) {
             Level::Ground => (line.iter().map(|q| [q[0], q[1], 0.0]).collect::<Vec<V3>>(), false, false, &mut m),
             Level::Bridge { height, guessed } => (lines::profile(ds, w, &line, height, true), false, guessed, &mut up),
@@ -76,7 +66,6 @@ pub fn railways(ds: &DataSet, s: &Scope) -> Vec<Mesh3d> {
             if !under {
                 target.tris.extend(lines::tris(&sides, crate::roads::DECK, p, false, high_guess));
             }
-            // Rails a little over the deck.
             for side in [-1.0, 1.0] {
                 let rail: Vec<V3> = beside(&path, side * g / 2.0).into_iter().map(|q| [q[0], q[1], q[2] + 0.05]).collect();
                 let (top, _) = lines::slab(&rail, RAIL_WIDTH, 0.0, false, &|q| s.holds(q));

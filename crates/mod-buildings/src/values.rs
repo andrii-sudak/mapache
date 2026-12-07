@@ -1,12 +1,5 @@
-//! Tag values the module reads and offers: roof shapes' misspellings,
-//! compass points, materials, keys used by mistake. (Tag values, not
-//! texts to translate.)
-
 use crate::ROOF_SHAPES;
 
-/// The shape a roof:shape value means: a shape drawn, "many" (several
-/// shapes: drawn flat), or a known misspelling's shape. None for values
-/// nobody documents.
 pub fn roof_shape(v: &str) -> Option<&'static str> {
     let t = v.trim();
     if let Some(s) = ROOF_SHAPES.iter().find(|s| s.eq_ignore_ascii_case(t)) {
@@ -15,7 +8,6 @@ pub fn roof_shape(v: &str) -> Option<&'static str> {
     roof_alias(t).or((t == "many").then_some("many"))
 }
 
-/// Values used for roof:shape that mean a documented one.
 pub fn roof_alias(v: &str) -> Option<&'static str> {
     Some(match v.trim().to_lowercase().as_str() {
         "pitched" | "gable" | "2 faces (pitched)" | "2 face (pitched)" | "double_pitched" | "dual_pitched" => "gabled",
@@ -32,16 +24,12 @@ pub fn roof_alias(v: &str) -> Option<&'static str> {
     })
 }
 
-/// building:material values documented (the walls' outer surface), the
-/// common ones first.
 pub const WALL_MATERIALS: &[&str] = &[
     "brick", "plaster", "concrete", "stone", "wood", "glass", "metal", "cement_block", "timber_framing", "steel", "mirror", "sandstone", "limestone", "marble", "clay", "loam", "adobe", "mud", "rammed_earth", "reed", "bamboo", "copper", "slate", "tiles", "pebbledash", "metal_plates", "tin", "plastic", "vinyl", "solar_panels", "tyres", "masonry",
 ];
 
-/// roof:material values documented, the common ones first.
 pub const ROOF_MATERIALS: &[&str] = &["roof_tiles", "concrete", "metal", "tar_paper", "slate", "glass", "copper", "gravel", "grass", "plants", "thatch", "wood", "stone", "asbestos", "eternit", "metal_sheet", "plastic", "solar_panels"];
 
-/// Keys used for 3D tags by mistake, and the key meant.
 pub const KEY_MISTAKES: &[(&str, &str)] = &[
     ("roof:type", "roof:shape"),
     ("roof_shape", "roof:shape"),
@@ -60,13 +48,10 @@ pub const KEY_MISTAKES: &[(&str, &str)] = &[
     ("roof:pitch", "roof:angle"),
 ];
 
-/// A roof:direction value as degrees clockwise from north (where the
-/// roof's main slope faces): a number, or N, NNE, NE…
 pub fn direction(v: &str) -> Option<f64> {
     mapache_core::facing::bearing(v)
 }
 
-/// A roof:angle value: degrees between 0 and 90 (not included).
 pub fn angle(v: &str) -> Option<f64> {
     let t = v.trim().trim_end_matches('°').trim();
     t.parse::<f64>().ok().filter(|a| *a > 0.0 && *a < 90.0)

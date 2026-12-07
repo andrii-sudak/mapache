@@ -1,10 +1,3 @@
-//! Reversible edits and commands.
-//!
-//! An [`Edit`] sets one piece of state. Applying it returns the edits that
-//! restore the previous state, so undo/redo never needs per-operation code
-//! (unlike JOSM, where every `Command` class implements its own undo).
-//! A [`Command`] is a named list of edits: one undo step.
-
 use crate::dataset::{flags, DataSet, Member, NodeIdx, Prim, RelIdx, Tags, WayIdx};
 use crate::geo::LatLon;
 
@@ -14,18 +7,10 @@ pub enum Edit {
     Tags { prim: Prim, tags: Tags },
     WayNodes { way: WayIdx, nodes: Vec<NodeIdx> },
     Members { rel: RelIdx, members: Vec<Member> },
-    /// Raw flags. Used for delete / undelete / create.
     Flags { prim: Prim, flags: u8 },
-    /// The server version an object is based on. Only resolving a
-    /// conflict sets it as an edit, so that undoing the resolution also
-    /// puts back the version the local content was based on (else the
-    /// next upload would overwrite the server's change unchallenged).
     Version { prim: Prim, version: u32 },
 }
 
-/// Way node list with `removed` nodes taken out, consecutive duplicates
-/// collapsed and closure preserved. `None` if the way would degenerate
-/// (under 2 nodes; closed, under 3 distinct ones): it goes instead.
 pub fn remove_nodes_from_way(nodes: &[NodeIdx], removed: &dyn Fn(NodeIdx) -> bool) -> Option<Vec<NodeIdx>> {
     let closed = nodes.len() > 2 && nodes.first() == nodes.last();
     let mut v: Vec<NodeIdx> = nodes.iter().copied().filter(|&n| !removed(n)).collect();
@@ -36,7 +21,6 @@ pub fn remove_nodes_from_way(nodes: &[NodeIdx], removed: &dyn Fn(NodeIdx) -> boo
                 v.push(f);
             }
         }
-        // A closed way needs at least 3 distinct nodes.
         if v.len() < 4 {
             return None;
         }
@@ -46,17 +30,8 @@ pub fn remove_nodes_from_way(nodes: &[NodeIdx], removed: &dyn Fn(NodeIdx) -> boo
     Some(v)
 }
 
-/// Tags about the edit, not the object (where it came from, a note, a
-/// fixme): an object with only these says nothing of its own (JOSM's
-/// "uninteresting" tags).
 pub const EDIT_NOTE_KEYS: &[&str] = &["source", "created_by", "note", "fixme", "FIXME"];
 
-/// Taking node `n` out of way `w` (Alt+click on a node of a selected way,
-/// as JOSM's Improve Way Accuracy): the way's new node list, and whether
-/// the node goes too (no other way uses it) or only leaves this way.
-/// Refused, with why, when the way would be left too short, or when the
-/// node would go and something would go with it: tags of its own, or a
-/// place in a relation.
 pub fn node_removal(ds: &DataSet, w: WayIdx, n: NodeIdx) -> Result<(Vec<NodeIdx>, bool), &'static str> {
     let nodes = remove_nodes_from_way(&ds.way(w).nodes, &|x| x == n).ok_or("the way would be left with too few nodes")?;
     let goes = !ds.ways_of(n).any(|o| o != w);
@@ -70,7 +45,6 @@ pub fn node_removal(ds: &DataSet, w: WayIdx, n: NodeIdx) -> Result<(Vec<NodeIdx>
 }
 
 impl Edit {
-    /// The object it changes.
     pub fn prim(&self) -> Prim {
         match self {
             Edit::Coord { node, .. } => Prim::Node(*node),
@@ -99,14 +73,12 @@ impl Command {
         self
     }
 
-    /// A new node at `at`, made in `ds` and created by this command.
     pub fn add_node(&mut self, ds: &mut DataSet, at: LatLon) -> NodeIdx {
         let n = ds.alloc_node(at);
         self.push(ds.create_edit(Prim::Node(n)));
         n
     }
 
-    /// A new way through `nodes`, created by this command.
     pub fn add_way(&mut self, ds: &mut DataSet, nodes: Vec<NodeIdx>) -> WayIdx {
         let w = ds.alloc_way();
         self.push(ds.create_edit(Prim::Way(w)));
@@ -114,7 +86,6 @@ impl Command {
         w
     }
 
-    /// A new relation of `members`, created by this command.
     pub fn add_relation(&mut self, ds: &mut DataSet, members: Vec<Member>) -> RelIdx {
         let r = ds.alloc_relation();
         self.push(ds.create_edit(Prim::Relation(r)));
@@ -122,7 +93,6 @@ impl Command {
         r
     }
 
-    /// [`Command::add_relation`] with `tags`.
     pub fn add_relation_tagged(&mut self, ds: &mut DataSet, tags: Tags, members: Vec<Member>) -> RelIdx {
         let r = self.add_relation(ds, members);
         self.push(Edit::Tags { prim: Prim::Relation(r), tags });
@@ -131,7 +101,6 @@ impl Command {
     pub fn is_empty(&self) -> bool {
         self.edits.is_empty()
     }
-    /// Primitives this command touches (for previews and highlighting).
     pub fn touched(&self) -> Vec<Prim> {
         let mut v: Vec<Prim> = self
             .edits
@@ -150,8 +119,6 @@ impl Command {
 }
 
 impl DataSet {
-    /// Apply edits in order; returns the edits that undo them (already in
-    /// the order they must be applied).
     pub fn apply_all(&mut self, edits: Vec<Edit>) -> Vec<Edit> {
         let mut inv = Vec::with_capacity(edits.len() + 4);
         for e in edits {
@@ -185,11 +152,6 @@ impl DataSet {
         }
     }
 
-    /// Apply one edit, pushing its inverse(s) onto `inverse`.
-    ///
-    /// Inverses are pushed flags-first: `apply_all` reverses the list, so
-    /// when undoing, the content is restored before the old flags (otherwise
-    /// restoring the content would mark the primitive modified again).
     pub fn apply(&mut self, e: Edit, inverse: &mut Vec<Edit>) {
         self.generation += 1;
         match e {
@@ -216,7 +178,7 @@ impl DataSet {
                 }
                 let old = self.replace_tags(prim, &tags);
                 if let Prim::Node(n) = prim {
-                    self.sync_node_index(n); // tagged nodes are indexed
+                    self.sync_node_index(n);
                 }
                 self.changed.insert(prim);
                 self.mark_modified(prim, inverse);
@@ -238,7 +200,6 @@ impl DataSet {
                         self.node_ways.add(n, way);
                         self.changed.insert(Prim::Node(n));
                     }
-                    // Nodes that became (or stopped being) standalone.
                     for &n in old.iter().chain(self.ways[i].nodes.clone().iter()) {
                         self.sync_node_index(n);
                     }
@@ -262,8 +223,6 @@ impl DataSet {
                         self.rel_refs.entry(m.prim).or_default().push(rel);
                     }
                 }
-                // Members that joined or left changed too (styles and
-                // checks by relation follow them).
                 let now: rustc_hash::FxHashSet<Prim> = self.relations[i].members.iter().map(|m| m.prim).collect();
                 let before: rustc_hash::FxHashSet<Prim> = old.iter().map(|m| m.prim).collect();
                 self.changed.extend(now.symmetric_difference(&before).copied());
@@ -343,11 +302,6 @@ impl DataSet {
         }
     }
 
-    // ---------- edit constructors (read the current state) ----------
-
-    /// Tags of `p` with `changes` applied (`None` removes the key).
-    /// `p`'s tags with `changes`: a key and its new value, None (or an
-    /// empty value) to remove it; any strings, as [`DataSet::make_tags`].
     pub fn tags_with(&mut self, p: Prim, changes: impl IntoIterator<Item = impl crate::dataset::TagChange>) -> Tags {
         let mut v: Vec<(String, String)> = self
             .tag_pairs(p)
@@ -372,7 +326,6 @@ impl DataSet {
         }
     }
 
-    /// Make a freshly allocated primitive live.
     pub fn create_edit(&self, p: Prim) -> Edit {
         Edit::Flags {
             prim: p,
@@ -465,13 +418,11 @@ mod tests {
     fn vertices_are_found_through_ways_and_index_follows_edits() {
         let (mut ds, a, b, w) = sample();
         let bb = ds.data_bbox();
-        // Vertices are not in the index but nodes_in still finds them.
         assert!(!ds.node_in_index(a));
         let mut found = ds.nodes_in(&bb);
         found.sort();
         assert_eq!(found, vec![a, b]);
         assert!(ds.points_in(&bb).is_empty(), "plain vertices aren't points");
-        // Removing the way makes its nodes standalone: they get indexed.
         let inv = ds.apply_all(vec![ds.delete_edit(Prim::Way(w))]);
         assert!(ds.node_in_index(a) && ds.node_in_index(b));
         assert_eq!(ds.nodes_in(&bb).len(), 2);
@@ -479,7 +430,6 @@ mod tests {
         ds.apply_all(inv);
         assert!(!ds.node_in_index(a));
         assert!(ds.points_in(&bb).is_empty());
-        // Tagging a vertex indexes it; moving it moves its index entry.
         let t = ds.make_tags([("highway", "crossing")]);
         let untag = ds.apply_all(vec![Edit::Tags { prim: Prim::Node(a), tags: t }]);
         assert!(ds.node_in_index(a));

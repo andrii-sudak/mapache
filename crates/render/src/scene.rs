@@ -1,6 +1,3 @@
-//! CPU side of the renderer: turns the data set into GPU-ready instance
-//! data, in chunks, and rebuilds only the chunks that edits touched.
-
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -12,24 +9,14 @@ use mapache_core::multipolygon;
 
 use crate::style::{self, Look, LAYERS};
 
-/// Ways per chunk.
 pub const WAY_CHUNK: usize = 16_384;
 
-/// Which ways each chunk draws. Files list ways by id, which says little
-/// about where they are (a country extract's every chunk of ids spans the
-/// country, and culling then skips nothing), so ways are grouped by place:
-/// in Z order (Morton) of their boxes' centers, huge ways apart. Ways
-/// created after the layout go to chunks of their own, by index.
 pub(crate) struct Layout {
-    /// Ways laid out (indices below this).
     laid: usize,
-    /// Chunk of each way laid out.
     chunk_of: Vec<u32>,
-    /// Ways of each chunk laid out, in index order.
     ways: Vec<Vec<u32>>,
 }
 
-/// Spread the 16 bits of `v` to the even bits.
 fn spread(v: u32) -> u64 {
     let mut x = v as u64 & 0xffff;
     x = (x | (x << 8)) & 0x00ff_00ff;
@@ -49,8 +36,6 @@ impl Layout {
                         let (lat, lon) = ((b.min.lat as i64 + b.max.lat as i64) / 2, (b.min.lon as i64 + b.max.lon as i64) / 2);
                         let y = ((lat + 900_000_000).clamp(0, 1_800_000_000) * 0xffff / 1_800_000_000) as u32;
                         let x = ((lon + 1_800_000_000).clamp(0, 3_600_000_000) * 0xffff / 3_600_000_000) as u32;
-                        // Ways over ~0.5° together, after the rest: they'd
-                        // stretch a chunk of small ones.
                         let huge = (b.max.lat as i64 - b.min.lat as i64).max(b.max.lon as i64 - b.min.lon as i64) > 5_000_000;
                         (huge as u64) << 32 | spread(x) | spread(y) << 1
                     }
@@ -75,7 +60,6 @@ impl Layout {
         Layout { laid, chunk_of, ways }
     }
 
-    /// Ways in index order, `WAY_CHUNK` per chunk (as in the file).
     #[cfg(test)]
     pub(crate) fn by_index(ds: &DataSet) -> Self {
         let laid = ds.way_count();
@@ -95,7 +79,6 @@ impl Layout {
         self.ways.len() + ds.way_count().saturating_sub(self.laid).div_ceil(WAY_CHUNK)
     }
 
-    /// The ways chunk `c` draws.
     fn ways_of(&self, c: usize, ds: &DataSet) -> std::borrow::Cow<'_, [u32]> {
         match self.ways.get(c) {
             Some(v) => std::borrow::Cow::Borrowed(v),
@@ -107,46 +90,34 @@ impl Layout {
         }
     }
 
-    /// Whether so many ways came after the layout that it's worth redoing.
     fn stale(&self, ds: &DataSet) -> bool {
         ds.way_count().saturating_sub(self.laid) > self.laid / 4 + WAY_CHUNK
     }
 }
-/// Nodes per chunk.
 pub const NODE_CHUNK: usize = 65_536;
 
-/// One line segment instance (48 bytes). Positions are meters relative to
-/// the scene origin, which keeps `f32` precise to millimeters in a city.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Seg {
     pub ab: [f32; 4],
     pub color: [u8; 4],
     pub width: f32,
-    /// Dash, gap, dash, gap in points (all 0: solid).
     pub dash: [f32; 4],
-    /// Meters along the way where the segment starts (for dashes).
     pub start: f32,
-    /// Drawn this far to the left of the segment, in points (negative:
-    /// right), for casings on one side.
     pub offset: f32,
 }
 
-/// One point marker instance (28 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Pt {
     pub p: [f32; 2],
     pub color: [u8; 4],
     pub size: f32,
-    /// Outline color and width (0: none), in points.
     pub stroke: [u8; 4],
     pub stroke_w: f32,
-    /// 0 square, 1 circle, else a polygon with this many sides.
     pub shape: f32,
 }
 
-/// One vertex of a filled area (12 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct FillVert {
@@ -156,32 +127,22 @@ pub struct FillVert {
 
 pub struct SegChunk {
     pub segs: Vec<Seg>,
-    /// Instance range of each draw layer within `segs`.
     pub layers: [(u32, u32); LAYERS],
-    /// Triangulated areas: vertices, indices, index range per layer.
     pub fill_verts: Vec<FillVert>,
     pub fill_idx: Vec<u32>,
     pub fill_layers: [(u32, u32); LAYERS],
-    /// Local bounds [min_x, min_y, max_x, max_y] for view culling.
     pub bbox: [f32; 4],
-    /// Multipolygons whose fill this chunk drew.
     pub filled: Vec<RelIdx>,
-    /// The point (east, north) positions are relative to.
     pub origin: [f64; 2],
 }
 
 pub struct PtChunk {
-    /// Points first (always drawn), then tagged way vertices (only when
-    /// zoomed in).
     pub pts: Vec<Pt>,
     pub n_points: u32,
-    /// Local bounds [min_x, min_y, max_x, max_y] for view culling.
     pub bbox: [f32; 4],
-    /// The point (east, north) positions are relative to.
     pub origin: [f64; 2],
 }
 
-/// Growing bounding box in local coordinates.
 #[derive(Clone, Copy)]
 struct LocalBox([f32; 4]);
 
@@ -198,17 +159,13 @@ impl LocalBox {
 
 #[derive(Default)]
 pub struct Updates {
-    /// Drop all GPU chunks first (new data set).
     pub reset: bool,
     pub segs: Vec<(usize, Arc<SegChunk>)>,
     pub pts: Vec<(usize, Arc<PtChunk>)>,
-    /// The scene's origin moved here: the view's center is given relative
-    /// to it from now on (chunks keep their own, see `SegChunk::origin`).
     pub origin: Option<[f64; 2]>,
 }
 
 impl Updates {
-    /// Queue `later` after `self` (later chunk builds win).
     pub fn merge(&mut self, later: Updates) {
         let origin = later.origin.or(self.origin);
         if later.reset {
@@ -225,8 +182,6 @@ impl Updates {
     }
 }
 
-/// Where a chunk was built: around which origin, over what (absolute,
-/// projected) box [min_x, min_y, max_x, max_y].
 #[derive(Clone, Copy)]
 struct Built {
     origin: EastNorth,
@@ -256,13 +211,9 @@ pub struct Scene {
     dirty_ways: FxHashSet<usize>,
     dirty_nodes: FxHashSet<usize>,
     reset: bool,
-    /// The chunk that drew each multipolygon's fill: rebuilt when the
-    /// relation changes even if it's drawn elsewhere now (or not at all).
     fill_chunk: FxHashMap<RelIdx, usize>,
-    /// Where each chunk was built (see `follow_view`).
     built_segs: Vec<Option<Built>>,
     built_pts: Vec<Option<Built>>,
-    /// The origin the GPU side last heard of.
     sent_origin: Option<EastNorth>,
 }
 
@@ -291,13 +242,6 @@ impl Scene {
         s
     }
 
-    /// Positions are f32 meters from an origin: precise to millimeters
-    /// within tens of km, but off by meters thousands of km from it. Each
-    /// chunk keeps the origin it was built around (the GPU draws it
-    /// shifted by a uniform), so moving the origin costs nothing by
-    /// itself: when the view is far from it and zoomed in, the origin moves
-    /// there, and only the chunks around the view that were built around a
-    /// far origin are rebuilt (returns whether the origin moved).
     pub fn follow_view(&mut self, _ds: &DataSet, center: EastNorth, meters_per_point: f64) -> bool {
         const FAR: f64 = 20_000.0;
         if meters_per_point > 20.0 {
@@ -308,7 +252,6 @@ impl Scene {
         if moved {
             self.origin = EastNorth::new(center.x.round(), center.y.round());
         }
-        // Zoomed in, the view is well within FAR of its center.
         let near = |b: &[f64; 4]| b[0] <= center.x + FAR && b[2] >= center.x - FAR && b[1] <= center.y + FAR && b[3] >= center.y - FAR;
         let stale = |b: &Option<Built>| b.is_some_and(|b| far(b.origin) && near(&b.bbox));
         self.dirty_ways.extend(self.built_segs.iter().enumerate().filter(|(_, b)| stale(b)).map(|(c, _)| c));
@@ -316,8 +259,6 @@ impl Scene {
         moved
     }
 
-    /// Use another style or filters: everything is rebuilt. Another zoom
-    /// level only where the style draws differently there.
     pub fn set_look(&mut self, ds: &DataSet, look: &Look) {
         if !self.look.same(look) {
             let only_zoom = Arc::ptr_eq(&self.look.style, &look.style)
@@ -337,9 +278,6 @@ impl Scene {
 
     pub fn invalidate_all(&mut self, ds: &DataSet) {
         if self.layout.stale(ds) {
-            // Every chunk is rebuilt anyway: group the ways by place again
-            // (and drop the old chunks at once, or ways that change chunk
-            // would show twice meanwhile).
             self.layout = Layout::new(ds);
             self.reset = true;
             self.fill_chunk.clear();
@@ -348,7 +286,6 @@ impl Scene {
         self.dirty_nodes.extend(0..ds.node_count().div_ceil(NODE_CHUNK));
     }
 
-    /// Mark chunks touched by changed primitives.
     pub fn note_changes(&mut self, ds: &DataSet, changes: impl IntoIterator<Item = Prim>) {
         let mut ways = Vec::new();
         let mut members: Option<bool> = None;
@@ -357,12 +294,10 @@ impl Scene {
                 Prim::Way(w) => ways.push(w),
                 Prim::Node(n) => {
                     self.dirty_nodes.insert(n.0 as usize / NODE_CHUNK);
-                    // Coordinates feed the segments of every parent way.
                     ways.extend(ds.ways_of(n));
                 }
                 Prim::Relation(r) => {
                     self.dirty_fill(ds, r);
-                    // `relation > way` styles: its members look different.
                     if *members.get_or_insert_with(|| self.look.style.styles_members()) {
                         for m in &ds.relation(r).members {
                             match m.prim {
@@ -381,15 +316,12 @@ impl Scene {
         }
         for w in ways {
             self.dirty_ways.insert(self.layout.chunk_of(w));
-            // Multipolygons are drawn with their first way.
             for &r in ds.relations_of(Prim::Way(w)) {
                 self.dirty_fill(ds, r);
             }
         }
     }
 
-    /// A multipolygon changed: the chunk that will draw its fill, and the
-    /// one that drew it (another anchor before, or none now).
     fn dirty_fill(&mut self, ds: &DataSet, r: RelIdx) {
         if let Some(a) = mp_anchor(ds, r) {
             self.dirty_ways.insert(self.layout.chunk_of(a));
@@ -399,7 +331,6 @@ impl Scene {
         }
     }
 
-    /// Remember which fills a rebuilt chunk draws now.
     fn note_built(&mut self, c: usize, chunk: &SegChunk) {
         self.fill_chunk.retain(|_, at| *at != c);
         for &r in &chunk.filled {
@@ -407,8 +338,6 @@ impl Scene {
         }
     }
 
-    /// Rebuild dirty chunks, spending at most `budget`; the rest stay
-    /// queued for the next frame (see `pending`).
     pub fn build_updates(&mut self, ds: &DataSet, budget: std::time::Duration) -> Updates {
         let t = std::time::Instant::now();
         let mut u = Updates { reset: std::mem::take(&mut self.reset), origin: self.origin_news(), ..Default::default() };
@@ -439,13 +368,10 @@ impl Scene {
         u
     }
 
-    /// Chunks still waiting to be built.
     pub fn pending(&self) -> usize {
         self.dirty_ways.len() + self.dirty_nodes.len()
     }
 
-    /// Build every dirty chunk on all cores (for a freshly loaded data set,
-    /// typically on the loading thread).
     pub fn build_all_parallel(&mut self, ds: &DataSet) -> Updates {
         use rayon::prelude::*;
         let ways: Vec<usize> = self.dirty_ways.drain().collect();
@@ -468,7 +394,6 @@ impl Scene {
         u
     }
 
-    /// The origin, if the GPU side hasn't heard of it yet.
     fn origin_news(&mut self) -> Option<[f64; 2]> {
         (self.sent_origin != Some(self.origin)).then(|| {
             self.sent_origin = Some(self.origin);
@@ -481,9 +406,7 @@ impl Scene {
     }
 }
 
-/// The way a multipolygon's fill is built with (its first live way).
 fn mp_anchor(ds: &DataSet, r: RelIdx) -> Option<WayIdx> {
-    // Boundaries are outlines, not filled areas (and can be huge).
     if !ds.is_live(Prim::Relation(r)) || ds.tag(Prim::Relation(r), "type") != Some("multipolygon") {
         return None;
     }
@@ -493,10 +416,8 @@ fn mp_anchor(ds: &DataSet, r: RelIdx) -> Option<WayIdx> {
     })
 }
 
-/// Triangulate a multipolygon: each outer ring with the inner rings inside.
 fn fill_multipolygon(ds: &DataSet, r: mapache_core::RelIdx, color: [u8; 4], local: &impl Fn(NodeIdx) -> [f32; 2], verts: &mut Vec<FillVert>, idx: &mut Vec<u32>, bbox: &mut LocalBox) {
     for (outer, inners) in multipolygon::polygons(ds, &multipolygon::rings(ds, r)) {
-        // Open rings: the closing node isn't a vertex twice.
         let rings: Vec<&[NodeIdx]> = std::iter::once(&outer).chain(&inners).map(|r| &r[..r.len() - 1]).collect();
         let at = |n: NodeIdx| local(n).map(f64::from);
         let tris = mapache_core::plane::triangulate(&rings.iter().map(|r| r.iter().map(|&n| at(n)).collect::<Vec<_>>()).collect::<Vec<_>>());
@@ -506,8 +427,6 @@ fn fill_multipolygon(ds: &DataSet, r: mapache_core::RelIdx, color: [u8; 4], loca
         let base = verts.len() as u32;
         for &n in rings.iter().flat_map(|r| r.iter()) {
             let p = local(n);
-            // The fill reaches past the anchor way: the chunk's box
-            // must hold it, or it's culled when zoomed in on it.
             bbox.add(p);
             verts.push(FillVert { p, color });
         }
@@ -515,12 +434,10 @@ fn fill_multipolygon(ds: &DataSet, r: mapache_core::RelIdx, color: [u8; 4], loca
     }
 }
 
-/// One chunk: the segments and fills of `ways` (see `Layout`).
 fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> SegChunk {
     let filtering = look.filters.is_active();
     let mut per_layer: [Vec<Seg>; LAYERS] = Default::default();
     let mut casings: [Vec<Seg>; LAYERS] = Default::default();
-    // Each segment's way order (object-z-index), when any isn't 0.
     let mut line_order: [Vec<f32>; LAYERS] = Default::default();
     let mut casing_order: [Vec<f32>; LAYERS] = Default::default();
     let mut ordered = false;
@@ -533,7 +450,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
     let mut bbox = LocalBox::EMPTY;
     let mut filled = Vec::new();
     for &i in ways {
-        // Ways forgotten since the layout (a preview's, never created).
         if i as usize >= ds.way_count() {
             continue;
         }
@@ -546,8 +462,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
         if vis == Visibility::Hidden {
             continue;
         }
-        // Multipolygons anchored on this way: fill under the landuse layer
-        // of their outline's style.
         for &r in ds.relations_of(Prim::Way(w)) {
             if mp_anchor(ds, r) != Some(w) {
                 continue;
@@ -569,7 +483,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
         }
         let Some(st) = look.style.way_at(ds, Prim::Way(w), look.zoom) else { continue };
         let mut color = st.color;
-        // New ways keep their color, with a halo in the "new" color under.
         let new_halo = (look.highlight_new && way.meta.is_new()).then(|| {
             let c = look.style.palette.new;
             ([c[0], c[1], c[2], 150], st.width + 5.0)
@@ -580,8 +493,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
             fill_color = fill_color.map(style::dim);
         }
         let dash = st.dashes.unwrap_or([0.0; 4]);
-        // A casing: the same line wider and in its color, under the lines
-        // of its layer.
         let casing = st.casing.map(|(c, w)| (if vis == Visibility::Dimmed { style::dim(c) } else { c }, st.width + 2.0 * w));
         let casing_dash = st.casing_dashes.unwrap_or([0.0; 4]);
         let mut prev: Option<[f32; 2]> = None;
@@ -601,7 +512,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
                 if let Some((cc, cw)) = casing {
                     casings[st.layer as usize].push(Seg { ab, color: cc, width: cw, dash: casing_dash, start: along, offset: 0.0 });
                 }
-                // Subparts under the line go with the casings; the rest after it.
                 for x in st.extra.iter().filter(|x| x.below) {
                     let c = if vis == Visibility::Dimmed { style::dim(x.color) } else { x.color };
                     casings[st.layer as usize].push(Seg { ab, color: c, width: x.width, dash: x.dashes.unwrap_or([0.0; 4]), start: along, offset: x.offset });
@@ -615,12 +525,10 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
             }
             prev = Some(p);
         }
-        // Remember the order of what this way added.
         let l = st.layer as usize;
         ordered |= st.order != 0.0;
         line_order[l].resize(per_layer[l].len(), st.order);
         casing_order[l].resize(casings[l].len(), st.order);
-        // Fill closed areas.
         if way.is_ring() {
             if let Some(fill) = fill_color {
                 let nodes = way.ring();
@@ -640,8 +548,6 @@ fn build_segs(ds: &DataSet, look: &Look, origin: EastNorth, ways: &[u32]) -> Seg
             }
         }
     }
-    // Ways with object-z-index: lower ones first within their layer
-    // (stable: the rest keep their order).
     if ordered {
         let sort = |v: &mut Vec<Seg>, o: &[f32]| {
             let mut idx: Vec<usize> = (0..v.len()).collect();
@@ -692,8 +598,6 @@ fn build_pts(ds: &DataSet, look: &Look, origin: EastNorth, chunk: usize) -> PtCh
         if !standalone && !tagged {
             continue;
         }
-        // Only what's drawn: projecting every way vertex was most of the
-        // work, and widened the box to all of them.
         let p = node.coord.project();
         let p = [(p.x - origin.x) as f32, (p.y - origin.y) as f32];
         bbox.add(p);
@@ -708,12 +612,8 @@ fn build_pts(ds: &DataSet, look: &Look, origin: EastNorth, chunk: usize) -> PtCh
         if standalone {
             points.push(pt);
         } else {
-            // Crossings, lamps, barriers on ways: only when zoomed in.
             vertices.push(Pt { size: nl.size.min(4.5), stroke_w: stroke_w.min(1.5), ..pt });
         }
-        // Plain way vertices are not uploaded: there is one per node (tens
-        // of millions in a country) and they only show when zoomed in, so
-        // the app draws them for the visible ways instead.
     }
     let n_points = points.len() as u32;
     points.extend(vertices);
@@ -725,8 +625,6 @@ mod origin_tests {
     use super::*;
     use mapache_core::{LatLon, Meta};
 
-    /// A layer with data in Mexico City and in Curitiba: zoomed in on one,
-    /// the origin moves there so f32 positions stay exact.
     #[test]
     fn origin_follows_a_far_view() {
         let mut ds = DataSet::new();
@@ -743,14 +641,11 @@ mod origin_tests {
         assert!(!s.follow_view(&ds, curitiba, 0.1), "already there");
     }
 
-    /// Moving the origin rebuilds only the chunks around the view, and
-    /// keeps the others on the GPU, drawn around their own origins.
     #[test]
     fn moving_the_origin_rebuilds_only_what_is_around() {
         let mut ds = DataSet::new();
         let m = |id| Meta { id, version: 1, ..Default::default() };
         let mut id = 0;
-        // Two cities, each a few chunks of ways and of points.
         for i in 0..4 * WAY_CHUNK {
             let (lat, lon) = if i % 2 == 0 { (40.4, -3.7) } else { (-12.0, -77.0) };
             let d = (i / 2 % 300) as f64 * 1e-4;
@@ -772,7 +667,6 @@ mod origin_tests {
         assert!(!u.reset, "nothing dropped");
         assert_eq!(u.origin, Some([s.origin.x, s.origin.y]));
         assert!(u.segs.iter().all(|(_, c)| c.origin == [s.origin.x, s.origin.y]));
-        // Panning a little further: nothing to do.
         let near = EastNorth::new(madrid.x + 5_000.0, madrid.y);
         assert!(!s.follow_view(&ds, near, 0.5));
         assert_eq!(s.pending(), 0);
@@ -789,8 +683,6 @@ mod fill_tests {
         Look { style: Arc::new(crate::mapcss::Style::parse(css).unwrap()), ..Look::default() }
     }
 
-    /// A lake whose outline is two ways: the first (the anchor, which
-    /// carries the fill) is only its west side.
     pub(crate) fn lake(ds: &mut DataSet) -> (mapache_core::RelIdx, WayIdx, WayIdx) {
         let m = |id| Meta { id, version: 1, ..Default::default() };
         let c: Vec<NodeIdx> = [(0.0, 0.0), (0.0, 0.1), (0.1, 0.1), (0.1, 0.0)]
@@ -799,7 +691,6 @@ mod fill_tests {
             .map(|(i, &(la, lo))| ds.load_node(m(i as i64 + 1), Tags::default(), LatLon::from_degrees(la, lo)))
             .collect();
         let west = ds.load_way(m(10), Tags::default(), vec![c[3], c[0]]);
-        // The rest of the outline in the next chunk.
         for i in 1..WAY_CHUNK as i64 {
             ds.load_way(m(1000 + i), Tags::default(), Vec::new());
         }
@@ -815,8 +706,6 @@ mod fill_tests {
         let mut ds = DataSet::new();
         let (_, west, _) = lake(&mut ds);
         ds.finish_load();
-        // The anchor's chunk draws the fill: its box must cover all of it,
-        // not just the anchor's own line.
         let lk = look("area[natural=water] { fill-color: #0000ff; }");
         let origin = EastNorth::default();
         let c = build_segs(&ds, &lk, origin, &[west.0]);
@@ -840,7 +729,6 @@ mod change_tests {
     fn built(ds: &mut DataSet, css: &str) -> Scene {
         ds.finish_load();
         let mut s = Scene::new(ds, look(css));
-        // Ways by index: the lake's two ways in two chunks.
         s.layout = Layout::by_index(ds);
         s.build_all_parallel(ds);
         s
@@ -868,10 +756,8 @@ mod change_tests {
         let e = ds.delete_edit(Prim::Relation(r));
         assert!(dirty_after(&mut s, &mut ds, vec![e]).contains(&drawn), "deleted");
         assert_eq!(s.fill_chunk.get(&r), None, "not drawn any more");
-        // Undone: drawn again.
         let e = Edit::Flags { prim: Prim::Relation(r), flags: 0 };
         assert!(dirty_after(&mut s, &mut ds, vec![e]).contains(&drawn));
-        // Not a multipolygon any more.
         let t = ds.make_tags([("type", "site"), ("natural", "water")]);
         assert!(dirty_after(&mut s, &mut ds, vec![Edit::Tags { prim: Prim::Relation(r), tags: t }]).contains(&drawn), "retagged");
     }
@@ -902,7 +788,6 @@ mod change_tests {
         let t = ds.make_tags([("type", "route"), ("route", "tram")]);
         let d = dirty_after(&mut s, &mut ds, vec![Edit::Tags { prim: Prim::Relation(route), tags: t }]);
         assert!(d.contains(&cw) && d.contains(&ce), "{d:?}");
-        // A way leaving the route.
         let members = vec![Member { prim: Prim::Way(west), role }];
         let d = dirty_after(&mut s, &mut ds, vec![Edit::Members { rel: route, members }]);
         assert!(d.contains(&ce), "{d:?}");
@@ -914,7 +799,6 @@ mod layout_tests {
     use super::*;
     use mapache_core::{Edit, LatLon, Meta, Tags};
 
-    /// Ways listed by id alternate between two cities 10 000 km apart.
     fn two_cities(n: usize) -> DataSet {
         let mut ds = DataSet::new();
         let m = |id| Meta { id, version: 1, ..Default::default() };
@@ -937,7 +821,6 @@ mod layout_tests {
         Look { style: Arc::new(crate::mapcss::Style::parse("way { color: #ffffff; width: 1; }").unwrap()), ..Look::default() }
     }
 
-    /// The widest chunk box (m) and the segments drawn.
     fn chunks(s: &mut Scene, ds: &DataSet) -> (f32, usize) {
         let u = s.build_all_parallel(ds);
         let wide = u.segs.iter().filter(|(_, c)| !c.segs.is_empty()).map(|(_, c)| (c.bbox[2] - c.bbox[0]).max(c.bbox[3] - c.bbox[1])).fold(0.0, f32::max);
@@ -951,7 +834,6 @@ mod layout_tests {
         let (wide, segs) = chunks(&mut s, &ds);
         assert_eq!(segs, 4 * WAY_CHUNK, "every way drawn once");
         assert!(wide < 50_000.0, "chunks cover one city: {wide} m");
-        // In file order every chunk spans both.
         s.layout = Layout::by_index(&ds);
         s.invalidate_all(&ds);
         let (wide, _) = chunks(&mut s, &ds);

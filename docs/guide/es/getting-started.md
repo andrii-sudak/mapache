@@ -61,10 +61,11 @@ tuya.
    arrastrar un rectángulo sobre el mapa y pulsar Enter para descargarlo.
 2. **Edita**. Selecciona, dibuja y etiqueta (ver [Edición](editing.md) y
    [Preajustes y etiquetas](presets-and-tags.md)).
-3. **Revisa y sube tus cambios**. Inicia sesión en Ajustes > Servicios, revisa
-   lo que cambiaste y súbelo (ver [Comprobar y subir](checking-and-uploading.md)).
+3. **Revisa y sube tus cambios**. Añade tu cuenta e inicia sesión en Ajustes >
+   Servicios, revisa lo que cambiaste y súbelo (ver
+   [Comprobar y subir](checking-and-uploading.md)).
 
 Mapache empieza conectado al *servidor de desarrollo* de OSM, un entorno de
 pruebas que solo tiene datos de ejemplo, así que nada de lo que hagas ahí
-llega a OpenStreetMap. Para trabajar con los datos reales de tu zona, elige
-openstreetmap.org en Ajustes > Servicios.
+llega a OpenStreetMap. Para trabajar con los datos reales de tu zona, añade
+tu cuenta de openstreetmap.org en Ajustes > Servicios y elígela.

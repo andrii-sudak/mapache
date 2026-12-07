@@ -1,10 +1,3 @@
-//! A road's lanes seen from above (lanes module): the lanes going the way
-//! the road runs point up, those coming against it down (traffic on the
-//! right), a centre turn lane between them, bus lanes in red and the
-//! sides' bike lanes in green. Click a lane to give it its turn arrows or
-//! make it a bus lane below; the counts each way and the bike lanes are
-//! set there too. The same road is drawn on the map (`map_shapes`).
-
 use eframe::egui::{self, Color32, Pos2, RichText, Sense, Shape, Stroke, Vec2};
 use mapache_editor::module::{ConnectivityPanel, LanesPanel, PanelLane};
 use mapache_editor::ActionCall;
@@ -13,7 +6,6 @@ use serde_json::json;
 use crate::i18n::{tr, trc, trf};
 use crate::icons;
 
-/// The arrows offered, with their icon and name.
 const TURNS: &[(&str, &str, &str)] = &[
     ("reverse", "undo-2", "U-turn"),
     ("sharp_left", "move-down-left", "Sharp left"),
@@ -29,8 +21,6 @@ const TURNS: &[(&str, &str, &str)] = &[
     ("slide_right", "corner-right-up", "Shift right"),
 ];
 
-/// The turn buttons laid out: left turns, ahead (the U-turn under it),
-/// right turns; a row per kind (plain, sharp, slight, merge, shift).
 const TURN_GRID: [[Option<&str>; 3]; 5] = [
     [Some("left"), Some("through"), Some("right")],
     [Some("sharp_left"), Some("reverse"), Some("sharp_right")],
@@ -39,34 +29,24 @@ const TURN_GRID: [[Option<&str>; 3]; 5] = [
     [Some("slide_left"), None, Some("slide_right")],
 ];
 
-/// The parking offered for a side: value and name.
 const PARKING: &[(&str, &str)] = &[("no", "None"), ("lane", "Lane"), ("street_side", "Bay"), ("half_on_kerb", "Half on kerb"), ("on_kerb", "On kerb")];
 
-/// What may not be done there: value and name.
 const RESTRICTION: &[(&str, &str)] = &[("no_parking", "No parking"), ("no_stopping", "No stopping"), ("no_standing", "No standing"), ("loading_only", "Loading only"), ("charging_only", "Charging only")];
 
-/// Who may park there: value and name.
 const PARK_ACCESS: &[(&str, &str)] = &[("yes", "Anyone"), ("private", "Private"), ("no", "No one")];
 
-/// How cars stand: value and name.
 const STANDING: &[(&str, &str)] = &[("parallel", "Parallel"), ("diagonal", "Diagonal"), ("perpendicular", "Perpendicular")];
 
-/// The bike lanes offered for a side: value and name.
 const CYCLE: &[(&str, &str)] = &[("no", "None"), ("lane", "Lane"), ("track", "Track")];
 
 pub fn turn_icon(t: &str) -> &'static str {
     TURNS.iter().find(|x| x.0 == t).map_or("circle-help", |x| x.1)
 }
 
-/// A road's surface, opaque: pieces meeting or overlapping can't show
-/// seams.
 pub const ASPHALT: Color32 = Color32::from_rgb(51, 53, 57);
-/// Bus and bike lanes' colours by default (the lanes module's settings
-/// can change them).
 pub const BUS_RED: Color32 = Color32::from_rgb(0xa8, 0x32, 0x2c);
 pub const BIKE_GREEN: Color32 = Color32::from_rgb(0x2f, 0x8a, 0x4a);
 
-/// Bus and bike lanes' colours as set, for the panel as on the map.
 static COLOURS: std::sync::RwLock<(Color32, Color32)> = std::sync::RwLock::new((BUS_RED, BIKE_GREEN));
 
 pub fn set_colours(bus: Color32, bike: Color32) {
@@ -77,22 +57,13 @@ fn colours() -> (Color32, Color32) {
     *COLOURS.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// One strip across the road as drawn, left to right as seen along the
-/// way.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Strip {
-    /// A lane: its direction ("forward", "backward", "both_ways") and index
-    /// as driven (left to right).
     Lane(&'static str, usize),
-    /// A bike lane (or track: true) on the way's left (0) or right (1).
     Bike(usize, bool),
-    /// Parking on the way's left (0) or right (1): where (0 in the road, 1
-    /// half on the kerb, 2 a bay beside it, 3 on the kerb) and how cars
-    /// stand (0 parallel, 1 diagonal, 2 perpendicular).
     Park(usize, u8, u8),
 }
 
-/// A side's parking as a strip's codes (where, how), when cars park there.
 pub(crate) fn park_code(kind: Option<&str>, orientation: Option<&str>) -> Option<(u8, u8)> {
     let place = match kind? {
         "lane" | "shoulder" | "yes" => 0,
@@ -113,18 +84,13 @@ pub(crate) fn parks_of(l: &mapache_mod_lanes::tags::Lanes) -> [Option<(u8, u8)>;
     [0, 1].map(|i| park_code(l.parking[i].kind.as_deref(), l.parking[i].orientation.as_deref()))
 }
 
-/// How deep a row of parked cars is (m), by how they stand (a strip's
-/// code).
 pub(crate) fn park_depth(how: u8) -> f32 {
     mapache_mod_lanes::tags::parking_depth([None, Some("diagonal"), Some("perpendicular")][how.min(2) as usize])
 }
 
-/// A bike lane's width (m).
 pub(crate) const BIKE_M: f32 = 1.5;
 
 impl Strip {
-    /// How wide, in lanes of `default_m`: a lane its own width
-    /// (`metres_of`) where said.
     pub(crate) fn width(self, metres_of: &dyn Fn(&str, usize) -> Option<f32>, default_m: f32) -> f32 {
         match self {
             Strip::Lane(d, i) => metres_of(d, i).map_or(1.0, |m| m / default_m),
@@ -141,11 +107,6 @@ impl Strip {
     }
 }
 
-/// The strips of a road left to right: the left bike lane, the lanes
-/// coming against the way (driven the other way: their own left is our
-/// right), the centre lane, the lanes going with it, the right bike lane.
-/// Where traffic drives on the left, the lanes going with the way are on
-/// its left and those coming against it on its right.
 pub(crate) fn strips(oneway: i8, forward: usize, backward: usize, both_ways: u32, cycle: &[Option<String>; 2], park: [Option<(u8, u8)>; 2], left_hand: bool) -> Vec<Strip> {
     let bike = |s: usize| match cycle[s].as_deref() {
         Some("lane") => Some(Strip::Bike(s, false)),
@@ -156,7 +117,6 @@ pub(crate) fn strips(oneway: i8, forward: usize, backward: usize, both_ways: u32
     let along: Vec<Strip> = if oneway >= 0 { (0..forward).map(|i| Strip::Lane("forward", i)).collect() } else { vec![] };
     let centre = (0..both_ways).map(|_| Strip::Lane("both_ways", 0));
     let mut v: Vec<Strip> = Vec::new();
-    // Parking outermost, by the kerb.
     v.extend(park[0].map(|(p, h)| Strip::Park(0, p, h)));
     v.extend(bike(0));
     if left_hand {
@@ -173,9 +133,6 @@ pub(crate) fn strips(oneway: i8, forward: usize, backward: usize, both_ways: u32
     v
 }
 
-/// The line between two strips: none (a track's kerb is drawn by the
-/// track), dashed white (lanes going the same way), solid white (a lane's
-/// edge, a bike lane's), yellow (between the two ways).
 pub(crate) enum Mark {
     None,
     Dashed,
@@ -185,11 +142,8 @@ pub(crate) enum Mark {
 
 pub(crate) fn mark(a: Option<Strip>, b: Option<Strip>) -> Mark {
     match (a, b) {
-        // Past parking in a bay or on the kerb: the kerb, no line.
         (None, Some(Strip::Park(_, p, _))) | (Some(Strip::Park(_, p, _)), None) if p >= 2 => Mark::None,
         (Some(Strip::Park(..)), _) | (_, Some(Strip::Park(..))) => Mark::White,
-        // A track kept apart by a kerb: no line between it and the lanes
-        // (the road's edge beside it stays).
         (Some(Strip::Bike(_, true)), Some(_)) | (Some(_), Some(Strip::Bike(_, true))) => Mark::None,
         (None, _) | (_, None) | (Some(Strip::Bike(..)), _) | (_, Some(Strip::Bike(..))) => Mark::White,
         (Some(x), Some(y)) if x.dir() == y.dir() && x.dir() != "both_ways" => Mark::Dashed,
@@ -197,9 +151,6 @@ pub(crate) fn mark(a: Option<Strip>, b: Option<Strip>) -> Mark {
     }
 }
 
-/// The line between the two ways of a two-way road, as `divider` says
-/// (sideways in line widths, dashed): none, dashed, a double solid line,
-/// else one solid line (also unsaid, or with a centre lane).
 pub(crate) fn divider_lines(divider: Option<&str>, centre_lane: bool) -> Vec<(f32, bool)> {
     match divider.filter(|_| !centre_lane) {
         Some("no") => vec![],
@@ -209,8 +160,6 @@ pub(crate) fn divider_lines(divider: Option<&str>, centre_lane: bool) -> Vec<(f3
     }
 }
 
-/// Whether lane strip `from` may be left for `to` beside it, going the
-/// same way (`change:lanes` of the lane as `change`; others: yes).
 fn may_change<'a>(from: Option<Strip>, to: Option<Strip>, change: impl Fn(&str, usize) -> Option<&'a str>) -> bool {
     match (from, to) {
         (Some(Strip::Lane(d, i)), Some(Strip::Lane(_, j))) => {
@@ -221,10 +170,6 @@ fn may_change<'a>(from: Option<Strip>, to: Option<Strip>, change: impl Fn(&str, 
     }
 }
 
-/// The lines between two strips, sideways from their edge (in line
-/// widths) and whether dashed: lanes the same way that may be left one
-/// way only, a solid line beside a dashed one, the dashed on the side that
-/// may cross; neither way, solid.
 pub(crate) fn change_lines<'a>(a: Option<Strip>, b: Option<Strip>, change: impl Fn(&str, usize) -> Option<&'a str> + Copy) -> Vec<(f32, bool)> {
     match (may_change(a, b, change), may_change(b, a, change)) {
         (true, true) => vec![(0.0, true)],
@@ -237,31 +182,24 @@ fn pick_key(way: &str) -> egui::Id {
     egui::Id::unique(("lanes_pick", way))
 }
 
-/// The lane picked in the panel of road `way` ("w12"): direction, index.
 pub fn picked(ctx: &egui::Context, way: &str) -> Option<(String, usize)> {
     ctx.data(|d| d.get_temp(pick_key(way))).flatten()
 }
 
-/// Picks a lane of road `way` (the test hook MAPACHE_LANE_PICK).
 pub fn set_picked(ctx: &egui::Context, way: &str, lane: Option<(String, usize)>) {
     ctx.data_mut(|d| d.insert_temp(pick_key(way), lane));
 }
 
-/// A lane's own width (m), where said.
 pub(crate) fn metres_in(l: &mapache_mod_lanes::tags::Lanes) -> impl Fn(&str, usize) -> Option<f32> + '_ {
     move |d, i| if d == "both_ways" { None } else { l.dir(d).get(i).and_then(|x| x.metres()) }
 }
 
-/// Where the middle of a road lies, right of its way (m): where its
-/// `placement` says the way runs, else on it.
 pub fn centre_shift(l: &mapache_mod_lanes::tags::Lanes, default_m: f32) -> f32 {
     let Some(pl) = l.placement else { return 0.0 };
     let (strips, edges) = laid(l, default_m);
     for (i, s) in strips.iter().enumerate() {
         let (x, w) = (edges[i], edges[i + 1] - edges[i]);
         if *s == Strip::Lane(pl.dir, pl.lane) {
-            // Its left as driven: on the left along the way, on the right
-            // against it.
             let (left, right) = if pl.dir == "backward" { (x + w, x) } else { (x, x + w) };
             let on = match pl.at {
                 -1 => left,
@@ -274,9 +212,6 @@ pub fn centre_shift(l: &mapache_mod_lanes::tags::Lanes, default_m: f32) -> f32 {
     0.0
 }
 
-/// A road's strips and where each starts (metres right of its middle; one
-/// more: its right edge). The one layout of a road drawn with its lanes:
-/// what is painted, where its middle is and how wide it is all read it.
 pub(crate) fn laid(l: &mapache_mod_lanes::tags::Lanes, default_m: f32) -> (Vec<Strip>, Vec<f32>) {
     let strips = strips(l.oneway, l.forward.len(), l.backward.len(), l.both_ways, &l.cycle, parks_of(l), l.left_hand);
     let m = metres_in(l);
@@ -288,9 +223,6 @@ pub(crate) fn laid(l: &mapache_mod_lanes::tags::Lanes, default_m: f32) -> (Vec<S
     (strips, edges)
 }
 
-/// Where a two-way road's directions meet (metres right of its middle):
-/// between its last lane one way and its first the other, a centre turn
-/// lane's middle. None with lanes one way only.
 fn divider_at(strips: &[Strip], edges: &[f32]) -> Option<f32> {
     let span = |dir: &str| {
         strips.iter().enumerate().filter(|(_, s)| matches!(s, Strip::Lane(d, _) if *d == dir)).fold(None, |acc: Option<(f32, f32)>, (i, _)| {
@@ -301,16 +233,11 @@ fn divider_at(strips: &[Strip], edges: &[f32]) -> Option<f32> {
     Some(if b.1 <= f.0 + 1e-3 { (b.1 + f.0) / 2.0 } else { (f.1 + b.0) / 2.0 })
 }
 
-/// A road's centre line, metres right of its way (as drawn: its
-/// placement, else the middle). None one-way.
 fn centre_line(l: &mapache_mod_lanes::tags::Lanes, default_m: f32) -> Option<f32> {
     let (s, e) = laid(l, default_m);
     Some(divider_at(&s, &e)? + centre_shift(l, default_m))
 }
 
-/// The placement (direction, lane from the left as driven, -1 left edge,
-/// 0 middle, 1 right edge) that puts a road's centre line `target` metres
-/// right of its way; None when no lane edge or middle does.
 fn placement_for(l: &mapache_mod_lanes::tags::Lanes, default_m: f32, target: f32) -> Option<(&'static str, usize, i8)> {
     let (strips, edges) = laid(l, default_m);
     let div = divider_at(&strips, &edges)?;
@@ -320,8 +247,6 @@ fn placement_for(l: &mapache_mod_lanes::tags::Lanes, default_m: f32, target: f32
             continue;
         }
         let (x, w) = (edges[k], edges[k + 1] - edges[k]);
-        // Its left as driven: on the left along the way, on the right
-        // against it (as centre_shift reads it).
         let (left, right) = if dir == "backward" { (x + w, x) } else { (x, x + w) };
         for (at, on) in [(-1i8, left), (0, x + w / 2.0), (1, right)] {
             if (div - on - target).abs() < 0.05 {
@@ -332,9 +257,6 @@ fn placement_for(l: &mapache_mod_lanes::tags::Lanes, default_m: f32, target: f32
     None
 }
 
-/// The placement that keeps this road's centre line straight into the
-/// road it goes on as (at either end: the only other road there, with
-/// its lanes both ways), when it doesn't line up already.
 fn straight_centre(ds: &mapache_core::DataSet, way: &str) -> Option<(&'static str, usize, i8)> {
     use mapache_core::Prim;
     let w = ds.find_way(way.trim_start_matches('w').parse().ok()?)?;
@@ -350,7 +272,6 @@ fn straight_centre(ds: &mapache_core::DataSet, way: &str) -> Option<(&'static st
             continue;
         }
         let Some(c) = centre_line(&theirs, mapache_mod_lanes::lane_width(ds, o, theirs.total())) else { continue };
-        // The same way round when one ends where the other starts.
         let on = &ds.way(o).nodes;
         let same = if first { on.last() == Some(&end) } else { on.first() == Some(&end) };
         let target = if same { c } else { -c };
@@ -364,15 +285,10 @@ fn straight_centre(ds: &mapache_core::DataSet, way: &str) -> Option<(&'static st
     None
 }
 
-/// How long a zebra crossing is along the road (m).
 pub(crate) const ZEBRA_M: f32 = 3.0;
 
-/// A zebra (or a crossing marked with lines) this close to a junction
-/// (m) belongs to it: no lane lines between them, the stop line before it.
 pub const ZEBRA_NEAR_M: f32 = 25.0;
 
-/// The way a side's bike lane is usually ridden: 1 along the way, -1
-/// against it (a one-way road: its way; else as the traffic beside it).
 pub(crate) fn usual_cycle_dir(oneway: i8, left_hand: bool, side: usize) -> i8 {
     match oneway {
         0 => {
@@ -383,10 +299,8 @@ pub(crate) fn usual_cycle_dir(oneway: i8, left_hand: bool, side: usize) -> i8 {
     }
 }
 
-/// Modes of `<mode>:lanes`, with their names.
 const MODE_NAMES: [&str; 5] = ["Everyone", "Motor vehicles", "Lorries", "Taxis", "Bicycles"];
 
-/// The lane `dir`/`i` of the panel.
 fn lane_of<'a>(p: &'a LanesPanel, dir: &str, i: usize) -> Option<&'a PanelLane> {
     match dir {
         "backward" => p.backward.get(i),
@@ -400,7 +314,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     let mut pick: Option<(String, usize)> = ui.data(|d| d.get_temp(key)).flatten();
     let call = |dir: &str, k: &str, lane: Option<usize>, v: Option<String>| ActionCall::new(&p.action, json!({ "way": p.way, "direction": dir, "key": k, "lane": lane, "value": v }));
 
-    // Lanes not tagged: none drawn or counted (not a guess), until added.
     let (nf, nb, nc) = if p.tagged { (p.forward.len(), p.backward.len(), p.both_ways) } else { (0, 0, 0) };
     let park = [0, 1].map(|i| park_code(p.parking[i].kind.as_deref(), p.parking[i].orientation.as_deref()));
     let strips = strips(p.oneway, nf, nb, nc, &p.cycle, park, p.left_hand);
@@ -457,7 +370,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             Mark::None => {}
         }
         if let Strip::Park(side, place, how) = *strip {
-            // Parking: P on the road (or the kerb's grey), its stalls.
             painter.rect_filled(r, 0.0, if place == 3 { Color32::from_gray(88) } else { Color32::from_gray(70) });
             let n = (h / 12.0) as i32;
             for i in 1..n {
@@ -471,7 +383,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             continue;
         }
         let Strip::Lane(dir, index) = *strip else {
-            // A bike lane: green, a track kept apart by its kerb.
             let Strip::Bike(side, track) = *strip else { unreachable!() };
             let g = if track { r.shrink2(Vec2::new(3.0, 0.0)) } else { r };
             painter.rect_filled(g, 2.0, colours().1.gamma_multiply(0.75));
@@ -498,11 +409,9 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         } else if resp.hovered() {
             painter.rect_filled(r.shrink(2.0), 3.0, Color32::from_white_alpha(14));
         }
-        // Its arrows, pointing the way it is driven; the centre lane both ways.
         let down = dir == "backward";
         let mut names: Vec<&str> = if dir == "both_ways" { vec!["arrow-up-down"] } else { lane.map(|l| l.turns.iter().map(|t| turn_icon(t)).collect()).unwrap_or_default() };
         if down {
-            // Its driver's left is our right.
             names.reverse();
         }
         let size = if names.len() > 2 { 15.0 } else { 20.0 };
@@ -520,7 +429,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         if names.is_empty() {
             painter.circle_filled(r.center(), 2.0, Color32::from_white_alpha(90));
         }
-        // Someone's access said: a small sign at its foot.
         if lane.is_some_and(|l| l.access.iter().any(|v| !v.is_empty())) {
             painter.text(egui::pos2(r.center().x, r.bottom() - 10.0), egui::Align2::CENTER_CENTER, icons::icon("shield-alert"), egui::FontId::proportional(12.0), white);
         }
@@ -534,10 +442,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         }
     }
 
-    // ---- how many each way, and the bike lanes
-    // How many lanes one way: stepped with the arrows, dragged or typed;
-    // a drag is one change, made when it's let go. Not mapped yet, it says
-    // so (0 is `lanes=0`, a road without lane markings).
     let unset = !p.tagged;
     let stepper = |ui: &mut egui::Ui, label: &str, dir: &str, n: usize, out: &mut Vec<ActionCall>| {
         ui.label(label);
@@ -563,19 +467,16 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             for (v, name) in CYCLE {
                 let on = now == Some(*v);
                 if ui.add(egui::Button::selectable(on, tr(name))).clicked() {
-                    // Clicked again: unsaid.
                     let value = (!on).then(|| v.to_string());
                     let side = if side == 0 { "left" } else { "right" };
                     out.push(ActionCall::new(&p.action, json!({ "way": p.way, "key": "cycle", "side": side, "value": value })));
                 }
             }
-            // What else the road says (shared_lane…), as it is.
             if let Some(other) = now.filter(|v| !CYCLE.iter().any(|c| c.0 == *v)) {
                 ui.label(RichText::new(other).monospace());
             }
         });
         ui.end_row();
-        // Which way it is ridden.
         if matches!(now, Some("lane" | "track")) {
             let usual = usual_cycle_dir(p.oneway, p.left_hand, side);
             let shown = match p.cycle_oneway[side] {
@@ -597,8 +498,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             ui.end_row();
         }
     };
-    // A lane picked: only its own fields; the whole road's come back
-    // with "Whole road" (or a click on the lane again).
     let lane_picked = p.tagged && pick.as_ref().is_some_and(|(d, i)| lane_of(p, d, *i).is_some());
     if !lane_picked {
         ui.add_space(crate::theme::space::S);
@@ -613,14 +512,11 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             }
             bike(ui, tr("Bike lane, left"), 0, out);
             bike(ui, tr("Bike lane, right"), 1, out);
-            // Parking each side: where, and (parked) how cars stand.
             for (side, label) in [(0, tr("Parking, left")), (1, tr("Parking, right"))] {
                 let (kind, how) = (p.parking[side].kind.as_deref(), p.parking[side].orientation.as_deref());
                 let name = if side == 0 { "left" } else { "right" };
                 let set = |key: &str, value: Option<&str>| ActionCall::new(&p.action, json!({ "way": p.way, "key": key, "side": name, "value": value }));
                 ui.label(label);
-                // Where: a list (five places don't fit a row); what else the
-                // road says (shoulder, separate…) shown as it is.
                 let shown = match kind {
                     None => "—".to_string(),
                     Some(k) => PARKING.iter().find(|c| c.0 == k).map_or(k.to_string(), |c| tr(c.1).to_string()),
@@ -649,8 +545,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                     });
                     ui.end_row();
                 }
-                // Its restriction (also where there's no parking: no stopping…),
-                // and where cars park: paid or free, how long, who.
                 if kind.is_some() {
                     let pk = &p.parking[side];
                     let combo = |ui: &mut egui::Ui, id: &str, now: Option<&str>, options: &[(&str, &str)]| -> Option<Option<String>> {
@@ -684,7 +578,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                             }
                         });
                         ui.end_row();
-                        // How long: typed, written when done (Enter or away).
                         ui.label(crate::theme::hint(tr("Max stay")));
                         let key = egui::Id::unique(("lanes_maxstay", p.way.as_str(), side));
                         let now = pk.maxstay.clone().unwrap_or_default();
@@ -707,7 +600,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
             if ui.checkbox(&mut centre, tr("Centre turn lane")).changed() {
                 out.push(call("both_ways", "count", None, Some(if centre { "1" } else { "0" }.into())));
             }
-            // The line between the two ways (divider).
             if !centre {
                 ui.horizontal(|ui| {
                     ui.label(tr("Centre line")).on_hover_text("divider");
@@ -727,8 +619,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                 });
             }
         }
-        // Where on the road its way runs (placement): where lanes are added or
-        // end, the road is drawn round it.
         if p.tagged {
             let ats = [(-1i8, "left_of", trc("placement", "Left edge")), (0, "middle_of", trc("placement", "Middle")), (1, "right_of", trc("placement", "Right edge"))];
             let lane_name = |dir: &str, i: usize| if dir == "backward" { trf("Lane {n} against the way", &[("n", &(i + 1))]) } else { trf("Lane {n} along the way", &[("n", &(i + 1))]) };
@@ -763,9 +653,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                     out.push(call(&d, "placement", i, value));
                 }
             });
-            // Where its lanes change from the road it goes on as: its
-            // centre line jumps unless placement says where its way runs.
-            // Offered, written only when pressed.
             if let Some((d, i, at)) = straight_centre(ds, &p.way) {
                 let value = ats.iter().find(|a| a.0 == at).map_or("middle_of", |a| a.1).to_string();
                 let tip = trf("Sets where its way runs ({place}) so its centre line meets the next road's", &[("place", &name(&Some((d.to_string(), i, at))))]);
@@ -776,13 +663,10 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
         }
     }
 
-    // ---- the picked lane: bus lane or not, its arrows
     let lane = pick.as_ref().filter(|_| p.tagged).and_then(|(d, i)| lane_of(p, d, *i).map(|l| (d.clone(), *i, l)));
     match lane {
         Some((dir, i, lane)) => {
             ui.add_space(crate::theme::space::S);
-            // Everything of this lane in a box of its own, apart from what
-            // belongs to the whole road (hidden meanwhile).
             let mut back = false;
             crate::theme::block_frame(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -795,7 +679,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                 if ui.checkbox(&mut bus, tr("Bus lane")).changed() {
                     out.push(call(&dir, "bus", Some(i), Some(if bus { "yes" } else { "no" }.into())));
                 }
-                // Its width, in steps of 25 cm from the usual one.
                 ui.horizontal(|ui| {
                     ui.label(tr("Width"));
                     let now = lane.width.unwrap_or(p.lane_width);
@@ -812,7 +695,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                         out.push(call(&dir, "width", Some(i), None));
                     }
                 });
-                // Whether it may be left for the lanes beside it.
                 ui.horizontal(|ui| {
                     ui.label(tr("Change lanes"));
                     let (mut left, mut right) = (!matches!(lane.change.as_str(), "no" | "not_left"), !matches!(lane.change.as_str(), "no" | "not_right"));
@@ -830,8 +712,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                     }
                 });
                 let turns = &lane.turns;
-                // Three columns by where they go: left, ahead (and back),
-                // right; each row one kind of turn.
                 egui::Grid::new(("lane_turns", p.way.as_str(), dir.as_str(), i)).num_columns(3).spacing([crate::theme::space::S, crate::theme::space::XS]).show(ui, |ui| {
                     for row in TURN_GRID {
                         for cell in row {
@@ -854,7 +734,6 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
                 if ui.add_enabled(!turns.is_empty(), egui::Button::new(icons::with("x", tr("No arrows")))).clicked() {
                     out.push(call(&dir, "turns", Some(i), None));
                 }
-                // Who else may use it.
                 let said = lane.access.iter().filter(|v| !v.is_empty()).count();
                 if crate::theme::collapsible_with(ui, "lanes.access", tr("Who can use it"), (said > 0).then_some(said), said > 0, |_| {}) {
                     egui::Grid::new(("lanes_access", p.way.as_str(), dir.as_str(), i)).num_columns(2).show(ui, |ui| {
@@ -885,19 +764,10 @@ pub fn show(ui: &mut egui::Ui, p: &LanesPanel, ds: &mapache_core::DataSet, out: 
     ui.data_mut(|d| d.insert_temp(key, pick));
 }
 
-/// `text` (or an icon) centred at `c`, its top turned toward `travel`.
 pub(crate) fn turned(painter: &egui::Painter, text: String, c: Pos2, travel: Vec2, size: f32, color: Color32) -> Shape {
     crate::theme::turned(painter.layout_no_wrap(text, egui::FontId::proportional(size), color), c, travel.x.atan2(-travel.y), color)
 }
 
-
-/// A junction's lane connections, drawn as the junction: each road leaves
-/// the middle the way it really goes, as wide as its lanes, the lanes
-/// coming in and going out numbered at its mouth. Click a road to come in
-/// on it, one of its lanes, then the lanes it goes on to (on any other
-/// road): connected → only by changing lanes → not. The connections are
-/// curves across the junction (dashed: by changing lanes). Below, each
-/// road's relation, to go back to as usual.
 pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec<ActionCall>) {
     use mapache_mod_lanes::connectivity::{format, parse, LaneId, Links};
     if c.through > 0 {
@@ -917,7 +787,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     let mut lane: Option<LaneId> = ui.data(|d| d.get_temp(lane_key)).flatten();
     ui.label(crate::theme::hint(tr("Click the road you come in on, one of its lanes, then the lanes it goes on to.")));
 
-    // ---- the drawing
     let w = ui.available_width();
     let h = w.min(300.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
@@ -932,12 +801,10 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     let yellow = Color32::from_rgb(0xe8, 0xc4, 0x3c);
     let blue = Color32::from_rgb(0x4a, 0x90, 0xd9);
     let sel = crate::theme::emphasis(ui);
-    // Screen direction of an arm, and its right looking out.
     let geo = |a: &mapache_editor::module::ConnArm| {
         let d = Vec2::new(a.dir[0], -a.dir[1]).normalized();
         (d, Vec2::new(-d.y, d.x))
     };
-    // Where a lane meets the junction.
     let mouth = |a: &mapache_editor::module::ConnArm, x: f32| {
         let (d, r) = geo(a);
         mid + d * (r_in + lw * 0.7) + r * x * lw
@@ -947,8 +814,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
         let (d, r) = geo(a);
         let half = a.width * lw / 2.0;
         p.add(Shape::convex_polygon(vec![mid + r * half, mid + d * r_out + r * half, mid + d * r_out - r * half, mid - r * half], road, Stroke::NONE));
-        // Markings from the junction's edge out: lanes the same way dashed,
-        // the two ways apart yellow, the edges white.
         let mut lanes: Vec<(f32, bool)> = a.x_in.iter().map(|&x| (x, true)).chain(a.x_out.iter().map(|&x| (x, false))).collect();
         lanes.sort_by(|x, y| x.0.total_cmp(&y.0));
         let line = |x: f32| [mid + d * (r_in + 2.0) + r * x * lw, mid + d * r_out + r * x * lw];
@@ -963,18 +828,15 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
                 p.line_segment(line(x), Stroke::new(1.5, yellow));
             }
         }
-        // The arrows of the lanes coming in, toward the junction.
         for (i, &x) in a.x_in.iter().enumerate() {
             let names: Vec<&str> = a.turns_in.get(i).map(|t| t.iter().map(|t| turn_icon(t)).collect()).unwrap_or_default();
             let at = mid + d * (r_in + lw * 2.4) + r * x * lw;
             let size = (lw * 0.9 / names.len().max(1) as f32).max(7.0);
             for (j, name) in names.iter().enumerate() {
-                // Side by side, the driver's left first (looking in: our right).
                 let across = (j as f32 + 0.5 - names.len() as f32 / 2.0) * size;
                 p.add(turned(&p, icons::icon(name), at - r * across, -d, size, white.gamma_multiply(0.85)));
             }
         }
-        // Its name at the far end, kept inside.
         let name = crate::theme::ellipsize(&a.label, 22);
         let galley = p.layout_no_wrap(name, egui::FontId::proportional(crate::theme::size::SMALL), ui.visuals().text_color());
         let at = mid + d * (r_out + 6.0);
@@ -983,7 +845,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
         p.rect_filled(egui::Rect::from_min_size(min, size).expand(2.0), 3.0, ui.visuals().extreme_bg_color.gamma_multiply(0.85));
         p.galley(min, galley, ui.visuals().text_color());
     }
-    // The connections from the road picked: curves across the junction.
     let a = &c.arms[from];
     let value_to = |b: &mapache_editor::module::ConnArm| c.links.iter().find(|(f, t, _)| *f == a.way && *t == b.way).map(|x| x.2.clone());
     let x_of = |arm: &mapache_editor::module::ConnArm, id: LaneId, incoming: bool| match id {
@@ -1012,8 +873,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
             }
         }
     }
-    // The lanes' mouths: coming in on the road picked (pick one), going
-    // out on the others (connect the one picked to them).
     let mut spots: Vec<(Pos2, usize, LaneId, bool)> = Vec::new();
     for (i, b) in c.arms.iter().enumerate() {
         let incoming = i == from;
@@ -1028,7 +887,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
     }
     let rad = (lw * 0.45).max(6.0);
     let hover = resp.hover_pos();
-    // The lane picked last, over its neighbours.
     let mut order: Vec<&(Pos2, usize, LaneId, bool)> = spots.iter().collect();
     order.sort_by_key(|s| s.3 && lane == Some(s.2));
     for &&(at, i, id, incoming) in &order {
@@ -1039,8 +897,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
             LaneId::Bw => "↕".to_string(),
             LaneId::N(k) => k.to_string(),
         };
-        // The lane picked: bigger, ringed, in the amber it is outlined in
-        // on the map (lanes it goes on to: blue).
         let r = if picked { rad * 1.2 } else { rad };
         let (fill, ink) = if picked {
             (Color32::from_rgb(0xff, 0xd0, 0x40), Color32::BLACK)
@@ -1060,7 +916,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
         let font = egui::FontId::new((r * 1.35).min(if picked { 17.0 } else { 13.0 }), egui::FontFamily::Proportional);
         p.text(at, egui::Align2::CENTER_CENTER, text, font, ink);
     }
-    // Clicks: a lane's mouth, else a road (to come in on it).
     if let Some(at) = resp.clicked().then(|| resp.interact_pointer_pos()).flatten() {
         match spots.iter().find(|s| s.0.distance(at) <= rad + 3.0) {
             Some(&(_, _, id, true)) => lane = if lane == Some(id) { None } else { Some(id) },
@@ -1107,7 +962,6 @@ pub fn show_connectivity(ui: &mut egui::Ui, c: &ConnectivityPanel, out: &mut Vec
         d.insert_temp(lane_key, lane);
     });
 
-    // ---- the relations from the road picked
     let a = &c.arms[from];
     ui.label(RichText::new(trf("Coming in on {road}", &[("road", &a.label)])).strong());
     match lane {
@@ -1138,7 +992,6 @@ mod tests {
 
     #[test]
     fn every_turn_has_its_button() {
-        // The panel's arrows are the module's, in its order.
         assert_eq!(TURNS.iter().map(|t| t.0).collect::<Vec<_>>(), mapache_mod_lanes::tags::TURNS);
         let grid: Vec<&str> = TURN_GRID.iter().flatten().flatten().copied().collect();
         assert!(TURNS.iter().all(|t| grid.contains(&t.0)));
@@ -1150,19 +1003,13 @@ mod tests {
         let mut ds = DataSet::new();
         let node = |ds: &mut DataSet, id: i64, lon: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, lon));
         let (a, b, c) = (node(&mut ds, 1, 0.0), node(&mut ds, 2, 0.001), node(&mut ds, 3, 0.002));
-        // One lane back, two on; then a third lane on (each drawn round
-        // the middle: its centre line half a lane off).
         let t = ds.make_tags([("highway", "primary"), ("lanes", "3"), ("lanes:forward", "2"), ("lanes:backward", "1")]);
         ds.load_way(Meta { id: 100, version: 1, ..Default::default() }, t, vec![a, b]);
         let t = ds.make_tags([("highway", "primary"), ("lanes", "4"), ("lanes:forward", "3"), ("lanes:backward", "1")]);
         ds.load_way(Meta { id: 101, version: 1, ..Default::default() }, t, vec![b, c]);
         ds.finish_load();
-        // The way along the middle of its first lane on: the lines meet.
         assert_eq!(straight_centre(&ds, "w101"), Some(("forward", 0, 0)));
-        // The narrower one could do it too: along its first lane's right
-        // edge, the centre line a whole lane to its left.
         assert_eq!(straight_centre(&ds, "w100"), Some(("forward", 0, 1)));
-        // Lined up already: nothing offered.
         let mut ds2 = DataSet::new();
         let (a, b, c) = (node(&mut ds2, 1, 0.0), node(&mut ds2, 2, 0.001), node(&mut ds2, 3, 0.002));
         let t = ds2.make_tags([("highway", "primary"), ("lanes", "2")]);
@@ -1174,10 +1021,8 @@ mod tests {
 
     #[test]
     fn bike_lanes_ridden_as_traffic() {
-        // Two-way on the right: left side against the way, right along it.
         assert_eq!((usual_cycle_dir(0, false, 0), usual_cycle_dir(0, false, 1)), (-1, 1));
         assert_eq!((usual_cycle_dir(0, true, 0), usual_cycle_dir(0, true, 1)), (1, -1));
-        // One-way against the way: both sides go its way.
         assert_eq!((usual_cycle_dir(-1, false, 0), usual_cycle_dir(-1, false, 1)), (-1, -1));
     }
 }

@@ -1,9 +1,3 @@
-//! A junction diagram (from a module's inspector): the roads around the
-//! node as arms, the turns from the arm picked as "coming from" drawn as
-//! arrows, each ending in a button that shows its state and changes it
-//! (allowed → forbidden → the only one → allowed). Below, the same turns
-//! as a list.
-
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
 use mapache_core::Prim;
 use mapache_editor::module::{Junction, Turn, TurnState};
@@ -24,9 +18,6 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// A turn's icon, from its kind (left, right, straight, u) or a
-/// restriction's value (`no_left_turn`, `only_straight_on`…); a ban for
-/// one that says none.
 pub fn turn_icon(kind_or_value: &str) -> &'static str {
     let v = kind_or_value;
     if v.contains("left") {
@@ -62,7 +53,6 @@ fn state_color(ui: &egui::Ui, s: TurnState) -> Color32 {
     }
 }
 
-/// Icon inside a turn's button.
 fn state_icon(t: &Turn) -> &'static str {
     match t.state {
         TurnState::Allowed | TurnState::Only => turn_icon(t.kind),
@@ -71,29 +61,21 @@ fn state_icon(t: &Turn) -> &'static str {
     }
 }
 
-/// An icon turned by `angle` (radians, clockwise) around `at`: arrows
-/// drawn pointing up then point where traffic goes.
 fn rotated_icon(p: &egui::Painter, at: egui::Pos2, name: &str, font: egui::FontId, color: Color32, angle: f32) {
     p.add(crate::theme::turned(p.layout_no_wrap(crate::icons::icon(name), font, color), at, angle, color));
 }
 
-/// Where a bearing (degrees clockwise from north) points on screen.
 pub(crate) fn dir(bearing: f32) -> Vec2 {
     let b = bearing.to_radians();
     Vec2::new(b.sin(), -b.cos())
 }
 
-/// A diagram of the roads meeting at a node: where it is drawn, its
-/// middle and the arms' length.
 pub(crate) struct Arms {
     pub p: egui::Painter,
     pub c: egui::Pos2,
     pub r: f32,
 }
 
-/// Draws the roads (`arms`: bearing and name) as arms `road_w` wide out
-/// of a middle, in a drawing as wide as the panel and at most `max_h`
-/// tall, each name at its arm's end, kept inside the drawing.
 pub(crate) fn arms<'a>(ui: &mut egui::Ui, max_h: f32, road_w: f32, arms: impl Iterator<Item = (f32, &'a str)> + Clone) -> Arms {
     let w = ui.available_width();
     let h = w.min(max_h);
@@ -113,8 +95,6 @@ pub(crate) fn arms<'a>(ui: &mut egui::Ui, max_h: f32, road_w: f32, arms: impl It
     let weak = ui.visuals().weak_text_color();
     for (bearing, label) in arms {
         let d = dir(bearing);
-        // Sideways roads: the name above their end (there's no room
-        // beside it); the others beyond their end.
         let (at, align) = if d.x.abs() > 0.7 {
             (c + d * (r - 8.0) - Vec2::new(0.0, road_w / 2.0 + 6.0), egui::Align2::CENTER_BOTTOM)
         } else {
@@ -147,8 +127,6 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
     if j.arms.is_empty() {
         return;
     }
-    // The arm traffic comes from: remembered per junction, else the first
-    // one can come in along.
     let key = egui::Id::unique(("junction_from", j.arms.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(",")));
     let mut from = ui.data(|d| d.get_temp::<usize>(key)).filter(|&i| i < j.arms.len() && j.arms[i].enter).or_else(|| j.arms.iter().position(|a| a.enter));
     ui.label(crate::theme::hint(tr("Pick where traffic comes from, then click a turn to cycle it through allowed → forbidden → the only one.")));
@@ -156,7 +134,6 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
     let edge = ui.visuals().widgets.inactive.bg_stroke.color;
     let ink = ui.visuals().text_color();
     let icon_font = egui::FontId::new(13.0, egui::FontFamily::Proportional);
-    // Where traffic comes from: a handle on each arm one can come in by.
     for (i, a) in j.arms.iter().enumerate() {
         if !a.enter {
             continue;
@@ -170,7 +147,6 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
         }
         p.circle(at, 8.0, if on { ui.visuals().selection.bg_fill } else { ui.visuals().extreme_bg_color }, Stroke::new(1.5, if on || resp.hovered() { crate::theme::emphasis(ui) } else { edge }));
         if on {
-            // Pointing into the junction, the way traffic comes in.
             rotated_icon(&p, at, "arrow-up", icon_font.clone(), ink, (a.bearing + 180.0).to_radians());
         }
         if resp.clicked() {
@@ -185,13 +161,11 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
     let fd = dir(j.arms[fi].bearing);
     let start = c + fd * (r * 0.45);
     let turns: Vec<&Turn> = j.turns.iter().filter(|t| t.from == fi).collect();
-    // Arrows first, buttons on top.
     let mut targets = Vec::new();
     for t in &turns {
         let color = state_color(ui, t.state);
         let td = dir(j.arms[t.to].bearing);
         let (end, ctrl) = if t.to == fi {
-            // U-turn: a loop beside the arm.
             let side = Vec2::new(-fd.y, fd.x) * 16.0;
             (c + fd * (r * 0.62) + side, c + fd * (r * 0.05) + side * 0.5)
         } else {
@@ -210,8 +184,6 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
         }
         let fill = if resp.hovered() && t.next.is_some() { color } else { color.gamma_multiply(0.9) };
         p.circle(at, 10.0, fill, Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, ui.visuals().extreme_bg_color));
-        // Turn arrows as seen arriving: "straight on" points the way out,
-        // left and right bend from the road traffic comes in by.
         let angle = if matches!(t.state, TurnState::Allowed | TurnState::Only) { (j.arms[fi].bearing + 180.0).to_radians() } else { 0.0 };
         rotated_icon(&p, at, state_icon(t), icon_font.clone(), Color32::WHITE, angle);
         if resp.clicked() {
@@ -220,7 +192,6 @@ pub fn show(ui: &mut egui::Ui, j: &Junction, out: &mut Vec<ActionCall>, hover: &
             }
         }
     }
-    // The same turns as a list (a click on the button does the same).
     ui.add_space(crate::theme::space::S);
     ui.label(crate::theme::hint(trf("From {road}:", &[("road", &j.arms[fi].label)])));
     let mut sorted = turns.clone();

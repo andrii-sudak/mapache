@@ -1,14 +1,3 @@
-//! JOSM tagging presets (`<presets>` XML, the format of JOSM's own
-//! defaultpresets.xml and of the presets on its wiki) as a Mapache pack.
-//!
-//! Read: groups (their names become search terms), items with their
-//! geometries (`type`), identifying `<key>`s, fields (`text`, `combo`,
-//! `multiselect`, `check`; values, display values and `<list_entry>`s),
-//! `<optional>` fields (offered as "more fields"), `<roles>`, chunks
-//! (`<chunk id>` + `<reference ref>`), and translated names and labels
-//! (`es.name`, `es.text`…). Not read: icons (JOSM image paths), `values_from`
-//! (Java code), links and layout elements (`label`, `space`, separators).
-
 use std::collections::BTreeMap;
 
 use quick_xml::events::Event;
@@ -16,7 +5,6 @@ use quick_xml::Reader;
 
 use crate::{Field, FieldKind, Geometry, Pack, Preset, Role};
 
-/// An XML element, read whole: presets files are small.
 #[derive(Clone, Debug)]
 struct El {
     name: String,
@@ -29,7 +17,6 @@ impl El {
         self.attrs.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str())
     }
 
-    /// An attribute in `lang` (`es.text`) if the file has it, else as is.
     fn text(&self, k: &str, lang: &str) -> Option<&str> {
         self.attr(&format!("{lang}.{k}")).or_else(|| self.attr(k)).filter(|s| !s.is_empty())
     }
@@ -71,15 +58,11 @@ fn parse(xml: &str) -> Result<El, String> {
     root.kids.into_iter().find(|k| k.name == "presets").ok_or_else(|| "not a JOSM presets file (no <presets>)".to_string())
 }
 
-/// What a file turned into: the pack, and how many items had nothing to
-/// recognise objects by (no `<key>`), left out.
 pub struct Imported {
     pub pack: Pack,
     pub skipped: usize,
 }
 
-/// A JOSM presets file as a pack with id `id`; names and labels in `lang`
-/// where the file translates them.
 pub fn import(xml: &str, id: &str, lang: &str) -> Result<Imported, String> {
     let root = parse(xml)?;
     let mut chunks: BTreeMap<String, El> = BTreeMap::new();
@@ -98,9 +81,31 @@ pub fn import(xml: &str, id: &str, lang: &str) -> Result<Imported, String> {
             description: root.text("description", lang).unwrap_or("").to_string(),
             fields: b.fields,
             presets: b.presets,
+            deprecated: Vec::new(),
+            from_packs: false,
         },
         skipped: b.skipped,
     })
+}
+
+pub fn languages(xml: &str) -> Result<Vec<String>, String> {
+    fn walk(e: &El, out: &mut std::collections::BTreeSet<String>) {
+        for (k, _) in &e.attrs {
+            if let Some((lang, what)) = k.split_once('.')
+                && matches!(what, "name" | "text" | "display_values" | "display_value" | "shortdescription" | "description")
+                && (2..=6).contains(&lang.len())
+                && lang.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+            {
+                out.insert(lang.to_string());
+            }
+        }
+        for k in &e.kids {
+            walk(k, out);
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(&parse(xml)?, &mut out);
+    Ok(out.into_iter().collect())
 }
 
 fn collect_chunks(e: &El, out: &mut BTreeMap<String, El>) {
@@ -124,7 +129,6 @@ struct Builder {
     skipped: usize,
 }
 
-/// What an item's elements add up to.
 #[derive(Default)]
 struct Parts {
     tags: BTreeMap<String, String>,
@@ -134,12 +138,14 @@ struct Parts {
 }
 
 impl Builder {
-    fn walk(&mut self, e: &El, groups: &[String]) {
+    fn walk(&mut self, e: &El, groups: &[(String, String)]) {
         for k in &e.kids {
             match k.name.as_str() {
                 "group" => {
                     let mut g = groups.to_vec();
-                    g.extend(k.text("name", &self.lang).map(str::to_string));
+                    if let (Some(base), Some(shown)) = (k.attr("name").filter(|s| !s.is_empty()), k.text("name", &self.lang)) {
+                        g.push((base.to_string(), shown.to_string()));
+                    }
                     self.walk(k, &g);
                 }
                 "item" => self.item(k, groups),
@@ -148,8 +154,8 @@ impl Builder {
         }
     }
 
-    fn item(&mut self, e: &El, groups: &[String]) {
-        let Some(name) = e.text("name", &self.lang).map(str::to_string) else { return };
+    fn item(&mut self, e: &El, groups: &[(String, String)]) {
+        let (Some(base), Some(name)) = (e.attr("name").filter(|s| !s.is_empty()), e.text("name", &self.lang).map(str::to_string)) else { return };
         let mut parts = Parts::default();
         self.elements(e, &mut parts, false, 0);
         if parts.tags.is_empty() {
@@ -157,8 +163,7 @@ impl Builder {
             return;
         }
         let geometry = geometries(e.attr("type"));
-        // A stable id: pack, group path and name.
-        let path: Vec<String> = groups.iter().chain(std::iter::once(&name)).map(|s| slug(s)).collect();
+        let path: Vec<String> = groups.iter().map(|(b, _)| b.as_str()).chain(std::iter::once(base)).map(slug).collect();
         let mut id = format!("josm/{}/{}", self.id, path.join("/"));
         let mut n = 2;
         while self.presets.iter().any(|p| p.id == id) {
@@ -169,7 +174,7 @@ impl Builder {
         self.presets.push(Preset {
             id,
             name,
-            terms: groups.iter().map(|g| g.to_lowercase()).collect(),
+            terms: groups.iter().map(|(_, g)| g.to_lowercase()).collect(),
             geometry,
             tags: parts.tags,
             add_tags,
@@ -185,10 +190,9 @@ impl Builder {
         });
     }
 
-    /// An item's (or chunk's, or optional block's) elements, in order.
     fn elements(&mut self, e: &El, parts: &mut Parts, optional: bool, depth: u8) {
         if depth > 8 {
-            return; // a chunk referring to itself
+            return;
         }
         for k in &e.kids {
             match k.name.as_str() {
@@ -198,7 +202,6 @@ impl Builder {
                     }
                 }
                 "optional" => self.elements(k, parts, true, depth + 1),
-                // Checkboxes laid out together: their checks.
                 "checkgroup" => self.elements(k, parts, optional, depth + 1),
                 "reference" => {
                     if let Some(chunk) = k.attr("ref").and_then(|r| self.chunks.get(r)).cloned() {
@@ -215,7 +218,6 @@ impl Builder {
                 }
                 "text" | "combo" | "multiselect" | "check" => {
                     let Some(field) = self.field(k) else { continue };
-                    // match="key!"/"keyvalue!": the field also says what it is.
                     match k.attr("match") {
                         Some("key!") => {
                             parts.tags.insert(field.key.clone(), "*".to_string());
@@ -270,11 +272,9 @@ impl Builder {
                 }
             }
         }
-        Some(Field { key, keys: vec![], label, kind, options, option_labels, option_descriptions: BTreeMap::new(), key_labels: BTreeMap::new(), placeholder: String::new(), universal: false, requires: None, regional: false, url_format: None, pattern: None })
+        Some(Field { key, keys: vec![], label, kind, options, option_labels, option_descriptions: BTreeMap::new(), key_labels: BTreeMap::new(), placeholder: String::new(), universal: false, requires: None, regional: false, url_format: None, pattern: None, separator: None, numbered: false })
     }
 
-    /// The field's id in the pack: its key, or key + a number when the
-    /// same key comes with another label or other options.
     fn add_field(&mut self, f: Field) -> String {
         let same = |g: &Field| g.key == f.key && g.label == f.label && g.kind == f.kind && g.options == f.options;
         if let Some((id, _)) = self.fields.iter().find(|(_, g)| same(g)) {
@@ -291,8 +291,6 @@ impl Builder {
     }
 }
 
-/// JOSM's `type` (node,way,closedway,multipolygon,relation) as geometries;
-/// none said: all.
 fn geometries(t: Option<&str>) -> Vec<Geometry> {
     let mut out = Vec::new();
     let mut add = |g: Geometry| {
@@ -333,7 +331,6 @@ fn member_type(t: &str) -> Option<&'static str> {
     }
 }
 
-/// A text field's kind from its key (JOSM has one `<text>` for all).
 fn text_kind(key: &str) -> FieldKind {
     match key {
         "website" | "url" | "contact:website" => FieldKind::Url,
@@ -419,7 +416,6 @@ mod tests {
         let route = p.presets.iter().find(|x| x.name == "Bus route").unwrap();
         assert_eq!(route.roles.len(), 2);
         assert_eq!(route.roles[1].types, ["node", "way"]);
-        // match="key!" makes the field identify the preset.
         let shop = p.presets.iter().find(|x| x.name == "Shop").unwrap();
         assert_eq!(shop.tags.get("shop").map(String::as_str), Some("*"));
         assert_eq!(shop.add_tags.get("shop").map(String::as_str), Some("yes"));
@@ -442,4 +438,3 @@ mod tests {
         assert!(import("<presets><item name='a'/></presets>", "x", "en").is_err());
     }
 }
-

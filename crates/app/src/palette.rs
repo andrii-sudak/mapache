@@ -1,7 +1,3 @@
-//! Universal search (⌘K): one field for actions, presets, tag queries and
-//! object ids. Every result runs an action, so the palette doubles as a
-//! discoverable index of everything the app can do, with its shortcut.
-
 use eframe::egui::{self, Color32, Key};
 
 use mapache_core::{BBox, LatLon, OsmId};
@@ -12,7 +8,6 @@ use mapache_presets::fold;
 use serde_json::{json, Value};
 use crate::i18n::{tr, trf};
 
-/// App-level commands that are not editor actions (view, dialogs).
 pub struct AppCommand {
     pub id: &'static str,
     pub name: &'static str,
@@ -32,6 +27,8 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "view.zoom_data", name: "Zoom to all data", shortcut: Some("Home"), icon: "maximize" },
     AppCommand { id: "view.zoom_selection", name: "Zoom to selection (frame selected)", shortcut: Some("F"), icon: "scan" },
     AppCommand { id: "view.isolate", name: "Focus on the selection (again to show everything)", shortcut: None, icon: "focus" },
+    AppCommand { id: "view.zoom_in", name: "Zoom in", shortcut: Some("Plus"), icon: "zoom-in" },
+    AppCommand { id: "view.zoom_out", name: "Zoom out", shortcut: Some("Minus"), icon: "zoom-out" },
     AppCommand { id: "view.zoom_area", name: "Zoom to an area (drag a rectangle)", shortcut: Some("Z"), icon: "zoom-in" },
     AppCommand { id: "ui.toggle_left", name: "Show/hide the left panel", shortcut: Some("Cmd+B"), icon: "panel-left" },
     AppCommand { id: "ui.toggle_right", name: "Show/hide the right panel", shortcut: Some("Cmd+Alt+B"), icon: "panel-right" },
@@ -51,6 +48,9 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "app.query_download", name: "Download with a query (Overpass)…", shortcut: None, icon: "search" },
     AppCommand { id: "app.copy", name: "Copy objects (⌘C on the map)", shortcut: None, icon: "clipboard-copy" },
     AppCommand { id: "app.paste", name: "Paste objects at the pointer (⌘V on the map)", shortcut: None, icon: "clipboard-paste" },
+    AppCommand { id: "app.copy_tags", name: "Copy tags", shortcut: Some("Cmd+Shift+C"), icon: "clipboard-copy" },
+    AppCommand { id: "app.paste_tags", name: "Paste tags onto the selection", shortcut: Some("Cmd+Shift+V"), icon: "clipboard-paste" },
+    AppCommand { id: "app.replace_tags", name: "Find and replace in tags…", shortcut: Some("Cmd+Shift+F"), icon: "replace" },
     AppCommand { id: "app.paste_in_place", name: "Paste objects at their original position (⌥⌘V)", shortcut: None, icon: "clipboard-paste" },
     AppCommand { id: "app.cycle_imagery", name: "Cycle imagery layers (the top one goes under the others)", shortcut: None, icon: "layers" },
     AppCommand { id: "app.add_panoramax", name: "Add layer: Panoramax photos", shortcut: None, icon: "camera" },
@@ -74,9 +74,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
 pub enum Pick {
     Action(ActionCall),
     App(&'static str),
-    /// Center the map on this area.
     GoTo(BBox),
-    /// The Download objects window, with this text.
     Objects(String),
 }
 
@@ -105,14 +103,12 @@ pub struct Palette {
     query: String,
     cursor: usize,
     just_opened: bool,
-    /// Results of the last place search, and the text they are for.
     places: Option<(String, PlaceResult)>,
     searching: Option<(String, crate::loader::Pending<PlaceResult>)>,
 }
 
-/// A small box around a point, to frame it.
 fn around(p: LatLon) -> BBox {
-    let d = 15_000; // ≈ 150 m
+    let d = 15_000;
     BBox {
         min: LatLon { lat: p.lat - d, lon: p.lon - d },
         max: LatLon { lat: p.lat + d, lon: p.lon + d },
@@ -138,7 +134,6 @@ impl Palette {
         let q = self.query.trim();
         let fq = fold(q);
         let mut items = Vec::new();
-        // Places: coordinates right away; names through Nominatim on request.
         let coords = geocode::parse_coordinates(q);
         if let Some(p) = coords {
             items.push(Item {
@@ -183,13 +178,10 @@ impl Palette {
             }
         }
         if q.is_empty() {
-            // fall through: show everything
         } else if let (ids, bad) = OsmId::parse_list(q)
             && !ids.is_empty()
             && bad.is_empty()
         {
-            // One loaded: go there. Else get them from the server, in the
-            // Download objects window (to see them and pick its options).
             let loaded = (ids.len() == 1).then(|| ids[0].to_string()).filter(|id| editor.resolve(id).is_ok());
             match loaded {
                 Some(id) => items.push(Item {
@@ -214,8 +206,6 @@ impl Palette {
                 }
             }
         }
-        // A tag query: explicit syntax, or a bare word that exists in the data
-        // (offered after actions and presets).
         let bare_key = !q.is_empty()
             && !q.contains(' ')
             && q.chars().all(|c| c.is_ascii_lowercase() || c == ':' || c == '_')
@@ -233,7 +223,6 @@ impl Palette {
         if explicit_query {
             items.extend(tag_query.take());
         }
-        // "key" or "key=value" (or "wiki key=value"): its wiki card.
         let wiki_q = q.strip_prefix("wiki ").unwrap_or(q).trim();
         let simple_tag = !wiki_q.is_empty() && !wiki_q.contains(' ') && wiki_q.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && wiki_q.chars().filter(|&c| c == '=').count() <= 1;
         if simple_tag && (q.starts_with("wiki ") || wiki_q.contains('=') || bare_key) {
@@ -247,18 +236,14 @@ impl Palette {
                 pick: PickKind::Action(ActionCall::new("tag.wiki", json!({ "key": k, "value": v }))),
             });
         }
-        // Names match in the interface language and in English.
         let matches = |name: &str, id: &str| fq.is_empty() || fold(tr(name)).contains(&fq) || fold(name).contains(&fq) || id.contains(&fq);
         for c in APP_COMMANDS {
-            // The 3D view only with a module that draws in 3D; the lanes
-            // only with their module.
             if (c.id == "app.buildings_3d" && !editor.has_3d()) || (c.id == "ui.toggle_lanes" && !editor.modules().any(|(m, on)| on && m.id == "lanes")) {
                 continue;
             }
             if matches(c.name, c.id) {
                 items.push(Item {
                     icon: c.icon.into(),
-                    // Keys in a name (⌘C) as each system writes them.
                     label: crate::i18n::tr_msg(c.name),
                     detail: if c.id.starts_with("view.") { tr("View").into() } else { tr("App").into() },
                     shortcut: crate::keymap::display(c.id),
@@ -268,8 +253,6 @@ impl Palette {
             }
         }
         for a in editor.actions() {
-            // Actions that need typed parameters are reached through the UI.
-            // Nor those only scripts give anything to.
             let needs_params = a.params.iter().any(|p| p.required);
             if needs_params || a.scripts_only || !matches(&a.name, &a.id) {
                 continue;
@@ -318,18 +301,14 @@ impl Palette {
                 pick: PickKind::SearchPlaces(q.to_string()),
             });
         }
-        // Enabled first, keeping relative order.
         items.sort_by_key(|i| i.disabled.is_some());
         items
     }
 
-    /// Returns what was picked, and the tool id under the cursor (for the
-    /// live preview).
     pub fn ui(&mut self, ctx: &egui::Context, editor: &Editor) -> (Option<Pick>, Option<String>) {
         if !self.open {
             return (None, None);
         }
-        // A finished place search shows its results in the list.
         if let Some((q, rx)) = &self.searching {
             if let Some(r) = rx.take() {
                 self.places = Some((q.clone(), r));
@@ -348,8 +327,6 @@ impl Palette {
         if down {
             self.cursor = (self.cursor + 1).min(items.len().saturating_sub(1));
         }
-        // The list follows the cursor only when the keys or a new search
-        // move it: scrolling with the mouse leaves it where it was.
         let mut follow = up || down;
         let mut picked: Option<usize> = None;
         let mut hovered_tool = None;
@@ -374,8 +351,6 @@ impl Palette {
                 ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
                 for (i, it) in items.iter().enumerate() {
                     let active = i == self.cursor;
-                    // One full-width row: label, its source, the shortcut at
-                    // the right; highlighted when it's the cursor or hovered.
                     let (rect, resp) = crate::theme::row(ui, crate::theme::ROW + crate::theme::space::S, active);
                     let v = ui.visuals();
                     let (strong, weak) = if active {
@@ -439,7 +414,6 @@ impl Palette {
             }
             match it.pick {
                 PickKind::SearchPlaces(q) => {
-                    // Stay open; results replace the list when they arrive.
                     let query = q.clone();
                     self.searching = Some((q, crate::loader::Pending::spawn(ctx, move || geocode::search(&query))));
                     None

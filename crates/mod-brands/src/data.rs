@@ -1,7 +1,3 @@
-//! The index on disk: downloaded from the jsDelivr CDN (major version 9,
-//! whose format this reads) into the cache folder, again when a week old;
-//! offline, the copy there is used however old.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,14 +12,10 @@ fn path(dir: &Path, f: &str) -> PathBuf {
     dir.join("nsi").join(f)
 }
 
-/// Whether the cache has both files.
 pub fn cached(dir: &Path) -> bool {
     FILES.iter().all(|f| path(dir, f).is_file())
 }
 
-/// Download the files older than `max_age` (or missing). A failed
-/// download keeps the old copy; the error is returned only when there
-/// is none.
 pub fn update(dir: &Path, max_age: Duration) -> Result<(), String> {
     let mut error = None;
     for f in FILES {
@@ -35,7 +27,6 @@ pub fn update(dir: &Path, max_age: Duration) -> Result<(), String> {
         match got {
             Ok(bytes) => {
                 std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
-                // Written whole, then put in place: a reader never sees half.
                 mapache_io::atomic::write_bytes(&p, mapache_io::atomic::Keep::Cache, &bytes)?;
             }
             Err(e) if !p.is_file() => error = Some(e),
@@ -45,7 +36,6 @@ pub fn update(dir: &Path, max_age: Duration) -> Result<(), String> {
     error.map_or(Ok(()), Err)
 }
 
-/// The index from the cache.
 pub fn load(dir: &Path) -> Result<Index, String> {
     let read = |f: &str| std::fs::read_to_string(path(dir, f)).map_err(|e| format!("name suggestion index: {e}"));
     Index::parse(&read(FILES[0])?, &read(FILES[1])?, Borders::builtin())

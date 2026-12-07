@@ -1,10 +1,3 @@
-//! Wiki cards: what the OSM wiki says about a key or tag (description,
-//! status, image, usage, where it goes, what it implies and goes with),
-//! a click away from every tag and field, in two columns (what it is;
-//! where it goes and how much it is used). Tags followed from a card can
-//! be walked back. Lookups run in the background and are kept on disk for
-//! two weeks.
-
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -13,8 +6,6 @@ use mapache_io::wiki::TagWiki;
 
 use crate::i18n::{tr, trf};
 use crate::icons;
-
-/// How long a lookup is good for.
 
 enum State {
     Loading,
@@ -29,11 +20,8 @@ enum Msg {
 
 pub struct Wiki {
     entries: HashMap<String, State>,
-    /// Pictures of the cards (None while on the way): the 16 seen last.
     images: crate::cache::Recent<String, Option<Result<TextureHandle, String>>, 16>,
-    /// The card shown: key and value.
     open: Option<(String, Option<String>)>,
-    /// The cards left by following a tag on one, newest last (Back).
     back: Vec<(String, Option<String>)>,
     disk: Option<HashMap<String, (u64, TagWiki)>>,
     tx: Sender<Msg>,
@@ -49,15 +37,12 @@ impl Default for Wiki {
 
 use crate::cache::now;
 
-/// wiki-3: cards before it had no status link (before wiki-2, no
-/// geometry, implied tags or combinations).
 const CACHE: &str = "wiki-3.json";
 
 fn id(lang: &str, key: &str, value: Option<&str>) -> String {
     format!("{lang}\t{key}\t{}", value.unwrap_or(""))
 }
 
-/// 70163415 → "70,163,415" (or with dots in Spanish).
 fn thousands(n: u64) -> String {
     let sep = if crate::i18n::current() == "es" { '.' } else { ',' };
     let s = n.to_string();
@@ -71,13 +56,11 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// `n` of `all` as taginfo gives it: "99.83%" ("99,83%" in Spanish).
 fn percent(n: u64, all: u64) -> String {
     let s = format!("{:.2}%", n as f64 * 100.0 / all.max(1) as f64);
     if crate::i18n::current() == "es" { s.replace('.', ",") } else { s }
 }
 
-/// The kinds of OSM element, as the wiki's icons show them.
 #[derive(Clone, Copy)]
 enum Element {
     All,
@@ -87,9 +70,6 @@ enum Element {
     Relation,
 }
 
-/// An element icon like the wiki's: a rounded box with the element drawn
-/// in it (nodes as dots, a node on its own and a relation's own circle
-/// filled green, an area's inside green), crossed out in red when `no`.
 fn element_icon(ui: &mut egui::Ui, e: Element, no: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
     let p = ui.painter_at(rect);
@@ -127,7 +107,6 @@ fn element_icon(ui: &mut egui::Ui, e: Element, no: bool) -> egui::Response {
             node(hub, r.width() * 0.11);
         }
         Element::All => {
-            // An asterisk, its six arms ending round: up, down and four at 30°.
             let (c, arm) = (at(0.5, 0.52), r.width() * 0.3);
             for deg in [90.0f32, 30.0, 150.0] {
                 let d = Vec2::angled(-deg.to_radians()) * arm;
@@ -144,12 +123,9 @@ fn element_icon(ui: &mut egui::Ui, e: Element, no: bool) -> egui::Response {
     resp
 }
 
-/// Side of an element icon.
 const ICON: f32 = 22.0;
 
 impl Wiki {
-    /// Show the card for a key or tag (looking it up if needed).
-    /// A new card: what Back goes through starts again.
     pub fn show(&mut self, ctx: &egui::Context, key: &str, value: Option<&str>) {
         self.back.clear();
         self.go(ctx, key, value);
@@ -171,7 +147,6 @@ impl Wiki {
         if matches!(self.entries.get(&k), Some(State::Ready(_) | State::Loading)) {
             return;
         }
-        // The offline wiki answers at once; only the usage is asked for.
         if let Some(w) = crate::tag_hints::pack().and_then(|p| p.lookup(key, value, lang)) {
             self.entries.insert(k.clone(), State::Ready(w.clone()));
             let (tx, ctx) = (self.tx.clone(), ctx.clone());
@@ -185,7 +160,6 @@ impl Wiki {
             });
             return;
         }
-        // From disk, when fresh.
         let disk = self.disk.get_or_insert_with(|| {
             crate::cache::drop_earlier(CACHE);
             let mut disk = crate::cache::load(CACHE);
@@ -268,8 +242,6 @@ impl Wiki {
                     retry = ui.button(tr("Try again")).clicked();
                 }
                 Some(State::Ready(w)) => {
-                    // What it is on the left; where it goes, how much it
-                    // is used and what goes with it on the right.
                     let right = w.on.is_some() || w.count.is_some() || !w.implies.is_empty() || !w.combination.is_empty();
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
@@ -323,12 +295,9 @@ impl Wiki {
     }
 }
 
-/// Width of each of the card's columns.
 const COLUMN: f32 = 320.0;
-/// Cards Back can go through.
 const MAX_BACK: usize = 50;
 
-/// "key=value", or the key.
 fn tag_text(key: &str, value: Option<&str>) -> String {
     match value {
         Some(v) => format!("{key}={v}"),
@@ -336,12 +305,10 @@ fn tag_text(key: &str, value: Option<&str>) -> String {
     }
 }
 
-/// "k=v" or "k" as a card to go to.
 fn split_tag(t: &str) -> (String, Option<String>) {
     t.split_once('=').map_or((t.to_string(), None), |(k, v)| (k.to_string(), Some(v.to_string())))
 }
 
-/// What a status means, as the wiki's "Tag status" page explains it.
 fn status_meaning(s: &str) -> String {
     match s {
         "approved" => tr("Accepted by a vote on its proposal"),
@@ -359,7 +326,6 @@ fn status_meaning(s: &str) -> String {
     .to_string()
 }
 
-/// The card's left column: status, what replaces it, description, image.
 fn about(ui: &mut egui::Ui, w: &TagWiki, images: &crate::cache::Recent<String, Option<Result<TextureHandle, String>>, 16>, go: &mut Option<(String, Option<String>)>, want_image: &mut Option<String>) {
     if let Some(s) = &w.status {
         let color = match s.as_str() {
@@ -420,8 +386,6 @@ fn about(ui: &mut egui::Ui, w: &TagWiki, images: &crate::cache::Recent<String, O
     }
 }
 
-/// The card's right column: where it goes, how much it is used (with the
-/// wiki's element icons), what it implies and goes with.
 fn usage(ui: &mut egui::Ui, w: &TagWiki, go: &mut Option<(String, Option<String>)>) {
     let gap = |ui: &mut egui::Ui| ui.add_space(crate::theme::space::M);
     if let Some(on) = w.on {
@@ -455,7 +419,6 @@ fn usage(ui: &mut egui::Ui, w: &TagWiki, go: &mut Option<(String, Option<String>
         });
         gap(ui);
     }
-    // Tags it implies and goes with: each a link to its card.
     for (title, list) in [(tr("Implies:"), &w.implies), (tr("Often with:"), &w.combination)] {
         if list.is_empty() {
             continue;

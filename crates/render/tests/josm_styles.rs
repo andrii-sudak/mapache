@@ -1,6 +1,3 @@
-//! How much of JOSM's map styles loads: MAPACHE_STYLES_DIR with .mapcss
-//! files (any depth). `cargo test -p mapache-render --test josm_styles -- --ignored --nocapture`
-
 use mapache_render::mapcss::Style;
 
 #[test]
@@ -18,7 +15,6 @@ fn josm_styles_load() {
                 match Style::parse(&src) {
                     Ok(s) => {
                         eprintln!("{:50} {:5} rules {:5} skipped", p.file_name().unwrap().to_string_lossy(), s.rule_count(), s.skipped);
-                        // Why, most common first ("line N: " left out).
                         let mut why: Vec<(usize, String)> = Vec::new();
                         for w in &s.warnings {
                             let w = w.split_once(": ").map(|x| x.1).unwrap_or(w).to_string();

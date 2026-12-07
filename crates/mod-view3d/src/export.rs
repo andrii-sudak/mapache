@@ -1,12 +1,3 @@
-//! The 3D view's meshes written as files: glTF (binary, `.glb`) and OBJ
-//! (with vertex colours), one object per layer, for 3D software and
-//! viewers.
-//!
-//! Both are Y-up: metres east are X, up is Y, north is −Z. Things lying
-//! flat are lifted a hair by their drawing order (the view draws them
-//! without depth; a viewer with depth would make them flicker).
-
-
 use mapache_editor::module::Mesh3d;
 use serde_json::{json, Value};
 
@@ -16,8 +7,6 @@ pub enum Format {
     Obj,
 }
 
-/// One layer's triangles, ready to write: positions (Y-up), one colour
-/// (linear, 0–1) and one normal per vertex.
 struct Part {
     name: String,
     pos: Vec<[f32; 3]>,
@@ -27,7 +16,6 @@ struct Part {
 
 use mapache_core::colour::linear;
 
-/// The meshes by layer, in Y-up metres.
 fn parts(meshes: &[Mesh3d]) -> Vec<Part> {
     let mut out: Vec<Part> = Vec::new();
     for m in meshes {
@@ -41,12 +29,9 @@ fn parts(meshes: &[Mesh3d]) -> Vec<Part> {
         let part = &mut out[i];
         let n = m.tris.len().max(1) as f32;
         for (k, t) in m.tris.iter().enumerate() {
-            // Flat: up by order (2 cm a step) and, within it, by drawing order.
             let lift = if m.flat { 0.02 * (m.order as f32 + 1.0) + 0.015 * k as f32 / n } else { 0.0 };
             let p = t.p.map(|q| [q[0], q[2] + lift, -q[1]]);
             let Some(normal) = mapache_core::space::unit(mapache_core::space::normal(&p)) else { continue };
-            // The corners' own normals where the mesh has them (smooth
-            // ground), in Y-up too.
             let normals = m.normals.get(k).map_or([normal; 3], |ns| ns.map(|n| [n[0], n[2], -n[1]]));
             let color = t.color.map(linear);
             for (q, nn) in p.into_iter().zip(normals) {
@@ -60,7 +45,6 @@ fn parts(meshes: &[Mesh3d]) -> Vec<Part> {
     out
 }
 
-/// Write the meshes; what was written (layers, triangles).
 pub fn write(meshes: &[Mesh3d], path: &std::path::Path, format: Format) -> Result<Value, String> {
     let parts = parts(meshes);
     let bytes = match format {
@@ -78,7 +62,6 @@ fn obj(parts: &[Part]) -> Vec<u8> {
     for p in parts {
         s.push_str(&format!("o {}\n", p.name));
         for (q, c) in p.pos.iter().zip(&p.color) {
-            // OBJ viewers read vertex colours as they are (sRGB).
             let g = |x: f32| if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
             s.push_str(&format!("v {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", q[0], q[1], q[2], g(c[0]), g(c[1]), g(c[2])));
         }
@@ -90,8 +73,6 @@ fn obj(parts: &[Part]) -> Vec<u8> {
     s.into_bytes()
 }
 
-/// A binary glTF: a node and a mesh per layer, unindexed triangles with
-/// normals and colours, one material taking the vertices' colours.
 fn glb(parts: &[Part]) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let mut views = Vec::new();
@@ -155,7 +136,6 @@ fn glb(parts: &[Part]) -> Vec<u8> {
     out
 }
 
-/// The JSON of a binary glTF (to read one back).
 pub fn glb_json(bytes: &[u8]) -> Option<Value> {
     if bytes.get(0..4)? != b"glTF" {
         return None;
@@ -184,10 +164,8 @@ mod tests {
         assert_eq!(j["nodes"].as_array().unwrap().len(), 2);
         let pos = &j["accessors"][j["meshes"][1]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize];
         assert_eq!(pos["count"], 6);
-        // Y up: the buildings' triangles at 10 and 12 m.
         assert_eq!(pos["min"][1], 10.0);
         assert_eq!(pos["max"][1], 12.0);
-        // North is -Z.
         assert_eq!(pos["min"][2], -10.0);
     }
 

@@ -1,8 +1,4 @@
-//! The ontology module through the CLI: a pack installed from a file and
-//! turned on, the data checked against it, and an edit validated with it.
-
 mod common;
-
 
 use serde_json::json;
 
@@ -36,9 +32,9 @@ fn install_enable_check_validate() {
     let pack = dir.join("pack.json");
     std::fs::write(&pack, PACK).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.install", "params": { "path": pack } }),
-        json!({ "id": 2, "action": "ontology.list" }),
-        json!({ "id": 3, "action": "ontology.enable", "params": { "id": "test-sidewalks", "on": true } }),
+        json!({ "id": 1, "action": "pack.install", "params": { "path": pack } }),
+        json!({ "id": 2, "action": "pack.list" }),
+        json!({ "id": 3, "action": "pack.enable", "params": { "id": "test-sidewalks", "on": true } }),
         json!({ "id": 4, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 5, "action": "ontology.check", "params": { "scope": "all" } }),
         json!({ "id": 6, "action": "edit.set_tags", "params": { "ids": ["w10"], "tags": { "kerb": "lowered" } } }),
@@ -52,9 +48,12 @@ fn install_enable_check_validate() {
     }
     assert_eq!(a[0]["ok"]["classes"], 1);
     assert_eq!(a[0]["ok"]["enabled"], false, "installed packs start off");
-    assert_eq!(a[1]["ok"]["packs"][0]["id"], "test-sidewalks");
+    let listed = a[1]["ok"]["packs"].as_array().unwrap();
+    assert_eq!(
+        listed.iter().map(|p| (p["id"].as_str().unwrap(), p["backup"] == true)).collect::<Vec<_>>(),
+        [("id-tagging-schema", true), ("mapache", true), ("mapache-id", true), ("test-sidewalks", false)]
+    );
 
-    // All the data: two sidewalks, one fits, one lacks its surface.
     let check = &a[4]["ok"];
     assert_eq!(check["classes"][0]["objects"], 2);
     assert_eq!(check["classes"][0]["fitting"], 1);
@@ -63,15 +62,12 @@ fn install_enable_check_validate() {
     assert_eq!(check["issues"][0]["element"], "omission");
     assert_eq!(check["issues"][0]["ids"][0], "w11");
 
-    // The normal validation: only what was edited (w10, now with a kerb).
     let codes: Vec<&str> = a[6]["ok"].as_array().unwrap().iter().filter_map(|i| i["code"].as_str()).filter(|c| c.starts_with("onto_")).collect();
     assert_eq!(codes, ["onto_forbidden"], "{}", a[6]);
     assert_eq!(a[7]["ok"][0]["packs"][0]["best"][0]["chain"], "Sidewalk");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// From the catalog built into Mapache: the repository's example ontology
-/// (Turtle: OWL + SHACL) converted, fully understood, and checking data.
 #[test]
 fn catalog_example() {
     let dir = std::env::temp_dir().join(format!("mapache-onto-cat-{}", std::process::id()));
@@ -80,12 +76,12 @@ fn catalog_example() {
     let file = dir.join("in.osm");
     std::fs::write(&file, OSM).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.catalog" }),
-        json!({ "id": 2, "action": "ontology.install", "params": { "id": "example-pedestrian" } }),
-        json!({ "id": 3, "action": "ontology.enable", "params": { "id": "example-pedestrian", "on": true } }),
+        json!({ "id": 1, "action": "pack.catalog" }),
+        json!({ "id": 2, "action": "pack.install", "params": { "id": "example-pedestrian" } }),
+        json!({ "id": 3, "action": "pack.enable", "params": { "id": "example-pedestrian", "on": true } }),
         json!({ "id": 4, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 5, "action": "ontology.check", "params": { "scope": "all" } }),
-        json!({ "id": 6, "action": "ontology.catalog" }),
+        json!({ "id": 6, "action": "pack.catalog" }),
     ];
     let a = common::serve(&dir, &lines);
     for x in &a {
@@ -101,9 +97,6 @@ fn catalog_example() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// OpenSidewalkMap's pack from the catalog (OWL/XML + mapping): its
-/// checks on data, and the ones the sidewalks module also makes skipped
-/// (the CLI turns every module on).
 #[test]
 fn oswm_pack() {
     const DATA: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
@@ -125,7 +118,7 @@ fn oswm_pack() {
     let file = dir.join("in.osm");
     std::fs::write(&file, DATA).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.install", "params": { "id": "oswm" } }),
+        json!({ "id": 1, "action": "pack.install", "params": { "id": "oswm" } }),
         json!({ "id": 2, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 3, "action": "ontology.classify", "params": { "ids": ["w10", "w11", "w12", "n1"], "pack": "oswm" } }),
         json!({ "id": 4, "action": "ontology.export", "params": { "id": "oswm" } }),
@@ -143,9 +136,6 @@ fn oswm_pack() {
     };
     let (crossing, codes) = per(0);
     assert_eq!(crossing, "Crossing ⊂ Footway ⊂ Pathway");
-    // The sidewalks module's checks stand for OSWM's here, so skipped:
-    // zebra → uncontrolled (sw_zebra), surface expected (sw_surface), 1
-    // kerb of 2 (sw_crossing_kerbs).
     assert!(codes.is_empty(), "{:?}", a[2]);
     let (sidewalk, codes) = per(1);
     assert_eq!(sidewalk, "Sidewalk ⊂ Footway ⊂ Pathway");
@@ -156,14 +146,10 @@ fn oswm_pack() {
     let (kerb, codes) = per(3);
     assert_eq!(kerb, "Kerb access point ⊂ Utility point");
     assert!(codes.is_empty(), "on the crossing: {codes:?}");
-    // Exported as Turtle (MIT allows derivatives).
     assert!(a[3]["ok"]["text"].as_str().unwrap().contains("mapache:nodesOf"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// OSWM's hazard rules as the pack's assessments: steps can't be passed
-/// in a wheelchair; a crossing's raised kerb either; a steep slope either
-/// way; nothing said where nothing matched.
 #[test]
 fn oswm_ratings() {
     const DATA: &str = r#"<?xml version='1.0' encoding='UTF-8'?>
@@ -184,7 +170,7 @@ fn oswm_ratings() {
     let file = dir.join("in.osm");
     std::fs::write(&file, DATA).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.install", "params": { "id": "oswm" } }),
+        json!({ "id": 1, "action": "pack.install", "params": { "id": "oswm" } }),
         json!({ "id": 2, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 3, "action": "ontology.classify", "params": { "ids": ["w10", "w11", "w12", "w13"], "pack": "oswm" } }),
         json!({ "id": 4, "action": "ontology.check", "params": { "packs": "oswm" } }),
@@ -207,8 +193,6 @@ fn oswm_ratings() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Checks off by default (tags already implied…) join the normal
-/// validation once turned on.
 #[test]
 fn checks_off_until_turned_on() {
     const IMPLIES: &str = r#"{"format":"mapache-ontology/1","id":"imp","name":"Implied","classes":[
@@ -221,8 +205,8 @@ fn checks_off_until_turned_on() {
     std::fs::write(&file, OSM).unwrap();
     std::fs::write(&pack, IMPLIES).unwrap();
     let lines = [
-        json!({ "id": 1, "action": "ontology.install", "params": { "path": pack } }),
-        json!({ "id": 2, "action": "ontology.enable", "params": { "id": "imp", "on": true } }),
+        json!({ "id": 1, "action": "pack.install", "params": { "path": pack } }),
+        json!({ "id": 2, "action": "pack.enable", "params": { "id": "imp", "on": true } }),
         json!({ "id": 3, "action": "file.open", "params": { "path": file } }),
         json!({ "id": 4, "action": "edit.set_tags", "params": { "ids": ["w10"], "tags": { "foot": "yes" } } }),
         json!({ "id": 5, "action": "data.validate" }),

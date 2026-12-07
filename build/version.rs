@@ -1,14 +1,3 @@
-// The app's version, YYYY.M.D (2026.1.5: no leading zeros), with a
-// letter for a publication (2026.1.5a, the day's first, 2026.1.5b…; up to
-// 2026.12.4 the day's first had none): a publication's, written by scripts/publish.sh in `build/release-version`
-// of the public copy; else the date of the last commit (the same for every
-// build of that code), else the day it is built. Shared by the build
-// scripts of the binaries (`include!`), as MAPACHE_VERSION, which hand it
-// to `mapache_io::api::set_version` at start: a library crate that built
-// it in would be rebuilt, with all that depend on it, after every commit.
-
-/// A publication's version as `build/release-version` says it, if it is
-/// one (YYYY.M.D and at most one letter a–z).
 fn release_version(text: &str) -> Option<String> {
     let v = text.trim();
     let (date, letter) = match v.char_indices().last() {
@@ -22,10 +11,6 @@ fn release_version(text: &str) -> Option<String> {
 
 fn emit_version() {
     let root = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    // A publication says its version. Cargo takes a watched file that
-    // doesn't exist as changed on every build (and so rebuilt this crate
-    // and all that depend on it), so without the file the folder is
-    // watched: writing the file there is a change to it.
     let release = root.join("build/release-version");
     let watched = if release.exists() { release.clone() } else { root.join("build") };
     println!("cargo:rerun-if-changed={}", watched.display());
@@ -33,7 +18,6 @@ fn emit_version() {
         println!("cargo:rustc-env=MAPACHE_VERSION={v}");
         return;
     }
-    // A new commit, a checkout: the version may change.
     for f in [".git/HEAD", ".git/logs/HEAD"] {
         let p = root.join(f);
         if p.exists() {
@@ -59,8 +43,6 @@ fn emit_version() {
     println!("cargo:rustc-env=MAPACHE_VERSION={version}");
 }
 
-/// Year, month, day of a day count since 1970-01-01 (H. Hinnant's
-/// days_from_civil, backwards).
 fn civil(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);

@@ -1,37 +1,3 @@
-//! Tag-checking rules in JOSM's validator MapCSS ("tag checker") format,
-//! so the community's rule files can run here:
-//!
-//! ```css
-//! *[playground=old_swing] {
-//!   throwWarning: tr("{0} is outdated", "{0.tag}");
-//!   group: tr("outdated tags");
-//!   fixAdd: "playground=swing";
-//!   fixAdd: "swing:type=basket";
-//!   assertMatch: "node playground=old_swing";
-//! }
-//! ```
-//!
-//! Selectors are read and matched by `mapache-mapcss` (ADR 0022), as map
-//! styles are: node/way/area/relation/* with conditions (`[k]`, `[!k]`,
-//! `[k=v]`, `=~`, `^=`, `~=`, `<`/`>`, `[k?]`, `[/key regex/]`, `[k=*other]`…), links
-//! (`relation[type=route] > way`, `∈`, `⧉`…) and the pseudo-classes the
-//! data answers (:closed, :tagged, :new, :modified, :connection…). Here:
-//! throwError / throwWarning / throwOther with `tr()` and
-//! `{n.key}`/`{n.value}`/`{n.tag}` (a `tr()` argument may be an
-//! expression of the tags); fixAdd (text, or an expression as
-//! `concat("{0.key}", "=", replace(tag("{0.key}"), ",", "."))`: see
-//! `mapache_mapcss::eval`), fixRemove, fixChangeKey;
-//! assertMatch/NoMatch as self-tests; classes (ADR 0032): `set .x;` on
-//! what a rule matches, read by the rules after it (`way.x`, `!.x`);
-//! conditions with functions (ADR 0033: `[count(split("|",
-//! tag("turn:lanes"))) != tag(lanes)]`, `[eval(areasize()) > 920000]`,
-//! and the country, `[inside("DE,AT")]`, ADR 0035; the driving side,
-//! `:righthandtraffic`, ADR 0036). Rules using anything else (style
-//! settings, pseudo-classes only guessed such as :selected, a function
-//! not known such as `JOSM_search()`…) are skipped and counted, never
-//! half-applied: a selector reading a class only a skipped rule sets is
-//! left out too.
-
 use std::collections::BTreeMap;
 
 use mapache_core::{DataSet, Prim};
@@ -42,80 +8,75 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::Severity;
 
 #[derive(Clone, Debug)]
-enum FixOp {
+pub(crate) enum FixOp {
     Add(String),
-    /// `fixAdd: concat("{0.key}", "=", replace(tag("{0.key}"), ",", "."))`:
-    /// "key=value" worked out for each object.
     AddExpr(Expr),
     Remove(String),
     ChangeKey(String, String),
 }
 
 #[derive(Clone, Debug)]
-struct Rule {
-    /// Stable id: a hash of the rule's text (survives reordering).
-    id: String,
-    /// The selectors as written, for people.
-    selector_text: String,
-    selectors: Vec<Selector>,
-    severity: Severity,
-    message: (String, Vec<Expr>),
-    group: Option<String>,
-    suggestion: Option<String>,
-    fixes: Vec<FixOp>,
-    asserts: Vec<(bool, String)>,
-    /// Classes it sets on what it matches (`set .x;`, `set x;`), for the
-    /// rules after it (`way.x`, `!.x`).
-    sets: Vec<String>,
-    /// It warns (else it only sets classes: not listed, not counted).
-    throws: bool,
-    /// Selectors left out: they read a class only a rule left out sets.
-    left_out: Vec<Selector>,
+pub(crate) struct Rule {
+    pub(crate) id: String,
+    pub(crate) selector_text: String,
+    pub(crate) selectors: Vec<Selector>,
+    pub(crate) severity: Severity,
+    pub(crate) message: (String, Vec<Expr>),
+    pub(crate) group: Option<String>,
+    pub(crate) suggestion: Option<String>,
+    pub(crate) fixes: Vec<FixOp>,
+    pub(crate) asserts: Vec<(bool, String)>,
+    pub(crate) sets: Vec<String>,
+    pub(crate) throws: bool,
+    pub(crate) left_out: Vec<Selector>,
 }
 
-/// A parsed rule file.
 #[derive(Clone, Debug, Default)]
 pub struct RuleSet {
     pub name: String,
     rules: Vec<Rule>,
-    /// Rules left out because they use unsupported MapCSS.
     pub skipped: usize,
     by_key: FxHashMap<String, Vec<u32>>,
     keyless: Vec<u32>,
 }
 
-/// A rule of a set, described.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct RuleInfo {
     pub id: String,
     pub selector: String,
-    /// The message template ("{0} is deprecated").
     pub message: String,
     pub group: Option<String>,
     pub severity: Severity,
 }
 
-/// FNV-1a: small, stable across runs and platforms.
-fn fnv(s: &str) -> u64 {
+pub(crate) fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
-/// One rule firing on one object.
 #[derive(Clone, Debug)]
 pub struct Hit {
+    pub rule: String,
     pub severity: Severity,
     pub message: String,
     pub group: Option<String>,
     pub suggestion: Option<String>,
-    /// Tag changes of the fix: key → Some(value) or None (remove).
     pub fix: Option<BTreeMap<String, Option<String>>>,
 }
 
-// ------------------------------------------------------------- scanning
+impl Hit {
+    pub fn detail_and_fix(&self) -> (String, Option<crate::Fix>) {
+        let mut detail = self.group.clone().unwrap_or_default();
+        if let Some(s) = &self.suggestion {
+            detail = if detail.is_empty() { format!("use {s}") } else { format!("{detail} · use {s}") };
+        }
+        let fix = self.fix.as_ref().and_then(|changes| {
+            let tags: serde_json::Map<String, serde_json::Value> = changes.iter().map(|(k, v)| (k.clone(), v.clone().map_or(serde_json::Value::Null, serde_json::Value::String))).collect();
+            crate::set_tags_fix(tags, "Apply suggested fix")
+        });
+        (detail, fix)
+    }
+}
 
-/// `tr("fmt", "a", "b")` or `"text"` → (format, args); an argument may be
-/// a `tr("text")` of its own, or an expression of the object's tags
-/// (`concat("shop=", tag("shop"))`). None if it uses anything else.
 fn parse_text(v: &str) -> Option<(String, Vec<Expr>)> {
     let v = v.trim();
     if v.starts_with('"') {
@@ -128,15 +89,11 @@ fn parse_text(v: &str) -> Option<(String, Vec<Expr>)> {
         Some(_) => None,
         None => eval::parse(p).ok().filter(|e| e.calls().iter().all(|f| *f != "prop" && eval::FUNCTIONS.contains(f))),
     });
-    // `tr()` is Java's MessageFormat, where `''` is a quote.
     let fmt = unquote(parts.first().filter(|p| p.starts_with('"'))?).replace("''", "'");
     it.next();
     Some((fmt, it.collect::<Option<Vec<Expr>>>()?))
 }
 
-/// A [`parse_text`] whose arguments are texts, filled in (a group:
-/// `tr("{0} inside {1}", "shop", "shop")`); one that depends on the
-/// object keeps its place as written.
 fn plain_text(v: &str) -> Option<String> {
     let (mut t, args) = parse_text(v)?;
     for (i, a) in args.iter().enumerate() {
@@ -152,9 +109,6 @@ impl RuleSet {
         let src = strip_comments(src);
         let mut rules = Vec::new();
         let mut skipped = 0;
-        // Classes some rule left out sets: the selectors reading them are
-        // left out too (`!.x` would fire where the rule setting x would
-        // have kept it quiet), and a rule with none left with them.
         let mut unsure: FxHashSet<String> = FxHashSet::default();
         for Block { selectors: sel, body, .. } in blocks(&src) {
             if sel.starts_with('@') || sel == "meta" || sel.starts_with("meta[") {
@@ -209,13 +163,11 @@ impl RuleSet {
                     "assertMatch" => rule.asserts.push((true, unquote(&v))),
                     "assertNoMatch" => rule.asserts.push((false, unquote(&v))),
                     "fixDeleteObject" | "fixMessage" | "-osmoseItemClassLevel" | "-osmoseTags" | "-osmoseAssertMatchWithContext" | "-osmoseAssertNoMatchWithContext" => {}
-                    // A class for the rules after it.
                     k if class_set(k, &v).is_some() => rule.sets.extend(class_set(k, &v).unwrap_or_default()),
-                    _ => ok = false, // a property set to a value, eval…
+                    _ => ok = false,
                 }
             }
             rule.throws = throws;
-            // A rule that neither warns nor sets a class does nothing.
             if !ok || (!throws && rule.sets.is_empty()) {
                 unsure.extend(rule.sets);
                 skipped += 1;
@@ -255,7 +207,10 @@ impl RuleSet {
         RuleSet { name: name.into(), rules, skipped, by_key, keyless }
     }
 
-    /// The rules that warn (not those only setting classes).
+    pub(crate) fn rules_inner(&self) -> &[Rule] {
+        &self.rules
+    }
+
     pub fn len(&self) -> usize {
         self.rules.iter().filter(|r| r.throws).count()
     }
@@ -264,21 +219,18 @@ impl RuleSet {
         self.len() == 0
     }
 
-    /// What each rule is, for people to turn them on and off.
     pub fn rules(&self) -> Vec<RuleInfo> {
         self.rules
             .iter()
             .filter(|r| r.throws)
-            .map(|r| RuleInfo { id: r.id.clone(), selector: r.selector_text.clone(), message: r.message.0.clone(), group: r.group.clone(), severity: r.severity })
+            .map(|r| RuleInfo { id: r.id.clone(), selector: r.selector_text.clone(), message: described(&r.message, r.selectors.first()), group: r.group.clone(), severity: r.severity })
             .collect()
     }
 
-    /// Rules firing on `p`.
     pub fn check(&self, ds: &DataSet, p: Prim) -> Vec<Hit> {
         self.check_some(ds, p, &|_| true)
     }
 
-    /// Rules firing on `p`, among those `on` lets through (by rule id).
     pub fn check_some(&self, ds: &DataSet, p: Prim, on: &dyn Fn(&str) -> bool) -> Vec<Hit> {
         let tags: Vec<(&str, &str)> = ds.tag_pairs(p).collect();
         let mut cand = self.keyless.clone();
@@ -289,9 +241,6 @@ impl RuleSet {
         }
         cand.sort_unstable();
         cand.dedup();
-        // In the file's order: what a rule matches takes its classes, for
-        // the rules after it. One turned off still sets them, so the rules
-        // reading them do as they would.
         let mut out = Vec::new();
         let mut classes: Vec<&str> = Vec::new();
         for i in cand {
@@ -305,10 +254,7 @@ impl RuleSet {
         out
     }
 
-    /// The classes set on `p` before rule `upto`'s examples are tried, as
-    /// JOSM tries them: only by the rules before it that set a class it
-    /// reads, not by those that set the classes these read in turn.
-    fn classes_before<'a>(&'a self, ds: &DataSet, p: Prim, tags: &[(&str, &str)], upto: usize) -> Vec<&'a str> {
+    pub(crate) fn classes_before<'a>(&'a self, ds: &DataSet, p: Prim, tags: &[(&str, &str)], upto: usize) -> Vec<&'a str> {
         let rule = &self.rules[upto];
         let read: Vec<&str> = rule.selectors.iter().chain(&rule.left_out).flat_map(|s| &s.conds).filter_map(|c| match c {
             Cond::Class(name, _) => Some(name.as_str()),
@@ -323,13 +269,9 @@ impl RuleSet {
         classes
     }
 
-    /// Run the rules' own assertMatch/assertNoMatch examples:
-    /// (passed, failed, a few failure descriptions).
     pub fn self_test(&self) -> (usize, usize, Vec<String>) {
         let (mut pass, mut fail, mut why) = (0, 0, Vec::new());
         for (ri, r) in self.rules.iter().enumerate() {
-            // As JOSM: in the first country a selector asks to be inside
-            // of, else at 0°, 0°.
             let country = r.selectors.iter().chain(&r.left_out).flat_map(|s| &s.conds).find_map(|c| match c {
                 Cond::Expr(e) => first_inside(e),
                 _ => None,
@@ -339,7 +281,6 @@ impl RuleSet {
                 let Some((ds, p)) = example_object_at(example, at) else { continue };
                 let tags: Vec<(&str, &str)> = ds.tag_pairs(p).collect();
                 let classes = self.classes_before(&ds, p, &tags, ri);
-                // An example for a selector left out: not this rule's to pass.
                 if r.left_out.iter().any(|s| s.matches(&ds, p, &tags, &classes)) {
                     continue;
                 }
@@ -358,15 +299,11 @@ impl RuleSet {
     }
 }
 
-/// The classes a `set .x;` / `set x, y;` declaration sets; None for
-/// anything else.
 fn class_set(k: &str, v: &str) -> Option<Vec<String>> {
     let names = k.strip_prefix("set").filter(|r| v.is_empty() && r.starts_with([' ', '.']))?;
     Some(names.split(',').map(|c| c.trim().trim_start_matches('.').to_string()).filter(|c| !c.is_empty()).collect())
 }
 
-/// A selector a check can run: classes only on the object itself (those
-/// the rules before set on it), no style settings, no subparts.
 fn checkable(s: &Selector) -> bool {
     fn setting(c: &Cond) -> bool {
         match c {
@@ -379,20 +316,14 @@ fn checkable(s: &Selector) -> bool {
     s.subpart == "default" && !s.all_conds().any(setting) && !linked.into_iter().any(|c| matches!(c, Cond::Class(..)))
 }
 
-/// "way highway=primary name=\"A B\"" (or `ele=12 m`) → a one-object
-/// data set, at 0°, 0°.
 #[cfg(test)]
-fn example_object(s: &str) -> Option<(DataSet, Prim)> {
+pub(crate) fn example_object(s: &str) -> Option<(DataSet, Prim)> {
     example_object_at(s, mapache_core::LatLon::from_degrees(0.0, 0.0))
 }
 
-/// [`example_object`] at `at` (a way: a small triangle from there).
-fn example_object_at(s: &str, at: mapache_core::LatLon) -> Option<(DataSet, Prim)> {
+pub(crate) fn example_object_at(s: &str, at: mapache_core::LatLon) -> Option<(DataSet, Prim)> {
     let mut parts = s.split_whitespace();
     let kind = parts.next()?.to_string();
-    // A word without `=` goes on the value before it (`ele=12 m`); a value
-    // in quotes runs to its closing one (`name="A B"`), a quote elsewhere
-    // is itself (`width=10'5"`).
     let mut kv: Vec<(String, String)> = Vec::new();
     let mut open = false;
     for t in parts {
@@ -422,7 +353,6 @@ fn example_object_at(s: &str, at: mapache_core::LatLon) -> Option<(DataSet, Prim
         "way" => {
             let a = ds.load_node(m(1), Default::default(), at);
             let b = ds.load_node(m(2), Default::default(), near(0.0, 0.001));
-            // Closed: JOSM's examples take a `way …` for an `area` too.
             let c = ds.load_node(m(5), Default::default(), near(0.001, 0.0));
             Prim::Way(ds.load_way(m(3), tags, vec![a, b, c, a]))
         }
@@ -433,7 +363,6 @@ fn example_object_at(s: &str, at: mapache_core::LatLon) -> Option<(DataSet, Prim
     Some((ds, p))
 }
 
-/// The first code of the first `inside("DE,AT")` in an expression.
 fn first_inside(e: &Expr) -> Option<String> {
     match e {
         Expr::Call(f, args) if f == "inside" => match args.first() {
@@ -448,7 +377,6 @@ fn first_inside(e: &Expr) -> Option<String> {
     }
 }
 
-/// Expand `{0.key}`, `{1.value}`, `{2.tag}` against the matched selector.
 fn expand(s: &str, sel: &Selector, tags: &[(&str, &str)]) -> String {
     let mut out = s.to_string();
     for (i, c) in sel.conds.iter().enumerate() {
@@ -459,7 +387,22 @@ fn expand(s: &str, sel: &Selector, tags: &[(&str, &str)]) -> String {
     out
 }
 
-/// What expression `e` gives for the object, its texts expanded first.
+fn described((fmt, args): &(String, Vec<Expr>), sel: Option<&Selector>) -> String {
+    let mut out = fmt.clone();
+    for (i, a) in args.iter().enumerate() {
+        out = out.replace(&format!("{{{i}}}"), if let Expr::Str(s) = a { s } else { "…" });
+    }
+    for (i, c) in sel.map_or(&[][..], |s| &s.conds[..]).iter().enumerate() {
+        let Some(k) = c.key() else { continue };
+        let (value, tag) = match c {
+            Cond::Eq(_, v) | Cond::Ne(_, v) => (v.clone(), format!("{k}={v}")),
+            _ => ("…".to_string(), k.to_string()),
+        };
+        out = out.replace(&format!("{{{i}.key}}"), k).replace(&format!("{{{i}.value}}"), &value).replace(&format!("{{{i}.tag}}"), &tag);
+    }
+    out
+}
+
 fn eval_for(e: &Expr, sel: &Selector, tags: &[(&str, &str)]) -> String {
     eval::eval(&e.map_strings(&|s| expand(s, sel, tags)), &eval::Ctx::of_tags(tags)).to_text()
 }
@@ -482,7 +425,6 @@ fn hit(r: &Rule, sel: &Selector, tags: &[(&str, &str)]) -> Hit {
                 }
                 FixOp::AddExpr(e) => {
                     let t = eval_for(e, sel, tags);
-                    // Nothing to set when a part of it wasn't there.
                     if let Some((k, v)) = t.split_once('=').filter(|(k, v)| !k.trim().is_empty() && !k.contains('{') && !v.trim().is_empty()) {
                         changes.insert(k.trim().to_string(), Some(v.trim().to_string()));
                     }
@@ -502,6 +444,7 @@ fn hit(r: &Rule, sel: &Selector, tags: &[(&str, &str)]) -> Hit {
         changes
     });
     Hit {
+        rule: r.id.clone(),
         severity: r.severity,
         message: msg,
         group: r.group.clone(),
@@ -514,8 +457,6 @@ fn hit(r: &Rule, sel: &Selector, tags: &[(&str, &str)]) -> Hit {
 mod tests {
     use super::*;
 
-    // Rules written for these tests (JOSM's rule files are GPL: none of
-    // their text here, ADR 0005).
     const RULES: &str = r#"
 meta { title: "test"; }
 /* outdated */
@@ -543,6 +484,15 @@ way > node[y] { throwWarning: "child"; }
 "#;
 
     #[test]
+    fn listed_messages_name_the_selector() {
+        let rs = RuleSet::parse("t", r#"way[highway=footway][!surface] { throwWarning: tr("{0} without {1}", "{0.tag}", "{1.key}"); }
+*[addr:housenumber][!addr:street] { throwWarning: "{0.key}={0.value}"; }
+*[iata][aeroway!=aerodrome] { throwWarning: tr("{0} without {1}", "{0.key}", "{1.tag}"); }"#);
+        let said: Vec<String> = rs.rules().into_iter().map(|r| r.message).collect();
+        assert_eq!(said, ["highway=footway without surface", "addr:housenumber=…", "iata without aeroway=aerodrome"]);
+    }
+
+    #[test]
     fn parses_matches_fixes_and_skips() {
         let rs = RuleSet::parse("test", RULES);
         assert_eq!(rs.len(), 6);
@@ -568,7 +518,6 @@ way > node[y] { throwWarning: "child"; }
         assert_eq!(f["fixme"].as_deref(), Some("check"));
         assert_eq!(f["fixme_old"], None);
 
-        // A child selector: a node of a way.
         let mut ds = DataSet::new();
         let m = |id| mapache_core::Meta { id, version: 1, ..Default::default() };
         let t = ds.make_tags([("y", "1")]);
@@ -598,16 +547,13 @@ way > node[y] { throwWarning: "child"; }
         };
         let (_, f) = fix("node depth=2,5").unwrap();
         assert_eq!(f.unwrap()["depth"].as_deref(), Some("2.5"));
-        // The key the regex found, in the message and the fix.
         let (msg, f) = fix("node note:de=Foo%27s").unwrap();
         assert_eq!(msg, "note:de encoded");
         assert_eq!(f.unwrap()["note:de"].as_deref(), Some("Foo's"));
         assert!(fix("node note:de=Foo").is_none());
-        // `''` in `tr()` is a quote (Java's MessageFormat).
         let rs2 = RuleSet::parse("t", r#"*[k] { throwWarning: tr("no ''{0}'' here", "{0.key}"); }"#);
         let (ds, p) = example_object("node k=1").unwrap();
         assert_eq!(rs2.check(&ds, p)[0].message, "no 'k' here");
-        // A `tr()` inside a `tr()`; another tag's value in a condition.
         let rs3 = RuleSet::parse("t", r#"*[a][b][a=*b] { throwWarning: tr("{0} is {1}", "{0.key}", tr("the same")); } *[a][b][a!=*b] { throwWarning: "differ"; }"#);
         assert_eq!(rs3.len(), 2);
         let msgs = |e: &str| {
@@ -615,7 +561,6 @@ way > node[y] { throwWarning: "child"; }
             rs3.check(&ds, p).into_iter().map(|h| h.message).collect::<Vec<_>>()
         };
         assert_eq!(msgs("node a=1 b=1"), ["a is the same"]);
-        // An expression of the tags in a message.
         let rs4 = RuleSet::parse("t", r#"*[shop][count(split(";", tag(shop))) > 1] { throwWarning: tr("{0}: {1} shops", concat("shop=", tag("shop")), count(split(";", tag(shop)))); }"#);
         let (ds, p) = example_object("node shop=bakery;butcher").unwrap();
         assert_eq!(rs4.check(&ds, p)[0].message, "shop=bakery;butcher: 2 shops");
@@ -623,7 +568,6 @@ way > node[y] { throwWarning: "child"; }
         assert_eq!(rs5.check(&ds, p)[0].group.as_deref(), Some("shop inside shop"));
         assert_eq!(msgs("node a=1 b=2"), ["differ"]);
         assert!(msgs("node a=1").is_empty());
-        // A part that isn't there: a warning, no fix.
         assert_eq!(fix("node code=x1").unwrap().1.unwrap()["code"].as_deref(), Some("1"));
         assert_eq!(fix("node code=y1").unwrap().1, None);
     }
@@ -663,12 +607,10 @@ way[note]!.lonely, way[fixme] { throwWarning: "fixme"; }
         assert!(msgs("way highway=primary ref=A1 name=X").is_empty());
         assert_eq!(msgs("way fixme=x"), ["fixme"]);
         assert!(msgs("way note=x").is_empty());
-        // Turned off, a rule still sets its classes.
         let (ds, p) = example_object("way highway=secondary").unwrap();
         let off = rs.rules().into_iter().find(|r| r.message == "secondary").unwrap().id;
         let hits: Vec<String> = rs.check_some(&ds, p, &|id| id != off).into_iter().map(|h| h.message).collect();
         assert_eq!(hits, ["major without ref"]);
-        // Quotes in examples: a value in them, or one standing for inches.
         let (ds, p) = example_object(r#"node name="A B" width=10'5" x=1"#).unwrap();
         let tags: Vec<(&str, &str)> = ds.tag_pairs(p).collect();
         assert_eq!(tags, [("name", "A B"), ("width", "10'5\""), ("x", "1")]);
@@ -676,9 +618,6 @@ way[note]!.lonely, way[fixme] { throwWarning: "fixme"; }
 
     #[test]
     fn examples_tried_as_josm_tries_them() {
-        // Checking, every rule before sets its classes; trying an example,
-        // only those setting a class the rule reads (JOSM's own examples
-        // count on it).
         let rs = RuleSet::parse(
             "t",
             r#"
@@ -690,10 +629,8 @@ way[piste:type]!.b { throwOther: "c"; assertMatch: "way piste:type=nordic"; }
         let (ds, p) = example_object("way piste:type=nordic").unwrap();
         assert_eq!(rs.check(&ds, p).into_iter().map(|h| h.message).collect::<Vec<_>>(), ["b"]);
         assert_eq!(rs.self_test().1, 0);
-        // In the first country a rule asks to be inside of; else at 0°, 0°.
         mapache_mapcss::matching::set_real_places(|_| true);
         let rs = RuleSet::parse("t", r#"*[name=Calle][inside("MX,ES")] { throwWarning: "c"; assertMatch: "way name=Calle"; } *[name=Calle][outside("MX")] { throwWarning: "d"; assertMatch: "node name=Calle"; }"#);
         assert_eq!(rs.self_test(), (2, 0, Vec::new()));
     }
-
 }

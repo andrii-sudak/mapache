@@ -1,9 +1,3 @@
-//! Validator checks for pedestrian ways, after OpenSidewalkMap's quality
-//! rules (crossings meet at least two kerbs, kerbs are points, crossing=*
-//! belongs on crossings, surface is wanted) and the two ways of mapping
-//! sidewalks disagreeing (said drawn apart but nothing there; drawn apart
-//! and also tagged on the street).
-
 use mapache_core::{DataSet, Prim, WayIdx};
 use mapache_validator::{Fix, Issue, Severity};
 use serde_json::json;
@@ -30,7 +24,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     }
     let footway = ds.tag(p, "footway");
     let is_crossing_way = p.way().is_some_and(|w| mapache_core::highway::is_crossing_way(ds, w));
-    // crossing=* belongs on crossing nodes and crossing ways.
     if let Some(v) = ds.tag(p, "crossing") {
         let node_ok = matches!(p, Prim::Node(_)) && (ds.tag(p, "highway") == Some("crossing") || ds.tag(p, "railway").is_some_and(|r| r.ends_with("crossing")) || ds.tag(p, "highway") == Some("traffic_signals"));
         if !node_ok && !is_crossing_way {
@@ -59,14 +52,11 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
             out.push(issue(Severity::Info, "sw_crossing_kerbs", "Crossing without its kerbs", format!("{kerbs} of 2 barrier=kerb nodes"), vec![p], None));
         }
     }
-    // Streets: what their tags say about sidewalks against what's drawn.
     if crate::is_street(ds, w) && ds.tag_pairs(p).any(|(k, _)| k.starts_with("sidewalk")) {
         street(ds, w, out);
     }
 }
 
-/// A crossing's end joined to nothing while a sidewalk runs within 3 m:
-/// a fix moves it onto the sidewalk's nearest point, joining it there.
 fn loose_ends(ds: &DataSet, w: WayIdx, out: &mut Vec<Issue>) {
     let ns = &ds.way(w).nodes;
     let ends = if ns.len() >= 2 { [ns[0], ns[ns.len() - 1]] } else { return };
@@ -74,7 +64,6 @@ fn loose_ends(ds: &DataSet, w: WayIdx, out: &mut Vec<Issue>) {
         if ds.ways_of(e).count() > 1 {
             continue;
         }
-        // The nearest sidewalk segment.
         let near = ds.nearest_segment(ds.coord(e), 3.0, |s| s != w && ds.tag(Prim::Way(s), "footway") == Some("sidewalk"));
         let Some(mapache_core::SegmentHit { dist: d, way: s, a, b: c, at: p, .. }) = near else { continue };
         let id = |x: Prim| ds.osm_id(x).to_string();

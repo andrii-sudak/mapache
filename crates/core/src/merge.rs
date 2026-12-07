@@ -1,17 +1,3 @@
-//! Merging downloaded data into an existing data set (JOSM: "download
-//! into the active layer"), so an area can be grown piece by piece.
-//!
-//! Rules, per primitive (matched by OSM id):
-//! - not present locally → added (with [`DataSet::merge_live`], not if
-//!   the server has it deleted);
-//! - present only as an incomplete placeholder → filled in;
-//! - present and unmodified locally → replaced if the server version is
-//!   newer;
-//! - modified locally → local data kept; if the server also has a newer
-//!   version it counts as a conflict (resolving it is the upload's job).
-//!
-//! Merging is not an undoable edit (downloads never are, in JOSM either).
-
 use crate::dataset::{flags, DataSet, Member, Meta, NodeIdx, OsmId, Prim, RelIdx, WayIdx};
 use crate::OsmType;
 
@@ -20,7 +6,6 @@ pub struct MergeStats {
     pub added: usize,
     pub updated: usize,
     pub unchanged: usize,
-    /// Modified locally and changed on the server since.
     pub conflicts: usize,
 }
 
@@ -60,12 +45,8 @@ fn decide(local: Option<&Meta>, incoming: &Meta, add_deleted: bool, stats: &mut 
     }
 }
 
-/// How a merge updates the indexes: object by object (a download of a
-/// few objects into a big layer costs what it brings), or rebuilt whole
-/// when it brings about as much as there is.
 struct Reindex {
     incremental: bool,
-    /// Nodes whose referrers may have changed.
     nodes: Vec<NodeIdx>,
 }
 
@@ -77,14 +58,10 @@ impl Reindex {
 }
 
 impl DataSet {
-    /// Merge `other` (typically a fresh download) into `self`.
     pub fn merge(&mut self, other: &DataSet) -> MergeStats {
         self.merge_with(other, true)
     }
 
-    /// As [`merge`](Self::merge), but objects deleted on the server
-    /// (`visible="false"`) that `self` lacks are left out: asked for by
-    /// id, they are said, not added (a copy here is still marked deleted).
     pub fn merge_live(&mut self, other: &DataSet) -> MergeStats {
         self.merge_with(other, false)
     }
@@ -105,7 +82,6 @@ impl DataSet {
             ds.make_tags(pairs)
         };
 
-        // Nodes first: ways and relations refer to them.
         let mut ix = Reindex::new(self, other);
         let mut touched: Vec<Prim> = Vec::new();
         for on in other.node_indices() {
@@ -180,15 +156,12 @@ impl DataSet {
                 }
             }
         }
-        // Downloading an area again (an update) doesn't add it twice.
         for b in &other.bounds {
             if !self.bounds.contains(b) {
                 self.bounds.push(*b);
             }
         }
 
-        // Bring referrers and the spatial index up to date, then report
-        // what changed so views refresh just those parts.
         self.reindex_loaded(&touched, ix);
         if stats.updated > 0 {
             self.outside_history += 1;
@@ -196,15 +169,8 @@ impl DataSet {
         stats
     }
 
-    /// Merge another layer's data into this one (JOSM's Merge layers),
-    /// edits included: its new objects get new ids here; an object both
-    /// have is taken from `other` when edited only there (or newer and
-    /// untouched here), and kept as it is here when edited in both
-    /// (counted as a conflict). Not undoable, like a download.
     pub fn merge_layer(&mut self, other: &DataSet) -> MergeStats {
         let mut stats = MergeStats::default();
-        // Other's new objects go below this layer's: -1 there becomes the
-        // next free id here, and so on.
         let base = self.next_new_id + 1;
         let id = |i: i64| if i < 0 { base + i } else { i };
         let take = |local: Option<Meta>, incoming: &Meta, stats: &mut MergeStats| match local {
@@ -328,8 +294,6 @@ impl DataSet {
         stats
     }
 
-    /// Before `p` is loaded over: take what its current version put in
-    /// the referrers and the spatial index out.
     fn unindex_for_load(&mut self, p: Prim, ix: &mut Reindex) {
         match p {
             Prim::Node(n) => {
@@ -357,10 +321,6 @@ impl DataSet {
         }
     }
 
-    /// After a merge loaded `touched` (taken out first with
-    /// `unindex_for_load`): put them in the indexes, and in `changed`.
-    /// Big merges rebuild everything instead; edits not yet taken by
-    /// the views stay in `changed` either way.
     fn reindex_loaded(&mut self, touched: &[Prim], mut ix: Reindex) {
         if !ix.incremental {
             let pending = std::mem::take(&mut self.changed);
@@ -388,14 +348,11 @@ impl DataSet {
                 _ => {}
             }
         }
-        // Nodes that became (or stopped being) points, moved or appeared.
         ix.nodes.sort_unstable();
         ix.nodes.dedup();
         for &n in &ix.nodes {
             self.sync_node_index(n);
         }
-        // Boxes: the ways loaded, and those of the nodes loaded (moved, or
-        // placeholders filled in).
         let mut ways: Vec<WayIdx> = Vec::new();
         for &p in touched {
             match p {
@@ -410,23 +367,14 @@ impl DataSet {
             self.reindex_way(w);
         }
         self.changed.extend(touched);
-        // Edits and merges pile node referrers up in an overlay map: fold
-        // it back into the compact form once it's large.
         if self.node_ways.overlay_len() > self.nodes.len() / 8 + 4096 {
             self.build_node_ways();
         }
         self.generation += 1;
     }
 
-    /// Objects the server says it no longer has (deleted there since they
-    /// were downloaded), by id: those untouched here and used by nothing
-    /// live are marked deleted, not as a change to upload (as a download
-    /// would, and not undoable either). Returns them, and the ones kept:
-    /// edited here (the upload will meet the conflict) or still used by
-    /// another object.
     pub fn forget_deleted_on_server(&mut self, ids: &[OsmId]) -> (Vec<OsmId>, Vec<OsmId>) {
         let (mut forgotten, mut kept) = (Vec::new(), Vec::new());
-        // Parents first: a way gone frees its nodes, gone too.
         let mut ids = ids.to_vec();
         ids.sort_by_key(|i| match i.kind {
             OsmType::Relation => 0,
@@ -455,10 +403,6 @@ impl DataSet {
         (forgotten, kept)
     }
 
-    /// Objects here that a fresh download of `area` (`other`) should have
-    /// brought and didn't: untouched nodes inside it, untouched ways with
-    /// a node inside it. The server may have deleted them; ask for them by
-    /// id to know (JOSM's "potentially deleted"). Relations aren't checked.
     pub fn absent_from(&self, other: &DataSet, area: &crate::BBox) -> Vec<OsmId> {
         let untouched = |m: Meta| m.id > 0 && m.is_live() && !m.is_modified() && !m.is_incomplete();
         let mut out = Vec::new();
@@ -477,13 +421,8 @@ impl DataSet {
         out
     }
 
-    /// What is missing to have relation `r` whole: members that are only
-    /// placeholders, and member ways whose nodes are. Ids are deduplicated,
-    /// in member order; objects created locally are never missing.
     pub fn missing_members(&self, r: RelIdx) -> Vec<OsmId> {
         let mut out: Vec<OsmId> = Vec::new();
-        // Seen, so a relation of thousands of members isn't searched once
-        // per member.
         let mut seen = rustc_hash::FxHashSet::default();
         for m in &self.relation(r).members {
             let missing = match m.prim {
@@ -500,9 +439,6 @@ impl DataSet {
         out
     }
 
-    /// What downloading the members of `r` fetches: its missing members
-    /// and, for a route master, those of its routes too. `then`: routes not
-    /// loaded yet, whose members are fetched once they are.
     pub fn members_to_download(&self, r: RelIdx) -> (Vec<OsmId>, Vec<OsmId>) {
         let mut ids = self.missing_members(r);
         let mut seen: rustc_hash::FxHashSet<OsmId> = ids.iter().copied().collect();
@@ -542,8 +478,6 @@ mod tests {
         ds
     }
 
-    /// Everything the indexes answer, to compare an incremental update
-    /// with a rebuild.
     #[allow(clippy::type_complexity)]
     fn indexes(ds: &DataSet) -> (Vec<Option<crate::BBox>>, Vec<Vec<WayIdx>>, Vec<Vec<RelIdx>>, Vec<bool>, Vec<Vec<NodeIdx>>, Vec<Vec<WayIdx>>) {
         let boxes = [crate::BBox::from_degrees(-90.0, -180.0, 90.0, 180.0), crate::BBox::from_degrees(0.0, -1.0, 0.035, 1.0), crate::BBox::from_degrees(4.0, -1.0, 6.0, 1.0)];
@@ -564,10 +498,6 @@ mod tests {
         )
     }
 
-    /// A layer with ways, a placeholder and a relation (plus filler so a
-    /// small download counts as small), and a download that moves a node,
-    /// tags another, changes a way's nodes and a relation's members, fills
-    /// the placeholder and brings new objects.
     fn layer_and_download() -> (DataSet, DataSet) {
         let m = |id, version| Meta { id, version, ..Default::default() };
         let mut ds = DataSet::new();
@@ -590,7 +520,6 @@ mod tests {
         let d2 = dl.load_node(m(2, 2), Tags::default(), LatLon::from_degrees(5.0, 0.0));
         let bench = dl.make_tags([("highway", "crossing")]);
         let d3 = dl.load_node(m(3, 2), bench, LatLon::from_degrees(0.015, 0.0));
-        // Node 4, unchanged, leaves way 11: a point now.
         dl.load_node(m(4, 1), Tags::default(), LatLon::from_degrees(0.02, 0.0));
         dl.load_node(m(7, 1), Tags::default(), LatLon::from_degrees(0.035, 0.0));
         let d8 = dl.load_node(m(8, 1), Tags::default(), LatLon::from_degrees(0.04, 0.0));
@@ -608,7 +537,6 @@ mod tests {
     fn a_small_download_updates_the_indexes_as_a_rebuild_would() {
         for layer in [false, true] {
             let (mut ds, dl) = layer_and_download();
-            // An edit the views haven't taken yet.
             let n1 = ds.find_node(1).unwrap();
             ds.apply_all(vec![Edit::Coord { node: n1, coord: LatLon::from_degrees(0.001, 0.0) }]);
             assert!(Reindex::new(&ds, &dl).incremental);
@@ -640,11 +568,9 @@ mod tests {
     #[test]
     fn merge_adds_updates_and_keeps_local_edits() {
         let mut local = node_ds(&[(1, 1, 1.0), (2, 1, 2.0), (3, 1, 3.0)]);
-        // Edit node 3 locally.
         let n3 = local.find_node(3).unwrap();
         local.apply_all(vec![Edit::Coord { node: n3, coord: LatLon::from_degrees(30.0, 0.0) }]);
 
-        // Server: node 1 unchanged, node 2 newer, node 3 newer (conflict), node 4 new.
         let server = node_ds(&[(1, 1, 1.0), (2, 2, 20.0), (3, 2, 3.5), (4, 1, 4.0)]);
         let stats = local.merge(&server);
         assert_eq!(stats, MergeStats { added: 1, updated: 1, unchanged: 1, conflicts: 1 });
@@ -656,7 +582,6 @@ mod tests {
 
     #[test]
     fn merge_live_leaves_out_what_the_server_deleted_unless_here() {
-        // The server: node 1 deleted (version 3), node 2 deleted, node 4 live.
         let mut server = DataSet::new();
         for (id, version, flags) in [(1, 3, flags::DELETED), (2, 2, flags::DELETED), (4, 1, 0)] {
             server.load_node(Meta { id, version, flags, ..Default::default() }, Tags::default(), LatLon::from_degrees(1.0, 0.0));
@@ -666,7 +591,6 @@ mod tests {
         assert_eq!(fresh.merge_live(&server).added, 1);
         assert!(fresh.find_node(1).is_none() && fresh.find_node(2).is_none(), "the deleted ones not added");
         assert!(fresh.find_node(4).is_some());
-        // A copy here, older: marked deleted, as merge does.
         let mut local = node_ds(&[(2, 1, 1.0)]);
         local.merge_live(&server);
         assert!(local.meta(Prim::Node(local.find_node(2).unwrap())).is_deleted());
@@ -689,7 +613,6 @@ mod tests {
 
     #[test]
     fn merge_fills_placeholders_and_links_ways() {
-        // Local has a way whose second node was outside the first download.
         let mut local = DataSet::new();
         let a = local.load_node(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0));
         let b = local.load_node_ref(2);
@@ -742,7 +665,6 @@ mod tests {
         let ids = |v: Vec<OsmId>| v.iter().map(|i| i.to_string()).collect::<Vec<_>>();
         let (now, then) = ds.members_to_download(rm);
         assert_eq!((ids(now), ids(then)), (vec!["r21".to_string(), "w10".into()], vec!["r21".to_string()]));
-        // Any other relation: one level.
         let (now, then) = ds.members_to_download(other);
         assert_eq!((ids(now), then.len()), (vec!["r21".to_string()], 0));
     }
@@ -763,7 +685,6 @@ mod tests {
         assert_eq!(gone, [id(OsmType::Way, 10), id(OsmType::Node, 1), id(OsmType::Node, 3)], "the way first, which frees its node");
         assert_eq!(kept, [id(OsmType::Node, 2)], "edited here");
         assert!(!ds.is_live(Prim::Node(lone)) && !ds.is_live(Prim::Way(w)));
-        // A node still in a live way stays.
         let c = ds.load_node(m(5), Tags::default(), LatLon::from_degrees(0.0, 0.004));
         ds.load_way(m(11), Tags::default(), vec![b, c]);
         ds.finish_load();
@@ -782,8 +703,6 @@ mod tests {
         ds.load_way(m(10), Tags::default(), vec![inside, outside]);
         ds.load_node(m(3), Tags::default(), LatLon::from_degrees(0.6, 0.6));
         ds.finish_load();
-        // The download has node 3 only: node 1 and way 10 may be gone,
-        // node 2 is outside the area.
         let fresh = node_ds(&[(3, 1, 0.6)]);
         let area = crate::BBox::from_degrees(0.0, 0.0, 1.0, 1.0);
         let mut absent = ds.absent_from(&fresh, &area);
@@ -794,13 +713,11 @@ mod tests {
     #[test]
     fn merging_layers_keeps_edits_and_renumbers_new_objects() {
         let m = |id, version| Meta { id, version, ..Default::default() };
-        // This layer: server node 1, and a new node -1.
         let mut a = DataSet::new();
         a.load_node(m(1, 1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
         a.finish_load();
         let mine = a.alloc_node(LatLon::from_degrees(1.0, 1.0));
         a.apply_all(vec![a.create_edit(Prim::Node(mine))]);
-        // The other: node 1 moved there, node 2, and a new way of new nodes.
         let mut b = DataSet::new();
         let n1 = b.load_node(m(1, 1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
         b.load_node(m(2, 1), Tags::default(), LatLon::from_degrees(0.5, 0.0));
@@ -822,7 +739,6 @@ mod tests {
         assert_eq!(a.node(mine).meta.id, -1, "this layer's new node keeps its id");
         let way = a.find_way(-4).expect("the other layer's way, renumbered");
         assert!(a.way(way).nodes.iter().all(|&n| a.node(n).meta.id < -1));
-        // Edited in both: this layer's version stays.
         b.apply_all(vec![Edit::Coord { node: n1, coord: LatLon::from_degrees(0.0, 0.2) }]);
         assert_eq!(a.merge_layer(&b).conflicts, 1);
         assert!((a.coord(a.find_node(1).unwrap()).lon() - 0.1).abs() < 1e-9);

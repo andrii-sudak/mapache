@@ -1,26 +1,18 @@
-//! An object's history on the server: every version, who made it and in
-//! which changeset.
-
 use std::collections::BTreeMap;
 
 use mapache_core::{OsmType, Prim};
-
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Version {
     pub version: u32,
     pub changeset: u64,
     pub user: String,
-    /// Seconds since the Unix epoch.
     pub timestamp: i64,
     pub visible: bool,
     pub tags: BTreeMap<String, String>,
-    /// Node position, way node ids or relation members, for comparing.
     pub geometry: String,
 }
 
-/// Split an API answer into its elements (each read on its own: versions
-/// share an id, so they can't live in one data set).
 fn elements(xml: &str, kind: &str) -> Vec<String> {
     let open = format!("<{kind} ");
     let close = format!("</{kind}>");
@@ -80,7 +72,6 @@ pub fn parse(xml: &str, kind: OsmType) -> Result<Vec<Version>, String> {
     Ok(out)
 }
 
-/// Fetch the history (oldest first). Blocks.
 pub fn fetch(api: &str, kind: OsmType, id: i64) -> Result<Vec<Version>, String> {
     let url = format!("{api}/{}/{id}/history", kind.name());
     let (status, body) = crate::http::status_body(crate::http::status_agent().get(&url).call(), 64 << 20, "history")?;
@@ -114,5 +105,4 @@ mod tests {
         let w = parse(r#"<osm><way id="9" version="1" changeset="1" user="a"><nd ref="1"/><nd ref="2"/><tag k="highway" v="path"/></way></osm>"#, OsmType::Way).unwrap();
         assert_eq!(w[0].geometry, "1 2");
     }
-
 }

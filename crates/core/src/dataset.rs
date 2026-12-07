@@ -1,11 +1,3 @@
-//! The OSM data model.
-//!
-//! JOSM keeps a graph of objects that point at each other. Here each kind of
-//! primitive lives in its own arena (`Vec`) and they reference each other by
-//! 4-byte indices. Arenas are append-only: deleting marks a flag, so indices
-//! stay valid for undo/redo. Mutation only happens through [`Edit`]s
-//! (see `edit.rs`), which keeps referrers and the spatial index in sync.
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -22,7 +14,6 @@ pub struct WayIdx(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RelIdx(pub u32);
 
-/// A reference to any primitive in a `DataSet`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Prim {
     Node(NodeIdx),
@@ -31,15 +22,12 @@ pub enum Prim {
 }
 
 impl Prim {
-    /// The node, if it is one.
     pub fn node(self) -> Option<NodeIdx> {
         if let Prim::Node(n) = self { Some(n) } else { None }
     }
-    /// The way, if it is one.
     pub fn way(self) -> Option<WayIdx> {
         if let Prim::Way(w) = self { Some(w) } else { None }
     }
-    /// The relation, if it is one.
     pub fn relation(self) -> Option<RelIdx> {
         if let Prim::Relation(r) = self { Some(r) } else { None }
     }
@@ -70,8 +58,6 @@ impl OsmType {
     }
 }
 
-/// Stable, session-independent reference: type + OSM id. Written as
-/// `n123`, `w-4`, `r5`. This is what scripts and the action API use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OsmId {
     pub kind: OsmType,
@@ -92,9 +78,6 @@ impl fmt::Display for OsmId {
 impl FromStr for OsmId {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
-        // The type letter is ASCII: anything else (an accented letter
-        // typed in the palette) isn't an id, and slicing at byte 1 would
-        // split it.
         let (kind, rest) = s.split_at_checked(1).ok_or_else(|| format!("bad id {s:?}"))?;
         let kind = OsmType::parse(kind).ok_or_else(|| format!("bad id {s:?}"))?;
         let id = rest.parse().map_err(|_| format!("bad id {s:?}"))?;
@@ -103,12 +86,6 @@ impl FromStr for OsmId {
 }
 
 impl OsmId {
-    /// The objects on the server some text names, as people paste them:
-    /// `n123`, `w45`, `r6` (or `node123`), `node/123`, `way 45`, and
-    /// openstreetmap.org addresses (`…/way/45`, `…/relation/6/history`),
-    /// separated by commas, semicolons, spaces or lines. The type comes
-    /// from the letter, the word or the address. Each id once, in order;
-    /// then what isn't one (a number alone: its type unknown).
     pub fn parse_list(text: &str) -> (Vec<OsmId>, Vec<String>) {
         let tokens: Vec<&str> = text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()).collect();
         let positive = |s: &str| s.parse::<i64>().ok().filter(|&n| n > 0);
@@ -117,16 +94,13 @@ impl OsmId {
         while i < tokens.len() {
             let t = tokens[i].to_ascii_lowercase();
             i += 1;
-            // A type word, its number apart ("way 45").
             if let (Some(kind), Some(id)) = (OsmType::parse(&t), tokens.get(i).and_then(|n| positive(n))) {
                 ids.push(OsmId { kind, id });
                 i += 1;
                 continue;
             }
-            // An address or a path: a type word, then its number.
             let parts: Vec<&str> = t.split(['/', '?', '#']).collect();
             let in_path = parts.windows(2).find_map(|w| Some(OsmId { kind: OsmType::parse(w[0])?, id: positive(w[1])? }));
-            // The type glued to the number ("w45", "node123").
             let glued = || {
                 let digits = t.find(|c: char| c.is_ascii_digit())?;
                 Some(OsmId { kind: OsmType::parse(&t[..digits])?, id: positive(&t[digits..])? })
@@ -143,20 +117,14 @@ impl OsmId {
 }
 
 pub mod flags {
-    /// Changed locally since loading (needs upload / JOSM `action="modify"`).
     pub const MODIFIED: u8 = 1;
-    /// Deleted. Kept in the arena so undo works and uploads can send it.
     pub const DELETED: u8 = 2;
-    /// Referenced but its data was not loaded (e.g. node outside download).
     pub const INCOMPLETE: u8 = 4;
 }
 
-/// Metadata shared by all primitives (JOSM: `AbstractPrimitive`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
-    /// OSM id. Negative = created locally, not uploaded yet.
     pub id: i64,
-    /// Seconds since the epoch, 0 if unknown.
     pub timestamp: i64,
     pub version: u32,
     pub changeset: u32,
@@ -165,16 +133,11 @@ pub struct Meta {
 }
 
 impl Meta {
-    /// The highest version an object can keep (24 bits, see
-    /// [`StoredMeta`]). File readers refuse higher ones; anything else
-    /// that sets one is kept at this.
     pub const MAX_VERSION: u32 = (1 << 24) - 1;
 
     pub fn is_new(&self) -> bool {
         self.id < 0
     }
-    /// Edited here: new, or changed (a new object read from a file has no
-    /// modified flag, yet it is an edit).
     pub fn is_edited(&self) -> bool {
         self.is_new() || self.is_modified()
     }
@@ -187,24 +150,14 @@ impl Meta {
     pub fn is_modified(&self) -> bool {
         self.flags & flags::MODIFIED != 0
     }
-    /// Visible and editable: not deleted and fully loaded.
     pub fn is_live(&self) -> bool {
         self.flags & (flags::DELETED | flags::INCOMPLETE) == 0
     }
-    /// Goes in an upload ([`DataSet::changes`]): new and still there, or
-    /// a server object changed or deleted here. Not one created and
-    /// deleted locally, nor one the server already had deleted.
     pub fn is_to_upload(&self) -> bool {
         !self.is_incomplete() && if self.is_new() { !self.is_deleted() } else { self.is_modified() }
     }
 }
 
-/// How `Meta` is kept in each object, in 24 bytes instead of 32: the
-/// timestamp in 4 (seconds since 1970 until 2106; OSM's are seconds too),
-/// and the version (24 bits: up to 16.7 million; OSM's highest are in the
-/// thousands) sharing 4 with the flags. `Meta` is what is read and
-/// written (`DataSet::meta`, `set_meta`); this answers the common
-/// questions without unpacking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredMeta {
     pub id: i64,
@@ -216,8 +169,6 @@ pub struct StoredMeta {
 
 impl From<Meta> for StoredMeta {
     fn from(m: Meta) -> Self {
-        // A version past 24 bits (a crafted file; readers refuse those)
-        // is kept at the highest one.
         StoredMeta {
             id: m.id,
             timestamp: m.timestamp.clamp(0, u32::MAX as i64) as u32,
@@ -255,14 +206,8 @@ impl StoredMeta {
     }
 }
 
-/// Key/value pairs as interned symbols: a list of its own, as edits and
-/// readers hand them over (objects keep theirs in the data set's tag
-/// store, see `TagSpan`).
 pub type Tags = Box<[(Sym, Sym)]>;
 
-/// Where an object's tags sit in its data set's tag store: 8 bytes and no
-/// allocation of its own (a boxed slice per object was 16 bytes plus the
-/// allocation). Read them with `DataSet::tags`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TagSpan {
     start: u32,
@@ -295,26 +240,19 @@ pub struct Way {
     pub nodes: Vec<NodeIdx>,
 }
 
-/// Points (or nodes) that close into a ring with an inside: three
-/// corners at least, the last the first again.
 pub fn is_ring<T: PartialEq>(pts: &[T]) -> bool {
     pts.len() >= 4 && pts.first() == pts.last()
 }
 
 impl Way {
-    /// Ends where it starts (`[a, b, a]` too: [`Way::is_ring`] for an
-    /// area).
     pub fn is_closed(&self) -> bool {
         self.nodes.len() > 2 && self.nodes.first() == self.nodes.last()
     }
 
-    /// Closed round three corners at least: it can be an area.
     pub fn is_ring(&self) -> bool {
         is_ring(&self.nodes)
     }
 
-    /// A closed way's distinct nodes (without the repeated last one); an
-    /// open way's nodes as they are.
     pub fn ring(&self) -> &[NodeIdx] {
         if self.is_closed() { &self.nodes[..self.nodes.len() - 1] } else { &self.nodes }
     }
@@ -333,12 +271,8 @@ pub struct Relation {
     pub members: Vec<Member>,
 }
 
-/// Download areas declared in a file (`<bounds>`).
 pub type DownloadBounds = Vec<BBox>;
 
-/// Ways that use each node, in compressed sparse row form: built once at
-/// load (`offsets` + `refs`, 4 bytes each), with a small overlay map for
-/// nodes whose referrers changed through edits since then.
 #[derive(Clone, Default)]
 pub(crate) struct NodeWays {
     offsets: Vec<u32>,
@@ -347,8 +281,6 @@ pub(crate) struct NodeWays {
 }
 
 impl NodeWays {
-    /// Build from (node, way) pairs given as a closure that feeds them,
-    /// called twice (count, then fill).
     pub(crate) fn build(n_nodes: usize, each: impl Fn(&mut dyn FnMut(NodeIdx, WayIdx))) -> Self {
         let mut offsets = vec![0u32; n_nodes + 1];
         each(&mut |n, _| offsets[n.0 as usize + 1] += 1);
@@ -405,21 +337,13 @@ impl NodeWays {
         self.offsets.capacity() * 4 + self.refs.capacity() * 4 + self.overlay.len() * 64
     }
 
-    /// Nodes whose ways changed since the build.
     pub(crate) fn overlay_len(&self) -> usize {
         self.overlay.len()
     }
 }
 
-/// OSM id -> arena index without a big hash map.
-///
-/// Files from the API and PBF extracts list each type in ascending id
-/// order, so the arena itself is sorted by id: lookups bisect it and cost
-/// no memory. Ids that arrive out of order (placeholders for missing
-/// references, objects created locally) go to a small map.
 #[derive(Clone, Default)]
 pub(crate) struct IdIndex {
-    /// Length of the arena prefix that is sorted by id.
     sorted: u32,
     last: i64,
     extra: FxHashMap<i64, u32>,
@@ -435,11 +359,6 @@ impl IdIndex {
         }
     }
 
-    /// An object got a new id (after upload); `id_at` gives the arena's
-    /// ids, the new one already in place. In the sorted prefix, where it
-    /// still sorts, nothing changes; otherwise the prefix ends before it
-    /// (bisecting across it would miss objects) and the objects after it
-    /// move to the small map, as it does.
     pub(crate) fn rekey(&mut self, old: i64, new: i64, idx: u32, id_at: impl Fn(u32) -> i64) {
         self.extra.remove(&old);
         if idx < self.sorted {
@@ -462,19 +381,13 @@ impl IdIndex {
         self.extra.insert(new, idx);
     }
 
-    /// Objects from arena position `len` on are gone (with these ids).
     fn truncate(&mut self, len: u32, ids: impl Iterator<Item = i64>) {
         for id in ids {
             self.extra.remove(&id);
         }
-        // (`last` may stay larger: later ones then go to the map, which is
-        // only slower.)
         self.sorted = self.sorted.min(len);
     }
 
-    /// True if `id` can be appended at arena position `len` without a
-    /// lookup: the arena is fully sorted so far, `id` is larger than every
-    /// id seen, and it is not a pending out-of-order placeholder.
     fn can_append(&self, id: i64, len: usize) -> bool {
         self.sorted as usize == len && (self.sorted == 0 || id > self.last) && !self.extra.contains_key(&id)
     }
@@ -493,7 +406,6 @@ impl IdIndex {
     }
 }
 
-/// How far allocation had gone (`DataSet::alloc_mark`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AllocMark {
     nodes: usize,
@@ -502,7 +414,6 @@ pub struct AllocMark {
     next_id: i64,
 }
 
-/// See DataSet::trial_start.
 pub struct Trial {
     generation: u64,
     changed: FxHashSet<Prim>,
@@ -511,9 +422,6 @@ pub struct Trial {
 #[derive(Default)]
 pub struct DataSet {
     pub(crate) nodes: Vec<Node>,
-    /// Every object's tags, one after another (see `TagSpan`); a change
-    /// of tags adds the new ones at the end, `tag_garbage` counts what no
-    /// object points at any more, compacted when it's half the store.
     pub(crate) tag_store: Vec<(Sym, Sym)>,
     pub(crate) tag_garbage: usize,
     pub(crate) ways: Vec<Way>,
@@ -522,45 +430,22 @@ pub struct DataSet {
     pub(crate) way_ids: IdIndex,
     pub(crate) rel_ids: IdIndex,
     pub(crate) strings: Interner,
-    /// Each user's OSM uid, by name (one per name within a data set): kept
-    /// once here rather than in every object's metadata.
     pub(crate) user_uids: FxHashMap<Sym, u32>,
     pub(crate) node_ways: NodeWays,
     pub(crate) rel_refs: FxHashMap<Prim, Vec<RelIdx>>,
     pub(crate) index: SpatialIndex,
-    /// Bitset: which nodes are in the spatial index. Only "independent"
-    /// nodes are (standalone or tagged); way vertices are reached through
-    /// their ways, which keeps the index ~20x smaller on real data.
     pub(crate) node_indexed: Vec<u64>,
     pub(crate) next_new_id: i64,
     pub bounds: DownloadBounds,
-    /// The OSM server (web URL) the objects came from, when known: set by
-    /// downloads and kept in saved files. Uploads go only there.
     pub server: Option<String>,
-    /// Never to be uploaded (`upload="never"` in the file, as JOSM writes
-    /// for reference data such as a Tasking Manager task's boundary).
     pub upload_never: bool,
-    /// Primitives touched by edits since the last `take_changes`.
     pub(crate) changed: FxHashSet<Prim>,
     pub(crate) generation: u64,
-    /// Increases when objects change outside the undo history (a download
-    /// replacing an object with the server's newer version, objects
-    /// forgotten as deleted on the server). Redo steps recorded before
-    /// were computed against the old content: `History` drops them.
     pub(crate) outside_history: u64,
-    /// What [`Self::changes`] found, at the generation it found it: once
-    /// per edit however many ask (the validator, the upload buttons, the
-    /// panels, autosave). [`Self::trial_end`] empties it, as it takes the
-    /// generation back to one a later edit will have again.
     pub(crate) changes_cache: std::sync::Mutex<Option<(u64, crate::Changes)>>,
-    /// Each relation's box (its live member ways'), at the generation it
-    /// was measured: see [`Self::relations_around`]. Emptied as
-    /// `changes_cache` is.
     relation_boxes: std::sync::Mutex<Option<(u64, std::sync::Arc<Vec<BBox>>)>>,
 }
 
-/// A way's segment found near a point ([`DataSet::nearest_segment`]):
-/// segment `i`, from `a` to `b`, its point nearest, how far (m).
 #[derive(Clone, Copy, Debug)]
 pub struct SegmentHit {
     pub way: WayIdx,
@@ -571,7 +456,6 @@ pub struct SegmentHit {
     pub dist: f64,
 }
 
-/// A key and a value, as [`DataSet::make_tags`] takes them.
 pub trait TagPair {
     fn kv(&self) -> (&str, &str);
 }
@@ -588,8 +472,6 @@ impl<T: TagPair + ?Sized> TagPair for &T {
     }
 }
 
-/// A key and its new value (None: removed), as [`DataSet::tags_with`]
-/// takes them.
 pub trait TagChange {
     fn change(&self) -> (&str, Option<&str>);
 }
@@ -614,11 +496,6 @@ impl DataSet {
         }
     }
 
-    /// A copy of the objects, their tags and metadata, for writing out
-    /// elsewhere (another thread) while this one goes on being edited.
-    /// Only for reading objects by index: the lookups by id, the spatial
-    /// index and the ways of each node are left empty, so it's far
-    /// cheaper than the data set it comes from.
     pub fn copy_for_writing(&self) -> DataSet {
         DataSet {
             nodes: self.nodes.clone(),
@@ -636,10 +513,6 @@ impl DataSet {
         }
     }
 
-    /// A whole copy, indexes included, for reading on another thread
-    /// (a long analysis) while this one goes on being edited. Objects
-    /// keep their indices, so what is found there points at the same
-    /// objects here while the generation is the same.
     pub fn copy_for_reading(&self) -> DataSet {
         DataSet {
             nodes: self.nodes.clone(),
@@ -668,8 +541,6 @@ impl DataSet {
         }
     }
 
-    // ---------- strings & tags ----------
-
     pub fn intern(&mut self, s: &str) -> Sym {
         self.strings.intern(s)
     }
@@ -679,9 +550,6 @@ impl DataSet {
     pub fn str(&self, s: Sym) -> &str {
         self.strings.resolve(s)
     }
-    /// Tags from key–value pairs of any strings (`(&str, &str)`, a
-    /// `Vec<(String, String)>`'s or a map's `iter()`); a key twice: the
-    /// first.
     pub fn make_tags(&mut self, kv: impl IntoIterator<Item = impl TagPair>) -> Tags {
         let mut v: Vec<(Sym, Sym)> = kv
             .into_iter()
@@ -695,14 +563,12 @@ impl DataSet {
         v.into_boxed_slice()
     }
 
-    /// Remember `user`'s OSM uid (from a file or a download).
     pub fn set_uid(&mut self, user: Sym, uid: u32) {
         if user != Sym::EMPTY && uid != 0 {
             self.user_uids.insert(user, uid);
         }
     }
 
-    /// The OSM uid of `user`, if the data said it.
     pub fn uid(&self, user: Sym) -> Option<u32> {
         self.user_uids.get(&user).copied()
     }
@@ -719,7 +585,6 @@ impl DataSet {
         }
     }
 
-    /// Put tags in the store (nothing for none).
     pub(crate) fn store_tags(&mut self, t: &[(Sym, Sym)]) -> TagSpan {
         if t.is_empty() {
             return TagSpan::default();
@@ -729,7 +594,6 @@ impl DataSet {
         TagSpan { start, len: t.len() as u32 }
     }
 
-    /// Give an object new tags; the old ones, as a list of their own.
     pub(crate) fn replace_tags(&mut self, p: Prim, t: &[(Sym, Sym)]) -> Tags {
         let old = self.span(p);
         let previous: Tags = self.tag_store[old.range()].into();
@@ -746,7 +610,6 @@ impl DataSet {
         previous
     }
 
-    /// The store again with only what objects point at.
     fn compact_tags(&mut self) {
         let mut store = Vec::with_capacity(self.tag_store.len() - self.tag_garbage);
         let mut keep = |span: &mut TagSpan| {
@@ -766,9 +629,6 @@ impl DataSet {
         let k = self.strings.get(key)?;
         self.tags(p).iter().find(|(kk, _)| *kk == k).map(|(_, v)| self.str(*v))
     }
-    /// Its `layer` as a number (spaces around it allowed); None when it
-    /// has none or it isn't one. What counts as no layer is the caller's
-    /// (most: 0, as OSM reads it).
     pub fn layer(&self, p: Prim) -> Option<i32> {
         self.tag(p, "layer").and_then(|v| v.trim().parse().ok())
     }
@@ -776,17 +636,14 @@ impl DataSet {
         self.tags(p).iter().map(|(k, v)| (self.str(*k), self.str(*v)))
     }
 
-    /// Every object, nodes then ways then relations (deleted ones too).
     pub fn prims(&self) -> impl Iterator<Item = Prim> + '_ {
         self.node_indices().map(Prim::Node).chain(self.way_indices().map(Prim::Way)).chain(self.relation_indices().map(Prim::Relation))
     }
 
-    /// `p`'s tags as owned strings (to change, keep or send them).
     pub fn tag_vec(&self, p: Prim) -> Vec<(String, String)> {
         self.tag_pairs(p).map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
-    /// Values used with `key` in live objects, most used first.
     pub fn value_counts(&self, key: &str) -> Vec<(String, usize)> {
         let Some(k) = self.sym(key) else { return Vec::new() };
         let mut counts: rustc_hash::FxHashMap<Sym, usize> = rustc_hash::FxHashMap::default();
@@ -805,7 +662,6 @@ impl DataSet {
         v
     }
 
-    /// Keys used in live objects, most used first.
     pub fn key_counts(&self) -> Vec<(String, usize)> {
         let mut counts: rustc_hash::FxHashMap<Sym, usize> = rustc_hash::FxHashMap::default();
         let mut add = |tags: &[(Sym, Sym)]| {
@@ -820,8 +676,6 @@ impl DataSet {
         v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         v
     }
-
-    // ---------- access ----------
 
     pub fn node(&self, n: NodeIdx) -> &Node {
         &self.nodes[n.0 as usize]
@@ -853,7 +707,6 @@ impl DataSet {
             Prim::Relation(r) => self.relations[r.0 as usize].meta = m,
         }
     }
-    /// Change an object's `Meta` in place (read, changed, kept).
     pub(crate) fn update_meta<R>(&mut self, p: Prim, f: impl FnOnce(&mut Meta) -> R) -> R {
         let mut m = self.meta(p);
         let r = f(&mut m);
@@ -882,18 +735,14 @@ impl DataSet {
     pub fn relation_indices(&self) -> impl Iterator<Item = RelIdx> {
         (0..self.relations.len() as u32).map(RelIdx)
     }
-    /// Whether anything here exists on a server (positive id), as opposed
-    /// to only objects created locally.
     pub fn has_server_objects(&self) -> bool {
         self.nodes.iter().any(|n| n.meta.id > 0) || self.ways.iter().any(|w| w.meta.id > 0) || self.relations.iter().any(|r| r.meta.id > 0)
     }
 
-    /// Whether anything is left (not deleted): stops at the first.
     pub fn has_live(&self) -> bool {
         self.nodes.iter().any(|n| n.meta.is_live()) || self.ways.iter().any(|w| w.meta.is_live()) || self.relations.iter().any(|r| r.meta.is_live())
     }
 
-    /// Counts of live primitives (nodes, ways, relations).
     pub fn live_counts(&self) -> (usize, usize, usize) {
         (
             self.nodes.iter().filter(|n| n.meta.is_live()).count(),
@@ -910,16 +759,12 @@ impl DataSet {
         };
         OsmId { kind, id: self.meta(p).id }
     }
-    /// What people call it: its `name`, else its `ref`.
     pub fn name_or_ref(&self, p: Prim) -> Option<&str> {
         self.tag(p, "name").or_else(|| self.tag(p, "ref"))
     }
-    /// A label for it: [`name_or_ref`](Self::name_or_ref), else its id
-    /// ("w12").
     pub fn label(&self, p: Prim) -> String {
         self.name_or_ref(p).map_or_else(|| self.osm_id(p).to_string(), str::to_string)
     }
-    /// The objects' ids as actions write them ("w12", "n-3").
     pub fn id_strings(&self, prims: impl IntoIterator<Item = Prim>) -> Vec<String> {
         prims.into_iter().map(|p| self.osm_id(p).to_string()).collect()
     }
@@ -931,7 +776,6 @@ impl DataSet {
         }
     }
 
-    /// [`find`](Self::find), not deleted: an id a user or a script names.
     pub fn find_live(&self, id: OsmId) -> Option<Prim> {
         self.find(id).filter(|&p| self.is_live(p))
     }
@@ -946,22 +790,18 @@ impl DataSet {
         self.rel_ids.get(id, |i| self.relations[i as usize].meta.id).map(RelIdx)
     }
 
-    /// Live ways that contain node `n` (a closed way may appear twice).
     pub fn ways_of(&self, n: NodeIdx) -> impl Iterator<Item = WayIdx> + '_ {
         self.node_ways.get(n)
     }
-    /// Live ways containing `n`, each once.
     pub fn parent_ways(&self, n: NodeIdx) -> Vec<WayIdx> {
         let mut v: Vec<WayIdx> = self.node_ways.get(n).collect();
         v.sort_unstable();
         v.dedup();
         v
     }
-    /// Live relations that have `p` as a member.
     pub fn relations_of(&self, p: Prim) -> &[RelIdx] {
         self.rel_refs.get(&p).map_or(&[], |v| v.as_slice())
     }
-    /// A node that belongs to no way and no relation ("point").
     pub fn is_standalone(&self, n: NodeIdx) -> bool {
         self.node_ways.get(n).next().is_none()
     }
@@ -970,9 +810,6 @@ impl DataSet {
         self.index.way_bbox(w)
     }
 
-    /// The live relations whose live member ways' box meets `b` (a lake
-    /// whose rings are all far around it too). The boxes are measured
-    /// once per generation, however many boxes are asked about.
     pub fn relations_around(&self, b: &BBox) -> Vec<RelIdx> {
         let boxes = {
             let mut cache = self.relation_boxes.lock().unwrap_or_else(|e| e.into_inner());
@@ -1006,16 +843,10 @@ impl DataSet {
         b
     }
 
-    /// The box of some objects: live nodes (not placeholders of nodes not
-    /// downloaded, which sit at 0°, 0°), ways' nodes, relations' members
-    /// three levels down. Empty when none has a place.
     pub fn bbox_of(&self, prims: &[Prim]) -> BBox {
         self.bbox_with(prims, false)
     }
 
-    /// As [`DataSet::bbox_of`], deleted objects too (where they were: a
-    /// change to show, a dirty area to redraw); never a node not
-    /// downloaded (its place isn't known).
     pub fn bbox_of_any(&self, prims: &[Prim]) -> BBox {
         self.bbox_with(prims, true)
     }
@@ -1048,7 +879,6 @@ impl DataSet {
         b
     }
 
-    /// Live nodes inside `b`.
     pub fn nodes_in(&self, b: &BBox) -> Vec<NodeIdx> {
         let mut v = self.points_in(b);
         for w in self.ways_in(b) {
@@ -1063,9 +893,6 @@ impl DataSet {
         v
     }
 
-    /// The live nodes inside `b` that are points: tagged, or in no way.
-    /// From the spatial index alone, so without walking the nodes of the
-    /// ways around (`nodes_in`), which in a city are most of them.
     pub fn points_in(&self, b: &BBox) -> Vec<NodeIdx> {
         let mut v = Vec::new();
         self.index.nodes_near(b, &mut v);
@@ -1090,13 +917,11 @@ impl DataSet {
         }
     }
 
-    /// Whether a node belongs in the spatial index (see `node_indexed`).
     fn wants_index(&self, n: NodeIdx) -> bool {
         let node = &self.nodes[n.0 as usize];
         node.meta.is_live() && (!node.tags.is_empty() || self.is_standalone(n))
     }
 
-    /// Add or remove `n` from the spatial index to match `wants_index`.
     pub(crate) fn sync_node_index(&mut self, n: NodeIdx) {
         let (want, have) = (self.wants_index(n), self.node_in_index(n));
         if want != have {
@@ -1109,8 +934,6 @@ impl DataSet {
             self.set_node_in_index(n, want);
         }
     }
-    /// What a lasso around `ring` selects, as a box selection does: ways
-    /// with every node inside, and points (lone or tagged nodes) inside.
     pub fn in_polygon(&self, ring: &[crate::LatLon]) -> Vec<Prim> {
         let mut b = BBox::EMPTY;
         ring.iter().for_each(|&p| b.extend(p));
@@ -1123,21 +946,16 @@ impl DataSet {
         out
     }
 
-    /// About how many tagged or lone nodes are around `b` (in the index
-    /// cells it overlaps, a few km each): never fewer than inside it.
     pub fn nodes_near_count(&self, b: &BBox) -> usize {
         self.index.nodes_near_count(b)
     }
 
-    /// Live ways whose bbox intersects `b`.
     pub fn ways_in(&self, b: &BBox) -> Vec<WayIdx> {
         let mut v = Vec::new();
         self.index.ways_in(b, &mut v);
         v
     }
 
-    /// The segment of a live way that `keep` wants nearest `p`, within
-    /// `r` metres (on a local plane around `p`).
     pub fn nearest_segment(&self, p: LatLon, r: f64, keep: impl Fn(WayIdx) -> bool) -> Option<SegmentHit> {
         let flat = crate::geodesy::Flat::new(p);
         let mut best: Option<SegmentHit> = None;
@@ -1156,33 +974,22 @@ impl DataSet {
         best
     }
 
-    /// Whether node `n` can go with ways that no longer use it: no tags,
-    /// in no relation, and every way through it one `owned` says is going
-    /// (or none).
     pub fn node_free(&self, n: NodeIdx, owned: impl Fn(WayIdx) -> bool) -> bool {
         self.node(n).tags.is_empty() && self.relations_of(Prim::Node(n)).is_empty() && self.ways_of(n).all(owned)
     }
 
-    /// A relation's live member ways with `role`, in order.
     pub fn way_members(&self, r: RelIdx, role: &str) -> Vec<WayIdx> {
         self.relation(r).members.iter().filter(|m| self.str(m.role) == role && self.is_live(m.prim)).filter_map(|m| m.prim.way()).collect()
     }
 
-    /// Whether a node's place is known (not a placeholder of a node not
-    /// downloaded, which sits at 0°, 0°).
     pub fn is_placed(&self, n: NodeIdx) -> bool {
         !self.node(n).meta.is_incomplete()
     }
 
-    /// The places of `nodes` that are known ([`DataSet::is_placed`]), in
-    /// order.
     pub fn placed(&self, nodes: &[NodeIdx]) -> Vec<LatLon> {
         nodes.iter().filter(|&&n| self.is_placed(n)).map(|&n| self.coord(n)).collect()
     }
 
-    /// Where an object is, as one point: a node's position, an open way's
-    /// middle node, a closed way's average, the average of a relation's
-    /// live members' nodes (one level down). None when it has none.
     pub fn point_of(&self, p: Prim) -> Option<LatLon> {
         match p {
             Prim::Node(n) => Some(self.coord(n)),
@@ -1192,10 +999,6 @@ impl DataSet {
         }
     }
 
-    /// The places of an object's nodes that are known ([`DataSet::placed`]):
-    /// a node's, a way's in order, a relation's live members' (one level
-    /// down). For its shape; a node not downloaded has none (its
-    /// coordinate is a placeholder at 0°, 0°).
     pub fn points_of(&self, p: Prim) -> Vec<LatLon> {
         match p {
             Prim::Node(n) => self.placed(&[n]),
@@ -1204,8 +1007,6 @@ impl DataSet {
         }
     }
 
-    /// An object's segments between known places (a lone node: a segment
-    /// of no length; a relation: its members', one level down).
     pub fn segments_of(&self, p: Prim) -> Vec<(LatLon, LatLon)> {
         match p {
             Prim::Way(w) => self.way(w).nodes.windows(2).filter(|s| self.is_placed(s[0]) && self.is_placed(s[1])).map(|s| (self.coord(s[0]), self.coord(s[1]))).collect(),
@@ -1214,21 +1015,14 @@ impl DataSet {
         }
     }
 
-    /// These nodes on the map's projection (Web Mercator, `[x, y]`): for
-    /// comparing shapes with each other, never for sizes on the ground
-    /// (those: [`crate::geodesy::Plane`]).
     pub fn projected(&self, nodes: &[NodeIdx]) -> Vec<[f64; 2]> {
         nodes.iter().map(|&n| self.coord(n).project().xy()).collect()
     }
 
-    /// The mean of these nodes' known positions, in degrees (a ring's
-    /// middle: its distinct nodes, [`Way::ring`]); None for none.
     pub fn mean_of(&self, nodes: &[NodeIdx]) -> Option<LatLon> {
         crate::geo::mean(self.placed(nodes))
     }
 
-    /// Where an object starts, cheaply: a node's position, a way's first
-    /// node, a relation's first live member's (one level down).
     pub fn first_point(&self, p: Prim) -> Option<LatLon> {
         match p {
             Prim::Node(n) => Some(self.coord(n)),
@@ -1237,7 +1031,6 @@ impl DataSet {
         }
     }
 
-    /// Bounding box of all live nodes.
     pub fn data_bbox(&self) -> BBox {
         let mut b = BBox::EMPTY;
         for n in &self.nodes {
@@ -1248,9 +1041,6 @@ impl DataSet {
         b
     }
 
-    /// Where the data is: the 2nd–98th percentile box of live nodes per
-    /// axis (from a sample), padded by 10%, so far-away stragglers
-    /// (maritime boundaries, ferry lines) do not dominate the view.
     pub fn focus_bbox(&self) -> BBox {
         let step = (self.nodes.len() / 200_000).max(1);
         let mut lats = Vec::new();
@@ -1267,7 +1057,6 @@ impl DataSet {
         lats.sort_unstable();
         lons.sort_unstable();
         let (lo, hi) = (lats.len() / 50, lats.len() - 1 - lats.len() / 50);
-        // In i64: across the antimeridian the span is more than i32 holds.
         let pad = |v: &[i32]| (v[hi] as i64 - v[lo] as i64) / 10;
         let (pad_lat, pad_lon) = (pad(&lats), pad(&lons));
         let clamp = |x: i64| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -1277,19 +1066,14 @@ impl DataSet {
         }
     }
 
-    /// Increases on every applied edit. Cheap change detection for caches.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// See the field: changes since mean redo steps are stale.
     pub fn outside_history(&self) -> u64 {
         self.outside_history
     }
 
-    /// Before edits that will be undone right away (a tool trying steps
-    /// to compute its command): what `trial_end` puts back so caches,
-    /// renderers and autosave see nothing happened.
     pub fn trial_start(&self) -> Trial {
         Trial { generation: self.generation, changed: self.changed.clone() }
     }
@@ -1300,25 +1084,13 @@ impl DataSet {
         *self.changes_cache.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         *self.relation_boxes.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
     }
-    /// Primitives changed since the last call (for incremental rendering).
     pub fn take_changes(&mut self) -> FxHashSet<Prim> {
         std::mem::take(&mut self.changed)
     }
 
-    /// Whether [`Self::changes`] would list anything, without copying it.
-    /// Worked out whole once per generation, not searched each time: the
-    /// quit dialog asks every frame, and with nothing to upload a search
-    /// went through every object.
     pub fn has_changes_to_upload(&self) -> bool {
         self.with_changes(|c| !c.is_empty())
     }
-
-    // ---------- loading (used by readers) ----------
-    //
-    // Readers create primitives directly, then call `finish_load` once to
-    // build referrers and the spatial index. References to primitives not
-    // (yet) loaded create INCOMPLETE placeholders, filled in if they appear
-    // later in the file — the same approach as JOSM.
 
     pub fn load_node_ref(&mut self, id: i64) -> NodeIdx {
         if let Some(n) = self.find_node(id) {
@@ -1362,7 +1134,6 @@ impl DataSet {
     pub fn load_node(&mut self, meta: Meta, tags: Tags, coord: LatLon) -> NodeIdx {
         let tags = self.store_tags(&tags);
         if self.node_ids.can_append(meta.id, self.nodes.len()) {
-            // Fast path for files in id order (PBF, API): no lookup.
             let n = NodeIdx(self.nodes.len() as u32);
             self.nodes.push(Node { meta: meta.into(), tags, coord });
             self.node_ids.insert(meta.id, n.0);
@@ -1401,7 +1172,6 @@ impl DataSet {
         }
     }
 
-    /// Approximate heap use per component, largest first (for profiling).
     pub fn memory_report(&self) -> Vec<(&'static str, usize)> {
         use std::mem::size_of;
         let mut v = vec![
@@ -1420,18 +1190,11 @@ impl DataSet {
         v
     }
 
-    /// Reserve arena capacity before a large load, so growing vectors do
-    /// not briefly hold two copies of the data (the old and the doubled one).
-    /// As far as memory allows: false if some couldn't be had (the arenas
-    /// then grow as needed), so a guess too large is not an abort.
     pub fn reserve(&mut self, nodes: usize, ways: usize, relations: usize) -> bool {
         self.nodes.try_reserve(nodes).is_ok() & self.ways.try_reserve(ways).is_ok() & self.relations.try_reserve(relations).is_ok()
     }
 
-    /// Rebuild referrers and the spatial index from scratch.
     pub fn finish_load(&mut self) {
-        // No shrink_to_fit: spare capacity reserved for loading is virtual
-        // memory (never touched), and shrinking would copy the arenas.
         let t = std::time::Instant::now();
         let timing = std::env::var_os("MAPACHE_TIMING").is_some();
         self.build_node_ways();
@@ -1465,7 +1228,6 @@ impl DataSet {
         self.generation += 1;
     }
 
-    /// Ways of each node, from scratch (the edits' overlay folded in).
     pub(crate) fn build_node_ways(&mut self) {
         let ways = &self.ways;
         self.node_ways = NodeWays::build(self.nodes.len(), |emit| {
@@ -1490,11 +1252,6 @@ impl DataSet {
         b
     }
 
-    // ---------- allocation of new primitives ----------
-    //
-    // New primitives are allocated hidden (DELETED). A command then makes
-    // them live with `Edit::Flags`, so creation is undoable like any edit.
-
     fn new_meta(&mut self) -> Meta {
         let id = self.next_new_id;
         self.next_new_id -= 1;
@@ -1518,14 +1275,10 @@ impl DataSet {
         self.way_ids.insert(meta.id, w.0);
         w
     }
-    /// Where allocation stands (see `forget_allocs`).
     pub fn alloc_mark(&self) -> AllocMark {
         AllocMark { nodes: self.nodes.len(), ways: self.ways.len(), relations: self.relations.len(), next_id: self.next_new_id }
     }
 
-    /// Forget the objects allocated between `from` and `to` (a preview's,
-    /// never created), if nothing was allocated after them and none of
-    /// them was created since. Returns whether it did.
     pub fn forget_allocs(&mut self, from: &AllocMark, to: &AllocMark) -> bool {
         if self.alloc_mark() != *to {
             return false;
@@ -1618,9 +1371,6 @@ mod tests {
         assert!(ds.point_of(Prim::Relation(r)).is_some());
     }
 
-    /// A file with its new objects first (ascending negative ids), then
-    /// the server's: all in the sorted prefix. The upload gives the new
-    /// ones high ids in place; every object must still be found.
     #[test]
     fn ids_renumbered_by_an_upload_are_all_found() {
         let mut ds = DataSet::new();
@@ -1638,7 +1388,6 @@ mod tests {
         for old in [-3, -2, -1] {
             assert_eq!(ds.find_node(old), None);
         }
-        // A renumbering that keeps the order keeps the prefix.
         let mut ds = DataSet::new();
         let nodes: Vec<NodeIdx> = [1, 2, 3].iter().map(|&id| ds.load_node(Meta { id, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0))).collect();
         ds.finish_load();
@@ -1653,7 +1402,6 @@ mod tests {
     fn ids_parse_and_text_isnt_one() {
         assert_eq!("w12".parse::<OsmId>(), Ok(OsmId { kind: OsmType::Way, id: 12 }));
         assert_eq!("n-3".parse::<OsmId>().map(|i| i.id), Ok(-3));
-        // Typed in the palette: errors, not a panic.
         for s in ["", "Ávila", "ñandú", "é1", "🦝", "n", "x12"] {
             assert!(s.parse::<OsmId>().is_err(), "{s}");
         }
@@ -1678,8 +1426,6 @@ mod tests {
 
     #[test]
     fn focus_bbox_spans_the_antimeridian_without_overflow() {
-        // Points all around the world: the longitude span is more than
-        // an i32 of E7 degrees holds.
         let mut ds = DataSet::new();
         for i in 0..100 {
             let lon = -179.9 + 359.8 * i as f64 / 99.0;
@@ -1704,16 +1450,13 @@ mod tests {
         assert_eq!(ds.alloc_mark(), from);
         assert!(ds.find_node(id).is_none());
         let _ = (kept, w);
-        // The same ids again, found again.
         let again = ds.alloc_node(LatLon::from_degrees(2.0, 2.0));
         assert_eq!(ds.meta(Prim::Node(again)).id, id);
         assert_eq!(ds.find_node(id), Some(again));
-        // Created since (a preview committed): kept.
         let to = ds.alloc_mark();
         let e = ds.create_edit(Prim::Node(again));
         ds.apply_all(vec![e]);
         assert!(!ds.forget_allocs(&from, &to));
-        // Something allocated after: kept.
         let from = ds.alloc_mark();
         ds.alloc_node(LatLon::from_degrees(3.0, 3.0));
         let to = ds.alloc_mark();
@@ -1731,8 +1474,6 @@ mod tests {
         let nodes: Vec<NodeIdx> = (0..100).map(|i| ds.load_node(Meta { id: i + 1, ..Default::default() }, t.clone(), LatLon::default())).collect();
         ds.finish_load();
         let mut h = History::default();
-        // 20 rounds over 100 nodes: far more garbage than live tags, so
-        // the store compacts several times.
         for round in 0..20 {
             let mut cmd = Command::new("rename");
             for &n in &nodes {
@@ -1762,8 +1503,8 @@ mod tests {
         for id in [5, 7, 9, 20] {
             ds.load_node(m(id), Tags::default(), LatLon::default());
         }
-        let placeholder = ds.load_node_ref(3); // out of order
-        ds.load_node(m(21), Tags::default(), LatLon::default()); // after an extra
+        let placeholder = ds.load_node_ref(3);
+        ds.load_node(m(21), Tags::default(), LatLon::default());
         let new = ds.alloc_node(LatLon::default());
         for id in [5, 7, 9, 20, 21, 3] {
             assert_eq!(ds.find_node(id).map(|n| ds.node(n).meta.id), Some(id));

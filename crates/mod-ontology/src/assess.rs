@@ -1,15 +1,7 @@
-//! Assessments: how usable an object is for each profile (a wheelchair
-//! user, a blind pedestrian…), by the pack's rules. Per profile the
-//! worst level of the rules that match, whether it can't be passed at
-//! all, and why. Level 0 means no rule matched the data there is, not
-//! that it is fine: a missing tag is never read as "no". Ratings make no
-//! issues; the panel, the Analysis tab and the map show them.
-
 use mapache_core::{DataSet, Prim};
 
 use crate::compile::{CAssessRule, Compiled};
 
-/// One rule's say for one profile.
 #[derive(Clone, Debug)]
 pub struct Said {
     pub rule: String,
@@ -20,14 +12,11 @@ pub struct Said {
     pub confidence: Option<u8>,
 }
 
-/// What a profile gets.
 #[derive(Clone, Debug)]
 pub struct Rating {
-    /// Index in the pack's profiles.
     pub profile: usize,
     pub level: u8,
     pub impassable: bool,
-    /// Worst first.
     pub said: Vec<Said>,
 }
 
@@ -51,8 +40,6 @@ fn holds(c: &Compiled, ds: &DataSet, p: Prim, r: &CAssessRule, all: Option<&[usi
     true
 }
 
-/// Every profile's rating (empty when the pack has no assessments or no
-/// rule matches, so an object it says nothing about shows nothing).
 pub fn rate(c: &Compiled, ds: &DataSet, p: Prim, lang: &str) -> Vec<Rating> {
     let Some(a) = &c.assessment else { return Vec::new() };
     if ds.tags(p).is_empty() {
@@ -80,8 +67,6 @@ pub fn rate(c: &Compiled, ds: &DataSet, p: Prim, lang: &str) -> Vec<Rating> {
     out
 }
 
-/// One profile's level and whether it can't be passed (the map's fast
-/// path; None: no rule matched).
 pub fn level(c: &Compiled, ds: &DataSet, p: Prim, profile: usize) -> Option<(u8, bool)> {
     let a = c.assessment.as_ref()?;
     if ds.tags(p).is_empty() {
@@ -102,7 +87,7 @@ pub fn level(c: &Compiled, ds: &DataSet, p: Prim, profile: usize) -> Option<(u8,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::tests::B;
+    use mapache_packs::testkit::B;
 
     const PACK: &str = r#"{"format":"mapache-ontology/1","id":"a","name":"A","classes":[
       {"id":"crossing","match":["highway=footway","footway=crossing"],"geometry":["line"]}],
@@ -127,8 +112,6 @@ mod tests {
         assert_eq!((r[1].level, r[1].impassable), (2, false));
         assert_eq!(level(&c, &b.0.ds, steps, 0), Some((4, true)));
 
-        // A crossing's kerbs: a flush kerb paired with no tactile paving on
-        // the same node, not across nodes.
         let k1 = b.node(&[("kerb", "flush"), ("tactile_paving", "yes")]);
         let k2 = b.node(&[("kerb", "lowered"), ("tactile_paving", "no")]);
         let crossing = b.way_of(&[k1, k2], &[("highway", "footway"), ("footway", "crossing")]);

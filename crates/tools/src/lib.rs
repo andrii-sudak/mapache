@@ -1,10 +1,3 @@
-//! The processing toolbox.
-//!
-//! A tool is a pure function: (data, selection, params) -> command. Tools
-//! never touch the UI or the undo history, so they can be previewed, chained,
-//! tested and called from scripts or the CLI exactly like from a button.
-//! The editor registers every tool as the action `tool.<id>`.
-
 mod aim;
 mod areas;
 mod cad;
@@ -29,16 +22,11 @@ pub use util::{bbox, bbox_param, bool_param, collect_nodes, insert_between, Pend
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Edit,
-    /// Move, turn, scale or flip the selection as it is.
     Transform,
     Geometry,
     Topology,
     Relations,
-    /// Tools from the public transport module.
     Transit,
-    /// Run from a module's panel with parameters it fills in (a turn in a
-    /// junction…): not in menus, the contextual bar, the radial menu or
-    /// the palette.
     Panel,
 }
 
@@ -60,13 +48,10 @@ impl Category {
 pub enum ParamKind {
     Number { default: f64, min: f64, max: f64, unit: &'static str },
     Bool { default: bool },
-    /// Free text (empty: none).
     Text { default: &'static str },
-    /// One of these values, each with its label.
     Choice { default: &'static str, options: &'static [(&'static str, &'static str)] },
 }
 
-/// One tool parameter; the UI builds its form from these.
 #[derive(Clone, Debug)]
 pub struct ParamSpec {
     pub name: &'static str,
@@ -76,21 +61,17 @@ pub struct ParamSpec {
 
 #[derive(Clone, Debug)]
 pub struct ToolInfo {
-    /// Stable id. The action id is `tool.<id>`.
     pub id: &'static str,
-    /// Lucide icon name (https://lucide.dev/icons), e.g. "scissors".
     pub icon: &'static str,
     pub name: &'static str,
     pub description: &'static str,
     pub category: Category,
-    /// Default key binding, e.g. "R", "Shift+Y".
     pub shortcut: Option<&'static str>,
     pub params: Vec<ParamSpec>,
 }
 
 pub struct Output {
     pub command: Command,
-    /// Selection after applying, if the tool wants to change it.
     pub select: Option<Vec<Prim>>,
 }
 
@@ -102,17 +83,10 @@ impl Output {
 
 pub trait Tool: Send + Sync {
     fn info(&self) -> ToolInfo;
-    /// Cheap applicability test: Ok if `run` makes sense for this selection.
-    /// The error text explains to the user what is missing.
     fn check(&self, ds: &DataSet, sel: &[Prim]) -> Result<(), String>;
-    /// Compute the command. May allocate (hidden) primitives in `ds`, but
-    /// must not change any visible state.
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String>;
 }
 
-/// Refuse a number outside its spec's range, or not a number: a script
-/// or an agent may send anything (the app's fields keep to the range).
-/// Run before every tool (`Editor::preview_tool`).
 pub fn check_params(info: &ToolInfo, params: &Value) -> Result<(), String> {
     for p in &info.params {
         let ParamKind::Number { min, max, unit, .. } = p.kind else { continue };
@@ -126,8 +100,6 @@ pub fn check_params(info: &ToolInfo, params: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Read a number parameter, falling back to the spec default (its range
-/// is checked before the tool runs: `check_params`).
 pub fn param_f64(info: &ToolInfo, params: &Value, name: &str) -> f64 {
     let default = info
         .params
@@ -142,8 +114,6 @@ pub fn param_f64(info: &ToolInfo, params: &Value, name: &str) -> f64 {
     params.get(name).and_then(Value::as_f64).unwrap_or(default)
 }
 
-/// Read a text or choice parameter (trimmed), falling back to the spec
-/// default.
 pub fn param_str(info: &ToolInfo, params: &Value, name: &str) -> String {
     let default = info
         .params
@@ -157,9 +127,7 @@ pub fn param_str(info: &ToolInfo, params: &Value, name: &str) -> String {
     params.get(name).and_then(Value::as_str).unwrap_or(default).trim().to_string()
 }
 
-/// Every built-in tool.
 pub fn builtin() -> Vec<Box<dyn Tool>> {
-    // In the order menus list them (by category).
     vec![
         Box::new(delete::Delete),
         Box::new(delete::Purge),
@@ -203,7 +171,6 @@ pub fn builtin() -> Vec<Box<dyn Tool>> {
 pub(crate) mod testutil {
     use mapache_core::{DataSet, NodeIdx, Prim, WayIdx};
 
-    /// Builds small datasets for tests.
     pub use mapache_core::testkit::Builder as B;
     pub fn w(w: WayIdx) -> Prim {
         Prim::Way(w)
@@ -211,8 +178,6 @@ pub(crate) mod testutil {
     pub fn n(n: NodeIdx) -> Prim {
         Prim::Node(n)
     }
-    /// A node's place in ground metres about the first node: for checking
-    /// sizes and angles as they are on the ground.
     pub fn ground(ds: &DataSet, n: NodeIdx) -> mapache_core::EastNorth {
         crate::util::Local::around(ds, &[NodeIdx(0)]).en(ds, n)
     }

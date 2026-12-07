@@ -1,13 +1,3 @@
-//! Areas already on the map, opened in the window and put back (phase 2).
-//!
-//! A closed way, or a multipolygon whose rings are each one closed way with
-//! one outline, opens as a shape in its own axes: x along the longest side
-//! of the first outline, from that side's first node. Each point keeps its
-//! node, each ring its way, each shape its object, so `shape_apply` writes
-//! the same nodes back (shared ones stay shared), adds nodes for points
-//! added, and takes out nodes for points removed (deleted when nothing
-//! else holds them and they have no tags). Tags are never touched.
-
 use mapache_core::{Command, DataSet, Edit, LatLon, Member, NodeIdx, OsmId, Prim, WayIdx};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use serde_json::Value;
@@ -15,13 +5,8 @@ use serde_json::Value;
 use crate::place::{from_map, new_objects, new_ring, to_map};
 use crate::{Design, Ring, Shape};
 
-/// A point moved less than this (m) is where it was: coordinates are
-/// kept to about a centimetre, and going to the plane and back must not
-/// move what wasn't touched.
 const STILL_M: f64 = 0.005;
 
-/// The closed ways of an area, its outline first; why not, if it can't be
-/// opened.
 pub fn ring_ways(ds: &DataSet, p: Prim) -> Result<Vec<WayIdx>, String> {
     if !ds.is_live(p) {
         return Err("it was deleted".into());
@@ -49,9 +34,6 @@ pub fn ring_ways(ds: &DataSet, p: Prim) -> Result<Vec<WayIdx>, String> {
     }
 }
 
-/// The areas a selection holds, as they open: closed ways and
-/// multipolygons, a ring's way as its multipolygon (the whole of it), and
-/// nothing else (a box selection's nodes, open ways).
 pub fn areas_of(ds: &DataSet, sel: &[Prim]) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     for &p in sel {
@@ -67,7 +49,6 @@ pub fn areas_of(ds: &DataSet, sel: &[Prim]) -> Vec<Prim> {
     out
 }
 
-/// Whether the selection holds areas that open in the window.
 pub fn openable(ds: &DataSet, sel: &[Prim]) -> bool {
     !areas_of(ds, sel).is_empty()
 }
@@ -76,15 +57,10 @@ fn ring_nodes(ds: &DataSet, w: WayIdx) -> Vec<NodeIdx> {
     ds.way(w).ring().to_vec()
 }
 
-/// The selected areas as a design in their own axes, with where its origin
-/// is on the map and how it is turned (degrees clockwise).
 pub fn open(ds: &DataSet, sel: &[Prim]) -> Result<(Design, LatLon, f64), String> {
     open_in(ds, sel, None)
 }
 
-/// As [`open`], in the axes given (origin, turn) when they are: opened
-/// again after it was put back, it shows as it was, not turned to its
-/// longest side anew.
 pub fn open_in(ds: &DataSet, sel: &[Prim], axes: Option<(LatLon, f64)>) -> Result<(Design, LatLon, f64), String> {
     let sel = areas_of(ds, sel);
     if sel.is_empty() {
@@ -95,9 +71,6 @@ pub fn open_in(ds: &DataSet, sel: &[Prim], axes: Option<(LatLon, f64)>) -> Resul
         let ways = ring_ways(ds, p).map_err(|e| format!("{}: {e}", ds.osm_id(p)))?;
         areas.push((p, ways));
     }
-    // The axes: along the longest side of the first outline; sides
-    // within a centimetre (what the data keeps) count as equal, the first
-    // of them wins.
     let outline = ring_nodes(ds, areas[0].1[0]);
     let metres = |a: NodeIdx, b: NodeIdx| {
         let d = from_map(ds.coord(a), 0.0, ds.coord(b));
@@ -140,15 +113,10 @@ fn find(ds: &DataSet, id: &str) -> Result<Prim, String> {
     ds.find(osm).filter(|&p| ds.is_live(p)).ok_or_else(|| format!("{id} is gone from the map: open it again"))
 }
 
-/// Whether a node can go with the way that no longer passes it: no tags,
-/// no other way, no relation.
 fn unused(ds: &DataSet, n: NodeIdx, w: WayIdx) -> bool {
     ds.node_free(n, |x| x == w)
 }
 
-/// A ring written back to its way: its nodes moved (only where moved),
-/// new ones for points added, those left out taken off (and deleted if
-/// nothing else holds them).
 fn write_ring(ds: &mut DataSet, cmd: &mut Command, w: WayIdx, ring: &Ring, at: LatLon, rotation: f64) -> Result<(), String> {
     let old = ring_nodes(ds, w);
     let mut nodes = Vec::with_capacity(ring.pts.len() + 1);
@@ -233,14 +201,11 @@ impl Tool for ApplyShape {
                 rings.push(w);
             }
             if let Prim::Relation(r) = p {
-                // Its rings as the design has them (the first its outline),
-                // its other members as they were.
                 let mut members: Vec<Member> = ds.relation(r).members.iter().filter(|m| !matches!(m.prim, Prim::Way(w) if had.contains(&w))).copied().collect();
                 members.splice(0..0, rings.iter().enumerate().map(|(k, &w)| Member { prim: Prim::Way(w), role: if k == 0 { outer } else { inner } }));
                 if members != ds.relation(r).members {
                     cmd.push(Edit::Members { rel: r, members });
                 }
-                // A hole taken out: its way goes too when it was only that.
                 for &w in had.iter().filter(|w| !rings.contains(w)) {
                     if ds.tags(Prim::Way(w)).is_empty() && ds.relations_of(Prim::Way(w)).iter().all(|&x| x == r) {
                         let nodes = ring_nodes(ds, w);
@@ -265,8 +230,6 @@ mod tests {
     use mapache_core::{History, Meta};
     use serde_json::json;
 
-    /// A 20 × 10 m building turned 30° from east, with a shed sharing its
-    /// south-east corner node; and a courtyard building as a multipolygon.
     fn data() -> (DataSet, Prim, Prim, NodeIdx) {
         let mut ds = DataSet::new();
         let at = LatLon::from_degrees(19.4443, -99.1668);
@@ -297,7 +260,6 @@ mod tests {
         let (d, _, rotation) = open(&ds, &[w]).unwrap();
         assert!((rotation - (-30.0)).abs() < 0.01, "{rotation}");
         let r = &d.shapes[0].rings[0];
-        // Its long side along x, as drawn.
         let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.02;
         assert!(near(r.pts[0], [0.0, 0.0]) && near(r.pts[1], [20.0, 0.0]) && near(r.pts[2], [20.0, 10.0]), "{:?}", r.pts);
         assert_eq!(r.ids.len(), 4);
@@ -309,7 +271,6 @@ mod tests {
         let (mut ds, w, _, shared) = data();
         let (mut d, at, rotation) = open(&ds, &[w]).unwrap();
         let r = &mut d.shapes[0].rings[0];
-        // The north side 2 m further, a point added on the west side.
         r.pts[2][1] += 2.0;
         r.pts[3][1] += 2.0;
         r.insert(4, [0.0, 6.0]);
@@ -330,7 +291,6 @@ mod tests {
     fn a_point_taken_out_goes_unless_something_holds_it() {
         let (mut ds, w, _, shared) = data();
         let (mut d, at, rotation) = open(&ds, &[w]).unwrap();
-        // The shared corner (index 1) and a free one (index 3) taken out.
         let r = &mut d.shapes[0].rings[0];
         r.insert(4, [0.0, 5.0]);
         r.remove(3);
@@ -347,7 +307,6 @@ mod tests {
         let (mut ds, _, r, _) = data();
         let (mut d, at, rotation) = open(&ds, &[r]).unwrap();
         assert_eq!(d.shapes[0].rings.len(), 2);
-        // A second hole drawn; the first taken out.
         d.shapes[0].rings.push(Ring::new(vec![[2.0, 2.0], [2.0, 4.0], [4.0, 4.0]]));
         d.shapes[0].rings.remove(1);
         let hole = ds.find_way(103).unwrap();
@@ -363,8 +322,6 @@ mod tests {
     #[test]
     fn a_selection_opens_its_areas() {
         let (ds, w, r, shared) = data();
-        // A box selection: the way and its nodes; a ring's way, its
-        // multipolygon.
         let wo = Prim::Way(ds.find_way(102).unwrap());
         assert_eq!(areas_of(&ds, &[Prim::Node(shared), w, wo, r]), [w, r]);
         assert!(openable(&ds, &[Prim::Node(shared), w]));
@@ -379,7 +336,6 @@ mod tests {
     fn opened_again_in_the_same_axes() {
         let (mut ds, w, _, _) = data();
         let (mut d, at, rotation) = open(&ds, &[w]).unwrap();
-        // The long side shortened: another side is the longest now.
         let r = &mut d.shapes[0].rings[0];
         r.pts[1][0] = 6.0;
         r.pts[2][0] = 6.0;
@@ -389,7 +345,6 @@ mod tests {
         assert_eq!((a2, r2), (at, rotation));
         let p = &again.shapes[0].rings[0].pts;
         assert!((p[1][0] - 6.0).abs() < 0.02 && p[1][1].abs() < 0.02, "as it was drawn: {p:?}");
-        // Its own axes would turn it to its long side (now the 10 m one).
         let (_, _, own) = open(&ds, &[w]).unwrap();
         assert!((own - rotation).abs() > 1.0);
     }

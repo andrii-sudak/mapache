@@ -1,6 +1,3 @@
-//! OSM XML (`.osm`, `.osm.bz2`) reader and writer, compatible with the
-//! files JOSM reads and writes (`action="modify|delete"`, negative ids).
-
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -17,10 +14,7 @@ pub struct ReadStats {
     pub nodes: usize,
     pub ways: usize,
     pub relations: usize,
-    /// References to primitives not present in the file.
     pub incomplete: usize,
-    /// The text of a `<remark>`: how Overpass reports an error (a timeout,
-    /// out of memory) after it started answering, with whatever it had.
     pub remark: Option<String>,
 }
 
@@ -28,7 +22,6 @@ pub fn read_file(path: &Path) -> Result<(DataSet, ReadStats), String> {
     read_file_with(path, &Progress::new(0))
 }
 
-/// Read with progress (compressed bytes for .bz2) and cancellation.
 pub fn read_file_with(path: &Path, progress: &Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress.total.store(file.metadata().map(|m| m.len()).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
@@ -49,8 +42,6 @@ enum Current {
     Relation(Meta, Vec<Member>),
 }
 
-/// Attributes of the element being parsed, borrowed from the read buffer
-/// (no allocation unless a value contains XML entities).
 struct Attrs<'a> {
     pairs: Vec<(&'a [u8], Cow<'a, str>)>,
 }
@@ -78,20 +69,14 @@ fn attrs<'a>(e: &'a BytesStart<'a>, out: &mut Attrs<'a>) -> Result<(), String> {
     Ok(())
 }
 
-/// The attribute `key` of an element (by its local name, prefix or not),
-/// its entities decoded.
 pub fn attr(e: &BytesStart, key: &str) -> Option<String> {
     e.attributes().flatten().find(|a| a.key.local_name().as_ref() == key).map(|a| unescape(&a.value))
 }
 
-/// An entity reference read on its own (quick-xml gives `&amp;`, `&#233;`
-/// apart from the text around them) as its text.
 pub fn general_ref(name: &str) -> String {
     unescape(&format!("&{name};"))
 }
 
-/// XML's entities back to text: the five named ones and numeric ones
-/// (`&#233;`, `&#xE9;`); any other `&` stays as it is.
 pub fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -151,8 +136,6 @@ fn meta(a: &Attrs, ds: &mut DataSet) -> Result<Meta, String> {
     })
 }
 
-/// Versions are kept in 24 bits (`Meta::MAX_VERSION`, far above any real
-/// one): a file with a higher one is refused rather than read wrong.
 pub(crate) fn check_version(id: i64, version: u64) -> Result<u32, String> {
     if version > Meta::MAX_VERSION as u64 {
         return Err(format!("object {id} has version {version}, more than Mapache can keep ({})", Meta::MAX_VERSION));
@@ -222,7 +205,6 @@ pub fn read_with<R: BufRead>(input: R, progress: Option<&Arc<Progress>>) -> Resu
             }
             "osm" => {
                 ds.server = a.get("server").filter(|s| s.starts_with("https://")).map(str::to_string);
-                // JOSM's "never" (and the older "false"): reference data.
                 ds.upload_never = matches!(a.get("upload"), Some("never" | "false"));
             }
             "node" => {
@@ -232,8 +214,6 @@ pub fn read_with<R: BufRead>(input: R, progress: Option<&Arc<Progress>>) -> Resu
             }
             "way" => current = Current::Way(meta(&a, &mut ds)?, Vec::new()),
             "relation" => current = Current::Relation(meta(&a, &mut ds)?, Vec::new()),
-            // Only an object's own tags: Overpass `<area>` and `<count>`
-            // carry tags too, which must not land on the next object.
             "tag" if !matches!(current, Current::None) => {
                 if let (Some(k), Some(v)) = (a.get("k"), a.get("v")) {
                     let (k, v) = (ds.intern(k), ds.intern(v));
@@ -308,17 +288,10 @@ fn finish(ds: &mut DataSet, current: &mut Current, tags: &mut Vec<(Sym, Sym)>, s
     }
 }
 
-// ---------------------------------------------------------------- writer
-
-/// Save as OSM XML, whole or not at all ([`crate::atomic`]).
 pub fn write_file(ds: &DataSet, path: &Path) -> Result<(), String> {
     crate::atomic::write(path, crate::atomic::Keep::Durable, |w| write(ds, w).map_err(|e| e.to_string()))
 }
 
-/// Escapes text for an XML attribute value. Control characters other than
-/// tab, newline and carriage return can't appear in XML 1.0 at all (not
-/// even as character references), so they are dropped, as JOSM does;
-/// otherwise the server refuses the whole upload.
 pub(crate) fn esc(s: &str) -> Cow<'_, str> {
     if !s.contains(|c: char| matches!(c, '&' | '<' | '>' | '"' | '\'') || c.is_ascii_control()) {
         return Cow::Borrowed(s);
@@ -334,7 +307,6 @@ pub(crate) fn esc(s: &str) -> Cow<'_, str> {
             '\n' => o.push_str("&#10;"),
             '\r' => o.push_str("&#13;"),
             '\t' => o.push_str("&#9;"),
-            // DEL (U+007F) is allowed in XML 1.0; the rest of C0 is not.
             '\u{7f}' => o.push(c),
             c if c.is_ascii_control() => {}
             c => o.push(c),
@@ -343,16 +315,12 @@ pub(crate) fn esc(s: &str) -> Cow<'_, str> {
     Cow::Owned(o)
 }
 
-/// Whether a primitive is written at all: incomplete ones are not, and
-/// neither are objects created and deleted locally (they never existed).
 fn writable(m: &Meta) -> bool {
     !m.is_incomplete() && !(m.is_new() && m.is_deleted())
 }
 
 fn write_meta<W: Write>(w: &mut W, ds: &DataSet, m: &Meta) -> io::Result<()> {
     write!(w, " id=\"{}\"", m.id)?;
-    // A deletion still to upload, or an object gone from the server
-    // (uploaded deletion, deleted there, purged): not something to send.
     if m.is_deleted() && m.is_modified() {
         w.write_all(b" action=\"delete\"")?;
     } else if m.is_deleted() {
@@ -363,7 +331,6 @@ fn write_meta<W: Write>(w: &mut W, ds: &DataSet, m: &Meta) -> io::Result<()> {
     if m.timestamp != 0 {
         write!(w, " timestamp=\"{}\"", timestamp::format(m.timestamp))?;
     }
-    // uid before user, as JOSM writes them.
     if let Some(uid) = ds.uid(m.user) {
         write!(w, " uid=\"{uid}\"")?;
     }
@@ -371,7 +338,6 @@ fn write_meta<W: Write>(w: &mut W, ds: &DataSet, m: &Meta) -> io::Result<()> {
         write!(w, " user=\"{}\"", esc(ds.str(m.user)))?;
     }
     if !(m.is_deleted() && !m.is_modified()) {
-        // (Gone from the server: already said visible="false" above.)
         w.write_all(b" visible=\"true\"")?;
     }
     if m.version != 0 {
@@ -391,7 +357,6 @@ pub(crate) fn write_tags<W: Write>(w: &mut W, ds: &DataSet, p: Prim) -> io::Resu
 }
 
 pub(crate) fn coord(v: i32) -> String {
-    // Exact decimal rendering of fixed-point degrees, trailing zeros trimmed.
     let neg = v < 0;
     let a = (v as i64).abs();
     let mut s = format!("{}{}.{:07}", if neg { "-" } else { "" }, a / 10_000_000, a % 10_000_000);
@@ -408,8 +373,6 @@ pub fn write<W: Write>(ds: &DataSet, w: &mut W) -> io::Result<()> {
     w.write_all(b"<?xml version='1.0' encoding='UTF-8'?>\n")?;
     let upload = if ds.upload_never { "never" } else { "true" };
     match &ds.server {
-        // Where the objects came from, so the file can be uploaded there
-        // (and only there) after reopening. Other editors ignore it.
         Some(s) => writeln!(w, "<osm version='0.6' upload='{upload}' generator='Mapache' server='{}'>", esc(s))?,
         None => writeln!(w, "<osm version='0.6' upload='{upload}' generator='Mapache'>")?,
     }
@@ -496,7 +459,7 @@ mod tests {
     fn reads_josm_style_file() {
         let (ds, stats) = read(SAMPLE.as_bytes()).unwrap();
         assert_eq!((stats.nodes, stats.ways, stats.relations), (3, 1, 1));
-        assert_eq!(stats.incomplete, 2); // node 99, relation 77
+        assert_eq!(stats.incomplete, 2);
         let n2 = ds.find(OsmId { kind: OsmType::Node, id: 2 }).unwrap();
         assert_eq!(ds.tag(n2, "name"), Some("<x> é"));
         let n1 = ds.find(OsmId { kind: OsmType::Node, id: 1 }).unwrap();
@@ -528,8 +491,6 @@ mod tests {
 
     #[test]
     fn a_new_object_without_action_is_to_upload() {
-        // JOSM writes no action on some new objects: they are edits all
-        // the same, for the changes listed and for whether to upload.
         let (ds, _) = read(r#"<osm version='0.6'><node id='-1' lat='1' lon='2'/></osm>"#.as_bytes()).unwrap();
         assert_eq!(ds.changes().created.len(), 1);
         assert!(ds.has_changes_to_upload());
@@ -541,7 +502,6 @@ mod tests {
     fn objects_gone_from_the_server_are_not_saved_as_deletions() {
         let xml = r#"<osm version='0.6'><node id='3' lat='1' lon='2' version='2'/><node id='4' lat='1' lon='2' version='2' action='delete'/></osm>"#;
         let (mut ds, _) = read(xml.as_bytes()).unwrap();
-        // Node 3's deletion was uploaded: deleted, nothing to send.
         ds.apply_upload(&[mapache_core::UploadResult { kind: OsmType::Node, old_id: 3, new_id: None, new_version: None }]);
         let mut out = Vec::new();
         write(&ds, &mut out).unwrap();
@@ -549,7 +509,6 @@ mod tests {
         let c = again.changes();
         assert_eq!(c.deleted.len(), 1, "only node 4's deletion is pending: {}", String::from_utf8_lossy(&out));
         assert_eq!(again.osm_id(c.deleted[0]).id, 4);
-        // Each element says visible once (a repeated attribute isn't XML).
         let text = String::from_utf8(out).unwrap();
         for line in text.lines().filter(|l| l.contains("<node")) {
             assert_eq!(line.matches("visible=").count(), 1, "{line}");
@@ -570,7 +529,6 @@ mod tests {
     #[test]
     fn roundtrip_is_stable() {
         let (mut ds, _) = read(SAMPLE.as_bytes()).unwrap();
-        // Add a new node to check negative ids survive.
         let c = ds.alloc_node(LatLon::from_degrees(-1.25, -0.5));
         ds.apply_all(vec![ds.create_edit(Prim::Node(c))]);
         let mut out = Vec::new();
@@ -596,7 +554,6 @@ mod tests {
         ds.apply_all(vec![mapache_core::Edit::Tags { prim: n, tags }]);
         let mut out = Vec::new();
         write(&ds, &mut out).unwrap();
-        // quick-xml doesn't validate characters: check the text itself.
         assert!(!out.contains(&3u8));
         let (again, _) = read(out.as_slice()).unwrap();
         let n = again.find(OsmId { kind: OsmType::Node, id: 1 }).unwrap();

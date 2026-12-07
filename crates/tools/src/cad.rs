@@ -1,8 +1,3 @@
-//! CAD-style topology tools: join crossing ways, extend a loose end to the
-//! next way, trim an end that overshoots one, and connect ends that stop
-//! just short. All of them leave real junctions (shared nodes), never
-//! geometry that only looks connected.
-
 use mapache_core::geo::ground_scale;
 use mapache_core::{plane, BBox, Command, DataSet, EastNorth, Edit, NodeIdx, Prim, WayIdx};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -11,27 +6,18 @@ use serde_json::Value;
 use crate::util::{dist, en, is_important, nodes, to_ll, ways, xy, PendingWays};
 use crate::{param_f64, Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
 
-/// Points closer than this (meters) are the same point: a junction reuses
-/// an existing vertex instead of adding one next to it.
 const SAME_POINT_M: f64 = 0.3;
 
-// ------------------------------------------------------------- geometry
-
-/// Where the line through a–b meets segment c–d (its ends included):
-/// (t along a–b, u along c–d, point).
 fn seg_intersection(a: EastNorth, b: EastNorth, c: EastNorth, d: EastNorth) -> Option<(f64, f64, EastNorth)> {
     let (t, u) = plane::line_crossing(xy(a), xy(b), xy(c), xy(d)).filter(|(_, u)| (-1e-9..=1.0 + 1e-9).contains(u))?;
     let [x, y] = plane::along(xy(a), xy(b), t);
     Some((t, u, EastNorth::new(x, y)))
 }
 
-
-/// Projected meters for `m` ground meters near `n`.
 fn proj_m(ds: &DataSet, n: NodeIdx, m: f64) -> f64 {
     m / ground_scale(ds.coord(n).lat())
 }
 
-/// Bounding box around projected points, grown by `pad` projected meters.
 fn bbox_around(points: &[EastNorth], pad: f64) -> BBox {
     let mut b = BBox::EMPTY;
     for p in points {
@@ -41,9 +27,6 @@ fn bbox_around(points: &[EastNorth], pad: f64) -> BBox {
     b
 }
 
-/// Free ends of the selection: end nodes of open ways that no other way
-/// uses, from selected ways (both ends) or selected end nodes. Each comes
-/// with its way and whether it is the way's first node.
 fn free_ends(ds: &DataSet, sel: &[Prim]) -> Vec<(NodeIdx, WayIdx, bool)> {
     let mut out = Vec::new();
     let is_free = |n: NodeIdx| ds.parent_ways(n).len() == 1;
@@ -74,8 +57,6 @@ fn free_ends(ds: &DataSet, sel: &[Prim]) -> Vec<(NodeIdx, WayIdx, bool)> {
     out
 }
 
-/// A junction on segment `i` of way `o` at `at`: an existing vertex of the
-/// segment when one is within SAME_POINT_M, else a new node inserted there.
 fn junction_on(ds: &mut DataSet, cmd: &mut Command, pend: &mut PendingWays, o: WayIdx, a: NodeIdx, b: NodeIdx, at: EastNorth) -> NodeIdx {
     let same = proj_m(ds, a, SAME_POINT_M);
     for v in [a, b] {
@@ -88,8 +69,6 @@ fn junction_on(ds: &mut DataSet, cmd: &mut Command, pend: &mut PendingWays, o: W
     n
 }
 
-/// The first way hit going from `from` toward `to` (projected), skipping
-/// way `skip` and segments touching node `end`: (way, a, b, t, point).
 fn first_hit(ds: &DataSet, from: EastNorth, to: EastNorth, skip: WayIdx, end: NodeIdx) -> Option<(WayIdx, NodeIdx, NodeIdx, f64, EastNorth)> {
     let bb = bbox_around(&[from, to], 1.0);
     let mut best: Option<(WayIdx, NodeIdx, NodeIdx, f64, EastNorth)> = None;
@@ -111,9 +90,6 @@ fn first_hit(ds: &DataSet, from: EastNorth, to: EastNorth, skip: WayIdx, end: No
     best
 }
 
-// -------------------------------------------------------- Join crossings
-
-/// Add shared nodes where ways cross without one.
 pub struct JoinCrossings;
 
 impl Tool for JoinCrossings {
@@ -139,7 +115,6 @@ impl Tool for JoinCrossings {
         self.check(ds, sel)?;
         let selected = ways(sel);
         let chosen: FxHashSet<WayIdx> = selected.iter().copied().collect();
-        // Pairs to test: among the selection, or one way against all.
         let mut pairs: Vec<(WayIdx, WayIdx)> = Vec::new();
         for &w in &selected {
             let pts: Vec<EastNorth> = ds.way(w).nodes.iter().map(|&n| en(ds, n)).collect();
@@ -152,7 +127,6 @@ impl Tool for JoinCrossings {
         }
         pairs.sort_unstable();
         pairs.dedup();
-        // Crossings: (way, segment index, t) -> point, per crossing.
         struct Cross {
             p: EastNorth,
             on: [(WayIdx, usize, f64); 2],
@@ -177,8 +151,6 @@ impl Tool for JoinCrossings {
             return Err("No crossings without a shared node".into());
         }
         let mut cmd = Command::new(format!("Join {} crossings", crosses.len()));
-        // For each crossing, the node to share: a vertex at the spot if
-        // either way has one there, else a new node.
         let mut inserts: FxHashMap<(WayIdx, usize), Vec<(f64, NodeIdx)>> = FxHashMap::default();
         let mut joined = Vec::new();
         for c in &crosses {
@@ -208,7 +180,6 @@ impl Tool for JoinCrossings {
         let mut changed: Vec<_> = by_way.into_iter().collect();
         changed.sort_unstable_by_key(|(w, _)| *w);
         for (w, mut segs) in changed {
-            // Insert from the last segment back so indices stay valid.
             segs.sort_unstable_by(|a, b| b.0.cmp(&a.0));
             let mut list = ds.way(w).nodes.clone();
             for (i, mut v) in segs {
@@ -225,9 +196,6 @@ impl Tool for JoinCrossings {
     }
 }
 
-// ----------------------------------------------------------------- Extend
-
-/// Extend loose ends straight ahead to the next way and join it.
 pub struct Extend;
 
 impl Tool for Extend {
@@ -267,14 +235,11 @@ impl Tool for Extend {
             let reach = proj_m(ds, e, max);
             let to = EastNorth::new(pe.x + (pe.x - pp.x) / len * reach, pe.y + (pe.y - pp.y) / len * reach);
             let Some((o, a, b, _, at)) = first_hit(ds, pe, to, w, e) else { continue };
-            // A bare end node just moves onto the target; one that carries
-            // something stays and a new segment reaches the target.
             let bare = !is_important(ds, e, w);
             if bare {
                 moved.insert(e, at);
                 let near = [a, b].into_iter().find(|&v| dist(en(ds, v), at) <= proj_m(ds, v, SAME_POINT_M));
                 match near {
-                    // Exactly on a vertex: use it instead of the end node.
                     Some(v) => {
                         moved.remove(&e);
                         for x in pend.nodes(ds, w).iter_mut() {
@@ -311,9 +276,6 @@ impl Tool for Extend {
     }
 }
 
-// ------------------------------------------------------------------- Trim
-
-/// Cut ends that overshoot a way, joining at the crossing.
 pub struct Trim;
 
 impl Tool for Trim {
@@ -343,7 +305,6 @@ impl Tool for Trim {
         let mut drop: Vec<NodeIdx> = Vec::new();
         let mut done = Vec::new();
         for (e, w, first) in free_ends(ds, sel) {
-            // Walk inward from the end, segment by segment.
             let mut list = pend.get(w).cloned().unwrap_or_else(|| ds.way(w).nodes.clone());
             if first {
                 list.reverse();
@@ -367,7 +328,6 @@ impl Tool for Trim {
             }
             let Some((k, o, a, b, at)) = cut else { continue };
             let j = junction_on(ds, &mut cmd, &mut pend, o, a, b, at);
-            // Keep list[..k], then the junction; drop the overshoot.
             let removed: Vec<NodeIdx> = list[k..].to_vec();
             list.truncate(k);
             list.push(j);
@@ -396,9 +356,6 @@ impl Tool for Trim {
     }
 }
 
-// ----------------------------------------------------------- Connect ends
-
-/// Snap loose ends that stop just short of (or just past) a way onto it.
 pub struct ConnectEnds;
 
 impl Tool for ConnectEnds {
@@ -428,7 +385,6 @@ impl Tool for ConnectEnds {
         let mut moves: Vec<(NodeIdx, EastNorth)> = Vec::new();
         let mut delete: Vec<NodeIdx> = Vec::new();
         let mut done = Vec::new();
-        // Ends another end was merged into: they stay (and are joined).
         let mut kept: FxHashSet<NodeIdx> = FxHashSet::default();
         let ends = free_ends(ds, sel);
         for &(e, w, _) in &ends {
@@ -439,7 +395,6 @@ impl Tool for ConnectEnds {
             let pe = en(ds, e);
             let r = proj_m(ds, e, max);
             let bb = bbox_around(&[pe], r);
-            // A node of another way first (merging is cleaner), then a way.
             let near_node = ds
                 .nodes_in(&bb)
                 .into_iter()
@@ -501,7 +456,6 @@ mod tests {
     use super::*;
     use crate::testutil::*;
 
-    // At the equator 0.0001° ≈ 11 m.
     const D: f64 = 0.0001;
 
     fn apply(ds: &mut DataSet, out: Output) {
@@ -528,14 +482,12 @@ mod tests {
         assert_eq!(ds.way(wb).nodes.len(), 3);
         let c = ds.coord(s[0]);
         assert!(c.lat().abs() < 1e-7 && c.lon().abs() < 1e-7);
-        // Nothing left to join.
         assert!(JoinCrossings.run(&mut ds, &[w(wa)], &Value::Null).is_err());
     }
 
     #[test]
     fn extend_reaches_the_next_way() {
         let mut b = B::new();
-        // A road ending 2 units short of a crossing road.
         let (a0, a1) = (b.point(0.0, -3.0 * D), b.point(0.0, -D));
         let (b0, b1) = (b.point(-D, 0.0), b.point(D, 0.0));
         let wa = b.way(&[a0, a1], &[("highway", "residential")]);
@@ -546,7 +498,6 @@ mod tests {
         assert_eq!(shared(&ds, wa, wb), vec![a1], "the bare end moved onto the road");
         assert!(ds.coord(a1).lon().abs() < 1e-7);
         assert_eq!(ds.way(wb).nodes, vec![b0, a1, b1]);
-        // Too far: nothing within 1 m.
         let mut b = B::new();
         let (a0, a1) = (b.point(0.0, -3.0 * D), b.point(0.0, -D));
         let (b0, b1) = (b.point(-D, 0.0), b.point(D, 0.0));
@@ -576,7 +527,6 @@ mod tests {
     #[test]
     fn connect_ends_moves_onto_the_way() {
         let mut b = B::new();
-        // Ends 1.1 m short of the road.
         let (a0, a1) = (b.point(0.0, -3.0 * D), b.point(0.0, -0.1 * D));
         let (b0, b1) = (b.point(-D, 0.0), b.point(D, 0.0));
         let wa = b.way(&[a0, a1], &[("highway", "residential")]);
@@ -586,7 +536,6 @@ mod tests {
         apply(&mut ds, out);
         assert_eq!(ds.way(wb).nodes, vec![b0, a1, b1]);
         assert!(ds.coord(a1).lon().abs() < 1e-7, "moved onto the road, which stays straight");
-        // Near a node: merged into it.
         let mut b = B::new();
         let (a0, a1) = (b.point(0.0, -3.0 * D), b.point(0.0, -0.1 * D));
         let (b0, b1, b2) = (b.point(-D, 0.0), b.point(0.0, 0.0), b.point(D, 0.0));
@@ -601,8 +550,6 @@ mod tests {
 
     #[test]
     fn connect_two_ends_facing_each_other() {
-        // Both ways selected, their loose ends 1.1 m apart: one end merged
-        // into the other, which stays.
         let mut b = B::new();
         let (a0, a1) = (b.point(0.0, -3.0 * D), b.point(0.0, -0.05 * D));
         let (b0, b1) = (b.point(0.0, 3.0 * D), b.point(0.0, 0.05 * D));

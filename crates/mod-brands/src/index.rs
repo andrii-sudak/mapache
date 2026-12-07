@@ -1,8 +1,3 @@
-//! The Name Suggestion Index read for lookups: its entries (a brand, an
-//! operator, a transit network or a flag: a name, the tags it stands
-//! for and where it exists), found by the kind of place they are for
-//! (`shop=supermarket`) and by name.
-
 use mapache_core::{DataSet, LatLon, Prim};
 use regex::Regex;
 use rustc_hash::FxHashMap;
@@ -10,7 +5,6 @@ use serde_json::Value;
 
 use crate::places::{Area, Borders, Here, LocationSet};
 
-/// What an entry names, and the tag that names it on a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Brand,
@@ -30,7 +24,6 @@ impl Kind {
         })
     }
 
-    /// The tags of a place that say this name.
     pub fn name_keys(self) -> &'static [&'static str] {
         match self {
             Kind::Brand => &["name", "brand"],
@@ -55,13 +48,9 @@ pub struct Item {
     pub id: String,
     pub name: String,
     pub kind: Kind,
-    /// The kind of place it is for (`shop`, `supermarket`) and others it
-    /// also goes with.
     pub category: (String, String),
     pub match_tags: Vec<(String, String)>,
     pub tags: Vec<(String, String)>,
-    /// Keys whose value a place keeps (its own name for an operator's
-    /// office…).
     preserve: Vec<Regex>,
     pub location: LocationSet,
 }
@@ -72,18 +61,14 @@ impl Item {
         self.tags.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str())
     }
 
-    /// Whether a place keeps its own value of this key.
     pub fn preserves(&self, key: &str) -> bool {
         self.preserve.iter().any(|r| r.is_match(key))
     }
 
-    /// Is it for a place with these tags?
     fn fits(&self, ds: &DataSet, p: Prim) -> bool {
         std::iter::once(&self.category).chain(&self.match_tags).any(|(k, v)| ds.tag(p, k) == Some(v.as_str()))
     }
 
-    /// The tags it would set on a place: (key, the place's value, the
-    /// entry's), for those that differ and the place doesn't keep.
     pub fn changes(&self, ds: &DataSet, p: Prim) -> Vec<(String, Option<String>, String)> {
         self.tags
             .iter()
@@ -106,9 +91,6 @@ pub struct Index {
     regions: FxHashMap<String, Area>,
 }
 
-/// A name as compared: folded as searches are (`presets::fold`: lower
-/// case, without accents), letters and digits only ("McDonald's" and
-/// "mcdonalds" are one).
 pub fn simplify(s: &str) -> String {
     mapache_presets::fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
@@ -141,8 +123,6 @@ impl Index {
                 });
             }
         }
-        // Names to find each by: its own, the ones it is known by, and
-        // its name tags.
         let mut by_name: FxHashMap<String, Vec<u32>> = FxHashMap::default();
         let mut by_category: FxHashMap<(String, String), Vec<u32>> = FxHashMap::default();
         let mut by_id = FxHashMap::default();
@@ -177,9 +157,6 @@ impl Index {
         Here::new(at, self.borders, &self.regions)
     }
 
-    /// The entries a place's names say it is (its `name` or `brand` a
-    /// brand's, its `operator` an operator's…): for its kind of place and
-    /// where it is.
     pub fn matches(&self, ds: &DataSet, p: Prim) -> Vec<&Item> {
         let mut found: Vec<u32> = Vec::new();
         for kind in [Kind::Brand, Kind::Operator, Kind::Network, Kind::Flag] {
@@ -201,8 +178,6 @@ impl Index {
         found.into_iter().map(|i| &self.items[i as usize]).filter(|it| here.within(&it.location)).collect()
     }
 
-    /// The entries for a place's kind (each of its tags that is a
-    /// category) that exist where it is, by name.
     pub fn options(&self, ds: &DataSet, p: Prim) -> Vec<&Item> {
         let Some(at) = ds.first_point(p) else { return Vec::new() };
         let here = self.here(at);
@@ -217,7 +192,6 @@ impl Index {
         out
     }
 }
-
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -266,10 +240,8 @@ pub(crate) mod tests {
         assert!(idx.matches(&ds, ny).is_empty(), "not in the US");
         assert!(idx.matches(&ds, cafe).is_empty(), "not a café brand");
         assert_eq!(idx.matches(&ds, lidl)[0].id, "lidl-5866c3");
-        // What it would set: the name's spelling, brand and wikidata.
         let ch = idx.matches(&ds, madrid)[0].changes(&ds, madrid);
         assert_eq!(ch.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["brand", "brand:wikidata", "name"]);
-        // The brands of supermarkets in Madrid.
         assert_eq!(idx.options(&ds, madrid).iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Lidl", "Mercadona"]);
     }
 
@@ -281,7 +253,6 @@ pub(crate) mod tests {
         let m = idx.matches(&ds, office);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].wikidata(), Some("Q2826624"));
-        // Its own name stays; the kind of office would change.
         let keys: Vec<String> = m[0].changes(&ds, office).into_iter().map(|c| c.0).collect();
         assert_eq!(keys, ["office", "operator:wikidata"]);
     }

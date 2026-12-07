@@ -1,6 +1,4 @@
-//! The action registry: specs (for menus, palette, docs, scripts) and
-//! dispatch. Ids are stable API: `file.open`, `edit.undo`, `tool.<id>`...
-
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -16,21 +14,16 @@ pub struct Param {
     pub name: String,
     pub description: String,
     pub required: bool,
-    /// Its JSON Schema where the type is known (`param_schema`; a tool's
-    /// from its `ParamKind`), for scripts and agents.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
 }
 
 impl Param {
-    /// A param of `action`, its schema from its name.
     pub fn new(action: &str, name: &str, description: &str, required: bool) -> Param {
         Param { name: name.into(), description: description.into(), required, schema: param_schema(action, name) }
     }
 }
 
-/// A param's JSON Schema from its name, the same across actions save
-/// where noted; None for names not known here.
 pub fn param_schema(action: &str, name: &str) -> Option<Value> {
     let t = |ty: &str| json!({ "type": ty });
     let one_of = |v: &[&str]| json!({ "type": "string", "enum": v });
@@ -58,11 +51,11 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         ("view3d.camera", "yaw" | "pitch" | "dist") => t("number"),
         ("view3d.camera", "target") => json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }),
         ("changeset.get" | "changeset.close" | "changeset.comment" | "note.comment" | "note.close" | "note.reopen" | "gpx.open", "id") => json!({ "type": "integer", "minimum": 1 }),
+        ("validator.set_my_rules", "rules") => json!({ "type": "array", "items": t("object") }),
         ("gpx.area", "pages") => json!({ "type": "integer", "minimum": 1, "maximum": 50 }),
         (_, "ids") => ids(),
         (_, "node" | "way" | "relation" | "a_node" | "b_node") => id(),
         (_, "nodes") => json!({ "type": "array", "items": { "oneOf": [id(), lat_lon()] } }),
-        // A display name or a user id.
         (_, "account") => json!({ "oneOf": [t("string"), { "type": "integer", "minimum": 1 }] }),
         (_, "lat") => json!({ "type": "number", "minimum": -90, "maximum": 90 }),
         (_, "lon") => json!({ "type": "number", "minimum": -180, "maximum": 180 }),
@@ -75,6 +68,7 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         (_, "coords") => json!({ "type": "object", "additionalProperties": lat_lon() }),
         (_, "calls") => json!({ "type": "array", "items": { "type": "object", "properties": { "action": t("string"), "params": t("object") }, "required": ["action"] } }),
         (_, "area") => json!({ "oneOf": [one_of(&["all", "selection"]), { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }, { "type": "object", "properties": { "inside": id() }, "required": ["inside"] }] }),
+        ("validator.set_enabled" | "validator.set_severity", "rule") => t("string"),
         (_, "rule") => t("object"),
         (_, "hidden") => json!({ "type": "array", "items": { "type": ["number", "string"] } }),
         (_, "indices") => json!({ "type": "array", "items": { "type": "integer", "minimum": 0 } }),
@@ -91,21 +85,22 @@ pub fn param_schema(action: &str, name: &str) -> Option<Value> {
         (_, "geometry") => one_of(&["point", "vertex", "line", "area", "relation"]),
         (_, "measure") => one_of(&["objects", "problems", "incomplete", "unfit", "untagged", "age", "editors", "rating"]),
         (_, "heuristic") => one_of(&["empty_residential", "buildings_without_address", "streets_without_addresses", "streets_without_sidewalks", "reference"]),
-        ("ontology.install", "format") => one_of(&["native", "turtle", "owl-xml", "jsonschema-osw"]),
-        ("ontology.get" | "ontology.export", "merged") => t("boolean"),
+        ("pack.install", "format") => one_of(&["native", "turtle", "owl-xml", "jsonschema-osw", "mapcss"]),
+        ("validator.set_severity", "severity") => one_of(&["error", "warning", "info", "default"]),
+        ("pack.get" | "ontology.export", "merged") => t("boolean"),
+        ("pack.duplicate" | "pack.extend", "new_id") => json!({ "type": "string", "description": "letters, digits, - and _" }),
         ("analysis.export", "format") => one_of(&["json", "csv", "geojson"]),
         ("osm.download_object", "members" | "referrers") => t("boolean"),
         ("relation.add_member", "connect") => t("boolean"),
         ("relation.toggle_member" | "edit.merge_into", "target") => id(),
         ("relation.shift_members", "by") => t("integer"),
         ("osm.download_object", "levels") => t("integer"),
-        (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
+        (_, "accept_licence" | "add" | "outline" | "all" | "at_start" | "closed" | "discard" | "enable" | "enabled" | "force" | "invert" | "issues" | "keep_open" | "keys" | "mechanical" | "new_layer" | "on" | "overwrite" | "refresh" | "remove" | "review" | "visible" | "whole_relations") => t("boolean"),
         (_, "class" | "comment" | "compare" | "find" | "id" | "key" | "lang" | "mapcss" | "mapping" | "match" | "name" | "pack" | "part" | "path" | "preset" | "profile" | "property" | "query" | "replace" | "role" | "set" | "site" | "source" | "style" | "task_url" | "text" | "url" | "value") => t("string"),
         _ => return None,
     })
 }
 
-/// A tool param's schema from its kind.
 fn tool_param_schema(kind: &mapache_tools::ParamKind) -> Value {
     use mapache_tools::ParamKind as K;
     match kind {
@@ -117,9 +112,6 @@ fn tool_param_schema(kind: &mapache_tools::ParamKind) -> Value {
 }
 
 impl ActionSpec {
-    /// A module's action that changes nothing and reaches nothing beyond
-    /// the data (add `access`, `mutates` with `..ActionSpec::new(…)`):
-    /// params as (name, description, required).
     pub fn new(id: &str, name: &str, category: &str, icon: &str, description: &str, params: &[(&str, &str, bool)]) -> ActionSpec {
         ActionSpec {
             id: id.into(),
@@ -136,7 +128,6 @@ impl ActionSpec {
         }
     }
 
-    /// The params as one JSON Schema object (untyped where not known).
     pub fn input_schema(&self) -> Value {
         let mut props = serde_json::Map::new();
         for p in self.params.iter().filter(|p| p.name != "…") {
@@ -162,39 +153,26 @@ pub struct ActionSpec {
     pub category: String,
     pub description: String,
     pub shortcut: Option<String>,
-    /// Lucide icon name.
     pub icon: Option<String>,
     pub params: Vec<Param>,
-    /// Changes data or session state (journaled), as opposed to queries.
     pub mutates: bool,
-    /// What it reaches beyond the data in memory: "files" (reads or
-    /// writes the disk), "network", "upload" (writes to OSM). Callers
-    /// other than the user get these only when granted (`Grants`,
-    /// `Editor::run_with`); "upload" never.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access: Vec<String>,
-    /// More it reaches only with a param given (not null nor false):
-    /// (param, access), as `view3d.export` reaches the network only to
-    /// lay its meshes on downloaded elevation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access_if: Vec<(String, String)>,
-    /// For scripts and agents, which give it params: run with none (the
-    /// command palette, a key) it does nothing to see (a query whose
-    /// answer the app has no use for, or a setting without its value), so
-    /// the palette and the keymap leave it out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scripts_only: bool,
 }
 
-/// What an action reaches beyond the data in memory (see ActionSpec).
 pub fn access_for(id: &str) -> &'static [&'static str] {
     match id {
         "osm.upload" | "osm.upload_check" | "changeset.close" | "changeset.comment" | "note.create" | "note.comment" | "note.close" | "note.reopen" => &["network", "upload"],
         "changeset.list" | "changeset.get" | "note.list" => &["network"],
-        "file.open" | "file.save" | "file.export_changes" | "data.export_geojson" | "reference.open" | "validator.load_rules" | "map.style" => &["files"],
+        "file.open" | "file.save" | "file.export_changes" | "data.export_geojson" | "reference.open" | "map.style" => &["files"],
         "tag.wiki_offline" | "validator.get_josm_rules" => &["network", "files"],
-        "preset.add_pack" => &["files", "network"],
-        "preset.set_pack_enabled" | "preset.remove_pack" => &["files"],
+        "pack.install" | "pack.restore" => &["files", "network"],
+        "pack.catalog" => &["network"],
+        "pack.remove" | "pack.enable" | "pack.duplicate" | "pack.extend" | "validator.set_my_rules" | "validator.set_my_mapcss" | "validator.set_enabled" | "validator.set_severity" | "validator.discard_changes" => &["files"],
         "osm.download" | "osm.download_query" | "osm.download_polygon" | "osm.download_along" | "relation.download_members" | "osm.update" | "osm.update_areas" | "osm.download_referrers" | "osm.download_object" | "osm.match_server" | "osm.history" | "osm.conflicts" | "tag.wiki" | "place.search" | "gpx.mine" | "gpx.open" | "gpx.area" => &["network"],
         _ => &[],
     }
@@ -219,14 +197,10 @@ fn spec(id: &str, name: &str, cat: &str, desc: &str, shortcut: Option<&str>, par
     }
 }
 
-/// The editor's actions for scripts and agents only (see
-/// `ActionSpec::scripts_only`): queries whose answer the app has no use
-/// for, and those that need what only a script gives (a position, a rule,
-/// a pack's path).
 const SCRIPTS_ONLY: &[&str] = &[
     "data.get", "data.changes", "data.info", "data.inspect", "data.review",
-    "preset.packs", "preset.add_pack", "module.list", "app.actions", "filter.list", "conflict.list",
-    "validator.catalog", "validator.rules", "validator.test_rule", "gpx.mine", "changeset.list",
+    "preset.packs", "pack.list", "pack.get", "pack.catalog", "pack.install", "pack.restore", "pack.duplicate", "pack.extend", "module.list", "app.actions", "filter.list", "conflict.list",
+    "validator.catalog", "validator.test_rule", "validator.my_rules", "validator.set_my_rules", "validator.my_mapcss", "validator.set_my_mapcss", "validator.discard_changes", "gpx.mine", "changeset.list",
 ];
 
 const IDS: &str = "list of ids (\"n1\", \"w-2\", \"r3\"); defaults to the selection";
@@ -267,13 +241,13 @@ fn icon_for(id: &str) -> Option<&'static str> {
         "preset.apply" => "shapes",
         "data.get" | "data.info" | "data.changes" => "info",
         "file.export_changes" => "file-diff",
-        "data.export_geojson" => "file-output",
+        "data.export_geojson" => "download",
         "data.validate" => "triangle-alert",
         "data.review" | "osm.upload" => "cloud-upload",
         "map.style" => "palette",
         "module.list" | "module.set" | "data.inspect" => "puzzle",
         "osm.history" => "history",
-        "validator.rules" | "validator.load_rules" | "validator.get_josm_rules" | "validator.catalog" | "validator.set_enabled" | "validator.test_rule" => "list-checks",
+        "validator.get_josm_rules" | "validator.catalog" | "validator.set_enabled" | "validator.set_severity" | "validator.discard_changes" | "validator.test_rule" | "validator.my_rules" | "validator.set_my_rules" | "validator.my_mapcss" | "validator.set_my_mapcss" => "list-checks",
         "relation.add_member" | "relation.toggle_member" | "relation.remove_member" | "relation.set_role" | "relation.set_roles" | "relation.move_member" | "relation.move_members" | "relation.shift_members" | "relation.reverse_members" | "relation.remove_members" => "network",
         "osm.conflicts" | "conflict.choose" | "conflict.apply" | "conflict.list" => "git-merge",
         "filter.add" | "filter.set" | "filter.remove" | "filter.clear" | "filter.list" => "filter",
@@ -288,7 +262,6 @@ fn icon_for(id: &str) -> Option<&'static str> {
     })
 }
 
-/// A tool as an action: `tool.<id>`.
 fn tool_spec(t: &dyn mapache_tools::Tool) -> ActionSpec {
     let i = t.info();
     ActionSpec {
@@ -302,23 +275,17 @@ fn tool_spec(t: &dyn mapache_tools::Tool) -> ActionSpec {
             .params
             .iter()
             .map(|p| Param { name: p.name.into(), description: p.label.into(), required: false, schema: Some(tool_param_schema(&p.kind)) })
-            // Panel tools take what their panel fills in (see the
-            // description): never run bare from a key or the palette.
             .chain((i.category == mapache_tools::Category::Panel).then(|| Param { name: "…".into(), description: "see the description".into(), required: true, schema: None }))
             .collect(),
         mutates: true,
-        // Tools work on the data in memory only.
         access: Vec::new(),
         access_if: Vec::new(),
         scripts_only: false,
     }
 }
 
-/// The `account` param of the actions that reach the server as someone.
 const ACCOUNT: (&str, &str, bool) = ("account", "which of your accounts on the server: its name or id (default: the default one)", false);
 
-/// The editor's own actions, made once: every action run asks whether
-/// it changes something (to journal it).
 fn core_specs() -> &'static [ActionSpec] {
     static SPECS: std::sync::OnceLock<Vec<ActionSpec>> = std::sync::OnceLock::new();
     SPECS.get_or_init(make_core_specs)
@@ -360,7 +327,7 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("edit.extend_way", "Extend way", "Edit", "Add nodes to the start or end of a way", None, &[("way", "way id", true), ("nodes", "list of ids or [lat, lon]", true), ("at_start", "add at the start", false)], true),
         spec("draw.node", "Add point", "Draw", "Create a standalone node", None, &[("lat", "latitude", true), ("lon", "longitude", true), ("tags", "object {key: value}", false)], true),
         spec("draw.rectangle", "Add rectangle", "Draw", "A rectangular area: one side from a to b, the opposite side through c (default tags building=yes); a_node / b_node: existing nodes to use as those corners (a wall shared with a neighbour); extend: grow that building by the rectangle instead, one area (a and b side by side on its wall)", None, &[("a", "[lat, lon]", true), ("b", "[lat, lon]", true), ("c", "[lat, lon] on the opposite side", true), ("a_node", "node id for corner a", false), ("b_node", "node id for corner b", false), ("a_on", "{way, index}: put corner a into that way at that position (a neighbour's wall)", false), ("b_on", "{way, index} for corner b", false), ("extend", "way id: the building to grow (a and b on its wall)", false), ("tags", "object {key: value}", false)], true),
-        spec("edit.merge_into", "Merge into", "Edit", "Merge an object (default: the one selected; a point or a way) into another: its tags go onto the target (its values win), the target takes its place in its relations, and it is deleted. Refused, saying why, when keys would change value, the target would change feature type, or the active checks would find new issues on the target or around it; \"force\": true merges all the same", None, &[("target", "the object to merge into, e.g. \"w123\"", true), ("ids", "the object to merge; default the selection", false), ("force", "true: merge even with changed values, another type or new issues", false)], true),
+        spec("edit.merge_into", "Merge into", "Edit", "Merge an object (default: the one selected; a point or a way) into another: its tags go onto the target (its values win), the target takes its place in its relations, and it is deleted (a point on the server merged into a new way or multipolygon becomes its nearest new vertex instead, without its tags, keeping its history). Refused, saying why, when keys would change value, the target would change feature type, or the active checks would find new issues on the target or around it; \"force\": true merges all the same", None, &[("target", "the object to merge into, e.g. \"w123\"", true), ("ids", "the object to merge; default the selection", false), ("force", "true: merge even with changed values, another type or new issues", false)], true),
         spec("edit.paste_tags", "Paste tags", "Edit", "Set tags from text (key=value per line) on the selection", None, &[("text", "key=value lines", true), ("ids", IDS, false)], true),
         spec("data.copy", "Copy", "Edit", "Copy the selected objects (ways with their nodes, relations with their members) to paste them in any layer", None, &[], true),
         spec("edit.paste", "Paste", "Edit", "Paste the copied objects as new ones into the active layer, centered on a point or where they were", None, &[("at", "[lat, lon] to center them on; default: where they were", false)], true),
@@ -375,10 +342,16 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("data.query", "Find by tags", "Data", "The ids of what matches a query (the selection stays as it is): highway=residential name~main -oneway type:way", None, &[("query", "query", true), ("limit", "at most this many ids", false)], false),
         spec("selection.polygon", "Select inside a shape", "Selection", "Select what lies inside a polygon (a lasso): ways with every node inside, and points inside; hidden objects are left out", None, &[("polygon", "[[lat, lon], ...]", true), ("add", "true: add to the selection", false)], true),
         spec("selection.query", "Select by tags", "Selection", "Select everything matching a query: highway=residential name~main -oneway type:way", None, &[("query", "query", true)], true),
-        spec("preset.add_pack", "Add a preset pack", "Presets", "Add presets from a JOSM presets file (XML) or a Mapache pack (JSON), from a path or a URL; kept in the config folder", None, &[("path", "file", false), ("url", "address", false)], false),
-        spec("preset.packs", "Preset packs", "Presets", "The preset packs: id, name, how many presets, on or off, built in or added", None, &[], false),
-        spec("preset.set_pack_enabled", "Turn a preset pack on or off", "Presets", "Use a pack's presets or not (kept for next time)", None, &[("id", "pack id", true), ("enabled", "true or false", true)], false),
-        spec("preset.remove_pack", "Remove a preset pack", "Presets", "Remove a pack added before (not a built-in one)", None, &[("id", "pack id", true)], false),
+        spec("preset.packs", "Preset packs", "Presets", "The packs whose presets are offered: id, name, how many presets, iD's or another; packs are added with pack.install (a JOSM presets file too) and turned on and off with pack.enable", None, &[], false),
+        spec("pack.list", "Packs", "Packs", "The installed packs: id, name, version, licence, where from, how many classes and rules, on or off, the pack it extends, the extension it runs inside, why it doesn't run (a pack whose files don't read is listed as broken), whether it was changed by hand, whether its file on this computer is followed (installed again when it changes) and why its last change couldn't be", None, &[], false),
+        spec("pack.get", "Pack", "Packs", "An installed pack as Mapache reads it (mapache-pack/1): its classes, what matches each, the keys they need or should have, rules", None, &[("id", "pack id", true), ("merged", "true: a pack that extends another, resolved over its base", false)], false),
+        spec("pack.catalog", "Pack catalog", "Packs", "The packs Mapache offers (built in, or the repository's newest with refresh), with what is installed of each and whether it can be (other formats than Mapache's need the Ontologies module)", None, &[("refresh", "true: fetch the newest catalog first", false)], false),
+        spec("pack.install", "Install a pack", "Packs", "Install a pack from the catalog, an address, a file or a folder; with the Ontologies module on, OWL + SHACL (Turtle, OWL/XML) and OpenSidewalks-style JSON Schema are converted into one, and a JOSM tag-checker MapCSS file (.mapcss) always is. It starts off, unless enable. A pack that extends another is checked over its base, installed with it from the catalog if missing. Returns what a conversion didn't understand", None, &[("id", "a catalog entry", false), ("url", "an address", false), ("path", "a file or a pack's folder", false), ("format", "native, turtle, owl-xml, jsonschema-osw or mapcss (default: from the file)", false), ("mapping", "a mapping file (path or address) for url or path", false), ("accept_licence", "true: accept a licence that isn't permissive (no derivatives…)", false), ("enable", "true: turn it on once installed", false)], false),
+        spec("pack.remove", "Remove a pack", "Packs", "Remove an installed pack; refused while another extends it, unless forced, and for a default pack (turn it off instead)", None, &[("id", "pack id", true), ("force", "true: remove it though another pack extends it", false)], false),
+        spec("pack.restore", "Restore a pack", "Packs", "Install a pack again from where it came from, over whatever was changed in its files: a default pack downloaded at this Mapache's version, a catalog's from the catalog, another from its file or address (not a pack made here: a copy, an extension, one from the wiki)", None, &[("id", "pack id", true)], false),
+        spec("pack.duplicate", "Duplicate a pack", "Packs", "Copy a pack's files under a new id, to change freely (updates never reach the copy). When the pack was on, the copy takes its place: the copy on, the pack off", None, &[("id", "pack id", true), ("new_id", "the copy's id (default: <id>-copy)", false), ("name", "the copy's name (default: the pack's, with (copy))", false)], false),
+        spec("pack.extend", "Extend a pack", "Packs", "Make an empty pack that extends this one, to add rules and classes or change the pack's (a rule with the id of one of the pack's replaces it, off drops it) while its updates still arrive. On when the pack is", None, &[("id", "pack id", true), ("new_id", "the new pack's id (default: <id>-mine)", false), ("name", "its name (default: the pack's, with (mine))", false)], false),
+        spec("pack.enable", "Turn a pack on or off", "Packs", "Check the data against a pack or not (kept for next time)", None, &[("id", "pack id", true), ("on", "true or false", true)], false),
         spec("preset.search", "Find presets", "Presets", "Presets whose name or terms match, best first: id, name, the tags that identify each, geometries", None, &[("query", "words to look for", true), ("geometry", "point, vertex, line, area or relation", false), ("limit", "at most this many (default 20)", false)], false),
         spec("preset.get", "Preset", "Presets", "A preset: its tags, the tags applying it adds, geometries and fields (key, label, type, options)", None, &[("id", "preset id", true)], false),
         spec("preset.apply", "Apply preset", "Presets", "Change the feature type of objects by applying a preset", None, &[("preset", "preset id", true), ("ids", IDS, false)], true),
@@ -417,12 +390,16 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("osm.download_referrers", "Download parent ways and relations", "Data", "Downloads the ways and relations that use the selected objects (a node's ways and relations, a way's or relation's relations), ways with their nodes", None, &[("ids", "objects; default: the selection", false)], true),
         spec("issue.ignore", "Ignore an issue", "Data", "Stop showing a warning or note of the last validation: this one (its check, on these objects) or, with all, every one like it. Errors can't be ignored", None, &[("index", "position in the issue list", true), ("all", "true: every issue of this kind", false)], true),
         spec("issue.unignore", "Show ignored issues again", "Data", "Take an ignored issue (by its key) or, without one, every ignored issue off the ignore list", None, &[("key", "the key issue.ignore answered", false)], true),
-        spec("validator.catalog", "Validator checks and rules", "Data", "Every check (built-in and of modules) and rule file, and whether each is on; with \"set\", that file's rules", None, &[("set", "a rule file's name, to list its rules", false)], false),
-        spec("validator.set_enabled", "Turn a check or rule on or off", "Data", "Turn a check (its code), a rule file (set:name) or a rule (rule:file:id) on or off for this session", None, &[("id", "code, set:name or rule:file:id", true), ("enabled", "true or false", true)], false),
-        spec("validator.test_rule", "Try a rule on the data", "Data", "Which objects of the active layer a rule would flag: a rule of your own (as in Settings → Validation) or MapCSS", None, &[("rule", "{when, on, must, key, arg, …}", false), ("mapcss", "rule file text", false)], false),
-        spec("validator.rules", "Validator rule files", "Data", "The rule files in use (JOSM tag-checker MapCSS), with rule counts", None, &[], false),
-        spec("validator.load_rules", "Add a validator rule file", "Data", "Copy a JOSM tag-checker .mapcss file into the config folder and use it", None, &[("path", ".mapcss file", true)], false),
-        spec("validator.get_josm_rules", "Get JOSM's validator rules", "Data", "Download JOSM's tag-checker rule files (GPL) into the config folder and use them", None, &[], false),
+        spec("validator.catalog", "Validator checks and rules", "Data", "The checks in code (built in, the packs' engine's, the modules'): whether each is on, its severity if set, whether the user changed it, the integrity checks always on; and the packs running, with their rules and the user's changes. With \"pack\", that running pack's rules: message, MapCSS file, the pack's severity, on, the user's severity", None, &[("pack", "a running pack's id, to list its rules", false)], false),
+        spec("validator.set_enabled", "Turn a check or rule on or off", "Data", "Turn a check in code (its code) or a running pack's rule (pack and rule) on or off: kept as the user's change to the pack (Mapache's base pack for the checks in code), through updates. Integrity checks can't be turned off", None, &[("id", "a check's code", false), ("pack", "a running pack's id", false), ("rule", "its rule's id", false), ("enabled", "true or false", true)], false),
+        spec("validator.set_severity", "Set a check's or rule's severity", "Data", "Give a check in code (its code) or a running pack's rule (pack and rule) a severity, kept as the user's change to the pack; default goes back to its own", None, &[("id", "a check's code", false), ("pack", "a running pack's id", false), ("rule", "its rule's id", false), ("severity", "error, warning, info or default", true)], false),
+        spec("validator.discard_changes", "Discard my changes to a pack", "Data", "Forget the user's changes to a pack's rules (mapache: to the checks in code)", None, &[("pack", "the pack's id", true)], false),
+        spec("validator.test_rule", "Try a rule on the data", "Data", "Which objects of the active layer a rule would flag: a pack's plain rule (as My rules are: {when, say, severity, fix}) or MapCSS", None, &[("rule", "{when: query, say: message, severity, fix: {tags}}", false), ("mapcss", "rule file text", false)], false),
+        spec("validator.my_rules", "My rules", "Data", "The user's own rules (the local pack's plain rules: id, when, say, severity, fix, off)", None, &[], false),
+        spec("validator.set_my_rules", "Set my rules", "Data", "Keep these as the user's own rules, replacing them (the local pack, on from the first rule); a rule without an id gets one from its query", None, &[("rules", "[{id?, when: query, say: message, severity?, fix?: {tags}, off?}]", true)], false),
+        spec("validator.my_mapcss", "My MapCSS", "Data", "The user's own MapCSS rules (a file of the local pack), as text", None, &[], false),
+        spec("validator.set_my_mapcss", "Set my MapCSS", "Data", "Keep this text as the user's own MapCSS rules, in the local pack (empty: none)", None, &[("mapcss", "rule file text", true)], false),
+        spec("validator.get_josm_rules", "Get JOSM's validator rules", "Data", "Download JOSM's tag-checker rule files (GPL) and make them a pack on this computer, JOSM's rules (josm): the rules a query says as plain rules, the rest run as MapCSS from the pack", None, &[], false),
         spec("osm.history", "Object history", "Data", "Every version of an object on the configured server: who, when, in which changeset, what changed", None, &[("id", "e.g. \"w123\"", true)], false),
         spec("module.list", "List modules", "App", "Optional modules (e.g. public transport) and whether they are on", None, &[], false),
         spec("module.set", "Turn a module on or off", "App", "Enable or disable a module's tools, checks and panels", None, &[("id", "module id", true), ("enabled", "true or false", true)], false),
@@ -444,7 +421,7 @@ fn make_core_specs() -> Vec<ActionSpec> {
         spec("conflict.list", "List upload conflicts", "File", "Objects changed both here and on the server, with the clashing parts", None, &[], false),
         spec("conflict.choose", "Choose a side in a conflict", "File", "Keep mine or take theirs for one clashing part (or all parts with \"part\" omitted)", None, &[("index", "conflict position", true), ("side", "\"mine\" or \"theirs\"", true), ("part", "e.g. \"tag:name\", \"position\", \"nodes\", \"members\", \"existence\"", false)], false),
         spec("conflict.apply", "Apply conflict choices", "File", "Applies the decided conflicts; the next upload then goes through", None, &[], false),
-        spec("osm.upload", "Upload changes", "File", "Uploads the pending changes of the active layer, in parts of 1000 and changesets of 10000 when there are more (needs a signed-in account; refuses while there are validation errors)", None, &[("comment", "changeset comment", true), ("source", "changeset source", false), ("review", "true: ask for a review of the edits (review_requested=yes)", false), ("tags", "object {key: value}: more changeset tags (hashtags, locale…)", false), ("ids", "upload only these objects' changes (and the new objects they need)", false), ("changeset", "id of one of your open changesets to upload into (its own tags stay)", false), ("keep_open", "true: leave the changeset open afterwards", false), ACCOUNT], false), // not journaled: replaying a script must never upload again
+        spec("osm.upload", "Upload changes", "File", "Uploads the pending changes of the active layer, in parts of 1000 and changesets of 10000 when there are more (needs a signed-in account; refuses while there are validation errors)", None, &[("comment", "changeset comment", true), ("source", "changeset source", false), ("review", "true: ask for a review of the edits (review_requested=yes)", false), ("tags", "object {key: value}: more changeset tags (hashtags, locale…)", false), ("ids", "upload only these objects' changes (and the new objects they need)", false), ("changeset", "id of one of your open changesets to upload into (its own tags stay)", false), ("keep_open", "true: leave the changeset open afterwards", false), ACCOUNT], false),
         spec("data.review", "Review changes", "Data", "Lists what an upload would send, with preset names, a suggested changeset comment and the validator's issues", None, &[], false),
         spec("data.validate", "Validate", "Data", "Checks the data for problems (crossing roads, deprecated tags, untagged ways…) and lists them with fixes", None, &[("scope", "\"changes\" (default) or \"all\"", false)], false),
         spec("issue.fix", "Fix issue", "Data", "Applies the suggested fix of an issue from the last validation; a fix that asks for a choice (untagged: choose a type) only selects its objects and answers {choose_type, next: \"preset.apply\"}", None, &[("index", "issue position", true)], false),
@@ -454,7 +431,6 @@ fn make_core_specs() -> Vec<ActionSpec> {
 }
 
 impl Editor {
-    /// Every action: core actions plus one per tool.
     pub fn actions(&self) -> Vec<ActionSpec> {
         let mut v = core_specs().to_vec();
         v.extend(self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.actions()));
@@ -462,7 +438,6 @@ impl Editor {
         v
     }
 
-    /// One action, without making the list of them all.
     pub fn action(&self, id: &str) -> Option<ActionSpec> {
         if let Some(s) = core_specs().iter().find(|s| s.id == id) {
             return Some(s.clone());
@@ -473,18 +448,12 @@ impl Editor {
         self.modules.iter().filter(|(_, on)| *on).flat_map(|(m, _)| m.actions()).find(|s| s.id == id)
     }
 
-    /// Add a data set read elsewhere (e.g. on a background thread) as if
-    /// `file.open` had run: same layer, same result, journaled as
-    /// `file.open {path}` so sessions replay.
     pub fn open_loaded(&mut self, path: PathBuf, ds: DataSet, stats: mapache_io::ReadStats, millis: u64) -> Result<Value, String> {
         let v = self.add_loaded(path.clone(), ds, stats, millis)?;
         self.journal.push(ActionCall::new("file.open", json!({ "path": path })));
         Ok(v)
     }
 
-    /// Why data that says it comes from a server of another world than
-    /// the one in use can't be opened, if it can't (a file or a session
-    /// of the other mode; ADR 0027). Data that doesn't say opens.
     pub fn other_world(&self, ds: &DataSet) -> Option<String> {
         let from = ds.server.as_deref()?;
         if mapache_io::osm_auth::same_world(from, &self.server.web) {
@@ -507,12 +476,6 @@ impl Editor {
         }))
     }
 
-    /// Add a downloaded data set: merged into the active layer, or as a new
-    /// layer when asked (or when there is none).
-    /// Merge downloaded data into the active layer, or add it as a new
-    /// one. Data from `server` only merges into a layer from that same
-    /// server (or one with only new objects): mixing ids of two servers
-    /// would make the layer impossible to upload anywhere.
     pub fn add_downloaded(&mut self, ds: DataSet, name: &str, new_layer: bool, server: &mapache_io::osm_auth::Server) -> Value {
         let counts = ds.live_counts();
         let web = server.web.clone();
@@ -523,8 +486,6 @@ impl Editor {
                 let st = l.ds.merge(&ds);
                 self.emit(Event::DataChanged);
                 self.emit(Event::LayersChanged);
-                // One format (the optional part as its last value) so the
-                // interface can translate the message whole.
                 let kept = if st.conflicts > 0 { format!(", {} changed on the server since you edited them (kept yours)", st.conflicts) } else { String::new() };
                 self.emit(Event::Message(format!("Downloaded {0} nodes and {1} ways ({2} new, {3} updated{kept})", counts.0, counts.1, st.added, st.updated)));
                 json!({ "merged": true, "added": st.added, "updated": st.updated, "conflicts": st.conflicts })
@@ -533,7 +494,7 @@ impl Editor {
                 let mut ds = ds;
                 ds.server = Some(web);
                 let mut layer = Layer::new(name, ds, None);
-                layer.saved_at = Some(0); // fresh from the server: nothing to save yet
+                layer.saved_at = Some(0);
                 let idx = self.add_layer(layer);
                 let why = match other {
                     Some(Some(from)) => format!(" (the active one has data from {})", crate::server_label(&from)),
@@ -546,10 +507,6 @@ impl Editor {
         }
     }
 
-    /// The relations `p` is about ("ids", else the selected ones), the
-    /// members they lack and the routes of route masters to fill once
-    /// loaded (`DataSet::members_to_download`), for
-    /// `relation.download_members`.
     pub fn missing_members(&self, p: &Value) -> Result<(Vec<OsmId>, Vec<OsmId>, Vec<OsmId>), String> {
         let prims = match p.get("ids") {
             Some(_) => self.ids_param(p, false)?,
@@ -577,9 +534,6 @@ impl Editor {
         Ok((rels.into_iter().map(|r| l.ds.osm_id(Prim::Relation(r))).collect(), missing, then))
     }
 
-    /// Merge downloaded members of `rels` into the active layer (read
-    /// elsewhere, e.g. on a background thread). `gone`: ids the server
-    /// doesn't have.
     pub fn add_members(&mut self, rels: &[OsmId], ds: DataSet, gone: usize) -> Value {
         let Some(l) = self.layer_mut() else { return json!({ "downloaded": 0 }) };
         let lacking = |ds: &DataSet| rels.iter().filter_map(|&id| ds.find_relation(id.id)).map(|r| ds.members_to_download(r).0.len()).sum::<usize>();
@@ -589,15 +543,11 @@ impl Editor {
         self.emit(Event::DataChanged);
         self.emit(Event::LayersChanged);
         let not_found = if gone > 0 { format!(", {gone} not on the server any more") } else { String::new() };
-        // A route master's routes count once (their members weren't known).
         let downloaded = before.saturating_sub(after);
         self.emit(Event::Message(format!("Downloaded {downloaded} missing members{not_found}")));
         json!({ "downloaded": downloaded, "still_missing": after, "gone": gone })
     }
 
-    /// The objects `p` names ("ids", else the selection) that exist on the
-    /// server the layer came from, for `osm.update` and
-    /// `osm.download_referrers`.
     pub fn server_objects(&self, p: &Value) -> Result<Vec<OsmId>, String> {
         let prims = match p.get("ids") {
             Some(_) => self.ids_param(p, false)?,
@@ -617,8 +567,6 @@ impl Editor {
         Ok(ids)
     }
 
-    /// What brought the active layer's data, for `osm.update_areas`: the
-    /// areas downloaded, and the queries (text and area).
     pub fn update_sources(&self) -> Result<(Vec<mapache_core::BBox>, Vec<(String, mapache_core::BBox)>), String> {
         let l = self.layer().ok_or("no layer")?;
         if l.server().is_none() || (l.ds.bounds.is_empty() && l.queries.is_empty()) {
@@ -633,10 +581,6 @@ impl Editor {
         Ok((v, l.queries.clone()))
     }
 
-    /// Merge the server's current versions (read elsewhere, e.g. on a
-    /// background thread): newer ones replace untouched objects, edited
-    /// ones stay; `gone`, deleted on the server, are dropped when
-    /// untouched and unused.
     pub fn apply_update(&mut self, ds: DataSet, gone: &[OsmId]) -> Value {
         let Some(l) = self.layer_mut() else { return Value::Null };
         let st = l.ds.merge(&ds);
@@ -646,7 +590,6 @@ impl Editor {
         self.emit(Event::DataChanged);
         self.emit(Event::SelectionChanged);
         self.emit(Event::LayersChanged);
-        // The optional parts as the last value, so the message translates.
         let mut more = String::new();
         if st.conflicts > 0 {
             more.push_str(&format!(", {} changed on the server since you edited them (kept yours)", st.conflicts));
@@ -658,9 +601,6 @@ impl Editor {
         json!({ "updated": st.updated, "added": st.added, "conflicts": st.conflicts, "deleted": dropped.len(), "kept": kept.iter().map(ToString::to_string).collect::<Vec<_>>() })
     }
 
-    /// Merge a fresh download of the layer's `areas` (`osm.update_areas`),
-    /// and the untouched objects in them it lacks: ask the server for
-    /// those by id ([`Editor::apply_update`] then drops the deleted ones).
     pub fn apply_area_update(&mut self, ds: DataSet, areas: &[mapache_core::BBox]) -> (Value, Vec<OsmId>) {
         let Some(l) = self.layer_mut() else { return (Value::Null, Vec::new()) };
         let st = l.ds.merge(&ds);
@@ -680,7 +620,6 @@ impl Editor {
         (json!({ "areas": areas.len(), "added": st.added, "updated": st.updated, "conflicts": st.conflicts, "to_check": absent.len() }), absent)
     }
 
-    /// Merge downloaded parent ways and relations (`osm.download_referrers`).
     pub fn add_referrers(&mut self, ds: DataSet) -> Value {
         let whole = |m: &mapache_core::Meta| m.is_live() && !m.is_incomplete();
         let ways = ds.way_indices().filter(|&w| whole(&ds.way(w).meta.get())).count();
@@ -694,14 +633,10 @@ impl Editor {
         json!({ "ways": ways, "relations": rels, "added": st.added, "updated": st.updated })
     }
 
-    /// Add a reference layer read elsewhere (e.g. on a background thread),
-    /// journaled as `reference.open {path}`.
     pub fn add_reference(&mut self, path: PathBuf, data: mapache_io::vector::VectorLayer) -> Value {
         self.add_reference_as(path, data, None, None)
     }
 
-    /// A reference layer with a name of its own (a remote control
-    /// `layer_name`) and the task whose boundary it is.
     pub fn add_reference_as(&mut self, path: PathBuf, data: mapache_io::vector::VectorLayer, name: Option<String>, task: Option<crate::tasking::TaskArea>) -> Value {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
@@ -721,9 +656,6 @@ impl Editor {
         json!({ "index": self.references.len() - 1, "features": features })
     }
 
-    /// The Tasking Manager task being worked on (the first task boundary
-    /// among the reference layers) and the active layer's changed objects
-    /// outside every task boundary.
     pub fn task_check(&self) -> Option<(crate::tasking::TaskArea, Vec<mapache_core::Prim>)> {
         let tasks: Vec<&crate::ReferenceLayer> = self.references.iter().filter(|r| r.task.is_some()).collect();
         let task = tasks.first()?.task.clone()?;
@@ -732,15 +664,13 @@ impl Editor {
         Some((task, crate::tasking::outside(&l.ds, &areas)))
     }
 
-    /// Whether an action can run now; the error says why not.
     pub fn check(&self, id: &str) -> Result<(), String> {
-        // A module's own actions say themselves what they need.
         if self.module_with_action(id).is_some() {
             return Ok(());
         }
         let needs_layer = !matches!(
             id,
-            "file.open" | "file.new" | "session.reset" | "app.actions" | "preset.add_pack" | "preset.packs" | "preset.set_pack_enabled" | "preset.remove_pack" | "osm.download" | "osm.download_polygon" | "reference.open" | "reference.close" | "reference.select" | "reference.clear" | "reference.rename" | "reference.set_visible" | "reference.to_data"
+            "file.open" | "file.new" | "session.reset" | "app.actions" | "preset.packs" | "osm.download" | "osm.download_polygon" | "reference.open" | "reference.close" | "reference.select" | "reference.clear" | "reference.rename" | "reference.set_visible" | "reference.to_data"
         );
         if id == "osm.download_polygon" && self.selected_feature().is_none_or(|f| !f.is_area()) {
             return Err("Select a polygon of a reference layer first".into());
@@ -763,7 +693,6 @@ impl Editor {
         }
     }
 
-    /// Run an action. Mutating actions that succeed are journaled.
     pub fn run(&mut self, call: &ActionCall) -> Result<Value, String> {
         let r = self.dispatch(&call.action, &call.params);
         let mutates = call.action.starts_with("tool.")
@@ -789,12 +718,9 @@ impl Editor {
             let changed = self.commit(cmd, select);
             return Ok(json!({ "changed": changed, "summary": summary }));
         }
-        // What only reaches servers or files: its own work, done here.
         if let Some(work) = self.detached(id, p) {
             return work();
         }
-        // Downloads: planned, fetched and applied here (the app fetches
-        // on its loader thread instead).
         if let Some(plan) = self.plan_download(id, p) {
             return self.download_here(plan?);
         }
@@ -821,7 +747,6 @@ impl Editor {
                 self.clipboard = None;
                 self.view.filters = Default::default();
                 self.view.version += 1;
-                // A script of this session starts here.
                 self.journal.clear();
                 self.emit(Event::LayersChanged);
                 self.emit(Event::DataChanged);
@@ -840,7 +765,6 @@ impl Editor {
                     Some(s) => PathBuf::from(s),
                     None => l.path.clone().ok_or("missing \"path\"")?,
                 };
-                // Only OSM XML is written; never overwrite a .pbf/.bz2 source.
                 if !mapache_io::is_osm_xml(&path) {
                     return Err(format!("can only save OSM XML (.osm); choose a .osm path instead of {}", path.display()));
                 }
@@ -909,8 +833,6 @@ impl Editor {
                 self.emit(Event::Message(format!("{ways} ways and {points} points from the reference layer: tag them before uploading")));
                 Ok(json!({ "ways": ways, "points": points }))
             }
-            // A GPS trace from the server: fetched here when not already
-            // (the app fetches on a thread first: `prefetch`).
             "gpx.open" | "gpx.area" => {
                 let p = match p.get("text").or(p.get("texts")) {
                     Some(_) => p.clone(),
@@ -1023,10 +945,6 @@ impl Editor {
                 if from == into {
                     return Err("a layer can't be merged into itself".into());
                 }
-                // Objects that exist on a server come from one place in a
-                // layer: a server, or none known (a file that didn't say).
-                // Mixed, the result would carry one server for all of
-                // them and upload the others there (ADR 0004).
                 let (a, b) = (&self.layers[into], &self.layers[from]);
                 let origins: Vec<Option<&str>> = [a, b].iter().filter(|l| l.ds.has_server_objects()).map(|l| l.server()).collect();
                 if let [x, y] = origins[..] {
@@ -1036,7 +954,6 @@ impl Editor {
                         _ => {}
                     }
                 }
-                // The result's server is where its existing objects came from.
                 let origin = origins.first().map(|s| s.map(str::to_string));
                 let other = self.layers.remove(from);
                 let into = if from < into { into - 1 } else { into };
@@ -1046,8 +963,6 @@ impl Editor {
                 if let Some(server) = origin {
                     target.ds.server = server;
                 }
-                // What came in isn't in the history: the layer has changes
-                // to save whatever the history says.
                 target.mark_unsaved();
                 self.active = Some(into);
                 self.emit(Event::LayersChanged);
@@ -1065,8 +980,6 @@ impl Editor {
                 if i >= self.layers.len() {
                     return Err("no such layer".into());
                 }
-                // An agent (`run_as`) never closes unsaved work, however
-                // its batch got there.
                 if self.acting.is_some() && self.layers[i].has_unsaved_edits() {
                     return Err("layer.close: that layer has unsaved edits, and only the user closes it".into());
                 }
@@ -1074,8 +987,6 @@ impl Editor {
                 if let Some(kept) = &mut self.batch_closed {
                     kept.push(closed);
                 }
-                // The active layer stays active (one place up if the layer
-                // closed was before it); closing it activates its neighbour.
                 self.active = match self.active {
                     _ if self.layers.is_empty() => None,
                     Some(a) if a > i => Some(a - 1),
@@ -1161,66 +1072,56 @@ impl Editor {
                     let new = l.ds.tags_with(*prim, edits.iter());
                     cmd.push(Edit::Tags { prim: *prim, tags: new });
                 }
-                // Many objects at once: an automated edit (the upload's
-                // review says so).
                 if self.commit(cmd, None) && let Some(l) = self.layer_mut() {
                     l.history.mark_mechanical();
                 }
                 Ok(summary)
             }
-            "preset.add_pack" => {
-                let (text, hint) = match (p.get("path").and_then(Value::as_str), p.get("url").and_then(Value::as_str)) {
-                    (Some(path), _) => (std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?, path.to_string()),
-                    // Fetched already (`Editor::prefetch`).
-                    (None, Some(url)) if p.get("text").is_some() => (str_param(p, "text")?.to_string(), url.to_string()),
-                    (None, Some(url)) => {
-                        let body = mapache_io::http::get_text(url, "download failed")?;
-                        (body, url.to_string())
-                    }
-                    _ => return Err("missing \"path\" or \"url\"".into()),
-                };
-                let lang = if self.presets.lang.is_empty() { "en".to_string() } else { self.presets.lang.clone() };
-                let (pack, skipped, ext) = crate::preset_packs::read(&text, &hint, &lang)?;
-                if pack.is_built_in() {
-                    return Err("that id belongs to the built-in presets".into());
+            "pack.list" => Ok(mapache_packs::manage::list_json()),
+            "pack.get" => mapache_packs::manage::get_json(str_param(p, "id")?, p.get("merged").and_then(Value::as_bool).unwrap_or(false)),
+            "pack.catalog" => mapache_packs::manage::catalog_json(p.get("refresh").and_then(Value::as_bool).unwrap_or(false)),
+            "pack.install" => {
+                let done = mapache_packs::manage::install(p)?;
+                self.packs_changed();
+                if done.refresh {
+                    self.issues_for = None;
+                    self.emit(Event::DataChanged);
                 }
-                crate::preset_packs::save(&pack.id, ext, &text)?;
-                let out = json!({ "id": pack.id, "name": pack.name, "presets": pack.presets.len(), "skipped": skipped });
-                self.presets.add_pack(pack);
+                Ok(done.value)
+            }
+            "pack.remove" => {
+                mapache_packs::manage::remove(str_param(p, "id")?, p.get("force").and_then(Value::as_bool).unwrap_or(false))?;
+                self.packs_changed();
+                self.issues_for = None;
                 self.emit(Event::DataChanged);
-                Ok(out)
+                Ok(Value::Null)
+            }
+            "pack.enable" => {
+                mapache_packs::manage::enable(str_param(p, "id")?, bool_param(p, "on")?)?;
+                self.packs_changed();
+                self.issues_for = None;
+                self.emit(Event::DataChanged);
+                Ok(Value::Null)
+            }
+            "pack.restore" | "pack.duplicate" | "pack.extend" => {
+                use mapache_packs::manage;
+                let pack = str_param(p, "id")?;
+                let (asked, name) = (p.get("new_id").and_then(Value::as_str), p.get("name").and_then(Value::as_str));
+                let done = match id {
+                    "pack.restore" => manage::restore(pack)?,
+                    "pack.duplicate" => manage::duplicate(pack, asked, name)?,
+                    _ => manage::extend_pack(pack, asked, name)?,
+                };
+                self.packs_changed();
+                if done.refresh {
+                    self.issues_for = None;
+                    self.emit(Event::DataChanged);
+                }
+                Ok(done.value)
             }
             "preset.packs" => Ok(Value::Array(
-                self.presets.packs().map(|(pk, on)| json!({ "id": pk.id, "name": pk.name, "presets": pk.presets.len(), "enabled": on, "builtin": pk.is_built_in() })).collect(),
+                self.presets.packs().filter(|(_, on)| *on).map(|(pk, _)| json!({ "id": pk.id, "name": pk.name, "presets": pk.presets.len(), "builtin": pk.is_built_in() })).collect(),
             )),
-            "preset.set_pack_enabled" => {
-                let id = str_param(p, "id")?.to_string();
-                let on = bool_param(p, "enabled")?;
-                if !self.presets.packs().any(|(pk, _)| pk.id == id) {
-                    return Err(format!("no preset pack {id}"));
-                }
-                let mut off = crate::preset_packs::off();
-                off.retain(|x| *x != id);
-                if !on {
-                    off.push(id.clone());
-                }
-                crate::preset_packs::set_off(&off)?;
-                self.presets.set_enabled(&id, on);
-                self.emit(Event::DataChanged);
-                Ok(Value::Null)
-            }
-            "preset.remove_pack" => {
-                let id = str_param(p, "id")?.to_string();
-                if id == mapache_presets::BUILT_IN {
-                    return Err("the built-in presets can be turned off, not removed".into());
-                }
-                if !self.presets.remove_pack(&id) {
-                    return Err(format!("no preset pack {id}"));
-                }
-                crate::preset_packs::remove(&id);
-                self.emit(Event::DataChanged);
-                Ok(Value::Null)
-            }
             "data.query" => {
                 let q = Query::parse(str_param(p, "query")?)?;
                 let l = self.layer().ok_or("no layer")?;
@@ -1261,20 +1162,13 @@ impl Editor {
             "edit.batch" => {
                 let calls = p.get("calls").and_then(Value::as_array).ok_or("missing \"calls\" (a list of {action, params})")?.clone();
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("Batch").to_string();
-                // Where each layer's history stood: after, its steps
-                // since then become one (or are undone on an error).
                 let marks: Vec<(u64, usize)> = self.layers.iter().map(|l| (l.uid, l.history.len_done())).collect();
-                // The layers as they were (order, names, shown), and which
-                // was active: a failed batch puts them back. Layers closed
-                // meanwhile are kept aside until the batch ends.
                 let before: Vec<(u64, String, bool)> = self.layers.iter().map(|l| (l.uid, l.name.clone(), l.visible)).collect();
                 let active = self.active.and_then(|i| self.layers.get(i)).map(|l| l.uid);
                 let ids = calls.iter().enumerate().map(|(i, c)| c.get("action").and_then(Value::as_str).ok_or_else(|| format!("call {i}: missing \"action\""))).collect::<Result<Vec<&str>, String>>()?;
                 let outer = self.batch_closed.replace(Vec::new());
                 let mut results = Vec::new();
                 for (i, (c, id)) in calls.iter().zip(ids).enumerate() {
-                    // Merging layers changes one outside its history: it
-                    // couldn't be taken back.
                     let failed = if matches!(id, "edit.undo" | "edit.redo" | "session.reset" | "layer.merge") {
                         Err(format!("{id} can't run inside a batch"))
                     } else {
@@ -1283,8 +1177,6 @@ impl Editor {
                     match failed {
                         Ok(v) => results.push(v),
                         Err(e) => {
-                            // Layers back as they were: closed ones again,
-                            // new ones gone, in their order.
                             let closed = std::mem::replace(&mut self.batch_closed, outer).unwrap_or_default();
                             let mut all: Vec<Layer> = std::mem::take(&mut self.layers).into_iter().chain(closed).collect();
                             all.retain(|l| before.iter().any(|b| b.0 == l.uid));
@@ -1309,13 +1201,10 @@ impl Editor {
                         }
                     }
                 }
-                // Done: the layers closed are gone (or, in a batch inside
-                // another, kept aside for that one).
                 let closed = std::mem::replace(&mut self.batch_closed, outer).unwrap_or_default();
                 if let Some(kept) = &mut self.batch_closed {
                     kept.extend(closed);
                 }
-                // A macro's: one automated edit (the upload's review says so).
                 let mechanical = p.get("mechanical").and_then(Value::as_bool).unwrap_or(false);
                 for (uid, mark) in marks {
                     if let Some(l) = self.layers.iter_mut().find(|l| l.uid == uid)
@@ -1370,7 +1259,6 @@ impl Editor {
                     None => self.ref_selection.map(|x| x.0).unwrap_or(0),
                 };
                 let refl = self.references.get(li).ok_or("no such reference layer")?;
-                // The points with that property.
                 let points: Vec<(LatLon, String)> = refl
                     .data
                     .features
@@ -1392,7 +1280,6 @@ impl Editor {
                         continue;
                     }
                     let Some(bb) = ds.way_bbox(w) else { continue };
-                    // `meters` around, a little more for safety.
                     let bb = mapache_core::geodesy::grown(&bb, meters * 1.1);
                     let pts: Vec<LatLon> = ds.way(w).nodes.iter().map(|&n| ds.coord(n)).collect();
                     let mut votes: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -1431,7 +1318,6 @@ impl Editor {
             "edit.connect_node" => {
                 let Prim::Node(n) = self.resolve(str_param(p, "node")?)? else { return Err("\"node\" is not a node".into()) };
                 match self.resolve(str_param(p, "to")?)? {
-                    // Onto a node: merge, keeping the target's position.
                     Prim::Node(t) => {
                         if t == n {
                             return Err("a node can't connect to itself".into());
@@ -1443,7 +1329,6 @@ impl Editor {
                         cmd.name = "Connect node".into();
                         Ok(json!({ "changed": self.commit(cmd, out.select) }))
                     }
-                    // Onto a way: move there and become a vertex of it.
                     Prim::Way(w) => {
                         let between = p.get("between").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("missing \"between\": [a, b]")?;
                         let ends: Vec<NodeIdx> = between
@@ -1486,9 +1371,7 @@ impl Editor {
                 let pt = |k: &str| -> Result<mapache_core::EastNorth, String> {
                     Ok(mapache_tools::latlon_param(p, k)?.ok_or(format!("\"{k}\" must be [lat, lon]"))?.project())
                 };
-                // A flat or empty rectangle is refused before touching anything.
                 {
-                    // Where a corner is: its node's, when one is given.
                     let at = |k: &str, node: &str| -> Result<mapache_core::EastNorth, String> {
                         let found = p.get(node).and_then(Value::as_str).and_then(|id| id.parse().ok()).and_then(|id| self.layer().and_then(|l| l.ds.find_live(id).map(|q| (l, q))));
                         match found {
@@ -1498,9 +1381,6 @@ impl Editor {
                     };
                     across(at("a", "a_node")?, at("b", "b_node")?, pt("c")?)?;
                 }
-                // Growing a building: a and b side by side on its outline
-                // once put in, checked before anything changes (refused, its
-                // walls stay as they were).
                 if let Some(ext) = p.get("extend").and_then(Value::as_str) {
                     const NOT_ON: &str = "To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)";
                     let Prim::Way(way) = self.resolve(ext)? else { return Err("\"extend\" is not a way".into()) };
@@ -1509,8 +1389,6 @@ impl Editor {
                         return Err("\"extend\" must be a closed way (a building's outline)".into());
                     }
                     let nodes = &l.ds.way(way).nodes;
-                    // A corner: an existing node, or a place on the outline
-                    // (before node `index`).
                     enum At {
                         Node(NodeIdx),
                         On(usize),
@@ -1537,13 +1415,9 @@ impl Editor {
                         return Err("a and b aren't side by side on the building's wall, so put both on one wall".into());
                     }
                 }
-                // Corners on a neighbour's wall: a node put into it there
-                // first (one undo step with the rectangle).
                 let mark = self.layer().map(|l| l.history.len_done()).ok_or("no layer")?;
                 let mut p = p.clone();
                 let mut walls: Vec<(&str, &str, Value)> = ["a", "b"].iter().filter_map(|&k| p.get(format!("{k}_on")).cloned().map(|on| (k, if k == "a" { "a_node" } else { "b_node" }, on))).collect();
-                // How far along its wall a corner goes (from the node before
-                // it there), to put two on the same wall in their order.
                 let along = |k: &str, on: &Value| -> f64 {
                     let l = self.layer();
                     let w = on.get("way").and_then(Value::as_str).and_then(|id| id.parse().ok()).and_then(|id| l?.ds.find_live(id));
@@ -1552,8 +1426,6 @@ impl Editor {
                     let from = l.ds.coord(before).project();
                     (at.x - from.x).hypot(at.y - from.y)
                 };
-                // Later positions first, so earlier ones stay where they are:
-                // on the same wall, the one further along first.
                 walls.sort_by(|(ka, _, a), (kb, _, b)| {
                     let index = |on: &Value| on.get("index").and_then(Value::as_u64).unwrap_or(0);
                     index(b).cmp(&index(a)).then(along(kb, b).total_cmp(&along(ka, a)))
@@ -1566,7 +1438,6 @@ impl Editor {
                     put += 1;
                 }
                 let p = &p;
-                // Existing corners (shared with a neighbour) win over coordinates.
                 let node = |k: &str| -> Result<Option<(String, mapache_core::EastNorth)>, String> {
                     let Some(id) = p.get(k).and_then(Value::as_str) else { return Ok(None) };
                     let l = self.layer().ok_or("no layer")?;
@@ -1580,15 +1451,12 @@ impl Editor {
                 let c = pt("c")?;
                 let ([nx, ny], w) = across(a, b, c)?;
                 let corners = [a, b, mapache_core::EastNorth::new(b.x + nx * w, b.y + ny * w), mapache_core::EastNorth::new(a.x + nx * w, a.y + ny * w)];
-                // Growing a building: its wall from a to b goes out (or in)
-                // to c, one area still.
                 if let Some(ext) = p.get("extend").and_then(Value::as_str) {
                     let Prim::Way(way) = self.resolve(ext)? else { return Err("\"extend\" is not a way".into()) };
                     let (Some((ida, _)), Some((idb, _))) = (&na, &nb) else { return Err("To extend a building, a and b go on its wall (a_node or a_on, b_node or b_on)".into()) };
                     let (Prim::Node(an), Prim::Node(bn)) = (self.resolve(ida)?, self.resolve(idb)?) else { return Err("a and b must be nodes".into()) };
                     let nodes = self.layer().ok_or("no layer")?.ds.way(way).nodes.clone();
                     let i = (0..nodes.len().saturating_sub(1)).find(|&i| (nodes[i] == an && nodes[i + 1] == bn) || (nodes[i] == bn && nodes[i + 1] == an)).ok_or("a and b aren't side by side on the building's wall, so put both on one wall")?;
-                    // The far corners in the way's order: a's beside a.
                     let far = |e: mapache_core::EastNorth| {
                         let ll = mapache_core::LatLon::from_en(e);
                         json!([ll.lat(), ll.lon()])
@@ -1598,12 +1466,6 @@ impl Editor {
                     let new = self.node_specs(&[far(first), far(second)], &mut cmd)?;
                     let mut out = nodes;
                     out.splice(i + 1..i + 1, new);
-                    // A corner the new wall turns straight back from (grown
-                    // inward from a corner of the building: a wall moved in,
-                    // a corner cut off) goes, or it would spike out; left
-                    // with nothing else, it goes altogether. A corner the
-                    // wall goes straight on through stays (a neighbour may
-                    // share it).
                     let mut gone = Vec::new();
                     {
                         let l = self.layer().ok_or("no layer")?;
@@ -1645,8 +1507,6 @@ impl Editor {
                         }
                     })
                     .collect();
-                // The wall shared from a to b takes the neighbours' corners
-                // on it too (where two of them meet along it).
                 nodes.splice(1..1, between.into_iter().map(Value::String));
                 let tags = p.get("tags").cloned().unwrap_or_else(|| json!({ "building": "yes" }));
                 let r = self.dispatch("draw.way", &json!({ "nodes": nodes, "closed": true, "tags": tags }))?;
@@ -1675,11 +1535,6 @@ impl Editor {
                     _ => None,
                 };
                 let l = self.layer_mut().ok_or("Open or create a layer first")?;
-                // Never into another world's layer (invariant U10). A layer
-                // with nothing from a server yet takes the copy's: its new
-                // objects then go only to that world. (One with objects of
-                // a file that didn't say its server keeps saying none:
-                // they can't be uploaded anywhere.)
                 if let Some(from) = &clip.from {
                     match l.ds.server.clone() {
                         Some(to) if !mapache_io::osm_auth::same_world(from, &to) => {
@@ -1728,22 +1583,7 @@ impl Editor {
                 Ok(json!({ "changed": changed, "report": report }))
             }
             "edit.paste_tags" => {
-                let text = str_param(p, "text")?;
-                let mut tags = serde_json::Map::new();
-                for line in text.lines() {
-                    let line = line.trim();
-                    if line.is_empty() || line.starts_with('#') {
-                        continue;
-                    }
-                    let (k, v) = line.split_once('=').ok_or(format!("not a tag: \"{line}\" (use key=value)"))?;
-                    if k.trim().is_empty() {
-                        return Err(format!("empty key in \"{line}\""));
-                    }
-                    tags.insert(k.trim().to_string(), json!(v.trim()));
-                }
-                if tags.is_empty() {
-                    return Err("no tags in the text".into());
-                }
+                let tags: serde_json::Map<String, Value> = tags_from_text(str_param(p, "text")?)?.into_iter().map(|(k, v)| (k, json!(v))).collect();
                 let mut q = json!({ "tags": tags });
                 if let Some(ids) = p.get("ids") {
                     q["ids"] = ids.clone();
@@ -1755,7 +1595,6 @@ impl Editor {
                 let closed = p.get("closed").and_then(Value::as_bool).unwrap_or(false);
                 let mut cmd = Command::new("Draw way");
                 let mut nodes = self.node_specs(&specs, &mut cmd)?;
-                // A node twice in a row is a zero-length segment.
                 nodes.dedup();
                 if closed && nodes.len() > 2 && nodes.first() != nodes.last() {
                     nodes.push(nodes[0]);
@@ -1805,7 +1644,6 @@ impl Editor {
                 if goes {
                     cmd.push(l.ds.delete_edit(Prim::Node(n)));
                 }
-                // The way stays selected, for the next one.
                 self.commit(cmd, Some(vec![Prim::Way(w)]));
                 Ok(json!({ "deleted": goes }))
             }
@@ -1824,8 +1662,6 @@ impl Editor {
                 } else {
                     nodes.extend(extra);
                 }
-                // A node twice in a row (or the way's end given again) is a
-                // zero-length segment.
                 nodes.dedup();
                 cmd.push(Edit::WayNodes { way: w, nodes });
                 Ok(json!({ "changed": self.commit(cmd, Some(vec![Prim::Way(w)])) }))
@@ -1935,7 +1771,6 @@ impl Editor {
                             return Err("a relation can't be its own member".into());
                         }
                         let role = l.ds.intern(p.get("role").and_then(Value::as_str).unwrap_or(""));
-                        // Where they join the relation's path, chained; else the end.
                         let (fit, targets) = match idx("index") {
                             None if p.get("connect").and_then(Value::as_bool) == Some(true) => mapache_tools::connect_at(&l.ds, r, &targets),
                             _ => (None, targets),
@@ -1955,8 +1790,6 @@ impl Editor {
                             members.retain(|m| m.prim != t);
                             crate::trn("Remove {n} member", "Remove {n} members", n - members.len())
                         } else {
-                            // At the position asked; else where it joins the
-                            // relation's path; else the end.
                             let at = idx("index").or_else(|| mapache_tools::connect_at(&l.ds, r, &[t]).0).unwrap_or(n).min(n);
                             members.insert(at, mapache_core::Member { prim: t, role: mapache_core::Sym::EMPTY });
                             crate::trn("Add {n} member", "Add {n} members", 1)
@@ -1987,7 +1820,6 @@ impl Editor {
                             return Err("\"indices\" must be member positions".into());
                         }
                         let by = p.get("by").and_then(Value::as_i64).filter(|&b| b != 0).ok_or("\"by\" must be how many places, e.g. -1 (up) or 1 (down)")?;
-                        // One place at a time, the selection following.
                         let (mut order, mut sel): (Vec<usize>, Vec<usize>) = ((0..n).collect(), indices.clone());
                         for _ in 0..by.unsigned_abs().min(n as u64) {
                             let step = mapache_tools::members::shifted(n, &sel, by < 0).ok_or("They can't move further that way")?;
@@ -2021,15 +1853,12 @@ impl Editor {
                         let mut set = indices.clone();
                         set.sort_unstable();
                         set.dedup();
-                        let taken: Vec<mapache_core::Member> = set.iter().map(|&i| members[i]).collect();
-                        let mut rest: Vec<mapache_core::Member> = members.iter().enumerate().filter(|(i, _)| set.binary_search(i).is_err()).map(|(_, m)| *m).collect();
                         if id == "relation.move_members" {
-                            let to = idx("to").ok_or("missing \"to\"")?.min(rest.len());
-                            rest.splice(to..to, taken);
-                            members = rest;
+                            let to = idx("to").ok_or("missing \"to\"")?;
+                            members = mapache_tools::members::apply(&members, &mapache_tools::members::moved_to(n, &set, to));
                             crate::trn("Move {n} member", "Move {n} members", set.len())
                         } else {
-                            members = rest;
+                            members = members.iter().enumerate().filter(|(i, _)| set.binary_search(i).is_err()).map(|(_, m)| *m).collect();
                             crate::trn("Remove {n} member", "Remove {n} members", set.len())
                         }
                     }
@@ -2047,39 +1876,90 @@ impl Editor {
                 Ok(json!({ "changed": changed }))
             }
             "validator.catalog" => {
-                let on = mapache_validator::is_enabled;
-                if let Some(name) = p.get("set").and_then(Value::as_str) {
-                    let set = mapache_validator::rule_sets().into_iter().find(|s| s.name == name).ok_or("no such rule file")?;
+                if let Some(pack) = p.get("pack").and_then(Value::as_str) {
+                    let running = mapache_packs::manage::enabled();
+                    let c = running.iter().find(|c| c.id() == pack).ok_or_else(|| format!("{pack} isn't running"))?;
+                    let said = mapache_validator::packs::mapcss_messages(c);
                     return Ok(Value::Array(
-                        set.rules()
+                        mapache_packs::manage::pack_rules(pack)
                             .into_iter()
                             .map(|r| {
-                                let id = format!("rule:{name}:{}", r.id);
-                                json!({ "id": id, "enabled": on(&id), "selector": r.selector, "message": r.message, "group": r.group, "severity": r.severity })
+                                let message = if r.file.is_some() { said.get(&r.id).cloned().unwrap_or_default() } else { r.say };
+                                json!({ "id": r.id, "message": message, "file": r.file, "severity": r.severity, "enabled": !r.off, "set_severity": r.set, "changed": r.off || r.set.is_some() })
                             })
                             .collect(),
                     ));
                 }
-                let checks = |list: Vec<(&str, &str)>| list.into_iter().map(|(c, t)| json!({ "id": c, "title": t, "enabled": on(c) })).collect::<Vec<_>>();
+                let settings = mapache_validator::check_settings();
+                let changes = mapache_packs::manage::check_changes();
+                let checks = |list: Vec<(&str, &str)>| {
+                    list.into_iter()
+                        .map(|(c, t)| {
+                            let s = settings.get(c).cloned().unwrap_or_default();
+                            let integrity = mapache_validator::INTEGRITY.contains(&c);
+                            json!({ "id": c, "title": t, "enabled": mapache_validator::is_enabled(c), "integrity": integrity, "severity": if integrity { None } else { s.severity }, "changed": changes.contains_key(c) })
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let listed = mapache_packs::manage::listed();
                 Ok(json!({
                     "builtin": checks(mapache_validator::BUILTIN.to_vec()),
+                    "packs_checks": checks(mapache_packs::checks::CATALOG.to_vec()),
                     "modules": checks(mapache_validator::module_catalog()),
-                    "sets": mapache_validator::rule_sets().iter().map(|s| json!({ "id": format!("set:{}", s.name), "name": s.name, "rules": s.len(), "skipped": s.skipped, "enabled": on(&format!("set:{}", s.name)) })).collect::<Vec<_>>(),
+                    "packs": mapache_packs::manage::enabled().iter().map(|c| {
+                        let changes = listed.iter().filter(|l| l.id == c.id() || l.inside.as_deref() == Some(c.id())).map(|l| l.changes).sum::<usize>();
+                        json!({ "id": c.id(), "name": c.pack.name.get(&mapache_packs::manage::language()).unwrap_or(c.id()), "rules": mapache_packs::manage::pack_rules(c.id()).len(), "changes": changes })
+                    }).collect::<Vec<_>>(),
                 }))
             }
-            "validator.set_enabled" => {
-                let id = str_param(p, "id")?.to_string();
-                let enabled = bool_param(p, "enabled")?;
-                mapache_validator::set_enabled(&id, enabled);
+            "validator.set_enabled" | "validator.set_severity" => {
+                let severity = if id == "validator.set_severity" {
+                    Some(match p.get("severity").and_then(Value::as_str) {
+                        None | Some("default") => None,
+                        Some(s) => Some(serde_json::from_value::<mapache_packs::pack::Severity>(json!(s)).map_err(|_| format!("bad severity {s:?} (error, warning, info or default)"))?),
+                    })
+                } else {
+                    None
+                };
+                let enabled = if id == "validator.set_enabled" { Some(bool_param(p, "enabled")?) } else { None };
+                match (p.get("pack").and_then(Value::as_str), p.get("rule").and_then(Value::as_str)) {
+                    (Some(pack), Some(rule)) => {
+                        let now = mapache_packs::manage::pack_rules(pack).into_iter().find(|r| r.id == rule).ok_or_else(|| format!("{pack} has no rule {rule} running"))?;
+                        mapache_packs::manage::set_rule(pack, rule, enabled.map_or(now.off, |e| !e), severity.unwrap_or(now.set))?;
+                    }
+                    _ => mapache_validator::set_check(str_param(p, "id")?, enabled, severity)?,
+                }
                 self.issues_for = None;
-                Ok(json!({ "id": id, "enabled": enabled }))
+                self.emit(Event::DataChanged);
+                Ok(json!({ "done": true }))
+            }
+            "validator.discard_changes" => {
+                mapache_packs::manage::discard_changes(str_param(p, "pack")?)?;
+                self.issues_for = None;
+                self.emit(Event::DataChanged);
+                Ok(json!({ "done": true }))
+            }
+            "validator.my_rules" => serde_json::to_value(&*mapache_packs::manage::local_rules()).map_err(|e| e.to_string()),
+            "validator.set_my_rules" => {
+                let rules: Vec<mapache_packs::pack::Rule> = serde_json::from_value(p.get("rules").cloned().ok_or("missing \"rules\"")?).map_err(|e| format!("bad rules: {e}"))?;
+                let done = mapache_packs::manage::set_local_rules(rules)?;
+                self.issues_for = None;
+                self.emit(Event::DataChanged);
+                Ok(done.value)
+            }
+            "validator.test_rule" if p.get("mapcss").is_none() => {
+                let rule: mapache_packs::pack::Rule = serde_json::from_value(p.get("rule").cloned().ok_or("give \"rule\" or \"mapcss\"")?).map_err(|e| format!("bad rule: {e}"))?;
+                let pack = [std::sync::Arc::new(mapache_packs::manage::rule_pack(rule)?)];
+                let l = self.layer().ok_or("no layer")?;
+                let ds = &l.ds;
+                let lang = mapache_packs::manage::language();
+                use rayon::prelude::*;
+                let all: Vec<Prim> = ds.prims().filter(|&q| ds.is_live(q)).collect();
+                let hits: Vec<Prim> = all.par_iter().copied().filter(|&q| !mapache_validator::packs::findings_of(ds, q, &pack, &lang).is_empty()).collect();
+                Ok(json!({ "count": hits.len(), "ids": ds.id_strings(hits.iter().take(1000).copied()) }))
             }
             "validator.test_rule" => {
-                let src = match (p.get("mapcss").and_then(Value::as_str), p.get("rule")) {
-                    (Some(m), _) => m.to_string(),
-                    (None, Some(r)) => serde_json::from_value::<crate::config::MyRule>(r.clone()).map_err(|e| format!("bad rule: {e}"))?.to_mapcss()?,
-                    _ => return Err("give \"rule\" or \"mapcss\"".into()),
-                };
+                let src = str_param(p, "mapcss")?.to_string();
                 let set = mapache_validator::mapcss::RuleSet::parse("test", &src);
                 if set.is_empty() {
                     return Err(format!("no usable rule ({} not supported)", set.skipped));
@@ -2091,28 +1971,23 @@ impl Editor {
                 let hits: Vec<Prim> = all.par_iter().copied().filter(|&q| !set.check(ds, q).is_empty()).collect();
                 Ok(json!({ "count": hits.len(), "ids": ds.id_strings(hits.iter().take(1000).copied()), "mapcss": src }))
             }
-            "validator.rules" => Ok(Value::Array(
-                mapache_validator::rule_sets().iter().map(|s| json!({ "name": s.name, "rules": s.len(), "skipped": s.skipped })).collect(),
-            )),
-            "validator.load_rules" => {
-                let src = PathBuf::from(str_param(p, "path")?);
-                let text = std::fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-                let parsed = mapache_validator::mapcss::RuleSet::parse("check", &text);
-                if parsed.is_empty() {
-                    return Err(format!("no usable rules in {} ({} skipped)", src.display(), parsed.skipped));
+            "validator.my_mapcss" => Ok(json!({ "mapcss": mapache_packs::manage::local_mapcss() })),
+            "validator.set_my_mapcss" => {
+                let text = str_param(p, "mapcss")?;
+                let file = mapache_validator::mapcss_pack::my_mapcss(text);
+                if file.as_ref().is_some_and(|f| f.rules.is_empty()) {
+                    return Err("no rule Mapache's MapCSS reader understands".into());
                 }
-                let d = crate::config::rules_dir().ok_or("no config folder")?;
-                std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-                std::fs::copy(&src, d.join(src.file_name().ok_or("bad path")?)).map_err(|e| e.to_string())?;
-                let (files, rules, skipped) = crate::config::load_rule_files();
+                let done = mapache_packs::manage::set_local_mapcss(file)?;
                 self.issues_for = None;
-                Ok(json!({ "files": files, "rules": rules, "skipped": skipped }))
+                self.emit(Event::DataChanged);
+                Ok(done.value)
             }
             "validator.get_josm_rules" => {
-                let n = crate::config::download_josm_rules()?;
-                let (files, rules, skipped) = crate::config::load_rule_files();
+                let (rules, mapcss, on) = crate::config::download_josm_rules()?;
                 self.issues_for = None;
-                Ok(json!({ "downloaded": n, "files": files, "rules": rules, "skipped": skipped }))
+                self.emit(Event::DataChanged);
+                Ok(json!({ "pack": "josm", "rules": rules, "as_mapcss": mapcss, "enabled": on }))
             }
             "module.list" => Ok(Value::Array(self.modules().map(|(i, on)| json!({ "id": i.id, "name": i.name, "description": i.description, "enabled": on })).collect())),
             "module.set" => {
@@ -2167,7 +2042,6 @@ impl Editor {
                 };
                 let invert = p.get("invert").and_then(Value::as_bool).unwrap_or(false);
                 let f = Filter::new(q, mode, invert)?;
-                // The same filter again: that one, on (not a second copy).
                 let i = match self.view.filters.filters.iter().position(|x| x.text == f.text && x.mode == f.mode && x.invert == f.invert) {
                     Some(i) => {
                         self.view.filters.filters[i].enabled = true;
@@ -2216,7 +2090,6 @@ impl Editor {
                 serde_json::to_value(&w).map_err(|e| e.to_string())
             }
             "filter.only" => {
-                // Ids (or one "id"): show only them; none: everything.
                 let mut texts: Vec<String> = p.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
                 if let Some(s) = p.get("id").and_then(Value::as_str) {
                     texts.push(s.to_string());
@@ -2318,8 +2191,6 @@ impl Editor {
                 let token = self.account_param(p).map(|a| a.token).unwrap_or_default();
                 match mapache_io::upload::check(&server, &token, &u)? {
                     mapache_io::osmchange::Recovered::Applied(results) => {
-                        // The active layer gets the ids if it holds those
-                        // objects still to upload (else it's another copy).
                         let holds = self.layer().is_some_and(|l| results.iter().all(|r| l.ds.find(mapache_core::OsmId { kind: r.kind, id: r.old_id }).is_some_and(|p| !l.ds.changes_of([p]).is_empty())));
                         if holds {
                             self.finish_upload(&[u.changeset], &results);
@@ -2369,12 +2240,8 @@ impl Editor {
                 }
                 let issue = self.issues().get(i).cloned().ok_or("no such issue")?;
                 let fix = issue.fix.ok_or("this issue has no automatic fix")?;
-                // Journal what actually ran, so a replay doesn't depend on
-                // a validation result.
                 let ids: Vec<String> = issue.prims.iter().filter_map(|&p| self.osm_id(p)).map(|i| i.to_string()).collect();
                 self.set_selection(issue.prims.clone());
-                // A choice to make (the feature type): only the selection;
-                // the app asks, a script applies a preset next.
                 if fix.action == mapache_validator::CHOOSE_TYPE {
                     self.journal.push(ActionCall::new("selection.set", json!({ "ids": ids })));
                     return Ok(json!({ "choose_type": true, "ids": ids, "next": "preset.apply" }));
@@ -2382,7 +2249,7 @@ impl Editor {
                 let r = self.dispatch(&fix.action, &fix.params)?;
                 self.journal.push(ActionCall::new("selection.set", json!({ "ids": ids })));
                 self.journal.push(ActionCall::new(fix.action, fix.params));
-                self.issues_for = None; // the data changed
+                self.issues_for = None;
                 Ok(r)
             }
             "issue.ignore" => {
@@ -2417,7 +2284,6 @@ impl Editor {
                 }))
             }
             "app.actions" => serde_json::to_value(self.actions()).map_err(|e| e.to_string()),
-            // The app moves its map; a session without one has none.
             "view.go_to" => Err("view.go_to moves the map, so it only works with Mapache open".into()),
             _ => {
                 let i = self.module_with_action(id).ok_or_else(|| format!("unknown action: {id}"))?;
@@ -2437,7 +2303,6 @@ impl Editor {
         }
     }
 
-    /// Filtered objects can't stay selected (you couldn't see what you edit).
     fn drop_filtered_selection(&mut self) {
         let Some(l) = self.layer() else { return };
         let keep: Vec<Prim> = l.selection.iter().copied().filter(|&p| self.view.filters.pickable(&l.ds, p)).collect();
@@ -2446,11 +2311,6 @@ impl Editor {
         }
     }
 
-    /// `ids` param resolved to live primitives; with `default_selection`,
-    /// a missing param means "the current selection".
-    /// The objects `ids` names in the active layer (`tools::prims_param`:
-    /// a bad id, or `ids` not a list, is an error), else the selection
-    /// when `default_selection`.
     pub(crate) fn ids_param(&self, p: &Value, default_selection: bool) -> Result<Vec<Prim>, String> {
         if !default_selection && p.get("ids").is_none_or(Value::is_null) {
             return Err("missing \"ids\"".into());
@@ -2459,14 +2319,6 @@ impl Editor {
         mapache_tools::prims_param(&l.ds, &l.selection, p, "ids")
     }
 
-    /// Node specs, each one of:
-    /// - `"n12"`: an existing node;
-    /// - `[lat, lon]`: a new node;
-    /// - `{"way": "w3", "between": ["n1", "n2"], "lat": .., "lon": ..}`: a
-    ///   new node also inserted into that way between two adjacent nodes
-    ///   (a junction).
-    ///
-    /// Node creations and way insertions are added to `cmd`.
     fn node_specs(&mut self, specs: &[Value], cmd: &mut Command) -> Result<Vec<NodeIdx>, String> {
         let mut out = Vec::new();
         let mut pending: Vec<(mapache_core::WayIdx, Vec<NodeIdx>)> = Vec::new();
@@ -2523,18 +2375,9 @@ impl Editor {
 
 pub(crate) use mapache_tools::{bool_param, str_param, u64_param};
 
-/// The work of an action that only reaches servers or files, not the
-/// data or the editor's state, ready to be done anywhere: on another
-/// thread for a caller the window mustn't wait for (an agent, ADR 0014).
 pub type Detached = Box<dyn FnOnce() -> Result<Value, String> + Send>;
 
 impl Editor {
-    /// `id`'s work as a `Detached`, for the actions that are only that,
-    /// reaching servers or files and nothing of the session: `tag.wiki`,
-    /// `tag.wiki_offline`, `osm.history`, `changeset.*`, `note.*`. None for
-    /// the others. `Editor::run` runs it in place; the app on a thread of
-    /// its own (its changeset and note windows too, so their work is the
-    /// action's).
     pub fn detached(&self, id: &str, p: &Value) -> Option<Detached> {
         if !matches!(id, "gpx.mine" | "place.search" | "tag.wiki" | "tag.wiki_offline" | "osm.history" | "changeset.list" | "changeset.get" | "changeset.close" | "changeset.comment" | "note.list" | "note.create" | "note.comment" | "note.close" | "note.reopen") {
             return None;
@@ -2651,32 +2494,15 @@ impl Editor {
 }
 
 impl Editor {
-    /// For an action whose network part can go first, apart (an agent's
-    /// call, on a thread): that part, giving the params to run the action
-    /// with afterwards, on the interface's thread. `preset.add_pack` from
-    /// an address: its text fetched.
     pub fn prefetch(&self, id: &str, p: &Value) -> Option<Detached> {
         match id {
             "gpx.open" | "gpx.area" if p.get("text").is_none() && p.get("texts").is_none() => Some(self.gpx_fetch(id, p)),
-            "preset.add_pack" if p.get("path").is_none() && p.get("text").is_none() => {
-                let p = p.clone();
-                Some(Box::new(move || {
-                    let url = str_param(&p, "url")?;
-                    let body = mapache_io::http::get_text(url, "download failed")?;
-                    let mut then = p.clone();
-                    then["text"] = json!(body);
-                    Ok(then)
-                }))
-            }
             _ => None,
         }
     }
 }
 
 impl Editor {
-    /// The network part of `gpx.open` (the trace, with the account's
-    /// token) and `gpx.area` (the area's pages): the params again with
-    /// `text` or `texts` set.
     fn gpx_fetch(&self, id: &str, p: &Value) -> Detached {
         let p = p.clone();
         if id == "gpx.open" {
@@ -2703,8 +2529,33 @@ impl Editor {
     }
 }
 
-/// `tag.wiki`'s answer (network: run it off the interface's thread):
-/// the offline copy first, with usage from taginfo, else the wiki.
+pub fn tags_from_text(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut tags: Vec<(String, String)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (k, v) = line.split_once('=').ok_or(format!("not a tag: \"{line}\" (use key=value)"))?;
+        if k.trim().is_empty() {
+            return Err(format!("empty key in \"{line}\""));
+        }
+        let (k, v) = (k.trim().to_string(), v.trim().to_string());
+        match at.get(&k) {
+            Some(&i) => tags[i].1 = v,
+            None => {
+                at.insert(k.clone(), tags.len());
+                tags.push((k, v));
+            }
+        }
+    }
+    if tags.is_empty() {
+        return Err("no tags in the text".into());
+    }
+    Ok(tags)
+}
+
 pub fn tag_wiki(p: &Value, lang: &str) -> Result<Value, String> {
     let key = str_param(p, "key")?;
     let value = p.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
@@ -2719,9 +2570,6 @@ pub fn tag_wiki(p: &Value, lang: &str) -> Result<Value, String> {
     serde_json::to_value(&w).map_err(|e| e.to_string())
 }
 
-
-/// A rectangle on side a–b reaching to c: the way across it (1 long) and
-/// how far, or why there is none.
 fn across(a: mapache_core::EastNorth, b: mapache_core::EastNorth, c: mapache_core::EastNorth) -> Result<([f64; 2], f64), String> {
     use mapache_core::plane;
     let side = plane::sub(b.xy(), a.xy());
@@ -2736,10 +2584,6 @@ fn across(a: mapache_core::EastNorth, b: mapache_core::EastNorth, c: mapache_cor
     Ok((n, w))
 }
 
-/// Corners of buildings lying on the side a–b between its ends (within
-/// 5 cm of it, as Join areas counts them), in order from a: a new house's
-/// wall shared with them takes them, so the two meet at them rather than
-/// one passing by the other's corner.
 fn corners_along(ds: &DataSet, a: mapache_core::EastNorth, b: mapache_core::EastNorth) -> Vec<String> {
     use mapache_core::{plane, EastNorth};
     let near = 0.05 / mapache_core::geo::ground_scale(LatLon::from_en(a).lat());
@@ -2775,7 +2619,6 @@ fn tags_param(ds: &mut DataSet, p: &Value) -> Option<mapache_core::Tags> {
     Some(ds.make_tags(pairs.iter()))
 }
 
-/// JSON view of a primitive for scripts and the CLI.
 pub fn prim_json(ds: &DataSet, p: Prim) -> Value {
     let m = ds.meta(p);
     let mut o = Map::new();
@@ -2823,7 +2666,6 @@ mod tests {
         let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0001], [0.0001, 0.0001], [0.0001, 0.0]], "closed": true, "tags": {"building": "yes"}})).unwrap();
         let first = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
         let nodes: Vec<String> = first[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect();
-        // Its east wall (corners 1 and 2) for the next house's west wall.
         let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0002], "a_node": nodes[1], "b_node": nodes[2]})).unwrap();
         let next = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
         let next_nodes: Vec<&str> = next[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
@@ -2833,14 +2675,10 @@ mod tests {
 
     #[test]
     fn two_corners_on_one_wall_go_in_their_order_along_it() {
-        // Clicked along the wall either way round: the wall stays straight
-        // (no going back on itself).
         for (a, b) in [(0.00005, 0.00015), (0.00015, 0.00005)] {
             let mut e = ed();
             let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0002], [0.0001, 0.0002], [0.0001, 0.0]], "closed": true, "tags": {"building": "yes"}})).unwrap();
             let wid = r["id"].as_str().unwrap().to_string();
-            // Both on its south wall (between nodes 0 and 1), the house
-            // south of it.
             e.run_id("draw.rectangle", json!({"a": [0.0, a], "b": [0.0, b], "c": [-0.0001, b], "a_on": {"way": wid, "index": 1}, "b_on": {"way": wid, "index": 1}})).unwrap();
             let wall = e.run_id("data.get", json!({"ids": [wid]})).unwrap();
             let ids: Vec<Value> = wall[0]["nodes"].as_array().unwrap().clone();
@@ -2854,25 +2692,19 @@ mod tests {
     #[test]
     fn a_rectangle_along_two_neighbours_takes_the_corner_they_share() {
         let mut e = ed();
-        // Two houses side by side (lat, lon), sharing the east wall of
-        // the first: its north-east corner is on both north walls.
         let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0001, 0.0], [0.0001, 0.0001], [0.0, 0.0001]], "closed": true, "tags": {"building": "yes"}})).unwrap();
         let first = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
         let corner = first[0]["nodes"][2].as_str().unwrap().to_string();
         e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0002], "a_node": corner, "b_node": first[0]["nodes"][3]})).unwrap();
-        // A house north of both, from the middle of one to the middle of
-        // the other: its south wall goes through their corner.
         let r = e.run_id("draw.rectangle", json!({"a": [0.0001, 0.00005], "b": [0.0001, 0.00015], "c": [0.0002, 0.00015]})).unwrap();
         let next = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
         let nodes: Vec<&str> = next[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
         assert_eq!(nodes.len(), 6, "{nodes:?}");
         assert_eq!(nodes[1], corner, "between a and b: {nodes:?}");
-        // Away from the wall line (a free rectangle elsewhere): just its corners.
         let r = e.run_id("draw.rectangle", json!({"a": [0.001, 0.0], "b": [0.001, 0.0001], "c": [0.0011, 0.0001]})).unwrap();
         assert_eq!(e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap()[0]["nodes"].as_array().unwrap().len(), 5);
     }
 
-    /// A way's nodes and its area (degrees², positive either way round).
     fn ring_of(e: &mut Editor, id: &str) -> (Vec<String>, f64) {
         let way = e.run_id("data.get", json!({"ids": [id]})).unwrap();
         let ids: Vec<Value> = way[0]["nodes"].as_array().unwrap().clone();
@@ -2888,10 +2720,7 @@ mod tests {
 
     #[test]
     fn a_rectangle_extends_a_building_from_its_wall() {
-        // A house 0.0001 × 0.0002 (lat × lon); its south wall from node 0
-        // to node 1.
         let house = |e: &mut Editor| e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0002], [0.0001, 0.0002], [0.0001, 0.0]], "closed": true, "tags": {"building": "house"}})).unwrap()["id"].as_str().unwrap().to_string();
-        // Out from the middle of the south wall: one area, an annex.
         let mut e = ed();
         let id = house(&mut e);
         let (_, before) = ring_of(&mut e, &id);
@@ -2901,15 +2730,12 @@ mod tests {
         assert_eq!(nodes.len(), 9, "4 corners, 2 on the wall, 2 out, closed: {nodes:?}");
         assert!((after / before - 1.25).abs() < 0.01, "a quarter more: {}", after / before);
         assert_eq!(e.run_id("data.info", json!({})).unwrap()["ways"], json!(1), "no other way");
-        // One undo: as it was.
         e.run_id("edit.undo", Value::Null).unwrap();
         assert_eq!(ring_of(&mut e, &id).0.len(), 5);
-        // Inward: a notch.
         let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.00005], "b": [0.0, 0.00015], "c": [0.00005, 0.00015], "a_on": {"way": id, "index": 1}, "b_on": {"way": id, "index": 1}, "extend": id}));
         assert!(r.is_ok(), "{r:?}");
         assert!((ring_of(&mut e, &id).1 / before - 0.75).abs() < 0.01);
 
-        // A whole wall, its own corners: pushed out.
         let mut e = ed();
         let id = house(&mut e);
         let (corners, before) = ring_of(&mut e, &id);
@@ -2917,13 +2743,10 @@ mod tests {
         let (nodes, after) = ring_of(&mut e, &id);
         assert_eq!(nodes.len(), 7);
         assert!((after / before - 2.0).abs() < 0.01, "{}", after / before);
-        // Corners not side by side (across the house): refused, untouched.
         let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0003], "a_node": corners[0], "b_node": corners[2], "extend": id}));
         assert!(r.unwrap_err().contains("side by side"));
         assert_eq!(ring_of(&mut e, &id).0.len(), 7);
 
-        // Inward from its corners: the whole south wall moved in (its old
-        // corners gone, not left as spikes), then a corner cut off (an L).
         let mut e = ed();
         let id = house(&mut e);
         let (corners, before) = ring_of(&mut e, &id);
@@ -2934,16 +2757,12 @@ mod tests {
         assert!(e.run_id("data.get", json!({"ids": [corners[0]]})).is_err(), "the old corners went");
         e.run_id("edit.undo", Value::Null).unwrap();
         assert_eq!(ring_of(&mut e, &id).0, corners, "one undo brings them back");
-        // Its north-east corner (node 2) cut: a from it, b down the east
-        // wall (nodes 1 to 2), in to the west.
         e.run_id("draw.rectangle", json!({"a": [0.0, 0.0], "b": [0.00005, 0.0002], "c": [0.00005, 0.0001], "a_node": corners[2], "b_on": {"way": id, "index": 2}, "extend": id})).unwrap();
         let (nodes, after) = ring_of(&mut e, &id);
         assert_eq!(nodes.len(), 7, "an L: {nodes:?}");
         assert!((after / before - 0.75).abs() < 0.01, "{}", after / before);
         assert!(!nodes.contains(&corners[2]));
 
-        // Refused before anything changes: on two of its walls (no node
-        // left in either), on another way, on a way that isn't closed.
         let mut e = ed();
         let id = house(&mut e);
         let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0001], "b": [0.00005, 0.0002], "c": [0.0, 0.0003], "a_on": {"way": id, "index": 1}, "b_on": {"way": id, "index": 2}, "extend": id}));
@@ -2964,7 +2783,6 @@ mod tests {
         let mut e = ed();
         let r = e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.0002], [0.0001, 0.0002], [0.0001, 0.0]], "closed": true, "tags": {"building": "yes"}})).unwrap();
         let wid = r["id"].as_str().unwrap().to_string();
-        // Corner a halfway along its south wall (between nodes 0 and 1).
         let r = e.run_id("draw.rectangle", json!({"a": [0.0, 0.0001], "b": [0.0, 0.0002], "c": [-0.0001, 0.0001], "a_on": {"way": wid, "index": 1}})).unwrap();
         let first = e.run_id("data.get", json!({"ids": [wid]})).unwrap();
         let next = e.run_id("data.get", json!({"ids": [r["id"]]})).unwrap();
@@ -2972,7 +2790,6 @@ mod tests {
         let house: Vec<&str> = next[0]["nodes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
         assert_eq!(wall.len(), 6, "the wall got a node");
         assert!(house.contains(&wall[1]), "the new house starts on it");
-        // One undo takes both back.
         e.run_id("edit.undo", Value::Null).unwrap();
         let first = e.run_id("data.get", json!({"ids": [wid]})).unwrap();
         assert_eq!(first[0]["nodes"].as_array().unwrap().len(), 5);
@@ -2992,7 +2809,7 @@ mod tests {
         let got = e.run_id("data.get", json!({"ids": [wid]})).unwrap();
         assert_eq!(got[0]["tags"]["building"], "yes");
         e.run_id("edit.redo", Value::Null).unwrap();
-        assert_eq!(e.journal().len(), 6); // file.new, draw, tool, preset, undo, redo
+        assert_eq!(e.journal().len(), 6);
         assert!(e.layer().unwrap().is_dirty());
     }
 
@@ -3021,7 +2838,6 @@ mod tests {
         let r = e.run_id("issue.fix", json!({"index": i})).unwrap();
         assert_eq!(r["choose_type"], true);
         assert_eq!(r["next"], "preset.apply");
-        // Selected, nothing edited (the point stays until a type is chosen).
         assert_eq!(e.selection().len(), 1);
         assert_eq!(e.layer().unwrap().history.len_done(), history);
         assert_eq!(e.run_id("data.get", Value::Null).unwrap().as_array().unwrap().len(), 1);
@@ -3044,7 +2860,6 @@ mod tests {
         assert_eq!(got[0]["tags"]["artwork_type"], "statue");
         let after = e.run_id("data.validate", Value::Null).unwrap();
         assert!(after.as_array().unwrap().iter().all(|i| i["code"] != "deprecated_tags"));
-        // Replayable journal: the fix is recorded as selection + tag change.
         let j: Vec<&str> = e.journal().iter().map(|c| c.action.as_str()).collect();
         assert!(j.ends_with(&["selection.set", "edit.set_tags"]), "{j:?}");
     }
@@ -3059,7 +2874,6 @@ mod tests {
         e.run_id("draw.way", json!({"nodes": [[0.01, 0.0], [0.01, 0.001]], "tags": {"highway": "residential"}})).unwrap();
         let r = e.run_id("data.review", Value::Null).unwrap();
         assert_eq!(r["comment"], "Added 3 buildings, 1 residential road", "{r}");
-        // Vertices are counted, not listed.
         assert_eq!(r["items"].as_array().unwrap().len(), 4);
         assert_eq!(r["counts"][0], 3 * 4 + 2 + 4);
     }
@@ -3080,13 +2894,10 @@ mod tests {
         assert_eq!(l.server(), Some(live.web.as_str()));
         assert!(l.upload_blocker(&dev).unwrap().contains("openstreetmap.org"));
         assert!(l.upload_blocker(&live).is_none());
-        // Data from the development server doesn't merge into it.
         let r = e.add_downloaded(server_data(), "dev", false, &dev);
         assert_eq!(r["merged"], json!(false));
         assert_eq!(e.layers().len(), 2);
         assert!(e.layer().unwrap().upload_blocker(&dev).is_none());
-        // It does merge into a layer with only new objects, which then
-        // belongs to that server.
         let mut e = ed();
         e.server = dev.clone();
         e.run_id("draw.node", json!({"lat": 0.0, "lon": 0.0})).unwrap();
@@ -3096,9 +2907,6 @@ mod tests {
         assert_eq!(e.layer().unwrap().server(), Some(dev.web.as_str()));
     }
 
-    /// A made-up server of another world (not OpenStreetMap's), as a
-    /// module adds one: its key and web address are `key`'s, so tests
-    /// running at once don't meet.
     fn other_world(key: &str, overpass: bool) -> mapache_io::osm_auth::Server {
         use mapache_io::osm_auth::{set_servers, OverpassAt, Server, ServerInfo};
         let mut info = ServerInfo::new(key, "Fictionland", &format!("https://{key}.example.org"), key);
@@ -3124,12 +2932,10 @@ mod tests {
         let err = e.open_loaded("their.osm".into(), theirs(), Default::default(), 0).unwrap_err();
         assert!(err.contains("another map"), "{err}");
         assert!(e.layers().is_empty() && e.journal().is_empty(), "nothing opened nor journaled");
-        // Its own world's, and one that doesn't say, open.
         let mut ours = server_data();
         ours.server = Some(Server::live().web);
         assert!(e.open_loaded("ours.osm".into(), ours, Default::default(), 0).is_ok());
         assert!(e.open_loaded("plain.osm".into(), server_data(), Default::default(), 0).is_ok());
-        // In the other mode, the reverse.
         e.server = fic.clone();
         assert!(e.open_loaded("their.osm".into(), theirs(), Default::default(), 0).is_ok());
     }
@@ -3139,29 +2945,21 @@ mod tests {
         use mapache_io::osm_auth::Server;
         let (dev, live) = (Server::dev(), Server::live());
         let fic = other_world("fic-paste", false);
-        // Copied from openstreetmap.org's data.
         let mut e = Editor::new();
         e.add_downloaded(server_data(), "live", true, &live);
         let bench = e.layer().unwrap().ds.id_strings([Prim::Node(mapache_core::NodeIdx(0))]);
         e.run_id("selection.set", json!({ "ids": bench })).unwrap();
         e.run_id("data.copy", json!({})).unwrap();
-        // Not into a layer of the other world's data.
         e.add_downloaded(server_data(), "fic", true, &fic);
         let err = e.run_id("edit.paste", json!({})).unwrap_err();
         assert!(err.contains("another map"), "{err}");
         assert_eq!(e.layer().unwrap().ds.node_count(), 1, "nothing pasted");
-        // Into a new layer: it takes the copy's server, so its new
-        // objects never go to the other world.
         e.run_id("file.new", json!({})).unwrap();
         e.run_id("edit.paste", json!({})).unwrap();
         let l = e.layer().unwrap();
         assert_eq!(l.server(), Some(live.web.as_str()));
         assert!(l.upload_blocker(&fic).unwrap().contains("another map"));
-        // Within OpenStreetMap's world, as before: new objects go to
-        // either server.
         assert!(l.upload_blocker(&dev).is_none() && l.upload_blocker(&live).is_none());
-        // The other world's data doesn't go to OpenStreetMap's, new
-        // objects included.
         let mut e = ed();
         e.add_downloaded(server_data(), "fic", true, &fic);
         e.run_id("draw.node", json!({"lat": 0.0, "lon": 0.0})).unwrap();
@@ -3174,16 +2972,13 @@ mod tests {
         use mapache_io::osm_auth::Server;
         let mut e = Editor::new();
         e.download_server = Server::dev();
-        // The development server has none: openstreetmap.org's (one world).
         assert_eq!(e.query_server(), Ok(Server::live()));
-        // A layer of another world: its own Overpass, else none at all.
         let fic = other_world("fic-query", true);
         e.add_downloaded(server_data(), "fic", true, &fic);
         assert_eq!(e.query_server(), Ok(fic.clone()));
         let bare = other_world("fic-bare", false);
         e.add_downloaded(server_data(), "bare", true, &bare);
         assert!(e.query_server().unwrap_err().contains("no Overpass"));
-        // Its key names it in a download's params, in its mode only.
         assert!(e.server_param(&json!({ "server": "fic-query" })).unwrap_err().contains("another map"));
         e.server = fic.clone();
         assert_eq!(e.server_param(&json!({ "server": "fic-query" })), Ok(fic));
@@ -3191,7 +2986,6 @@ mod tests {
         assert!(e.server_param(&json!({ "server": "nowhere" })).is_err());
     }
 
-    /// A module that adds a server of another world.
     struct Fictional;
     impl crate::module::Module for Fictional {
         fn info(&self) -> crate::module::ModuleInfo {
@@ -3211,13 +3005,10 @@ mod tests {
         e.use_server(&settings);
         assert_eq!(e.server.key(), "fic-module");
         assert_eq!(e.download_server.key(), "fic-module");
-        // Turned off: out of the table, and the setting naming it means
-        // the development server (U1), never openstreetmap.org.
         e.set_module_enabled("test-fictional", false).unwrap();
         e.use_server(&settings);
         assert_eq!(Server::in_table("fic-module"), None);
         assert_eq!(e.server, Server::dev());
-        // On again: back.
         e.set_module_enabled("test-fictional", true).unwrap();
         e.use_server(&settings);
         assert_eq!(e.server.key(), "fic-module");
@@ -3237,10 +3028,8 @@ mod tests {
         e.run_id("edit.connect_node", json!({"node": a, "to": wid, "between": ends, "lat": 0.001, "lon": 0.0})).unwrap();
         let Prim::Way(w) = e.resolve(&wid).unwrap() else { panic!() };
         assert_eq!(e.layer().unwrap().ds.way(w).nodes.len(), 3);
-        // One undo step for the move and the join.
         e.run_id("edit.undo", Value::Null).unwrap();
         assert_eq!(e.layer().unwrap().ds.way(w).nodes.len(), 2);
-        // Onto a node: merged.
         let b = e.run_id("draw.node", json!({"lat": 0.0005, "lon": 0.0})).unwrap()["id"].as_str().unwrap().to_string();
         e.run_id("edit.connect_node", json!({"node": b, "to": ends[0]})).unwrap();
         assert!(e.resolve(&b).is_err() || e.resolve(&ends[0]).is_err(), "one of the two is gone");
@@ -3255,7 +3044,6 @@ mod tests {
         e.run_id("selection.query", json!({"query": "building | amenity"})).unwrap();
         let c = e.run_id("data.copy", Value::Null).unwrap();
         assert_eq!((c["nodes"].as_u64(), c["ways"].as_u64()), (Some(4), Some(1)));
-        // Into another layer, centered elsewhere: new objects, same shape.
         e.run_id("file.new", json!({})).unwrap();
         let r = e.run_id("edit.paste", json!({"at": [10.0, 20.0]})).unwrap();
         assert_eq!(r["pasted"], json!(5));
@@ -3268,7 +3056,6 @@ mod tests {
         let c = l.ds.coord(l.ds.way(w).nodes[0]);
         assert!((c.lat() - 10.0).abs() < 0.01 && (c.lon() - 20.0).abs() < 0.01, "moved to the point");
         assert_eq!(e.selection().len(), 2, "the way and the bench");
-        // One undo step.
         e.run_id("edit.undo", Value::Null).unwrap();
         assert!(!e.layer().unwrap().ds.is_live(Prim::Way(w)));
     }
@@ -3278,7 +3065,6 @@ mod tests {
         let mut e = Editor::new();
         e.add_layer(Layer::new("file", server_data(), None));
         assert!(e.layer().unwrap().upload_blocker(&mapache_io::osm_auth::Server::dev()).unwrap().contains("file"));
-        // Marked never to upload (a task's boundary): not anywhere.
         e.layer_mut().unwrap().ds.upload_never = true;
         assert!(e.layer().unwrap().upload_blocker(&mapache_io::osm_auth::Server::dev()).unwrap().contains("never"));
     }
@@ -3312,7 +3098,6 @@ mod tests {
         assert_eq!(acc("file.save"), ["files"]);
         assert!(acc("edit.set_tags").is_empty());
         assert!(acc("tag.replace").is_empty());
-        // Every action that talks to OSM says so.
         for a in e.actions() {
             if a.id.starts_with("osm.") {
                 assert!(a.access.iter().any(|x| x == "network"), "{}", a.id);
@@ -3327,12 +3112,10 @@ mod tests {
             e.run_id("draw.node", json!({"lat": 0.0, "lon": lon, "tags": {"name": "C/ Mayor"}})).unwrap();
         }
         let marked = |e: &Editor| e.layer().unwrap().history.touched_mechanically().len();
-        // Drawn by hand: not.
         assert_eq!(marked(&e), 0);
         e.run_id("tag.replace", json!({"all": true, "key": "name", "find": "^C/\\s*", "replace": "Calle "})).unwrap();
         assert_eq!(marked(&e), 2, "Find and replace");
         e.run_id("edit.undo", Value::Null).unwrap();
-        // A batch only when asked (a macro), not an agent's or a script's.
         let tag = json!([{"action": "edit.set_tags", "params": {"ids": e.run_id("data.query", json!({"query": "name"})).unwrap()["ids"], "tags": {"x": "1"}}}]);
         e.run_id("edit.batch", json!({"calls": tag})).unwrap();
         assert_eq!(marked(&e), 0);
@@ -3353,7 +3136,6 @@ mod tests {
         assert_eq!(found["count"], 3);
         let ids: Vec<String> = found["ids"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
         let before = e.layer().unwrap().history.len_done();
-        // Each its own name, and a common tag, in one step.
         let changes: serde_json::Map<String, Value> = ids.iter().enumerate().map(|(i, id)| (id.clone(), json!({"name": format!("Bench {i}")}))).collect();
         e.run_id("edit.batch", json!({"name": "Benches", "calls": [
             {"action": "edit.set_tags_each", "params": {"changes": changes}},
@@ -3363,7 +3145,6 @@ mod tests {
         assert_eq!(e.run_id("data.query", json!({"query": "backrest=yes name~Bench"})).unwrap()["count"], 3);
         e.run_id("edit.undo", Value::Null).unwrap();
         assert_eq!(e.run_id("data.query", json!({"query": "backrest=yes"})).unwrap()["count"], 0);
-        // A failing call undoes the ones before it.
         let err = e.run_id("edit.batch", json!({"calls": [
             {"action": "edit.set_tags", "params": {"ids": [ids[0]], "tags": {"x": "1"}}},
             {"action": "edit.set_tags", "params": {"ids": ["n999999"], "tags": {"x": "1"}}},
@@ -3371,7 +3152,6 @@ mod tests {
         assert!(err.is_err());
         assert_eq!(e.run_id("data.query", json!({"query": "x=1"})).unwrap()["count"], 0);
         assert!(!e.layer().unwrap().history.can_redo(), "nothing half-done to redo");
-        // The query left the selection alone.
         assert!(e.selection().len() <= 1);
     }
 
@@ -3396,10 +3176,8 @@ mod tests {
         assert_eq!(e.layer().unwrap().name, before[0], "the active layer too");
         e.run_id("layer.activate", json!({ "index": 1 })).unwrap();
         assert_eq!(e.run_id("data.query", json!({"query": "amenity=bench"})).unwrap()["count"], 1, "a closed layer back with its data");
-        // Merging can't be taken back: refused.
         assert!(e.run_id("edit.batch", json!({"calls": [{"action": "layer.merge", "params": {"from": 1, "into": 0}}]})).is_err());
         assert_eq!(e.layers().len(), 2);
-        // A batch that works closes for good.
         e.run_id("edit.batch", json!({"calls": [{"action": "layer.close", "params": {"index": 0}}]})).unwrap();
         assert_eq!(names(&e), [before[1].clone()]);
     }
@@ -3421,8 +3199,6 @@ mod tests {
     #[test]
     fn deleted_on_the_server_leaves_its_local_parents() {
         use mapache_core::{flags, LatLon, Member, Meta, Prim, Tags};
-        // Local: a street of three nodes, the middle one a crossing in a
-        // route; we retagged the crossing.
         let mut ds = mapache_core::DataSet::new();
         let v1 = |id| Meta { id, version: 1, ..Default::default() };
         let ns: Vec<_> = (1..=3).map(|i| ds.load_node(v1(i), Tags::default(), LatLon::from_degrees(1.0, 1.0 + i as f64 * 0.001))).collect();
@@ -3432,7 +3208,6 @@ mod tests {
         let mut e = Editor::new();
         e.add_layer(crate::Layer::new("t", ds, None));
         e.run_id("edit.set_tags", json!({"ids": ["n2"], "tags": {"highway": "crossing"}})).unwrap();
-        // Server: someone deleted it (version 2, no position).
         let server = |ver: u32, gone: bool| {
             let mut s = mapache_core::DataSet::new();
             let meta = Meta { id: 2, version: ver, flags: if gone { flags::DELETED } else { 0 }, ..Default::default() };
@@ -3452,7 +3227,6 @@ mod tests {
         assert_eq!(l.ds.way(w).nodes, [ns[0], ns[2]]);
         assert_eq!(l.ds.relation(r).members.iter().map(|m| m.prim).collect::<Vec<_>>(), [Prim::Way(w)]);
         assert!(l.ds.changes().deleted.is_empty());
-        // One step: undone, the street and route have it again.
         e.run_id("edit.undo", Value::Null).unwrap();
         let l = e.layer().unwrap();
         assert_eq!(l.ds.way(w).nodes, ns);
@@ -3463,7 +3237,6 @@ mod tests {
     #[test]
     fn conflicts_merge_and_choose() {
         use mapache_core::{LatLon, Meta, Prim};
-        // Local: a bench (version 1) we edited.
         let mut ds = mapache_core::DataSet::new();
         let t = ds.make_tags([("amenity", "bench"), ("name", "Old")]);
         let n = ds.load_node(Meta { id: 5, version: 1, ..Default::default() }, t, LatLon::from_degrees(1.0, 1.0));
@@ -3471,7 +3244,6 @@ mod tests {
         let mut e = Editor::new();
         e.add_layer(crate::Layer::new("t", ds, None));
         e.run_id("edit.set_tags", json!({"ids": ["n5"], "tags": {"backrest": "yes", "name": "Mine"}})).unwrap();
-        // Server: version 2 renamed it; base is version 1.
         let server = |ver: u32, name: &str| {
             let mut s = mapache_core::DataSet::new();
             let t = s.make_tags([("amenity", "bench"), ("name", name)]);
@@ -3491,14 +3263,11 @@ mod tests {
         assert_eq!(l.ds.tag(Prim::Node(n), "backrest"), Some("yes"));
         assert_eq!(l.ds.meta(Prim::Node(n)).version, 2);
         assert!(l.ds.meta(Prim::Node(n)).is_modified(), "backrest still to upload");
-        // Undone: our content back, on the version it was based on (so the
-        // next upload meets the conflict again).
         e.run_id("edit.undo", Value::Null).unwrap();
         let l = e.layer().unwrap();
         assert_eq!(l.ds.tag(Prim::Node(n), "name"), Some("Mine"));
         assert_eq!(l.ds.meta(Prim::Node(n)).version, 1);
         assert!(l.ds.meta(Prim::Node(n)).is_modified());
-        // Redone: resolved again.
         e.run_id("edit.redo", Value::Null).unwrap();
         let l = e.layer().unwrap();
         assert_eq!((l.ds.tag(Prim::Node(n), "name"), l.ds.meta(Prim::Node(n)).version), (Some("Theirs"), 2));
@@ -3523,8 +3292,6 @@ mod tests {
         let got = e.run_id("data.get", json!({"ids": [rel]})).unwrap();
         assert_eq!(got[0]["members"].as_array().unwrap().len(), 1);
         assert!(e.run_id("relation.add_member", json!({"relation": rel, "ids": [rel]})).is_err());
-        // With connect, a way that goes on from the route's last way goes
-        // right after it, not after the member at the end.
         let members = |e: &mut Editor| e.run_id("data.get", json!({"ids": [rel]})).unwrap()[0]["members"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let first = members(&mut e)[0].clone();
         let road = |e: &mut Editor, nodes: Value| {
@@ -3540,11 +3307,9 @@ mod tests {
         let b = road(&mut e, json!([a_end, [0.0, 0.004]]));
         e.run_id("relation.add_member", json!({"relation": rel, "ids": [b], "connect": true})).unwrap();
         assert_eq!(members(&mut e), [first.as_str(), a.as_str(), b.as_str(), post.as_str()]);
-        // Several at once, one undo step each.
         e.run_id("relation.shift_members", json!({"relation": rel, "indices": [2, 3], "by": -1})).unwrap();
         assert_eq!(members(&mut e), [first.as_str(), b.as_str(), post.as_str(), a.as_str()]);
         assert!(e.run_id("relation.shift_members", json!({"relation": rel, "indices": [0], "by": -1})).is_err(), "at the top already");
-        // The stop keeps the stops' slot; the rest go the other way round.
         e.run_id("relation.reverse_members", json!({"relation": rel})).unwrap();
         assert_eq!(members(&mut e), [first.as_str(), a.as_str(), post.as_str(), b.as_str()]);
         e.run_id("relation.set_roles", json!({"relation": rel, "indices": [1, 3], "role": "forward"})).unwrap();
@@ -3553,8 +3318,6 @@ mod tests {
         e.run_id("edit.undo", Value::Null).unwrap();
         e.run_id("edit.undo", Value::Null).unwrap();
         assert_eq!(members(&mut e), [first.as_str(), b.as_str(), post.as_str(), a.as_str()]);
-        // Edited on the map: a member clicked goes, an object clicked comes
-        // in where asked, else where it joins the route's ways.
         let toggle = |e: &mut Editor, t: &str, index: Option<usize>| e.run_id("relation.toggle_member", json!({"relation": rel, "target": t, "index": index})).unwrap();
         toggle(&mut e, &b, None);
         assert_eq!(members(&mut e), [first.as_str(), post.as_str(), a.as_str()]);
@@ -3580,7 +3343,6 @@ mod tests {
             id(e)
         };
         let merge = |e: &mut Editor, from: &str, into: &str, force: bool| e.run_id("edit.merge_into", json!({"ids": [from], "target": into, "force": force}));
-        // A shelter point onto its untagged outline: merged, nothing asked.
         let shelter = node(&mut e, 0.0005, json!({"amenity": "shelter"}));
         e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.001], [0.001, 0.001], [0.001, 0.0]], "closed": true})).unwrap();
         let outline = id(&e);
@@ -3588,24 +3350,19 @@ mod tests {
         assert_eq!(e.selection().len(), 1);
         assert_eq!(id(&e), outline);
         assert!(e.run_id("data.get", json!({"ids": [shelter]})).is_err(), "the point is gone");
-        // A value that changes: said, and merged when forced.
         let named = node(&mut e, 0.0005, json!({"amenity": "shelter", "name": "Alto"}));
         e.run_id("edit.set_tags", json!({"ids": [outline], "tags": {"name": "Collado"}})).unwrap();
         let err = merge(&mut e, &named, &outline, false).unwrap_err();
         assert!(err.contains("name: Collado → Alto"), "{err}");
         merge(&mut e, &named, &outline, true).unwrap();
-        // Another feature type: said.
         let path = way(&mut e, json!([[0.003, 0.0], [0.003, 0.001]]), json!({"highway": "footway"}));
         let bench = node(&mut e, 0.002, json!({"amenity": "bench"}));
         assert!(merge(&mut e, &bench, &path, false).unwrap_err().contains("type:"));
-        // A new issue around it: an untagged line that becomes a road
-        // crossing another with no shared node.
         way(&mut e, json!([[0.005, 0.0], [0.007, 0.0]]), json!({"highway": "residential"}));
         let line = way(&mut e, json!([[0.006, -0.001], [0.006, 0.001]]), json!({}));
         let road = node(&mut e, 0.003, json!({"highway": "residential"}));
         let err = merge(&mut e, &road, &line, false).unwrap_err();
         assert!(err.contains("new issue"), "{err}");
-        // The trial left the data as it was.
         assert!(e.run_id("data.get", json!({"ids": [line]})).unwrap()[0]["tags"].as_object().is_some_and(|t| t.is_empty()));
     }
 
@@ -3626,7 +3383,6 @@ mod tests {
         let (rels, missing, _) = e.missing_members(&Value::Null).unwrap();
         assert_eq!((rels[0].to_string(), missing[0].to_string()), ("r5".into(), "w10".into()));
 
-        // What the server sends back: the way and its nodes.
         let mut got = DataSet::new();
         let a2 = got.load_node(Meta { id: 1, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.0));
         let b2 = got.load_node(Meta { id: 2, version: 1, ..Default::default() }, Tags::default(), LatLon::from_degrees(0.0, 0.001));
@@ -3654,8 +3410,6 @@ mod tests {
         assert!(e.check("osm.update").unwrap_err().contains("from a file"));
         e.layer_mut().unwrap().ds.server = Some(mapache_io::osm_auth::Server::dev().web);
         assert_eq!(e.server_objects(&Value::Null).unwrap().len(), 3);
-        // Node 3 was moved here; the server has node 1 at version 2, and
-        // node 2 deleted.
         e.run_id("edit.set_coords", json!({"coords": {"n3": [0.0, 0.003]}})).unwrap();
         let mut fresh = DataSet::new();
         fresh.load_node(m(1, 2), Tags::default(), LatLon::from_degrees(0.5, 0.0));
@@ -3681,7 +3435,6 @@ mod tests {
         ds.finish_load();
         let mut e = Editor::new();
         e.open_loaded(PathBuf::from("a.osm"), ds, Default::default(), 0).unwrap();
-        // A triangle around the way, not around node 3.
         let v = e.run_id("selection.polygon", json!({"polygon": [[-0.001, -0.001], [-0.001, 0.003], [0.002, 0.001]]})).unwrap();
         assert_eq!(v["count"], 1);
         assert_eq!(e.selection(), [Prim::Way(e.layer().unwrap().ds.find_way(10).unwrap())]);
@@ -3718,15 +3471,11 @@ mod tests {
         assert!(e.layer().unwrap().has_unsaved_edits());
         e.run_id("edit.undo", Value::Null).unwrap();
         assert!(!e.layer().unwrap().has_unsaved_edits(), "undone: nothing left");
-        // An agent may close it then; a new session doesn't refuse.
         assert!(e.run_id("session.reset", Value::Null).is_ok());
     }
 
     #[test]
     fn notes_and_changesets_are_actions_of_servers() {
-        // Their work is detached (the app runs it on a thread), the same
-        // that `run` does; writing needs an account, and agents' grants
-        // see them as uploads.
         let mut e = Editor::new();
         for id in ["note.list", "note.create", "note.comment", "note.close", "note.reopen", "changeset.close", "changeset.comment"] {
             assert!(e.detached(id, &json!({})).is_some(), "{id}");
@@ -3752,25 +3501,19 @@ mod tests {
             ds
         };
         let dev = mapache_io::osm_auth::Server::dev().web;
-        // A file that doesn't say its server, and a download: not merged,
-        // the file's objects would go to that server.
         let mut e = Editor::new();
         e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0).unwrap();
         e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0).unwrap();
         let err = e.run_id("layer.merge", json!({"from": 1, "into": 0})).unwrap_err();
         assert!(err.contains("doesn't say its server"), "{err}");
         assert!(e.run_id("layer.merge", json!({"from": 0, "into": 1})).is_err(), "nor the other way");
-        // Drawn objects only, on a layer that names a server: the
-        // downloaded objects merged in keep theirs, not the target's.
         let mut e = Editor::new();
         let mut drawn = DataSet::new();
-        // (Another server of the same world: one of another wouldn't open.)
         drawn.server = Some(mapache_io::osm_auth::Server::live().web);
         e.open_loaded(PathBuf::from("drawn.osm"), drawn, Default::default(), 0).unwrap();
         e.open_loaded(PathBuf::from("b.osm"), layer(2, Some(&dev)), Default::default(), 0).unwrap();
         e.run_id("layer.merge", json!({"from": 1, "into": 0})).unwrap();
         assert_eq!(e.layer().unwrap().server(), Some(dev.as_str()));
-        // Two files that don't say: still no server, uploads refused.
         let mut e = Editor::new();
         e.open_loaded(PathBuf::from("a.osm"), layer(1, None), Default::default(), 0).unwrap();
         e.open_loaded(PathBuf::from("c.osm"), layer(3, None), Default::default(), 0).unwrap();
@@ -3801,7 +3544,6 @@ mod tests {
     fn issues_can_be_ignored_one_or_by_kind() {
         let mut e = Editor::new();
         e.run_id("file.new", json!({})).unwrap();
-        // Two untagged ways: a warning each, of one kind.
         e.run_id("draw.way", json!({"nodes": [[0.0, 0.0], [0.0, 0.001]]})).unwrap();
         e.run_id("draw.way", json!({"nodes": [[0.01, 0.0], [0.01, 0.001]]})).unwrap();
         let found = e.validate(mapache_validator::Scope::Changes).to_vec();
@@ -3827,8 +3569,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mapache-gpx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("walk.gpx");
-        // Five points nearly in a line (the middle one 1 m off) and a
-        // waypoint with a name.
         std::fs::write(&path, r#"<?xml version="1.0"?><gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1">
 <wpt lat="0.0005" lon="0.0005"><name>Fuente</name></wpt>
 <trk><trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon="0.0005"/><trkpt lat="0.000009" lon="0.001"/><trkpt lat="0" lon="0.0015"/><trkpt lat="0" lon="0.002"/></trkseg></trk></gpx>"#).unwrap();
@@ -3854,7 +3594,6 @@ mod tests {
         let mut e = Editor::new();
         e.run_id("file.new", json!({})).unwrap();
         e.run_id("draw.node", json!({ "lat": 0.0, "lon": 0.0, "tags": { "amenity": "bench" } })).unwrap();
-        // The bench is selected; "ids" is a string, not a list.
         assert!(e.run_id("edit.set_tags", json!({ "ids": "n5", "tags": { "name": "x" } })).is_err());
         assert!(e.run_id("edit.set_tags", json!({ "ids": [], "tags": { "name": "x" } })).is_err());
         let l = e.layer().unwrap();
@@ -3888,7 +3627,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mapache-gpx-back-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("dead_end.gpx");
-        // Into a dead end (about 110 m) and back 100 m along it.
         std::fs::write(&path, r#"<?xml version="1.0"?><gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1">
 <trk><trkseg><trkpt lat="0" lon="0"/><trkpt lat="0" lon="0.001"/><trkpt lat="0" lon="0.0001"/></trkseg></trk></gpx>"#).unwrap();
         let mut e = Editor::new();
@@ -3898,6 +3636,13 @@ mod tests {
         let way = l.selection.iter().find_map(|p| p.way()).unwrap();
         assert_eq!(l.ds.way(way).nodes.len(), 3, "the dead end's far end stays");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_of_text() {
+        let tags = tags_from_text("# copied\nname=A\n\nhighway = residential\nname=B\n").unwrap();
+        assert_eq!(tags, [("name".to_string(), "B".to_string()), ("highway".to_string(), "residential".to_string())]);
+        assert!(tags_from_text("nonsense").is_err() && tags_from_text("=x").is_err() && tags_from_text("# only\n").is_err());
     }
 
     #[test]
@@ -3924,7 +3669,6 @@ mod tests {
         assert!(e.actions().iter().any(|a| a.id == "tool.split_way"));
     }
 
-    /// One action looked up alone is the one the whole list has.
     #[test]
     fn one_action_is_as_listed() {
         let e = ed();
@@ -3969,7 +3713,6 @@ mod tests {
         assert!(e.check("osm.download_polygon").is_ok());
         assert_eq!(e.selected_feature().unwrap().label(), "Centro");
 
-        // Two downloads (built offline) land in the same layer.
         let mk = |ids: &[i64]| {
             let mut ds = DataSet::new();
             for &id in ids {
@@ -4008,14 +3751,11 @@ mod tests {
         e.run_id("file.new", json!({ "name": "C" })).unwrap();
         e.run_id("file.new", json!({ "name": "D" })).unwrap();
         e.run_id("layer.activate", json!({ "index": 2 })).unwrap();
-        // One before it: the active layer moves up a place, still active.
         e.run_id("layer.close", json!({ "index": 0 })).unwrap();
         assert_eq!(e.layer().unwrap().name, "C");
-        // One after it.
         e.run_id("layer.activate", json!({ "index": 0 })).unwrap();
         e.run_id("layer.close", json!({ "index": 2 })).unwrap();
         assert_eq!(e.layer().unwrap().name, "B");
-        // The active one itself: its neighbour.
         e.run_id("layer.close", Value::Null).unwrap();
         assert_eq!(e.layer().unwrap().name, "C");
     }
@@ -4065,25 +3805,16 @@ mod tests {
 }
 
 impl Editor {
-    /// The "server" param of a download: "live", "dev", the web address of
-    /// the account's server (one of the user's own), or the configured
-    /// one. Other addresses are refused: an action reaches only the
-    /// servers the user set up.
     pub(crate) fn server_param(&self, p: &Value) -> Result<mapache_io::osm_auth::Server, String> {
         use mapache_io::osm_auth::Server;
         let Some(k) = p.get("server").and_then(Value::as_str) else { return Ok(self.download_server.clone()) };
         match Server::from_key(k) {
-            // Only the world in use (the mode, ADR 0027).
             Some(s) if !mapache_io::osm_auth::same_world(&s.web, &self.server.web) => Err(format!("that's another map ({0}) than the one in use ({1}), so switch to it first", crate::server_label(&s.web), crate::server_label(&self.server.web))),
             Some(s) if Server::in_table(k).is_some() || self.accounts.iter().any(|a| a.server == s.web) || self.download_server.web == s.web => Ok(s),
             _ => Err(format!("unknown server {k:?}: use \"live\", \"dev\", another server's key or your account's server")),
         }
     }
 
-    /// Where queries go (Overpass): the active layer's server, else the
-    /// one downloads come from, when it has an Overpass; on a server of
-    /// OpenStreetMap's world without one (the development server),
-    /// openstreetmap.org's. Never another world's (invariant U10).
     pub fn query_server(&self) -> Result<mapache_io::osm_auth::Server, String> {
         use mapache_io::osm_auth::{Server, OSM_WORLD};
         let s = self.data_server();
@@ -4096,16 +3827,13 @@ impl Editor {
         }
     }
 
-    /// Where the active layer's objects come from, else where downloads do.
     pub fn data_server(&self) -> mapache_io::osm_auth::Server {
         self.layer().and_then(|l| l.server()).map(crate::server_by_web).unwrap_or_else(|| self.download_server.clone())
     }
 }
 
-/// Douglas–Peucker on lat/lon points (`io::cover::simplify`).
 use mapache_io::cover::simplify as simplify_line;
 
-/// A new way through new nodes at `pts` (closed: back to the first).
 fn new_way(ds: &mut DataSet, cmd: &mut Command, pts: &[LatLon], closed: bool) -> Option<mapache_core::WayIdx> {
     let mut pts = pts.to_vec();
     if closed && pts.len() > 1 && pts.first() == pts.last() {
@@ -4128,12 +3856,6 @@ fn new_way(ds: &mut DataSet, cmd: &mut Command, pts: &[LatLon], closed: bool) ->
     Some(w)
 }
 
-/// A changeset for scripts.
-
-/// `ids` as OSM ids of objects on a server (`"w123"`; new objects have
-/// none there).
-/// The objects `"ids"` names, each as people write it (`w123`, `way/123`,
-/// an openstreetmap.org address: `OsmId::parse_list`).
 pub(crate) fn object_ids(p: &Value) -> Result<Vec<OsmId>, String> {
     let ids: Vec<OsmId> = p
         .get("ids")
@@ -4144,7 +3866,6 @@ pub(crate) fn object_ids(p: &Value) -> Result<Vec<OsmId>, String> {
             let s = v.as_str().ok_or_else(|| format!("not an id: {v}"))?;
             match OsmId::parse_list(s) {
                 (one, bad) if one.len() == 1 && bad.is_empty() => Ok(one[0]),
-                // "n-1" is an id (a new object's), refused below.
                 _ => s.parse::<OsmId>().map_err(|_| format!("not an id: {v}")),
             }
         })
@@ -4169,7 +3890,6 @@ mod session_tests {
         e.run_id("session.reset", json!({ "force": true })).unwrap();
         assert!(e.layers().is_empty() && e.layer().is_none());
         assert_eq!(e.journal().len(), 1, "the reset itself");
-        // Nothing to lose: no question asked.
         e.run_id("file.new", json!({})).unwrap();
         e.run_id("session.reset", json!({})).unwrap();
         assert!(e.layers().is_empty());
@@ -4185,15 +3905,12 @@ mod transfer_tests {
     fn copies_the_most_common_nearby_value() {
         let mut e = Editor::new();
         e.run_id("file.new", json!({})).unwrap();
-        // A sidewalk along the equator, and a footway far away.
         for (lat, lon) in [(0.0, 0.0), (0.0, 0.001), (0.01, 0.0), (0.01, 0.001)] {
             e.run_id("draw.node", json!({ "lat": lat, "lon": lon })).unwrap();
         }
         let ids: Vec<String> = { let l = e.layer().unwrap(); (0..4).map(|i| l.ds.osm_id(Prim::Node(NodeIdx(i))).to_string()).collect() };
         e.run_id("draw.way", json!({ "nodes": [ids[0], ids[1]], "tags": { "highway": "footway", "footway": "sidewalk" } })).unwrap();
         e.run_id("draw.way", json!({ "nodes": [ids[2], ids[3]], "tags": { "highway": "footway", "footway": "sidewalk" } })).unwrap();
-        // Classified points: two say paving_stones and one asphalt near the
-        // first; nothing near the second.
         let pt = |lat: f64, lon: f64, s: &str| Feature { parts: vec![Geometry::Point(LatLon::from_degrees(lat, lon))], properties: vec![("surface".into(), s.into())] };
         let layer = VectorLayer { features: vec![pt(0.00002, 0.0002, "paving_stones"), pt(-0.00002, 0.0006, "paving_stones"), pt(0.00001, 0.0009, "asphalt"), pt(0.005, 0.0, "grass")], warnings: vec![] };
         e.add_reference(PathBuf::from("ai.geojson"), layer);
@@ -4207,9 +3924,6 @@ mod transfer_tests {
 
     #[test]
     fn far_north_a_point_beside_the_way_counts() {
-        // A sidewalk running north at 65°N and a point 4 m east of it: in
-        // reach of 5 m, though more degrees of longitude away than of
-        // latitude.
         let mut e = Editor::new();
         e.run_id("file.new", json!({})).unwrap();
         for (lat, lon) in [(65.0, 10.0), (65.0005, 10.0)] {

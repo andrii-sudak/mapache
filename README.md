@@ -42,9 +42,9 @@ make good data that follows the community's practices.
 
   ![The light theme](docs/images/light.webp)
 
-- **All of iD's presets.** Its 1,700 presets and their fields are built in,
-  so you can tag a café or a bus stop without remembering its keys. You can
-  add JOSM presets files too.
+- **All of iD's presets.** Its 1,700 presets and their fields come with
+  Mapache, so you can tag a café or a bus stop without remembering its
+  keys. You can add JOSM presets files too.
 - **One search box for everything.** Ctrl+K / ⌘K
   finds any command, preset, tag, place or coordinate, without digging
   through menus.

@@ -1,28 +1,15 @@
-//! The sidewalk generation form's picture: a junction of two streets
-//! seen from above, drawn to scale with the form's numbers: the kerbs, the
-//! sidewalks' axes (and their nodes) beyond them, the corner's turn, a
-//! building kept clear of, and the crossings with their kerb nodes. The
-//! dimension of the number being edited is highlighted.
-
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 
-
-/// What the form's numbers are.
 pub struct Params {
-    /// Width of the example streets (m).
     pub road: f32,
     pub beyond: f32,
     pub buildings: f32,
     pub corner: f32,
-    /// Past the crossed street's kerb, as asked (moved out of the turn
-    /// like the tool does).
     pub setback: f32,
     pub crossings: bool,
-    /// What the picture shows, below it.
     pub caption: String,
 }
 
-/// Which number the pointer is on.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Focus {
     #[default]
@@ -36,10 +23,10 @@ pub enum Focus {
 
 pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
     let hw = p.road / 2.0;
-    let s = hw + p.beyond; // sidewalk axis from the street's axis
+    let s = hw + p.beyond;
     let r = p.corner;
-    let c = hw + p.setback.max(p.beyond + r); // crossing from the junction
-    let far = hw + p.beyond.max(1.0) + 1.5; // what shows of the other side
+    let c = hw + p.setback.max(p.beyond + r);
+    let far = hw + p.beyond.max(1.0) + 1.5;
     let reach = (c.max(s + r) + 9.0).max(s + p.buildings + 10.0);
     let w = ui.available_width();
     let h = (w * 0.72).min(250.0);
@@ -62,8 +49,6 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
     let color_of = |f: Focus| if focus == f { hot } else { weak };
 
     painter.rect_filled(rect, crate::theme::ROW_RADIUS, ground);
-    // Roads, and the kerb turning round each corner (with the sidewalk's
-    // arc, same center).
     let rk = r + p.beyond;
     painter.rect_filled(egui::Rect::from_two_pos(at(-far - 1.0, -hw), at(reach + 1.0, hw)), 0.0, asphalt);
     painter.rect_filled(egui::Rect::from_two_pos(at(-hw, -far - 1.0), at(hw, reach + 1.0)), 0.0, asphalt);
@@ -72,8 +57,6 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
         painter.rect_filled(egui::Rect::from_two_pos(at(sx * hw, sy * hw), at(sx * (hw + rk), sy * (hw + rk))), 0.0, asphalt);
         painter.circle_filled(at(sx * (hw + rk), sy * (hw + rk)), rk * k, ground);
     }
-    // A corner's curve as points: straight, the arc, straight (x, y in the
-    // NE quadrant, then mirrored).
     let corner_path = |off: f32, rad: f32| -> Vec<(f32, f32)> {
         let mut pts = vec![(reach + 1.0, off)];
         let cx = off + rad;
@@ -89,23 +72,19 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
         let line: Vec<Pos2> = corner_path(hw, rk).into_iter().map(|(x, y)| at(sx * x, sy * y)).collect();
         painter.add(egui::Shape::line(line, Stroke::new(1.5, kerb)));
     }
-    // Road axes and the example's width.
     for pts in [[at(-far - 1.0, 0.0), at(reach + 1.0, 0.0)], [at(0.0, -far - 1.0), at(0.0, reach + 1.0)]] {
         painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0, Color32::from_gray(if v.dark_mode { 110 } else { 200 })), 6.0, 5.0));
     }
     painter.text(at(reach - 0.5, -hw / 2.0), egui::Align2::RIGHT_CENTER, format!("{:.1} m", p.road), small.clone(), Color32::from_gray(225));
 
-    // The building at the near corner, as close as allowed.
     let b0 = s + p.buildings;
     let b_rect = egui::Rect::from_two_pos(at(b0 + r * 0.3, b0 + r * 0.3), at(reach + 2.0, reach + 2.0));
     painter.rect_filled(b_rect, 0.0, building);
 
-    // Crossings: across each arm, kerb to kerb, ending on the sidewalks.
     if p.crossings {
         let stripe = if focus == Focus::Setback || focus == Focus::Crossings { hot } else { Color32::from_gray(230) };
         for (along_x, sign) in [(false, 1.0f32), (false, -1.0), (true, 1.0), (true, -1.0)] {
             let pos = |a: f32, b: f32| if along_x { at(sign * b, a) } else { at(a, sign * b) };
-            // Stripes on the road, along its traffic.
             let mut x = -hw + 0.6;
             while x < hw - 0.3 {
                 let (p1, p2) = (pos(x, c - 1.2), pos(x, c + 1.2));
@@ -124,12 +103,10 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
         }
     }
 
-    // Sidewalks: straight, then the corner's arc with its nodes.
     for (sx, sy) in quadrants {
         let pts: Vec<Pos2> = corner_path(s, r).into_iter().map(|(x, y)| at(sx * x, sy * y)).collect();
         let st = if focus == Focus::Corner && (sx, sy) == (1.0, 1.0) { Stroke::new(3.0, hot) } else { Stroke::new(2.5, walk) };
         painter.add(egui::Shape::line(pts, st));
-        // Nodes: where it turns (and on the arc, one every ~2 m).
         let mut nodes = vec![(s + r, s), (s, s + r)];
         let chord = r * std::f32::consts::SQRT_2;
         if r > 0.0 && chord >= 3.0 {
@@ -144,7 +121,6 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
         }
     }
 
-    // Dimensions (in the near corner, plus the setback on the arm up).
     let dim = |a: Pos2, b: Pos2, label: String, f: Focus, side: egui::Align2| {
         let col = color_of(f);
         let width = if focus == f { 1.5 } else { 1.0 };
@@ -178,7 +154,6 @@ pub fn show(ui: &mut egui::Ui, p: &Params, focus: Focus) {
         let on_arc = at(s + r - r * t.sin(), s + r - r * t.cos());
         dim(center, on_arc, String::new(), Focus::Corner, egui::Align2::LEFT_CENTER);
     }
-    // The radius (or the right angle) by the corner, toward the junction.
     let col = if focus == Focus::Corner { hot } else { v.text_color() };
     let label = if r > 0.05 { format!("r {r:.1} m") } else { "90°".to_string() };
     let t = std::f32::consts::FRAC_PI_4;

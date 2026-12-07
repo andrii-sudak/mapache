@@ -1,6 +1,3 @@
-//! More everyday tools: disconnect, parallel copy, duplicate, rotate, and
-//! extract a point from an area.
-
 use mapache_core::{Command, DataSet, EastNorth, Edit, LatLon, NodeIdx, Prim, WayIdx};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -8,7 +5,6 @@ use serde_json::Value;
 use crate::util::{centroid, collect_nodes, nodes, ways, Local};
 use crate::{param_f64, Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
 
-/// New node at `p` with the tags of `like` (or none).
 fn new_node(ds: &mut DataSet, cmd: &mut Command, p: LatLon, tags: Option<mapache_core::Tags>) -> NodeIdx {
     let n = cmd.add_node(ds, p);
     if let Some(t) = tags.filter(|t| !t.is_empty()) {
@@ -17,9 +13,6 @@ fn new_node(ds: &mut DataSet, cmd: &mut Command, p: LatLon, tags: Option<mapache
     n
 }
 
-// --------------------------------------------------------------- Unglue
-
-/// Give each way its own copy of a shared node, so they can move apart.
 pub struct Unglue;
 
 impl Tool for Unglue {
@@ -48,7 +41,6 @@ impl Tool for Unglue {
         let mut new_nodes = Vec::new();
         for n in nodes(sel) {
             let parents = ds.parent_ways(n);
-            // The first way keeps the original (and its tags).
             for &w in parents.iter().skip(1) {
                 let copy = new_node(ds, &mut cmd, ds.coord(n), None);
                 let nodes: Vec<NodeIdx> = ds.way(w).nodes.iter().map(|&x| if x == n { copy } else { x }).collect();
@@ -62,17 +54,10 @@ impl Tool for Unglue {
     }
 }
 
-// ------------------------------------------------------------- Parallel
-
-/// A copy of a way at a distance to its side (sidewalks, lanes, rails).
 pub struct Parallel;
 
-/// The mitre's cap for parallel ways: at most 3 × the distance at a corner.
 pub const PARALLEL_MITER: f64 = 3.0;
 
-/// A polyline moved `d` to its left ([`mapache_core::plane::offset`], mitres capped at
-/// [`PARALLEL_MITER`]): one point for each, so a parallel way has a node
-/// for each of the original's.
 pub fn offset_line(ps: &[EastNorth], d: f64, closed: bool) -> Vec<EastNorth> {
     let xy: Vec<[f64; 2]> = ps.iter().map(|p| [p.x, p.y]).collect();
     mapache_core::plane::offset(&xy, d, closed, PARALLEL_MITER).into_iter().map(|[x, y]| EastNorth::new(x, y)).collect()
@@ -120,9 +105,6 @@ impl Tool for Parallel {
     }
 }
 
-// ------------------------------------------------------------ Duplicate
-
-/// Copy the selection (nodes and ways, with tags), shifted a little.
 pub struct Duplicate;
 
 impl Tool for Duplicate {
@@ -158,7 +140,6 @@ impl Tool for Duplicate {
         for n in all {
             let p = l.en(ds, n);
             let tags = mapache_core::Tags::from(ds.tags(Prim::Node(n)));
-            // Way vertices are copied plain; selected points keep their tags.
             let keep = sel.contains(&Prim::Node(n)).then_some(tags);
             let c = new_node(ds, &mut cmd, l.ll(EastNorth::new(p.x + e, p.y + nth)), keep);
             copies.insert(n, c);
@@ -175,9 +156,6 @@ impl Tool for Duplicate {
     }
 }
 
-// --------------------------------------------------------------- Rotate
-
-/// Rotate the selection around its center.
 pub struct Rotate;
 
 impl Tool for Rotate {
@@ -215,13 +193,8 @@ impl Tool for Rotate {
     }
 }
 
-// --------------------------------------------------------------- Extract
-
-/// Keys that describe the outline itself and stay on the area.
 const OUTLINE_KEYS: &[&str] = &["building", "building:levels", "building:part", "roof:shape", "roof:levels", "height", "min_height", "area", "layer", "source", "note", "fixme"];
 
-/// Move a business or amenity from an outline to a point inside it, so
-/// the building and what's in it are mapped separately.
 pub struct ExtractPoint;
 
 impl Tool for ExtractPoint {
@@ -255,7 +228,6 @@ impl Tool for ExtractPoint {
         let c = centroid(&ps);
         let pairs: Vec<(String, String)> = ds.tag_vec(sel[0]);
         let is_building = pairs.iter().any(|(k, _)| k == "building");
-        // A building keeps its address too; the point takes the rest.
         let (stay, go): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|(k, _)| OUTLINE_KEYS.contains(&k.as_str()) || (is_building && k.starts_with("addr:")));
         let mut cmd = Command::new("Extract point");
         let go_tags = ds.make_tags(go.iter());
@@ -286,37 +258,31 @@ mod tests {
         let shop = b.way(&[q[0], q[1], q[2], q[3], q[0]], &[("building", "yes"), ("shop", "bakery"), ("name", "Pan"), ("addr:street", "Main")]);
         let mut ds = b.done();
 
-        // Disconnect: the second way gets its own node.
         let out = Unglue.run(&mut ds, &[n(a)], &Value::Null).unwrap();
         let sel = apply(&mut ds, out);
         assert_eq!(sel.len(), 2);
         assert_ne!(ds.way(w1).nodes[0], ds.way(w2).nodes[0]);
 
-        // Parallel: 10 m to the left of an eastward way is north.
         let out = Parallel.run(&mut ds, &[w(w1)], &serde_json::json!({"distance": 10.0})).unwrap();
         let sel = apply(&mut ds, out);
         let Prim::Way(pw) = sel[0] else { panic!() };
-        // 10 m on the ground (the data keeps about a centimetre).
         let (p0, a0) = (ds.coord(ds.way(pw).nodes[0]), ds.coord(ds.way(w1).nodes[0]));
         let gap = mapache_core::geodesy::distance(p0, a0);
         assert!((gap - 10.0).abs() < 0.01 && p0.lat() > a0.lat(), "{gap}");
         assert_eq!(ds.tag(Prim::Way(pw), "highway"), Some("residential"));
 
-        // Duplicate a way: new nodes, same tags.
         let out = Duplicate.run(&mut ds, &[w(w2)], &Value::Null).unwrap();
         let sel = apply(&mut ds, out);
         let Prim::Way(dw) = sel[0] else { panic!() };
         assert_eq!(ds.tag(Prim::Way(dw), "highway"), Some("service"));
         assert!(ds.way(dw).nodes.iter().all(|x| !ds.way(w2).nodes.contains(x)));
 
-        // Rotate 180° swaps the ends of a line.
         let (s0, s1) = (ds.coord(ds.way(w1).nodes[0]), ds.coord(ds.way(w1).nodes[1]));
         let out = Rotate.run(&mut ds, &[w(w1)], &serde_json::json!({"angle": 180.0})).unwrap();
         apply(&mut ds, out);
         let r0 = ds.coord(ds.way(w1).nodes[0]);
         assert!((r0.lon() - s1.lon()).abs() < 1e-6 && (r0.lat() - s0.lat()).abs() < 1e-6);
 
-        // Extract: the bakery leaves, the building and address stay.
         let out = ExtractPoint.run(&mut ds, &[w(shop)], &Value::Null).unwrap();
         let sel = apply(&mut ds, out);
         let p = sel[0];

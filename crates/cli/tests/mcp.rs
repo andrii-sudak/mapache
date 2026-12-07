@@ -1,6 +1,3 @@
-//! `mapache-cli mcp`: an agent's session over MCP, as a client drives it
-//! (JSON-RPC lines on the process's stdin and stdout), with no app open.
-
 mod common;
 
 use serde_json::{json, Value};
@@ -74,10 +71,6 @@ fn an_agent_edits_a_session_of_its_own() {
     assert!(refused(&a[13]).contains("needs network"));
 }
 
-/// What the task tools' schemas and descriptions say of the actions is
-/// what the actions take: `analyse`'s heuristics are `analysis.coverage`'s,
-/// the categories named exist, and the search they suggest for the
-/// editing tools finds every one.
 #[test]
 fn task_tools_say_what_the_actions_take() {
     let dir = std::env::temp_dir().join(format!("mapache-cli-mcp-words-{}", std::process::id()));
@@ -86,7 +79,6 @@ fn task_tools_say_what_the_actions_take() {
     let tools = a[0]["result"]["tools"].as_array().unwrap();
     let specs = ok(&a[1]).as_array().unwrap();
     let tool_of = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
-    // analyse: every heuristic analysis.coverage takes, and no other.
     let coverage = specs.iter().find(|s| s["id"] == "analysis.coverage").unwrap();
     let heuristic = coverage["params"].as_array().unwrap().iter().find(|p| p["name"] == "heuristic").unwrap();
     let analyse = tool_of("analyse");
@@ -94,13 +86,11 @@ fn task_tools_say_what_the_actions_take() {
     for h in heuristic["schema"]["enum"].as_array().unwrap() {
         assert!(analyse["description"].as_str().unwrap().contains(h.as_str().unwrap()), "analyse doesn't name {h}");
     }
-    // The categories list_actions offers exist.
     let desc = tool_of("list_actions")["description"].as_str().unwrap();
     let named = desc.split_once("by category (").unwrap().1.split_once('…').unwrap().0;
     for c in named.split(", ") {
         assert!(specs.iter().any(|s| s["category"] == c), "no action of category {c}");
     }
-    // search "tool." lists every editing tool (and what names one).
     let found: Vec<&str> = ok(&a[2])["actions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
     let all: Vec<&str> = specs.iter().map(|s| s["id"].as_str().unwrap()).filter(|id| id.starts_with("tool.")).collect();
     assert!(!all.is_empty());
@@ -109,14 +99,12 @@ fn task_tools_say_what_the_actions_take() {
     }
 }
 
-/// Each task tool runs actions that exist (or the app's own).
 #[test]
 fn task_tools_map_onto_actions() {
     let dir = std::env::temp_dir().join(format!("mapache-cli-mcp-drift-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let a = session(&dir, "none", &[tool("run_action", json!({ "action": "app.actions" }))]);
     let ids: Vec<String> = ok(&a[0]).as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect();
-    // Every param of every action, modules' too, has a type.
     let untyped: Vec<String> = ok(&a[0]).as_array().unwrap().iter().flat_map(|s| s["params"].as_array().unwrap().iter().filter(|p| p.get("schema").is_none() && p["name"] != "…").map(move |p| format!("{}.{}", s["id"].as_str().unwrap(), p["name"].as_str().unwrap()))).collect();
     assert!(untyped.is_empty(), "add them to param_schema: {untyped:?}");
     for t in mapache_mcp::tool_names() {

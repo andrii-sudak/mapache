@@ -1,10 +1,3 @@
-//! Sidewalks for many streets at once: tool `sidewalks_generate` {ways?,
-//! unknown?, crossings?}. For the selected streets: crossings over every
-//! arm of their junctions (without a kind: to review), sidewalks drawn
-//! apart on each side that doesn't say "no" or already has one, and the
-//! loose ends at each corner joined with a rounded piece. The OSM
-//! SidewalKreator idea, done in place and step by step reviewable.
-
 use mapache_core::{Command, DataSet, Edit, LatLon, NodeIdx, Prim, WayIdx};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use rustc_hash::FxHashSet;
@@ -14,8 +7,6 @@ use crate::crossings::{self, local, meters, offset, road_width};
 use crate::draw::{self, Pending};
 use crate::tags::{self, Presence};
 
-/// Streets that get sidewalks generated (not service ways, living
-/// streets or busways).
 pub fn generates(ds: &DataSet, w: WayIdx) -> bool {
     crate::is_street(ds, w) && !matches!(ds.tag(Prim::Way(w), "highway"), Some("service" | "living_street" | "busway"))
 }
@@ -50,15 +41,11 @@ impl Tool for Generate {
                 .collect(),
             None => sel.iter().filter_map(|p| p.way()).collect(),
         };
-        // (A closed street can't have a sidewalk drawn along it.)
         streets.retain(|&w| generates(ds, w) && ds.way(w).nodes.len() >= 2 && !ds.way(w).is_closed());
         let num = |k: &str, d: f64, max: f64| params.get(k).and_then(Value::as_f64).map_or(d, |v| v.clamp(0.0, max));
-        // Sidewalks' axis beyond each street's kerb, clearance from
-        // buildings, corner radius.
         let shape = draw::Shape::from_params(params);
         let setback = num("crossing_setback", crossings::SETBACK, 20.0);
         let min_stretch = num("min_stretch", 0.0, 200.0);
-        // Short dead ends left out get none (and the others run past).
         if shape.dead_end > 0.0 {
             streets.retain(|&w| !short_dead_end(ds, w, shape.dead_end));
         }
@@ -69,10 +56,6 @@ impl Tool for Generate {
         }
         let draw_unknown = params.get("unknown").and_then(Value::as_str) != Some("skip");
         let with_crossings = params.get("crossings").and_then(Value::as_bool).unwrap_or(true);
-        // Sidewalks already drawn apart, before this run adds any: where
-        // along each side one is drawn, or it faces a dual carriageway's
-        // other half (the median gets none). Those blocks are left as
-        // they are; the rest of the side still gets its sidewalk.
         let already: Vec<[Vec<(f64, f64)>; 2]> = streets
             .iter()
             .map(|&w| {
@@ -83,8 +66,6 @@ impl Tool for Generate {
                 s
             })
             .collect();
-        // 1. Crossings, so the sidewalks drawn next take their ends in.
-        // Applied as we go: later steps read what earlier ones made.
         let mut all = Command::new("Generate sidewalks");
         let mut steps: Vec<Vec<Edit>> = Vec::new();
         let trial = ds.trial_start();
@@ -96,9 +77,6 @@ impl Tool for Generate {
             j
         };
         if with_crossings {
-            // Where each crossing's ends go: where the sidewalks of the
-            // streets beside it will run (kept clear of buildings), all
-            // worked out before any crossing puts its node into a street.
             let mut offs: rustc_hash::FxHashMap<(WayIdx, usize), Vec<f64>> = Default::default();
             let mut todo: Vec<(NodeIdx, WayIdx, f64, ([Option<f64>; 2], [Option<f64>; 2]))> = Vec::new();
             for &j in &junctions {
@@ -107,7 +85,6 @@ impl Tool for Generate {
                     if crossings::find(ds, j, a).is_some() || (min_stretch > 0.0 && crossings::stretch(ds, j, a) < min_stretch) {
                         continue;
                     }
-                    // (A setback asked for decides where they go instead.)
                     let ends = if params.get("crossing_setback").is_some() { ([None, None], [None, None]) } else { crossing_ends(ds, j, &arms, a, &shape, draw_unknown, &set, &mut offs) };
                     todo.push((j, a.way, a.bearing, ends));
                 }
@@ -120,7 +97,6 @@ impl Tool for Generate {
                 apply(ds, &mut all, &mut steps, cmd);
             }
         }
-        // 2. Sidewalks, street by street (the street's ids stay put).
         let mut made: Vec<WayIdx> = Vec::new();
         for (si, &w) in streets.iter().enumerate() {
             let near = &already[si];
@@ -139,8 +115,6 @@ impl Tool for Generate {
                     continue;
                 }
                 match draw::draw_side_except(ds, &mut cmd, &mut pending, w, i, &sides[i], None, &shape, &near[i]) {
-                    // Nothing new (all of it beside sidewalks drawn or the
-                    // other carriageway): its tags stay.
                     Ok(ways) if ways.is_empty() => continue,
                     Ok(ways) => made.extend(ways),
                     Err(e) => {
@@ -159,10 +133,7 @@ impl Tool for Generate {
             }
             apply(ds, &mut all, &mut steps, cmd);
         }
-        // 3. Corners: loose sidewalk ends around each junction (and each
-        // bend where two streets meet), joined.
         let corners: Vec<NodeIdx> = {
-            // (Two streets' ways meet there: not a crossing's node.)
             let mut c: Vec<NodeIdx> = streets
                 .iter()
                 .flat_map(|&w| ds.way(w).nodes.clone())
@@ -177,11 +148,7 @@ impl Tool for Generate {
             made.extend(join_corners(ds, &mut cmd, j, &shape));
             apply(ds, &mut all, &mut steps, cmd);
         }
-        // 4. Where new sidewalks still cross each other or a crossing
-        // (a sidewalk kept off a building runs inside a crossing's end),
-        // a shared node.
         join_pedestrian(ds, &mut all, &mut steps, &streets, &made);
-        // Back to how it was: the editor applies `all` as one step.
         for inv in steps.into_iter().rev() {
             ds.apply_all(inv);
         }
@@ -191,29 +158,18 @@ impl Tool for Generate {
     }
 }
 
-/// Where the crossing over arm `a` of junction `j` ends, as distances
-/// from a street's axis, each pair left and right of the arm (seen going
-/// away from the junction): along the arm, where the sidewalks of the
-/// streets beside it run; across it, where the arm's own sidewalks run.
-/// Each from the sidewalk that street is getting (kept clear of
-/// buildings) when it is one being generated with a sidewalk on that
-/// side; else none (the crossing's own default). `offs` keeps each street
-/// side's distances, segment by segment.
 #[allow(clippy::too_many_arguments)]
 fn crossing_ends(ds: &DataSet, j: NodeIdx, arms: &[mapache_mod_turns::junction::Arm], a: &mapache_mod_turns::junction::Arm, shape: &draw::Shape, draw_unknown: bool, set: &FxHashSet<WayIdx>, offs: &mut rustc_hash::FxHashMap<(WayIdx, usize), Vec<f64>>) -> ([Option<f64>; 2], [Option<f64>; 2]) {
     let dir = |bearing: f64| {
         let r = bearing.to_radians();
         (r.sin(), r.cos())
     };
-    // The distance of the sidewalk of arm `b`'s street on the side facing
-    // `toward`, by the junction.
     let mut facing = |b: &mapache_mod_turns::junction::Arm, toward: (f64, f64)| -> Option<f64> {
         if !set.contains(&b.way) {
             return None;
         }
         let ns = &ds.way(b.way).nodes;
         let i = ns.iter().position(|&n| n == j)?;
-        // The segment the arm starts on, and the way's direction there.
         let (seg, forward) = if ns.get(i + 1) == Some(&b.next) {
             (i, true)
         } else if i > 0 && ns[i - 1] == b.next {
@@ -235,8 +191,6 @@ fn crossing_ends(ds: &DataSet, j: NodeIdx, arms: &[mapache_mod_turns::junction::
         offs.entry((b.way, side)).or_insert_with(|| draw::side_offsets(ds, b.way, side, None, shape)).get(seg).copied()
     };
     let va = dir(a.bearing);
-    // The arms beside: the nearest turning left (counterclockwise) and
-    // right of it, among the streets.
     let streets: Vec<&mapache_mod_turns::junction::Arm> = arms.iter().filter(|b| b.way != a.way || b.next != a.next).filter(|b| shape.cuts(ds, b.way)).collect();
     let turn = |b: &&mapache_mod_turns::junction::Arm| (b.bearing - a.bearing).rem_euclid(360.0);
     let right = streets.iter().filter(|b| turn(b) > 1.0).min_by(|x, y| turn(x).total_cmp(&turn(y)));
@@ -246,8 +200,6 @@ fn crossing_ends(ds: &DataSet, j: NodeIdx, arms: &[mapache_mod_turns::junction::
     (along, across)
 }
 
-/// Undo the steps applied so far, after something went wrong: the data
-/// as it was.
 pub(crate) fn rollback(ds: &mut DataSet, steps: Vec<Vec<Edit>>, trial: mapache_core::Trial) {
     for inv in steps.into_iter().rev() {
         ds.apply_all(inv);
@@ -255,9 +207,6 @@ pub(crate) fn rollback(ds: &mut DataSet, steps: Vec<Vec<Edit>>, trial: mapache_c
     ds.trial_end(trial);
 }
 
-/// A street that ends where no other street meets it, and is shorter
-/// than `min` meters (a stub: a driveway mapped as a street, a turning
-/// bay).
 pub(crate) fn short_dead_end(ds: &DataSet, w: WayIdx, min: f64) -> bool {
     let ns = &ds.way(w).nodes;
     let (Some(&a), Some(&b)) = (ns.first(), ns.last()) else { return false };
@@ -268,8 +217,6 @@ pub(crate) fn short_dead_end(ds: &DataSet, w: WayIdx, min: f64) -> bool {
     mapache_core::measure::path_length(ds, ns) < min
 }
 
-/// Shared nodes where the sidewalks just made cross each other, other
-/// sidewalks or crossings around these streets.
 pub(crate) fn join_pedestrian(ds: &mut DataSet, all: &mut Command, steps: &mut Vec<Vec<Edit>>, streets: &[WayIdx], made: &[WayIdx]) {
     let mut b = mapache_core::BBox::EMPTY;
     for &w in streets {
@@ -291,8 +238,6 @@ pub(crate) fn join_pedestrian(ds: &mut DataSet, all: &mut Command, steps: &mut V
             apply(ds, all, steps, out.command);
         }
     }
-    // Ways a sidewalk runs past (driveways, paths, cycleways) crossed by
-    // a new piece (a corner's): a shared node, each pair on its own.
     let past: Vec<WayIdx> = ds
         .ways_in(&b)
         .into_iter()
@@ -319,18 +264,11 @@ pub(crate) fn join_pedestrian(ds: &mut DataSet, all: &mut Command, steps: &mut V
     }
 }
 
-/// Apply a step now (later steps see what it made), keep how to undo it,
-/// and add it to the whole.
 pub(crate) fn apply(ds: &mut DataSet, all: &mut Command, steps: &mut Vec<Vec<Edit>>, cmd: Command) {
     steps.push(ds.apply_all(cmd.edits.clone()));
     all.edits.extend(cmd.edits);
 }
 
-/// Join the loose ends of sidewalks around junction `j`: ends in the same
-/// corner (no street between them) get a rounded footway=sidewalk piece.
-/// A crossing's end left loose (the street it lands on has no sidewalk
-/// on that side) joins the sidewalk end in its corner with a straight
-/// piece, where that street's sidewalk would run.
 pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shape: &draw::Shape) -> Vec<WayIdx> {
     let jc = ds.coord(j);
     let streets: Vec<mapache_mod_turns::junction::Arm> = mapache_mod_turns::junction::arms(ds, j).into_iter().filter(|a| shape.cuts(ds, a.way)).collect();
@@ -338,8 +276,6 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
     if arms.len() < 2 {
         return Vec::new();
     }
-    // How far out the ends can be: where each corner's sidewalks meet
-    // (far out in a sharp corner), the turn, and a crossing past it.
     let mut reach = streets.iter().map(|a| road_width(ds, a.way)).fold(0.0f64, f64::max) + 10.0;
     for a in &streets {
         let own = road_width(ds, a.way) / 2.0 + shape.beyond;
@@ -352,8 +288,6 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
         }
     }
     let reach = reach.min(80.0);
-    // Loose ends near: (bearing from j, node, its way, the direction its
-    // way runs into the end, a crossing's).
     let b = mapache_core::geodesy::Flat::bbox_around(jc, reach);
     let mut ends: Vec<(f64, NodeIdx, WayIdx, (f64, f64), bool, NodeIdx)> = Vec::new();
     for w in ds.ways_in(&b) {
@@ -367,15 +301,12 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
             continue;
         }
         for (e, prev) in [(ns[0], ns[1]), (*ns.last().unwrap(), ns[ns.len() - 2])] {
-            // Loose: no other sidewalk there (a crossing's end doesn't
-            // count: around a corner one walks on, not across twice).
             let other_sidewalk = ds.ways_of(e).any(|o| o != w && ds.is_live(Prim::Way(o)) && ds.tag(Prim::Way(o), "footway") == Some("sidewalk"));
             if meters(jc, ds.coord(e)) > reach || other_sidewalk {
                 continue;
             }
             let bearing = crate::crossings::bearing(jc, ds.coord(e));
             let (tx, ty) = local(ds.coord(prev), ds.coord(e));
-            // A crossing's end only when nothing else is there.
             if crossing && ds.ways_of(e).any(|o| o != w) {
                 continue;
             }
@@ -385,7 +316,6 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut made = Vec::new();
     let mut used: FxHashSet<NodeIdx> = FxHashSet::default();
-    // Which sector (between consecutive street arms) a bearing is in.
     let mut sorted = arms.clone();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let sector = |bearing: f64| sorted.iter().filter(|&&a| a <= bearing).count() % sorted.len();
@@ -401,10 +331,6 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
         used.insert(a.1);
         used.insert(b.1);
         let (pa, pb) = (ds.coord(a.1), ds.coord(b.1));
-        // One runs a little past the other's end (that end sits on its
-        // last stretch): it ends there instead, no piece over it.
-        // Only a way made now, whose end nothing else shares, and never
-        // leaving a piece too short to tell apart.
         let overshoot = [(a, b), (b, a)].into_iter().find(|(x, y)| {
             !x.4 && ds.osm_id(Prim::Way(x.2)).id < 0
                 && ds.ways_of(x.1).count() == 1
@@ -421,7 +347,6 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
             }
             continue;
         }
-        // Ends on the same spot: one node.
         if meters(pa, pb) < 0.5 {
             let nodes: Vec<NodeIdx> = ds.way(b.2).nodes.iter().map(|&x| if x == b.1 { a.1 } else { x }).collect();
             cmd.push(Edit::WayNodes { way: b.2, nodes });
@@ -430,10 +355,7 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
             }
             continue;
         }
-        // Where the two sidewalks would meet if they ran on: the corner
-        // the piece bends around (straight when they're in line).
         let pts = if a.4 || b.4 { Vec::new() } else { corner_curve(pa, a.3, pb, b.3) };
-        // Never across a street (ends of two different corners).
         let mut path = vec![pa];
         path.extend(pts.iter().copied());
         path.push(pb);
@@ -457,37 +379,28 @@ pub(crate) fn join_corners(ds: &mut DataSet, cmd: &mut Command, j: NodeIdx, shap
     made
 }
 
-/// Meters from `p` to the segment `a`–`b`.
 fn off_segment(p: LatLon, a: LatLon, b: LatLon) -> f64 {
     mapache_core::geodesy::segment_distance(p, a, b)
 }
 
-/// Points of a rounded corner from `a` (heading `ta`) to `b` (heading
-/// `tb`, into b): an arc when both are as far from where their headings
-/// meet, else a quadratic curve bending around that point.
 fn corner_curve(a: LatLon, ta: (f64, f64), b: LatLon, tb: (f64, f64)) -> Vec<LatLon> {
     let (bx, by) = local(a, b);
     let la = (ta.0 * ta.0 + ta.1 * ta.1).sqrt().max(1e-9);
     let lb = (tb.0 * tb.0 + tb.1 * tb.1).sqrt().max(1e-9);
     let (da, db) = ((ta.0 / la, ta.1 / la), (-tb.0 / lb, -tb.1 / lb));
-    // a + s·da = b + u·db
     let den = da.0 * db.1 - da.1 * db.0;
     if den.abs() < 0.05 {
-        return Vec::new(); // in line: straight
+        return Vec::new();
     }
     let s = (bx * db.1 - by * db.0) / den;
     if s <= 0.0 || s > 40.0 {
         return Vec::new();
     }
-    // A point every ~2 m, at most 3; none for a short piece (nodes a few
-    // centimeters apart can't be told apart, nor clicked one by one).
     let len = (bx * bx + by * by).sqrt();
     let inner = ((len / 2.0) as usize).min(3);
     if len < 3.0 || inner == 0 {
         return Vec::new();
     }
-    // Both ends as far from the corner: a circle's arc, tangent to both
-    // sidewalks (its center where their normals meet).
     let mut na = (-da.1, da.0);
     if na.0 * bx + na.1 * by < 0.0 {
         na = (-na.0, -na.1);

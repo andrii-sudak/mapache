@@ -1,28 +1,16 @@
-//! What a caller other than the user may reach beyond the data in memory
-//! (ADR 0014): an agent through MCP, a script. The user's own gestures go
-//! through `Editor::run` with every access; others through
-//! `Editor::run_with`, which refuses an action before it runs when what
-//! it declares (`ActionSpec::access`) isn't granted. Uploading is never
-//! granted: only the user uploads.
-
 use serde_json::Value;
 
 use crate::{ActionCall, Editor};
 
-/// The access granted to a session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
-    /// Read and write files on disk.
     pub files: bool,
-    /// Reach servers (OSM, Overpass, the wiki…).
     pub network: bool,
 }
 
 impl Grants {
-    /// Nothing beyond the data in memory.
     pub const NONE: Grants = Grants { files: false, network: false };
 
-    /// From a list such as "files,network" ("none" or "" for nothing).
     pub fn parse(list: &str) -> Result<Grants, String> {
         let mut g = Grants::NONE;
         for part in list.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "none") {
@@ -36,7 +24,6 @@ impl Grants {
         Ok(g)
     }
 
-    /// With `access` ("files", "network") too.
     pub fn with(mut self, access: &str) -> Grants {
         match access {
             "files" => self.files = true,
@@ -55,8 +42,6 @@ impl Grants {
     }
 }
 
-/// An action and those it runs inside it (a batch's calls, at any
-/// depth), with their params.
 fn calls_within(action: &str, params: &Value) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     let mut stack = vec![(action.to_string(), params.clone())];
@@ -74,8 +59,6 @@ fn calls_within(action: &str, params: &Value) -> Vec<(String, Value)> {
 }
 
 impl Editor {
-    /// What an action reaches beyond the data in memory, with the actions
-    /// it runs inside it (a batch's calls).
     pub fn access_of(&self, action: &str, params: &Value) -> Vec<String> {
         let specs = self.actions();
         let mut out: Vec<String> = Vec::new();
@@ -93,8 +76,6 @@ impl Editor {
         out
     }
 
-    /// Run an action for a caller holding `grants`: refused before it runs
-    /// when it reaches what isn't granted.
     pub fn run_with(&mut self, call: &ActionCall, grants: &Grants) -> Result<Value, String> {
         if let Some(why) = self.refusal(call, grants) {
             return Err(why);
@@ -102,9 +83,6 @@ impl Editor {
         self.run(call)
     }
 
-    /// Why a caller holding `grants` may not run `call`, if it may not.
-    /// What `call` needs that `grants` don't give and the user could
-    /// (files, network; never upload).
     pub fn missing_access(&self, call: &ActionCall, grants: &Grants) -> Vec<String> {
         self.access_of(&call.action, &call.params).into_iter().filter(|a| a != "upload" && !grants.allows(a)).collect()
     }
@@ -118,19 +96,11 @@ impl Editor {
         (!missing.is_empty()).then(|| format!("{} needs {}: not granted to this session", call.action, missing.join(" and ")))
     }
 
-    /// `run_with` for an agent named `agent` (an MCP client): the steps
-    /// it makes are marked as its own, and it undoes or redoes only those;
-    /// it can't move through the user's history.
     pub fn run_as(&mut self, call: &ActionCall, grants: &Grants, agent: &str) -> Result<Value, String> {
-        // Looked at in a batch's calls too, at any depth.
         for (id, _) in calls_within(&call.action, &call.params) {
             match id.as_str() {
                 "edit.history_go" => return Err("edit.history_go moves the user's history. An agent takes back its own steps with edit.undo".into()),
-                // What can lose the user's work outside the history.
                 "session.reset" | "layer.merge" => return Err(format!("{id} is the user's: it can lose work that can't be undone")),
-                // `layer.close` of a layer with unsaved edits is refused
-                // when it runs (in a batch, earlier calls change which
-                // layer it closes and what that layer holds).
                 _ => {}
             }
         }
@@ -183,10 +153,8 @@ mod tests {
         assert!(err.contains("needs files"), "{err}");
         assert!(!path.exists(), "not written");
         assert!(e.run_with(&call("osm.download", json!({ "bbox": [0.0, 0.0, 0.001, 0.001] })), &Grants { files: true, network: false }).unwrap_err().contains("needs network"));
-        // Granted: it runs.
         e.run_with(&save, &Grants { files: true, network: false }).unwrap();
         assert!(path.exists());
-        // In memory: always.
         e.run_with(&call("draw.node", json!({ "lat": 0.0, "lon": 0.0, "tags": { "amenity": "bench" } })), &Grants::NONE).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -217,7 +185,6 @@ mod tests {
         let mut e = ed();
         let g = Grants::NONE;
         e.run_id("draw.node", json!({ "lat": 0.0, "lon": 0.0 })).unwrap();
-        // The user's step: not the agent's to undo.
         assert!(e.run_as(&call("edit.undo", json!({})), &g, "bot").unwrap_err().contains("isn't yours"));
         e.run_as(&call("draw.node", json!({ "lat": 0.0, "lon": 0.001, "tags": { "amenity": "bench" } })), &g, "bot").unwrap();
         let by: Vec<_> = e.layer().unwrap().history.done_steps().map(|s| s.by.map(str::to_string)).collect();
@@ -226,16 +193,12 @@ mod tests {
         e.run_as(&call("edit.undo", json!({})), &g, "bot").unwrap();
         e.run_as(&call("edit.redo", json!({})), &g, "bot").unwrap();
         assert!(e.run_as(&call("edit.history_go", json!({ "done": 0 })), &g, "bot").is_err());
-        // Nor inside a batch.
         let nested = call("edit.batch", json!({ "calls": [{ "action": "edit.history_go", "params": { "done": 0 } }] }));
         assert!(e.run_as(&nested, &g, "bot").unwrap_err().contains("history"));
         assert_eq!(e.layer().unwrap().history.len_done(), 2, "the user's steps stand");
-        // The user's unsaved work isn't the agent's to drop.
         assert!(e.run_as(&call("session.reset", json!({ "force": true })), &g, "bot").is_err());
         assert!(e.run_as(&call("layer.close", json!({})), &g, "bot").unwrap_err().contains("unsaved"));
         assert!(e.layer().is_some());
-        // Nor through a batch that makes another layer the one to close,
-        // or edits a clean layer first.
         e.run_id("file.new", json!({})).unwrap();
         assert_eq!(e.layers().len(), 2);
         let switch = call("edit.batch", json!({ "calls": [{ "action": "layer.activate", "params": { "index": 0 } }, { "action": "layer.close", "params": {} }] }));
@@ -244,7 +207,6 @@ mod tests {
         let edit_close = call("edit.batch", json!({ "calls": [{ "action": "draw.node", "params": { "lat": 1.0, "lon": 1.0 } }, { "action": "layer.close", "params": {} }] }));
         assert!(e.run_as(&edit_close, &g, "bot").is_err());
         assert_eq!(e.layers().len(), 2);
-        // The user's own calls aren't marked.
         e.run_id("draw.node", json!({ "lat": 0.0, "lon": 0.002 })).unwrap();
         assert_eq!(e.layer().unwrap().history.last_by().0, None);
     }

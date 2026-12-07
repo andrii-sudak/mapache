@@ -1,7 +1,3 @@
-//! Against the real services (Nominatim, taginfo, the OSM wiki and API,
-//! JOSM's style catalog, Wikidata): ignored by default, run with
-//! `cargo test -p mapache-io --test live_services -- --ignored`.
-
 use mapache_core::OsmType;
 use mapache_io::{geocode, history, styles, taginfo, wiki, wikidata};
 
@@ -38,7 +34,6 @@ fn live_wiki_lookup() {
     let old = wiki::lookup("highway", Some("ford"), "en").unwrap();
     assert!(old.deprecated(), "{old:?}");
     assert!(old.replaced_by.iter().any(|t| t.contains("ford")), "{old:?}");
-    // Where it goes, what it implies and goes with (the data item's).
     let m = wiki::lookup("highway", Some("motorway"), "en").unwrap();
     assert_eq!(m.on, Some([false, true, false, false]), "{m:?}");
     assert!(m.implies.iter().any(|t| t == "oneway=yes"), "{m:?}");
@@ -82,8 +77,6 @@ fn live_wikidata() {
     let it = wikidata::item("Q179199", "es").unwrap();
     assert!(it.label.contains("Guggenheim"), "{it:?}");
     assert!(it.wikipedia_tag().is_some_and(|w| w.starts_with("es:")), "{it:?}");
-    // Facts for the validator: a museum (with its OSM tag), a person, a
-    // supermarket chain, and no item.
     let f = mapache_io::wikidata::facts(&["Q179199", "Q42", "Q377705", "Q999999999", "Q19746657"]).unwrap();
     assert!(f["Q179199"].tags.iter().any(|t| t == "tourism=museum"), "{:?}", f["Q179199"]);
     assert!(!f["Q179199"].coords.is_empty());

@@ -1,6 +1,3 @@
-//! osmChange (`.osc`): the diff format the OSM API accepts for uploads,
-//! and the API's `diffResult` answer.
-
 use std::collections::HashMap;
 use std::io::{self, Write};
 
@@ -10,7 +7,6 @@ use quick_xml::Reader;
 
 use crate::osm_xml::{coord, esc, write_tags};
 
-/// Which block of the osmChange an element goes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Create,
@@ -28,33 +24,24 @@ impl Section {
     }
 }
 
-/// A reference inside an element: a way's node or a relation's member
-/// (its role already escaped).
 #[derive(Clone, Debug)]
 enum Ref {
     Node(i64),
     Member(OsmType, i64, String),
 }
 
-/// One object of an osmChange, taken from the data so it can be written
-/// later without it, and with other ids: an upload in parts writes the
-/// ids the server gave the new objects of earlier parts.
 #[derive(Clone, Debug)]
 pub struct Element {
     pub section: Section,
     pub kind: OsmType,
     pub id: i64,
-    /// None for new objects.
     version: Option<u32>,
     lat_lon: Option<(String, String)>,
     refs: Vec<Ref>,
-    /// The `<tag>` lines, written.
     tags: String,
-    /// Deletions (and untagged nodes) are written without a body.
     body: bool,
 }
 
-/// The elements of `changes`, in upload order: created, modified, deleted.
 pub fn elements(ds: &DataSet, changes: &Changes) -> Vec<Element> {
     let sections = [(Section::Create, &changes.created), (Section::Modify, &changes.modified), (Section::Delete, &changes.deleted)];
     let mut out = Vec::with_capacity(changes.len());
@@ -96,8 +83,6 @@ pub fn elements(ds: &DataSet, changes: &Changes) -> Vec<Element> {
     out
 }
 
-/// Write `elements` (in upload order) as an osmChange for `changeset`
-/// (0 for a file), new ids found in `ids` replaced by the server's.
 pub fn write_elements<W: Write>(w: &mut W, elements: &[Element], changeset: u64, ids: &HashMap<(OsmType, i64), i64>) -> io::Result<()> {
     let id = |kind: OsmType, id: i64| ids.get(&(kind, id)).copied().unwrap_or(id);
     w.write_all(b"<?xml version='1.0' encoding='UTF-8'?>\n<osmChange version=\"0.6\" generator=\"Mapache\">\n")?;
@@ -138,7 +123,6 @@ pub fn write_elements<W: Write>(w: &mut W, elements: &[Element], changeset: u64,
     w.write_all(b"</osmChange>\n")
 }
 
-/// Write `changes` as osmChange for `changeset` (use 0 for a file).
 pub fn write<W: Write>(ds: &DataSet, changes: &Changes, changeset: u64, w: &mut W) -> io::Result<()> {
     write_elements(w, &elements(ds, changes), changeset, &HashMap::new())
 }
@@ -149,17 +133,13 @@ pub fn to_string(ds: &DataSet, changes: &Changes, changeset: u64) -> String {
     String::from_utf8(v).expect("utf-8")
 }
 
-/// One object of an osmChange as read back: enough to tell whether two
-/// say the same thing.
 #[derive(Clone, Debug, PartialEq)]
 struct Obj {
     section: Section,
     kind: OsmType,
     id: i64,
     version: Option<u32>,
-    /// Degrees × 10⁷, as the data keeps them.
     at: Option<(i64, i64)>,
-    /// Way nodes (kind None) or members: (kind, id, role).
     refs: Vec<(Option<OsmType>, i64, String)>,
     tags: Vec<(String, String)>,
 }
@@ -218,26 +198,17 @@ fn parse_osc(xml: &str) -> Result<Vec<Obj>, String> {
     Ok(out)
 }
 
-/// Whether the server applied a diff whose answer never arrived, worked
-/// out from what the changeset holds (`/changeset/{id}/download`).
 #[derive(Debug, PartialEq)]
 pub enum Recovered {
-    /// It did: the results its answer would have given (new objects
-    /// matched by content, the rest by id and version).
     Applied(Vec<UploadResult>),
-    /// Nothing of it is there: safe to send again.
     NotApplied,
-    /// Some of it seems there and some not: can't tell.
     Unknown,
 }
 
-/// `sent` is the diff as it was sent; `known` the ids the server gave new
-/// objects before (not candidates for this diff's new objects).
 pub fn recover(sent: &str, changeset: &str, known: &[(OsmType, i64)]) -> Result<Recovered, String> {
     let sent = parse_osc(sent)?;
     let done = parse_osc(changeset)?;
     let mut used: Vec<bool> = done.iter().map(|d| d.section == Section::Create && known.contains(&(d.kind, d.id))).collect();
-    // The server's ids for this diff's new objects, as they are matched.
     let mut new_ids: HashMap<(OsmType, i64), i64> = HashMap::new();
     let mut results = Vec::new();
     let mut found = 0;
@@ -246,8 +217,6 @@ pub fn recover(sent: &str, changeset: &str, known: &[(OsmType, i64)]) -> Result<
         let hit = match o.section {
             Section::Modify | Section::Delete => done.iter().position(|d| d.section == o.section && d.kind == o.kind && d.id == o.id && d.version == next),
             Section::Create => {
-                // Its references to new objects of this diff, as the server
-                // numbered them (matched before: the diff has them first).
                 let refs: Option<Vec<_>> = o
                     .refs
                     .iter()
@@ -281,7 +250,6 @@ pub fn recover(sent: &str, changeset: &str, known: &[(OsmType, i64)]) -> Result<
     })
 }
 
-/// Parse the API's `<diffResult>` (answer to an upload).
 pub fn parse_diff_result(xml: &str) -> Result<Vec<UploadResult>, String> {
     let mut r = Reader::from_str(xml);
     let mut out = Vec::new();
@@ -335,8 +303,6 @@ mod tests {
         assert_eq!(ds.tag(mapache_core::Prim::Node(n), "amenity"), Some("bench"));
     }
 
-    /// A `>` inside a value, values quoted either way, and objects in a
-    /// comment, which are not part of the file.
     #[test]
     fn reads_osc_markup_as_xml() {
         let osc = r#"<?xml version="1.0"?>
@@ -401,17 +367,11 @@ mod tests {
     }
 }
 
-/// Read an osmChange file as JOSM-style data: objects under `<create>`
-/// and `<modify>` become modified (new ones keep their negative ids),
-/// those under `<delete>` deleted; the result can be reviewed and
-/// uploaded like any edit.
 pub fn read_as_edits(xml: &str) -> Result<mapache_core::DataSet, String> {
-    // Rewritten as an .osm file with `action` attributes, read as one.
     let mut out = String::with_capacity(xml.len() + 1024);
     out.push_str("<osm version=\"0.6\" generator=\"osmChange\">\n");
     let mut r = Reader::from_str(xml);
     let mut action: Option<&str> = None;
-    // Elements open in the object being copied (the object included).
     let mut depth = 0usize;
     loop {
         let ev = r.read_event().map_err(|e| format!("osmChange: XML error at byte {}: {e}", r.buffer_position()))?;
@@ -445,7 +405,6 @@ pub fn read_as_edits(xml: &str) -> Result<mapache_core::DataSet, String> {
                 }
             }
             Event::Eof => break,
-            // Comments, text, processing instructions: nothing to copy.
             _ => {}
         }
     }
@@ -454,8 +413,6 @@ pub fn read_as_edits(xml: &str) -> Result<mapache_core::DataSet, String> {
     Ok(ds)
 }
 
-/// Copies an element's start tag, its attribute values escaped again
-/// (quoting may change), with `action` (when given) in place of any it had.
 fn copy_start(out: &mut String, name: &str, e: &quick_xml::events::BytesStart, action: Option<&str>, empty: bool) -> Result<(), String> {
     out.push('<');
     out.push_str(name);

@@ -1,16 +1,3 @@
-//! Importer for iD's tagging schema (`@openstreetmap/id-tagging-schema`,
-//! ISC license): ~1,700 community-maintained presets and ~750 fields.
-//!
-//! Reads the published `dist` files (presets, fields and the English
-//! translations, which hold names, labels, terms and option labels) and
-//! produces a Mapache pack. iD conventions handled:
-//! - a preset without `fields`/`moreFields` inherits its parent's
-//!   (`amenity/bench` → `amenity`);
-//! - `{other/preset}` inside a field list expands to that preset's fields;
-//! - `searchable: false` presets still match objects but are not offered
-//!   in search;
-//! - `universal` fields are offered on every preset as "more fields".
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -20,7 +7,6 @@ use crate::{Field, FieldKind, Geometry, Pack, Preset};
 fn strs(v: &Value) -> Vec<String> {
     match v {
         Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
-        // Translations sometimes give terms as "a,b,c".
         Value::String(s) => s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect(),
         _ => Vec::new(),
     }
@@ -35,7 +21,6 @@ fn kind(t: &str) -> FieldKind {
         "combo" | "typeCombo" | "directionalCombo" | "networkCombo" => FieldKind::Combo,
         "radio" => FieldKind::Radio,
         "structureRadio" => FieldKind::Structure,
-        // Access for all and per mode, each key its own value.
         "access" => FieldKind::Access,
         "check" | "defaultCheck" | "onewayCheck" => FieldKind::Check,
         "semiCombo" => FieldKind::MultiCombo,
@@ -51,13 +36,10 @@ fn kind(t: &str) -> FieldKind {
         "date" => FieldKind::Date,
         "colour" => FieldKind::Colour,
         "identifier" => FieldKind::Identifier,
-        // schedule, restrictions…: edited as text on their key (the hours
-        // and turns modules have panels of their own).
         _ => FieldKind::Text,
     }
 }
 
-/// The address parts worth a form row, in reading order.
 const ADDRESS_KEYS: &[&str] = &["addr:street", "addr:housenumber", "addr:unit", "addr:place", "addr:postcode", "addr:city"];
 
 fn humanize(id: &str) -> String {
@@ -69,9 +51,6 @@ pub fn import(presets_json: &str, fields_json: &str, en_json: &str) -> Result<Pa
     import_localized(presets_json, fields_json, en_json, None)
 }
 
-/// Like `import`, with names, labels and options from another of iD's
-/// translations (e.g. es.min.json) where it has them, English elsewhere.
-/// Search terms of both languages are kept, so either finds a preset.
 pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, local_json: Option<&str>) -> Result<Pack, String> {
     let presets: Value = serde_json::from_str(presets_json).map_err(|e| format!("presets: {e}"))?;
     let fields: Value = serde_json::from_str(fields_json).map_err(|e| format!("fields: {e}"))?;
@@ -82,7 +61,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
     };
     let local_tr = local.as_object().and_then(|o| o.values().next()).map(|v| &v["presets"]).unwrap_or(&Value::Null);
     let tr_en = &en["en"]["presets"];
-    // English with the local translation laid over it, per entry.
     let overlay = |a: &Value, b: &Value| -> Value {
         let mut m = a.as_object().cloned().unwrap_or_default();
         if let Some(o) = b.as_object() {
@@ -113,7 +91,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
     let presets = presets.as_object().ok_or("presets: not an object")?;
     let fields_obj = fields.as_object().ok_or("fields: not an object")?;
 
-    // ---- fields
     let mut out_fields = BTreeMap::new();
     for (id, f) in fields_obj {
         let t = &field_tr(id);
@@ -134,7 +111,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
                 }
             }
         }
-        // An access field's modes by name (All, Foot…).
         let key_labels: BTreeMap<String, String> = t["types"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
         let mut options = strs(&f["options"]);
         if options.is_empty() {
@@ -174,11 +150,12 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
                 regional: f["locationSet"].is_object() && !strs(&f["locationSet"]["include"]).iter().any(|c| c == "Planet" || c == "001"),
                 url_format: f["urlFormat"].as_str().map(str::to_string),
                 pattern: f["pattern"].as_str().map(str::to_string),
+                separator: None,
+                numbered: false,
             },
         );
     }
 
-    // ---- field lists, with inheritance and {preset} references
     fn resolve(
         presets: &serde_json::Map<String, Value>,
         id: &str,
@@ -191,7 +168,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
         let own = presets.get(id).map(|p| &p[which]);
         let list = match own {
             Some(Value::Array(_)) => strs(own.unwrap()),
-            // No list: inherit from the parent preset id.
             _ => match id.rsplit_once('/') {
                 Some((parent, _)) => return resolve(presets, parent, which, depth + 1),
                 None => return Vec::new(),
@@ -209,7 +185,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
         out
     }
 
-    // ---- presets
     let mut out = Vec::new();
     for (id, p) in presets {
         let geometry: Vec<Geometry> = strs(&p["geometry"])
@@ -240,7 +215,6 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
             searchable: p["searchable"].as_bool().unwrap_or(true),
             roles: Vec::new(),
             icon: p["icon"].as_str().map(str::to_string),
-            // Already resolved in the built schema ({other/preset} expanded).
             expected_vertices: strs(&p["related"]["expectedVertices"]),
         });
     }
@@ -251,5 +225,7 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
         description: "Community presets from the iD editor's tagging schema (ISC license)".into(),
         fields: out_fields,
         presets: out,
+        deprecated: Vec::new(),
+        from_packs: false,
     })
 }

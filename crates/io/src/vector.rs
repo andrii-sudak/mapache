@@ -1,8 +1,3 @@
-//! Reference layers: GeoJSON, KML/KMZ, Shapefile, GPX and OSM XML (as
-//! JOSM's read-only layers: a Tasking Manager task's boundary), read into a simple
-//! feature model in WGS84. They are shown under the OSM data and used to
-//! pick areas to download; they are never edited or uploaded.
-
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -18,19 +13,16 @@ use crate::proj::{parse_wkt, Crs};
 pub enum Geometry {
     Point(LatLon),
     Line(Vec<LatLon>),
-    /// Rings: the first is the outer boundary, the rest are holes.
     Polygon(Vec<Vec<LatLon>>),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Feature {
-    /// Several parts for multi-geometries.
     pub parts: Vec<Geometry>,
     pub properties: Vec<(String, String)>,
 }
 
 impl Feature {
-    /// A readable name: `name`/`NAME`/`nombre`… or the first property.
     pub fn label(&self) -> String {
         const KEYS: [&str; 6] = ["name", "nombre", "nom", "title", "label", "id"];
         self.properties
@@ -53,7 +45,6 @@ impl Feature {
         b
     }
 
-    /// Whether a point is inside one of its polygons (not in a hole).
     pub fn contains(&self, p: LatLon) -> bool {
         self.parts.iter().any(|g| match g {
             Geometry::Polygon(rings) => rings.first().is_some_and(|o| mapache_core::geo::ring_contains(o, p)) && !rings[1..].iter().any(|h| mapache_core::geo::ring_contains(h, p)),
@@ -61,7 +52,6 @@ impl Feature {
         })
     }
 
-    /// Outer rings of all polygon parts.
     pub fn outer_rings(&self) -> Vec<&[LatLon]> {
         self.parts
             .iter()
@@ -69,7 +59,6 @@ impl Feature {
             .collect()
     }
 
-    /// Its lines, and the rings of its polygons (to download along).
     pub fn lines(&self) -> Vec<&[LatLon]> {
         self.parts
             .iter()
@@ -90,7 +79,6 @@ impl Feature {
 #[derive(Clone, Debug, Default)]
 pub struct VectorLayer {
     pub features: Vec<Feature>,
-    /// Notes for the user (e.g. "no .prj, assumed WGS84").
     pub warnings: Vec<String>,
 }
 
@@ -104,7 +92,6 @@ impl VectorLayer {
     }
 }
 
-/// Read a reference layer, by extension.
 pub fn read_vector(path: &Path) -> Result<VectorLayer, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -123,8 +110,6 @@ pub fn read_vector(path: &Path) -> Result<VectorLayer, String> {
                 .filter_map(|i| zip.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
                 .find(|n| n.to_ascii_lowercase().ends_with(".kml"))
                 .ok_or("the KMZ has no .kml inside")?;
-            // A KML that size is already more than a reference layer can
-            // show; past it, more likely a zip bomb.
             let s = crate::read_capped(zip.by_name(&name).map_err(|e| e.to_string())?, 512 << 20, &name)?;
             read_kml(&s)?
         }
@@ -142,15 +127,10 @@ pub fn read_vector(path: &Path) -> Result<VectorLayer, String> {
     Ok(layer)
 }
 
-// ------------------------------------------------------------------ OSM
-
-/// OSM data as features: closed ways and multipolygons as areas, other
-/// ways as lines, tagged nodes as points; tags as properties.
 pub fn from_osm(ds: &DataSet) -> VectorLayer {
     let props = |p: Prim| ds.tag_vec(p);
     let ring = |nodes: &[mapache_core::NodeIdx]| nodes.iter().map(|&n| ds.coord(n)).collect::<Vec<_>>();
     let mut features = Vec::new();
-    // Untagged ways that are only parts of a multipolygon: drawn with it.
     let mut in_area = std::collections::HashSet::new();
     for r in ds.relation_indices().filter(|&r| ds.is_live(Prim::Relation(r)) && mapache_core::multipolygon::is_multipolygon(ds, r)) {
         let polygons = mapache_core::multipolygon::placed_polygons(ds, r);
@@ -172,7 +152,6 @@ pub fn from_osm(ds: &DataSet) -> VectorLayer {
         if way.nodes.len() < 2 {
             continue;
         }
-        // Nodes not downloaded have no place: the stretches between them.
         if !way.nodes.iter().all(|&n| ds.is_placed(n)) {
             let parts: Vec<Geometry> = way.nodes.split(|&n| !ds.is_placed(n)).filter(|s| s.len() >= 2).map(|s| Geometry::Line(ring(s))).collect();
             if !parts.is_empty() {
@@ -181,8 +160,6 @@ pub fn from_osm(ds: &DataSet) -> VectorLayer {
             continue;
         }
         let pts = ring(&way.nodes);
-        // Closed by the same node, or (as the Tasking Manager writes a
-        // task's boundary) by another node at the same place.
         let closed = mapache_core::is_ring(&pts);
         let g = if closed { Geometry::Polygon(vec![pts]) } else { Geometry::Line(pts) };
         features.push(Feature { parts: vec![g], properties: props(Prim::Way(w)) });
@@ -192,8 +169,6 @@ pub fn from_osm(ds: &DataSet) -> VectorLayer {
     }
     VectorLayer { features, warnings: Vec::new() }
 }
-
-// ------------------------------------------------------------------ GeoJSON
 
 fn ll_json(v: &Value, crs: &Crs) -> Option<LatLon> {
     let a = v.as_array()?;
@@ -239,7 +214,6 @@ fn props_json(p: &Value) -> Vec<(String, String)> {
 pub fn read_geojson(s: &str) -> Result<VectorLayer, String> {
     let v: Value = serde_json::from_str(s).map_err(|e| format!("GeoJSON: {e}"))?;
     let mut layer = VectorLayer::default();
-    // RFC 7946 is WGS84; old files may declare Web Mercator.
     let crs_name = v["crs"]["properties"]["name"].as_str().unwrap_or("");
     let crs = if crs_name.contains("3857") || crs_name.contains("900913") {
         Crs::WebMercator
@@ -264,8 +238,6 @@ pub fn read_geojson(s: &str) -> Result<VectorLayer, String> {
     Ok(layer)
 }
 
-// --------------------------------------------------------------------- KML
-
 fn kml_coords(text: &str) -> Vec<LatLon> {
     text.split_whitespace()
         .filter_map(|t| {
@@ -277,14 +249,11 @@ fn kml_coords(text: &str) -> Vec<LatLon> {
         .collect()
 }
 
-/// GPS traces: each track segment and route becomes a line, waypoints
-/// points; names, times and elevations are kept as properties.
 pub fn read_gpx(s: &str) -> Result<VectorLayer, String> {
     let mut r = Reader::from_str(s);
     let mut layer = VectorLayer::default();
     let mut stack: Vec<String> = Vec::new();
     let mut text = String::new();
-    // Current track/route/waypoint and its points.
     let mut props: Vec<(String, String)> = Vec::new();
     let mut seg: Vec<LatLon> = Vec::new();
     let mut parts: Vec<Geometry> = Vec::new();
@@ -326,7 +295,6 @@ pub fn read_gpx(s: &str) -> Result<VectorLayer, String> {
                 "wpt" => {
                     props.clear();
                     point = latlon(&e);
-                    // Self-closing (`<wpt lat=… lon=…/>`): no end comes.
                     if empty {
                         if let Some(p) = point.take() {
                             layer.features.push(Feature { parts: vec![Geometry::Point(p)], properties: Vec::new() });
@@ -414,7 +382,6 @@ pub fn read_kml(s: &str) -> Result<VectorLayer, String> {
             }
             Event::Text(t) => text.push_str(&t),
             Event::CData(t) => text.push_str(&t),
-            // `&amp;`, `&#233;`… arrive as separate events.
             Event::GeneralRef(e) => text.push_str(&crate::osm_xml::general_ref(&e)),
             Event::End(_) => {
                 let name = stack.pop().unwrap_or_default();
@@ -428,7 +395,6 @@ pub fn read_kml(s: &str) -> Result<VectorLayer, String> {
                                 Some("Point") => f.parts.extend(pts.first().copied().map(Geometry::Point)),
                                 Some("LineString") => f.parts.push(Geometry::Line(pts)),
                                 Some("LinearRing") => {
-                                    // outerBoundaryIs comes first in KML.
                                     if stack.iter().any(|n| n == "outerBoundaryIs") {
                                         rings.insert(0, pts);
                                     } else {
@@ -459,8 +425,6 @@ pub fn read_kml(s: &str) -> Result<VectorLayer, String> {
     }
     Ok(layer)
 }
-
-// --------------------------------------------------------------- Shapefile
 
 fn field_text(v: &shapefile::dbase::FieldValue) -> Option<String> {
     use shapefile::dbase::FieldValue::*;
@@ -498,7 +462,6 @@ pub fn read_shapefile(path: &Path) -> Result<VectorLayer, String> {
     }
     macro_rules! polygon {
         ($poly:expr, $parts:expr) => {{
-            // Shapefile polygons list outer rings followed by their holes.
             let mut current: Vec<Vec<LatLon>> = Vec::new();
             for ring in $poly.rings() {
                 match ring {
@@ -555,7 +518,6 @@ mod tests {
         assert!(!f.contains(LatLon::from_degrees(20.0, 20.0)));
     }
 
-    /// A task's boundary as the Tasking Manager sends it.
     pub(crate) const TM_TASK: &str = r#"<?xml version='1.0' encoding='utf8'?>
 <osm version="0.6" upload="never" creator="HOT Tasking Manager"><way id="-1" action="modify" visible="true"><nd ref="-1" /><nd ref="-2" /><nd ref="-3" /><nd ref="-4" /><nd ref="-5" /></way><node action="modify" visible="true" id="-1" lon="40.418701" lat="-10.800933" /><node action="modify" visible="true" id="-2" lon="40.424194" lat="-10.800933" /><node action="modify" visible="true" id="-3" lon="40.424194" lat="-10.795537" /><node action="modify" visible="true" id="-4" lon="40.418701" lat="-10.795537" /><node action="modify" visible="true" id="-5" lon="40.418701" lat="-10.800933" /></osm>"#;
 
@@ -569,7 +531,6 @@ mod tests {
         assert_eq!(rings.len(), 1);
         assert!(mapache_core::geo::ring_contains(rings[0], LatLon::from_degrees(-10.798, 40.421)));
         assert!(!mapache_core::geo::ring_contains(rings[0], LatLon::from_degrees(-10.79, 40.421)));
-        // Saved again, it stays never to upload.
         let mut out = Vec::new();
         crate::osm_xml::write(&ds, &mut out).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("upload='never'"));
@@ -577,9 +538,6 @@ mod tests {
 
     #[test]
     fn multipolygons_and_boundaries_hold_each_hole_once() {
-        // Nested outers (0–10, 2–8) and a hole (4–6) inside both: the hole
-        // is the smaller one's. A way with a node not downloaded keeps the
-        // stretch that is.
         let xml = r#"<osm version="0.6"><node id="1" version="1" lat="0" lon="0"/><node id="2" version="1" lat="0" lon="10"/><node id="3" version="1" lat="10" lon="10"/><node id="4" version="1" lat="10" lon="0"/><node id="5" version="1" lat="2" lon="2"/><node id="6" version="1" lat="2" lon="8"/><node id="7" version="1" lat="8" lon="8"/><node id="8" version="1" lat="8" lon="2"/><node id="9" version="1" lat="4" lon="4"/><node id="10" version="1" lat="4" lon="6"/><node id="11" version="1" lat="6" lon="6"/><node id="12" version="1" lat="6" lon="4"/><way id="1" version="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/></way><way id="2" version="1"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/></way><way id="3" version="1"><nd ref="9"/><nd ref="10"/><nd ref="11"/><nd ref="12"/><nd ref="9"/></way><way id="4" version="1"><nd ref="1"/><nd ref="2"/><nd ref="99"/></way><relation id="1" version="1"><member type="way" ref="1" role="outer"/><member type="way" ref="2" role="outer"/><member type="way" ref="3" role="inner"/><tag k="type" v="boundary"/><tag k="boundary" v="administrative"/></relation></osm>"#;
         let (ds, _) = crate::osm_xml::read(xml.as_bytes()).unwrap();
         let v = from_osm(&ds);
@@ -653,7 +611,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mapache-shp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shp = dir.join("zona.shp");
-        // A square in UTM 14N around the Zócalo (reference values from PROJ).
         let (e, n) = (486_017.3309, 2_148_700.2198);
         let ring = vec![
             shapefile::Point::new(e, n),

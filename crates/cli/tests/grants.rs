@@ -1,6 +1,3 @@
-//! `mapache-cli serve --allow`: another program (an agent) gets only the
-//! access listed, and never uploads (ADR 0014).
-
 mod common;
 
 use serde_json::{json, Value};
@@ -34,18 +31,15 @@ fn only_what_is_granted() {
     assert!(a[4]["error"].as_str().unwrap().contains("only the user uploads"));
     assert!(a[5]["error"].as_str().unwrap().contains("needs files"), "a batch's calls count");
     assert!(!saved.exists());
-    // Every module's actions say their access in words grants know.
     for s in a[6]["ok"].as_array().unwrap() {
         for x in s["access"].as_array().into_iter().flatten() {
             assert!(matches!(x.as_str(), Some("files" | "network" | "upload")), "{}: {x}", s["id"]);
         }
     }
-    // Files granted: open and save work; uploading still doesn't.
     let (_, b) = serve(&dir, &["--allow", "files"], &lines[..5]);
     assert!(b[0].get("error").is_none() && b[3].get("error").is_none(), "{b:?}");
     assert!(saved.exists());
     assert!(b[4]["error"].as_str().unwrap().contains("only the user uploads"));
-    // Upload can't be listed.
     let (ok, _) = serve(&dir, &["--allow", "files,upload"], &[]);
     assert!(!ok);
 }
@@ -59,7 +53,6 @@ fn some_access_only_with_a_param() {
     std::fs::write(&file, "<osm version='0.6'><node id='1' version='1' lat='0' lon='0'><tag k='natural' v='tree'/></node></osm>").unwrap();
     let lines = [
         json!({ "action": "file.open", "params": { "path": file } }),
-        // Files granted: a flat export goes; one on downloaded elevation needs the network.
         json!({ "action": "view3d.export", "params": { "path": dir.join("a.obj"), "reach": 100 } }),
         json!({ "action": "view3d.export", "params": { "path": dir.join("b.obj"), "reach": 100, "terrain": "tiles" } }),
         json!({ "action": "view3d.export", "params": { "path": dir.join("c.obj"), "reach": 100, "terrain": false } }),

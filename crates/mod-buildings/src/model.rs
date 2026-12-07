@@ -1,62 +1,36 @@
-//! Triangles face outwards (counter-clockwise seen from outside), so the
-//! back of a solid can be left out when drawing.
-//!
-//! Buildings as 3D solids (Simple 3D Buildings): each outline extruded
-//! from where it starts (min_height, building:min_level) to its eaves,
-//! and its roof by roof:shape, as triangles in meters around a center
-//! (x east, y north, z up). A building with parts is drawn by its parts.
-//!
-//! Roofs: the outline's smallest enclosing rectangle gives the ridge's
-//! direction (along its long side). Gabled, hipped, pyramidal, skillion,
-//! gambrel and round roofs are heights over the outline made of planes;
-//! the outline is cut by each plane's region and every piece is a flat
-//! facet. Domes are rings shrinking to a top. Walls rise to the roof's
-//! edge (gable ends included).
-
 use mapache_core::geodesy::Flat;
 use mapache_core::{DataSet, LatLon, NodeIdx, Prim, RelIdx, WayIdx};
 
 use crate::{height_of, kind, meters, whole, Kind, LEVEL_HEIGHT};
 
-/// A triangle of a building, in meters around the scene's center.
 #[derive(Clone, Debug)]
 pub struct Tri {
     pub p: [[f32; 3]; 3],
     pub color: [u8; 3],
     pub prim: Prim,
     pub roof: bool,
-    /// Below ground (shown when asked).
     pub under: bool,
 }
 
-/// A line along a solid's edge, in the same meters as the triangles.
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub a: [f32; 3],
     pub b: [f32; 3],
     pub prim: Prim,
-    /// A floor's line along a wall (drawn faint), not an edge.
     pub floor: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub tris: Vec<Tri>,
-    /// The solids' edges: outline at the foot and the eaves, corners,
-    /// roof ridges and hips (to tell buildings and faces apart).
     pub edges: Vec<Edge>,
-    /// Buildings (and parts) drawn.
     pub solids: usize,
-    /// The tallest top, in meters.
     pub top: f32,
-    /// How far from the center the buildings reach, in meters.
     pub extent: f32,
 }
 
-/// At most this many solids in a scene (the nearest).
 pub const MAX_SOLIDS: usize = 1500;
 
-/// The scene as the 3D view's buildings layer.
 pub fn mesh(s: Scene) -> mapache_editor::module::Mesh3d {
     use mapache_editor::module::{Edge3d, Face3d, Mesh3d, Tri3d};
     Mesh3d {
@@ -74,7 +48,6 @@ pub fn mesh(s: Scene) -> mapache_editor::module::Mesh3d {
     }
 }
 
-/// What a solid is made of, from its tags.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Shape {
     pub base: f64,
@@ -83,18 +56,10 @@ pub struct Shape {
     pub roof: String,
     pub wall: [u8; 3],
     pub roof_color: [u8; 3],
-    /// A roof alone (building:part=roof: a canopy, a dome over a hall):
-    /// no walls.
     pub roof_only: bool,
-    /// The roof's height wasn't given (it is a guess).
     pub roof_default: bool,
-    /// roof:direction: where the roof's main slope faces, degrees
-    /// clockwise from north (the ridge runs across it).
     pub direction: Option<f64>,
-    /// roof:orientation=across: the ridge across the long side.
     pub across: bool,
-    /// Levels between where it starts and its eaves, when tagged (a
-    /// line along the walls at each floor).
     pub levels: Option<u32>,
 }
 
@@ -102,7 +67,6 @@ const WALL: [u8; 3] = [0xd8, 0xd1, 0xc4];
 const FLAT_ROOF: [u8; 3] = [0x9c, 0x9a, 0x96];
 const SLOPED_ROOF: [u8; 3] = [0xa5, 0x4e, 0x3c];
 
-/// A colour value: a CSS name or #rrggbb / #rgb.
 pub fn colour(v: &str) -> Option<[u8; 3]> {
     let v = v.trim().to_lowercase();
     if v.starts_with('#') {
@@ -112,9 +76,6 @@ pub fn colour(v: &str) -> Option<[u8; 3]> {
     COLOURS.iter().find(|c| c.0 == v).map(|c| c.1)
 }
 
-/// Colour names (as Key:colour takes them: CSS names, lower case, no
-/// separators) and how they are drawn: the common ones a little muted,
-/// as buildings look.
 pub const COLOURS: &[(&str, [u8; 3])] = &[
     ("white", [0xf2, 0xf2, 0xf0]),
     ("beige", [0xe3, 0xd5, 0xb0]),
@@ -166,7 +127,6 @@ pub const COLOURS: &[(&str, [u8; 3])] = &[
     ("ochre", [0xc8, 0x8c, 0x30]),
 ];
 
-/// The colour a material looks when no colour is given.
 pub fn material_colour(m: &str) -> Option<[u8; 3]> {
     Some(match m.trim() {
         "brick" | "clay" => [0xa8, 0x58, 0x40],
@@ -193,16 +153,11 @@ pub fn material_colour(m: &str) -> Option<[u8; 3]> {
     })
 }
 
-/// Heights and colours of a building or part from its tags. Unknown
-/// heights: from the levels (3 m each); a roof's from roof:height, else
-/// roof:angle over its width, else its levels, else a guess by its shape.
 pub fn shape_of(ds: &DataSet, p: Prim) -> Shape {
     let tag = |k: &str| ds.tag(p, k);
-    // Misspelt shapes as what they mean; several (or unknown) flat.
     let roof = tag("roof:shape").and_then(crate::roof_shape).filter(|s| *s != "many").unwrap_or("flat").to_string();
     let direction = tag("roof:direction").and_then(crate::direction);
     let across = tag("roof:orientation").is_some_and(|v| v.trim() == "across");
-    // Meters up to 1 km (a typo of 1e300 stays a building).
     let meters = |v: &str| meters(v).map(|m| m.min(1000.0));
     let base = mapache_core::building::base(ds, p);
     let size = (roof != "flat").then(|| roof_size(ds, p, &roof, direction, across)).flatten();
@@ -210,7 +165,6 @@ pub fn shape_of(ds: &DataSet, p: Prim) -> Shape {
         .and_then(meters)
         .or_else(|| tag("roof:angle").and_then(crate::angle).zip(size.and_then(|s| s.1)).map(|(deg, run)| deg.min(80.0).to_radians().tan() * run))
         .or_else(|| tag("roof:levels").and_then(whole).map(|l| l as f64 * LEVEL_HEIGHT));
-    // A guess by the shape: domes half a sphere, onions and cones taller.
     let guess = match (roof.as_str(), size) {
         ("dome", Some((b, _))) => b,
         ("onion", Some((b, _))) => 2.2 * b,
@@ -228,16 +182,12 @@ pub fn shape_of(ds: &DataSet, p: Prim) -> Shape {
         let roof_color = roof_color(&roof);
         Shape { base, eaves, top, roof, wall, roof_color, roof_only, roof_default, direction, across, levels: floors }
     };
-    // Without a height or levels nothing says how tall it is: drawn flat
-    // on the ground (and its roof only if the roof's size is given).
     if height.is_none() && levels.is_none() && tag("building:part") != Some("roof") {
         let roof_h = if roof == "flat" { 0.0 } else { roof_given.unwrap_or(0.0) };
         let roof = if roof_h > 0.0 { roof } else { "flat".into() };
         return done(base, base, base + roof_h, roof, false, false);
     }
     if tag("building:part") == Some("roof") {
-        // Just the roof, from where it starts (or the ground, until the
-        // scene finds what it sits on).
         let h = roof_given.unwrap_or(guess);
         let top = height.unwrap_or(base + h).max(base + 0.5);
         return done(base, base, top, roof, true, roof_given.is_none() && height.is_none());
@@ -245,16 +195,10 @@ pub fn shape_of(ds: &DataSet, p: Prim) -> Shape {
     let wanted = if roof == "flat" { 0.0 } else { roof_given.unwrap_or(guess) };
     let top = height.unwrap_or_else(|| levels.unwrap_or(1) as f64 * LEVEL_HEIGHT + wanted);
     let top = top.max(base + 0.5);
-    // A roof of a given size may take the whole height (an A-frame); a
-    // guess leaves walls under it.
-    // A guessed roof under a given height leaves walls below it; on top
-    // of the levels it is all roof.
     let roof_h = if roof_given.is_some() || height.is_none() { wanted.min(top - base) } else { wanted.min((top - base) * 0.6) };
     done(base, top - roof_h, top, roof, false, roof_given.is_none())
 }
 
-/// Over its outline: half its width across the ridge, and how far a roof
-/// slope runs (for roof:angle), if the shape has slopes.
 fn roof_size(ds: &DataSet, p: Prim, roof: &str, direction: Option<f64>, across: bool) -> Option<(f64, Option<f64>)> {
     let (nodes, inner): (Vec<NodeIdx>, Vec<Vec<NodeIdx>>) = match p {
         Prim::Way(w) => (ds.way(w).nodes.clone(), vec![]),
@@ -275,12 +219,10 @@ fn roof_size(ds: &DataSet, p: Prim, roof: &str, direction: Option<f64>, across: 
     let (c, u, a, b) = axes(&ring, direction, across);
     let f = Frame { c, u };
     let to_frame = |r: &Vec<V2>| -> Vec<V2> { r.iter().map(|&p| f.to(p)).collect() };
-    // The courtyards too: a hipped roof's slopes meet sooner.
     let framed: Vec<Vec<V2>> = std::iter::once(&ring).chain(holes.iter()).map(to_frame).collect();
     Some((half, slope_run(roof, &framed, a, b)))
 }
 
-/// How far a roof's main slope runs, outline to ridge (in the frame).
 fn slope_run(roof: &str, rings: &[Vec<V2>], a: f64, b: f64) -> Option<f64> {
     Some(match roof {
         "skillion" => 2.0 * b,
@@ -292,18 +234,14 @@ fn slope_run(roof: &str, rings: &[Vec<V2>], a: f64, b: f64) -> Option<f64> {
     })
 }
 
-/// Where a saltbox's ridge is, across the width from the middle (a
-/// fraction of half the width): one long slope, one short.
 const SALTBOX_RIDGE: f64 = 0.4;
 
-/// A sawtooth roof's teeth: about 7 m each.
 fn teeth(b: f64) -> usize {
     ((2.0 * b / 7.0).round() as usize).clamp(2, 30)
 }
 
 const GLASS: [u8; 3] = [0x9c, 0xc4, 0xd8];
 
-/// The building a part is in (a part drawn as a way).
 pub fn host(ds: &DataSet, p: Prim) -> Option<Prim> {
     match p {
         Prim::Way(w) if kind(ds, p) == Some(Kind::Part) => crate::building_of(ds, w),
@@ -311,14 +249,10 @@ pub fn host(ds: &DataSet, p: Prim) -> Option<Prim> {
     }
 }
 
-/// Where it is drawn: its shape, a roof alone that doesn't say where it
-/// starts lifted onto the building it is part of.
 pub fn placed(ds: &DataSet, p: Prim) -> Shape {
     let mut shape = shape_of(ds, p);
     if shape.roof_only && ds.tag(p, "min_height").is_none() && ds.tag(p, "building:min_level").is_none() {
         if let Some(b) = host(ds, p) {
-            // On what stands under it: the tallest of the building's parts
-            // there (the building is drawn by them), else the building.
             let mid = match p {
                 Prim::Way(w) => ds.mean_of(ds.way(w).ring()),
                 _ => None,
@@ -336,7 +270,6 @@ pub fn placed(ds: &DataSet, p: Prim) -> Shape {
             let lift = on_parts.unwrap_or(under.eaves.max(under.base)) - shape.base;
             shape.base += lift;
             shape.eaves += lift;
-            // A height given counts from the ground (where the roof's top is).
             shape.top = match ds.tag(p, "height").and_then(meters) {
                 Some(h) => h.max(shape.base + 0.5),
                 None => shape.top + lift,
@@ -346,28 +279,20 @@ pub fn placed(ds: &DataSet, p: Prim) -> Shape {
     shape
 }
 
-/// Meters east and north of the frame's origin: for the 3D view the
-/// same frame as every other layer's (`Area3d::frame`).
 fn local(f: &Flat, p: LatLon) -> [f64; 2] {
     f.to_xy(p)
 }
 
-/// The buildings within `radius` meters of `center`, at most `max`
-/// (nearest first).
 pub fn scene(ds: &DataSet, center: LatLon, radius: f64, max: usize) -> Scene {
     scene_with(ds, center, radius, max, false)
 }
 
-/// The buildings around a place copied into a data set of their own
-/// (with their relations and members): the scene can then be built away
-/// from the editor's data (on another thread). Its objects keep their ids.
 pub struct Snapshot(pub mapache_core::excerpt::Excerpt);
 
 pub fn snapshot(ds: &DataSet, center: LatLon, radius: f64) -> Snapshot {
     snapshot_in(ds, &Flat::bbox_around(center, radius * 1.3))
 }
 
-/// The buildings in a box copied (with their relations and members).
 pub fn snapshot_in(ds: &DataSet, bb: &mapache_core::BBox) -> Snapshot {
     let bb = *bb;
     Snapshot(mapache_core::excerpt::Excerpt::new(ds, &bb, |ds, p| match p {
@@ -378,9 +303,6 @@ pub fn snapshot_in(ds: &DataSet, bb: &mapache_core::BBox) -> Snapshot {
 }
 
 impl Snapshot {
-    /// The scene as the 3D view's buildings layer, its objects the
-    /// editor's; a solid without a tagged height (nor levels) is marked
-    /// as guessed.
     pub fn mesh(&self, area: &mapache_editor::module::Area3d, max: usize) -> mapache_editor::module::Mesh3d {
         let s = scene_where(&self.0.ds, area.origin, &area.bbox(0.0), &|m| area.holds(m), max, area.below, area.far);
         let mut solids: Vec<Prim> = s.tris.iter().map(|t| t.prim).collect();
@@ -388,7 +310,6 @@ impl Snapshot {
         solids.dedup();
         let guessed: rustc_hash::FxHashSet<Prim> = solids.into_iter().filter(|&p| crate::height_of(&self.0.ds, p).is_none()).collect();
         let mut m = mesh(s);
-        // A building's parts sit on uneven ground together.
         let ds = &self.0.ds;
         let buildings = ds.way_indices().map(Prim::Way).chain(ds.relation_indices().map(Prim::Relation)).filter(|&p| ds.is_live(p) && kind(ds, p) == Some(Kind::Building));
         let f = Flat::new(area.origin);
@@ -411,7 +332,6 @@ impl Snapshot {
         m
     }
 
-    /// The scene from the copy, its objects the editor's.
     pub fn scene(&self, center: LatLon, radius: f64, max: usize, below: bool) -> Scene {
         let mut s = scene_with(&self.0.ds, center, radius, max, below);
         s.tris.iter_mut().for_each(|t| t.prim = self.0.original(t.prim));
@@ -420,8 +340,6 @@ impl Snapshot {
     }
 }
 
-/// How deep below ground a building or part goes (its levels below
-/// ground, 3 m each; a part underground: its levels or height), if it does.
 pub fn depth(ds: &DataSet, p: Prim) -> Option<f64> {
     let under = ds.tag(p, "building:levels:underground").and_then(whole).filter(|&l| l > 0).map(|l| l as f64 * LEVEL_HEIGHT);
     if crate::underground(ds, p) {
@@ -431,18 +349,12 @@ pub fn depth(ds: &DataSet, p: Prim) -> Option<f64> {
     under
 }
 
-/// The scene; `below`: with what is below ground too (levels below
-/// ground, parts underground), as boxes under the ground.
 pub fn scene_with(ds: &DataSet, center: LatLon, radius: f64, max: usize, below: bool) -> Scene {
     let reach = radius * 1.2;
     let bb = Flat::bbox_around(center, radius);
     scene_where(ds, center, &bb, &|m| m[0].hypot(m[1]) <= reach, max, below, false)
 }
 
-/// The scene, in metres around `center`, of the buildings in `bb` whose
-/// first point `keep` wants (in those metres), at most `max` (nearest to
-/// `center` first); `flat_roofs`: every roof flat at the top (far away,
-/// where shapes don't show).
 #[allow(clippy::too_many_arguments)]
 pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: &dyn Fn(V2) -> bool, max: usize, below: bool, flat_roofs: bool) -> Scene {
     let bb = *bb;
@@ -457,7 +369,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
             keep(m).then_some((m[0].hypot(m[1]), w))
         })
         .collect();
-    // Multipolygon buildings and parts: found through their member ways.
     let mut rels: Vec<RelIdx> = Vec::new();
     for w in ds.ways_in(&bb) {
         for &r in ds.relations_of(Prim::Way(w)) {
@@ -477,21 +388,15 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found.truncate(max);
-    // Each solid: what it is, its rings, its heights.
     type Rings = Vec<(Vec<NodeIdx>, Vec<Vec<NodeIdx>>)>;
     let mut solids: Vec<(Prim, Rings, Shape)> = Vec::new();
-    // What is below ground: drawn after, apart.
     let mut basements: Vec<(Prim, Rings, f64)> = Vec::new();
     for (_, p) in found {
-        // Outer rings, each with the holes inside it.
         let rings = mapache_core::multipolygon::area_polygons(ds, p);
         if rings.is_empty() {
             continue;
         }
         if below {
-            // A building whose parts say their own levels below ground:
-            // theirs (not the same ground twice). Parts underground (a car
-            // park) are spaces of their own.
             let by_parts = || kind(ds, p) == Some(Kind::Building) && crate::parts_of(ds, p).into_iter().any(|w| !crate::underground(ds, Prim::Way(w)) && ds.tag(Prim::Way(w), "building:levels:underground").is_some());
             if let Some(d) = depth(ds, p).filter(|_| !by_parts()) {
                 basements.push((p, rings.clone(), d));
@@ -500,8 +405,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
         if crate::underground(ds, p) {
             continue;
         }
-        // An outline with parts is drawn by its parts.
-        // (Roofs alone don't count: the building stands under them.)
         if kind(ds, p) == Some(Kind::Building) && rings.iter().any(|(o, _)| crate::has_parts(ds, o, p, true)) {
             continue;
         }
@@ -512,12 +415,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
         }
         solids.push((p, rings, shape));
     }
-    // Walls between buildings that share them: the part a neighbour
-    // stands against (from as low, up to its eaves) isn't drawn.
-    // Which side of an edge a solid is on: its rings run with the solid
-    // on their left (outlines counter-clockwise, courtyards clockwise);
-    // two solids against each other run a shared edge opposite ways, two
-    // on the same side (a tower in a block, along the same facade) alike.
     let left = |ring: &[NodeIdx], outer: bool| {
         let pts: Vec<V2> = ring.iter().map(|&n| local(&f, ds.coord(n))).collect();
         (signed_area(&pts) > 0.0) == outer
@@ -528,7 +425,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
             for (ring, outer) in std::iter::once((o, true)).chain(holes.iter().map(|h| (h, false))) {
                 let ccw = left(ring, outer);
                 for e in ring.windows(2) {
-                    // Along the solid's left, as the lower node to the higher?
                     let up = (e[0] < e[1]) == ccw;
                     by_edge.entry((e[0].min(e[1]), e[0].max(e[1]))).or_default().push((i, up));
                 }
@@ -537,8 +433,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
     }
     let mut s = Scene::default();
     for (i, (p, rings, shape)) in solids.iter().enumerate() {
-        // Its wall's top along a shared edge: the eaves, or up to the
-        // roof's top when the roof isn't flat.
         let covered = |e: &[NodeIdx]| -> Option<f64> {
             let list = by_edge.get(&(e[0].min(e[1]), e[0].max(e[1])))?;
             let mine = list.iter().find(|(j, _)| *j == i)?.1;
@@ -563,7 +457,6 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
         }
     }
     for (p, rings, d) in basements {
-        // Its top a little under the ground (`UNDER_GAP`).
         let shape = Shape { base: -d, eaves: -BASEMENT_GAP, top: -BASEMENT_GAP, roof: "flat".into(), wall: [0x9a, 0x94, 0x8a], roof_color: [0x9a, 0x94, 0x8a], ..Default::default() };
         let to_local = |ring: &[NodeIdx]| -> Vec<[f64; 2]> { ring[..ring.len().saturating_sub(1)].iter().map(|&n| local(&f, ds.coord(n))).collect() };
         let before = s.tris.len();
@@ -578,11 +471,7 @@ pub fn scene_where(ds: &DataSet, center: LatLon, bb: &mapache_core::BBox, keep: 
     s
 }
 
-/// How far under the ground what is below ground stops (see
-/// [`scene_where`]).
 const BASEMENT_GAP: f64 = mapache_core::building::UNDER_GAP;
-
-// ---- geometry
 
 type V2 = [f64; 2];
 
@@ -590,7 +479,6 @@ use mapache_core::plane::{cross, sub};
 
 use mapache_core::plane::{ring_contains as point_in, signed_area};
 
-/// Drop repeated and collinear points.
 fn clean(r: &[V2]) -> Vec<V2> {
     let mut out: Vec<V2> = Vec::new();
     for &p in r {
@@ -614,9 +502,6 @@ fn clean(r: &[V2]) -> Vec<V2> {
     out
 }
 
-/// Without the corners that are nearly straight (a node a few
-/// centimetres off its side: noise in the data): roofs over the outline
-/// stay simple.
 fn straighten(r: &[V2]) -> Vec<V2> {
     let mut out = r.to_vec();
     let mut i = 0;
@@ -636,9 +521,6 @@ fn straighten(r: &[V2]) -> Vec<V2> {
     out
 }
 
-/// Triangles of an outline and its holes (any winding), counter-clockwise:
-/// earcut, fast on big outlines and many courtyards; ear clipping of the
-/// bridged ring if earcut can't.
 pub fn triangulate_rings(rings: &[Vec<V2>]) -> Vec<[V2; 3]> {
     match mapache_core::plane::triangles(rings) {
         t if t.is_empty() && !rings.is_empty() => triangulate(&bridge(&rings[0], &rings[1..])),
@@ -646,7 +528,6 @@ pub fn triangulate_rings(rings: &[Vec<V2>]) -> Vec<[V2; 3]> {
     }
 }
 
-/// Ear clipping: triangles of a simple polygon (any winding).
 pub fn triangulate(r: &[V2]) -> Vec<[V2; 3]> {
     let mut pts = clean(r);
     if pts.len() < 3 {
@@ -678,7 +559,6 @@ pub fn triangulate(r: &[V2]) -> Vec<[V2; 3]> {
                 break;
             }
         }
-        // A degenerate outline: fan what is left.
         let i = cut.unwrap_or(1);
         out.push([pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]]);
         pts.remove(i);
@@ -689,28 +569,23 @@ pub fn triangulate(r: &[V2]) -> Vec<[V2; 3]> {
     out
 }
 
-/// A roof's frame: x along `u` (unit) from `c`, y a quarter turn left.
 struct Frame {
     c: V2,
     u: V2,
 }
 
 impl Frame {
-    /// A point in the frame.
     fn to(&self, p: V2) -> V2 {
         let (d, v) = (sub(p, self.c), [-self.u[1], self.u[0]]);
         [d[0] * self.u[0] + d[1] * self.u[1], d[0] * v[0] + d[1] * v[1]]
     }
 
-    /// A point of the frame back in the plane.
     fn from(&self, q: V2) -> V2 {
         let v = [-self.u[1], self.u[0]];
         [self.c[0] + q[0] * self.u[0] + q[1] * v[0], self.c[1] + q[0] * self.u[1] + q[1] * v[1]]
     }
 }
 
-/// The outline's extent along axis `u` (unit) and across it: the
-/// rectangle's center, `u`, half its length and half its width.
 fn extent(r: &[V2], u: V2) -> (V2, V2, f64, f64) {
     let f = Frame { c: [0.0, 0.0], u };
     let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
@@ -725,8 +600,6 @@ fn extent(r: &[V2], u: V2) -> (V2, V2, f64, f64) {
     (f.from([cx, cy]), u, (x1 - x0) / 2.0, (y1 - y0) / 2.0)
 }
 
-/// The smallest rectangle around the outline: its center, its long
-/// axis (unit) and half its length and width.
 pub(crate) fn frame(r: &[V2]) -> (V2, V2, f64, f64) {
     let mut best = ([0.0, 0.0], [1.0, 0.0], 0.0, 0.0, f64::MAX);
     for i in 0..r.len() {
@@ -738,21 +611,15 @@ pub(crate) fn frame(r: &[V2]) -> (V2, V2, f64, f64) {
         let (c, u, a, b) = extent(r, [e[0] / len, e[1] / len]);
         let area = a * b;
         if area < best.4 {
-            // The long side along the axis.
             best = if a >= b { (c, u, a, b, area) } else { (c, [-u[1], u[0]], b, a, area) };
         }
     }
     (best.0, best.1, best.2, best.3)
 }
 
-/// The roof's frame over an outline: the ridge along the long side, or
-/// across it (roof:orientation=across), or across where the roof faces
-/// (roof:direction, degrees clockwise from north; a single slope goes
-/// down that way).
 pub fn axes(r: &[V2], direction: Option<f64>, across: bool) -> (V2, V2, f64, f64) {
     if let Some(d) = direction {
         let (s, c) = d.to_radians().sin_cos();
-        // Facing f = (sin, cos): the frame's y (rising) points away.
         let v = [-s, -c];
         return extent(r, [v[1], -v[0]]);
     }
@@ -760,35 +627,21 @@ pub fn axes(r: &[V2], direction: Option<f64>, across: bool) -> (V2, V2, f64, f64
     if across { (c, [-u[1], u[0]], b, a) } else { (c, u, a, b) }
 }
 
-/// Keep the part of `poly` where n·p <= c.
 fn clip(poly: &[V2], n: V2, c: f64) -> Vec<V2> {
     mapache_core::plane::clip_half(poly, |p| n[0] * p[0] + n[1] * p[1] - c)
 }
 
-/// A roof facet: where it is (half-planes n·p <= c, in the frame's x
-/// along the ridge and y across) and its height there, h = h0 + hx·x + hy·y.
 struct Facet {
     region: Vec<(V2, f64)>,
     plane: [f64; 3],
 }
 
-/// How a roof is made.
 enum Roof {
-    /// Flat facets: each plane where it is; and upright triangles inside
-    /// the outline (x, y in the frame, z over the eaves), as the small
-    /// gables of a hipped-and-gabled roof.
     Facets(Vec<Facet>, Vec<[[f64; 3]; 3]>),
-    /// Faces from every side of the outline up to one top, rising as
-    /// t^k (k = 1 flat faces, more: curving in, gentle at the eaves).
     Apex(V2, f64),
-    /// Heights by the distance to the outline (a hipped roof over an
-    /// outline that isn't convex, or has courtyards): this profile.
     Field(Box<dyn Fn(f64) -> f64>),
 }
 
-/// The roof as the lowest of these planes (h = c0 + cx·x + cy·y): each
-/// plane's facet is where it is the lowest. That's what hipped, gabled,
-/// mansard… roofs are: equal slopes meeting at ridges and hips.
 fn lowest(planes: &[[f64; 3]]) -> Vec<Facet> {
     planes
         .iter()
@@ -799,12 +652,9 @@ fn lowest(planes: &[[f64; 3]]) -> Vec<Facet> {
                 .enumerate()
                 .filter(|&(j, _)| j != i)
                 .filter_map(|(j, q)| {
-                    // p lower than q there: (p − q)·(1, x, y) <= 0.
                     let n = [p[1] - q[1], p[2] - q[2]];
                     let c = q[0] - p[0];
                     if n[0].abs() + n[1].abs() < 1e-12 {
-                        // Parallel: always lower (no limit), always higher
-                        // (nowhere), or the same plane (the first one keeps it).
                         return if c > 1e-9 || (c.abs() <= 1e-9 && i < j) { None } else { Some(([0.0, 0.0], -1.0)) };
                     }
                     Some((n, c))
@@ -815,17 +665,12 @@ fn lowest(planes: &[[f64; 3]]) -> Vec<Facet> {
         .collect()
 }
 
-/// A plane rising from a side of the outline (p → q, counter-clockwise)
-/// inwards at `slope`, from height `from` at `inset` meters in.
 fn side_plane(p: V2, q: V2, slope: f64, inset: f64, from: f64) -> [f64; 3] {
     let len = (q[0] - p[0]).hypot(q[1] - p[1]).max(1e-9);
     let n = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len];
-    // height = from + slope · (n·(x − p) − inset)
     [from - slope * (n[0] * p[0] + n[1] * p[1] + inset), slope * n[0], slope * n[1]]
 }
 
-/// Whether every side of an outline (counter-clockwise) faces `p`: faces
-/// from each side up to it don't fold over each other.
 fn sees(r: &[V2], p: V2) -> bool {
     let n = r.len();
     (0..n).all(|i| cross(sub(r[(i + 1) % n], r[i]), sub(p, r[i])) > 1e-9)
@@ -836,7 +681,6 @@ fn convex(r: &[V2]) -> bool {
     (0..n).all(|i| cross(sub(r[(i + 1) % n], r[i]), sub(r[(i + 2) % n], r[(i + 1) % n])) >= -1e-9)
 }
 
-/// Distance from a point to the outline (all rings).
 fn to_outline(rings: &[Vec<V2>], p: V2) -> f64 {
     rings
         .iter()
@@ -845,10 +689,6 @@ fn to_outline(rings: &[Vec<V2>], p: V2) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-/// How far in from the outline a point is, as a hipped roof measures it:
-/// to the line of the side whose face it is on (each side's face lies
-/// between the bisectors at its two corners), and which side that is.
-/// Faces are then flat, valleys run from inner corners.
 fn skeleton(rings: &[Vec<V2>], p: V2) -> (f64, usize) {
     let mut best = (f64::MAX, usize::MAX);
     let mut k = 0;
@@ -863,7 +703,6 @@ fn skeleton(rings: &[Vec<V2>], p: V2) -> (f64, usize) {
             let (a, b) = (r[i], r[(i + 1) % n]);
             let nm = normal(i);
             let d = nm[0] * (p[0] - a[0]) + nm[1] * (p[1] - a[1]);
-            // Bisectors at its corners (inward normals added).
             let (np, nn) = (normal((i + n - 1) % n), normal((i + 1) % n));
             let ba = [np[0] + nm[0], np[1] + nm[1]];
             let bb = [nm[0] + nn[0], nm[1] + nn[1]];
@@ -878,8 +717,6 @@ fn skeleton(rings: &[Vec<V2>], p: V2) -> (f64, usize) {
     if best.1 == usize::MAX { (to_outline(rings, p), usize::MAX) } else { best }
 }
 
-/// The point deepest inside the outline (farthest from it), and how far:
-/// where a pyramid's top goes, how high a hipped roof's slopes meet.
 fn deepest(rings: &[Vec<V2>], a: f64, b: f64) -> (V2, f64) {
     let n = 24;
     let mut best = ([0.0, 0.0], 0.0);
@@ -888,7 +725,6 @@ fn deepest(rings: &[Vec<V2>], a: f64, b: f64) -> (V2, f64) {
             let p = [-a + 2.0 * a * i as f64 / n as f64, -b + 2.0 * b * j as f64 / n as f64];
             let inside = rings.iter().enumerate().all(|(k, r)| point_in(r, p) == (k == 0));
             if inside {
-                // Among equals (a ridge's length), the one nearest the middle.
                 let d = to_outline(rings, p);
                 let mid = |q: V2| q[0].hypot(q[1]);
                 if d > best.1 + 1e-6 || ((d - best.1).abs() <= 1e-6 && mid(p) < mid(best.0)) {
@@ -900,17 +736,11 @@ fn deepest(rings: &[Vec<V2>], a: f64, b: f64) -> (V2, f64) {
     best
 }
 
-/// An onion dome's profile: (ring's size, height) from the eaves up,
-/// bulging out before it narrows to a point.
 const ONION: [(f64, f64); 10] = [(1.0, 0.0), (1.12, 0.1), (1.2, 0.22), (1.16, 0.34), (1.0, 0.46), (0.72, 0.58), (0.45, 0.7), (0.22, 0.82), (0.08, 0.92), (0.0, 1.0)];
 
-/// The roof of `shape`, height `h`, over these rings (in the frame: x
-/// along the ridge, half length `a`, half width `b`; y rises towards +b
-/// for a single slope).
 fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
     let facets = |fs: Vec<Facet>| Roof::Facets(fs, Vec::new());
     let one = |plane| facets(vec![Facet { region: vec![], plane }]);
-    // Strips across the width with these (y, height) breaks, y from -b to b.
     let strips = |profile: &[(f64, f64)]| -> Roof {
         facets(
             profile
@@ -926,30 +756,23 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
     };
     let outer = &rings[0];
     let plain = rings.len() == 1 && convex(outer);
-    // The sides' slopes meet this far in (only for roofs sloping from
-    // every side: it takes a while).
     let every_side = matches!(shape, "hipped" | "mansard" | "pyramidal" | "cone" | "concave" | "dome" | "onion");
     let (top_at, reach) = if every_side { deepest(rings, a, b) } else { ([0.0, 0.0], b) };
     let reach = reach.max(0.1);
-    // Mansard: steep up to `c` within `w` of the outline, then gentle.
     let (c, w) = (h * 0.7, reach * 0.25);
     let s = h / b;
     match shape {
         "skillion" => one([h / 2.0, 0.0, h / (2.0 * b)]),
         "gabled" => facets(lowest(&[[h, 0.0, -s], [h, 0.0, s]])),
-        // The ridge off the middle: a long slope and a short one.
         "saltbox" | "gabled_height_moved" => {
             let r = b * SALTBOX_RIDGE;
             facets(lowest(&[[h * b / (r + b), 0.0, h / (r + b)], [h * b / (b - r), 0.0, -h / (b - r)]]))
         }
         "gambrel" => {
-            // Steep up to 65% within the outer 40%, then gentle to the ridge.
             let (c, s1, s2) = (h * 0.65, h * 0.65 / (0.4 * b), h * 0.35 / (0.6 * b));
             facets(lowest(&[[s1 * b, 0.0, -s1], [s1 * b, 0.0, s1], [c + s2 * 0.6 * b, 0.0, -s2], [c + s2 * 0.6 * b, 0.0, s2]]))
         }
         "half-hipped" | "side_half-hipped" => {
-            // Gable ends up to 55%, then a small hip back to the ridge
-            // (at one end only for side_half-hipped).
             let c = h * 0.55;
             let run = (0.5 * b).min(0.4 * a).max(0.1);
             let t = (h - c) / run;
@@ -959,34 +782,26 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
             }
             facets(lowest(&planes))
         }
-        // Gabled at one end, hipped at the other.
         "side_hipped" => facets(lowest(&[[h, 0.0, -s], [h, 0.0, s], [s * a, -s, 0.0]])),
-        // Hipped up to half its height, then a small gable on top at each
-        // end (upright, set back from the end).
         "hipped-and-gabled" => {
             let c = (0.5 * h).min(0.8 * s * a);
             let x0 = a - c / s;
             let yc = (h - c) / s;
             let mut fs = Vec::new();
-            // The long slopes between the gables.
             for sy in [1.0, -1.0] {
                 fs.push(Facet { region: vec![([0.0, -sy], 0.0), ([1.0, 0.0], x0), ([-1.0, 0.0], x0)], plane: [h, 0.0, -s * sy] });
             }
             let mut gables = Vec::new();
             for sx in [1.0f64, -1.0] {
-                // Beyond the gable (sx·x ≥ x0): the long slopes where they
-                // are below the hip, the hip where it is below them.
                 for sy in [1.0, -1.0] {
                     fs.push(Facet { region: vec![([0.0, -sy], 0.0), ([-sx, 0.0], -x0), ([s * sx, -s * sy], s * a - h)], plane: [h, 0.0, -s * sy] });
                 }
                 fs.push(Facet { region: vec![([-sx, 0.0], -x0), ([-s * sx, s], h - s * a), ([-s * sx, -s], h - s * a)], plane: [s * a, -s * sx, 0.0] });
                 let (p, q, top) = ([sx * x0, -yc, c], [sx * x0, yc, c], [sx * x0, 0.0, h]);
-                // Facing out of the end.
                 gables.push(if sx > 0.0 { [p, q, top] } else { [q, p, top] });
             }
             Roof::Facets(fs, gables)
         }
-        // Two gabled roofs crossing: ridges both ways, valleys between.
         "crosspitched" => {
             let (sy, sx) = (h / b, h / a.max(0.1));
             let mut fs = Vec::new();
@@ -1003,7 +818,6 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
             }
             facets(fs)
         }
-        // Teeth across the width: each rising gently, then straight down.
         "sawtooth" => {
             let n = teeth(b);
             let step = 2.0 * b / n as f64;
@@ -1016,9 +830,7 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
             profile.push((b, h));
             strips(&profile)
         }
-        // A V: low in the middle, up at both sides.
         "butterfly" => strips(&[(-b, h), (0.0, 0.0), (b, h)]),
-        // Gabled, its slopes flaring out gently at the eaves.
         "bellcast_gable" => {
             let n = 6;
             let up = |t: f64| h * (0.3 * t + 0.7 * t * t);
@@ -1040,9 +852,6 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
                 .collect();
             strips(&profile)
         }
-        // Every side sloping alike: exact over a convex outline (a plane
-        // per side); by the distance to the outline over others.
-        // Round (many sides): a cone is what it looks like.
         "hipped" if plain && outer.len() > 32 => Roof::Apex(top_at, 1.0),
         "mansard" if plain && outer.len() > 32 => Roof::Field(Box::new(move |d| if d < w { c * d / w } else { (c + (h - c) * (d - w) / (reach - w).max(0.1)).min(h) })),
         "hipped" if plain => facets(lowest(&(0..outer.len()).map(|i| side_plane(outer[i], outer[(i + 1) % outer.len()], h / reach, 0.0, 0.0)).collect::<Vec<_>>())),
@@ -1057,10 +866,7 @@ fn roof(shape: &str, rings: &[Vec<V2>], a: f64, b: f64, h: f64) -> Roof {
         "pyramidal" | "cone" if rings.len() == 1 && sees(outer, top_at) => Roof::Apex(top_at, 1.0),
         "concave" if rings.len() == 1 && sees(outer, top_at) => Roof::Apex(top_at, 1.8),
         "pyramidal" | "cone" => Roof::Field(Box::new(move |d| h * (d / reach).min(1.0))),
-        // Sides curving up steeper towards the top.
         "concave" => Roof::Field(Box::new(move |d| h * (d / reach).min(1.0).powf(1.8))),
-        // A dome over an outline its rings can't follow (a U, courtyards):
-        // rounded by the distance in.
         "dome" | "onion" => Roof::Field(Box::new(move |d| h * (1.0 - (1.0 - (d / reach).min(1.0)).powi(2)).sqrt())),
         _ => one([0.0, 0.0, 0.0]),
     }
@@ -1085,22 +891,15 @@ fn on_outline(rings: &[Vec<V2>], p: V2, q: V2) -> bool {
     })
 }
 
-/// How high a neighbour covers the wall along pq, if it lies along one of
-/// these stretches.
 fn covered_to(segs: &[(V2, V2, f64)], p: V2, q: V2) -> Option<f64> {
     segs.iter().filter(|s| on_outline(&[vec![s.0, s.1]], p, q)).map(|s| s.2).reduce(f64::max)
 }
 
-// Whether segments ab and cd cross (touching at an end doesn't count).
 use mapache_core::plane::segments_cross as crosses;
 
-/// One ring out of an outline (counter-clockwise) and its holes
-/// (clockwise): each hole joined to the outline by a cut there and back,
-/// so it can be cut and triangulated like any outline.
 pub fn bridge(outer: &[V2], holes: &[Vec<V2>]) -> Vec<V2> {
     let mut poly = outer.to_vec();
     let mut holes: Vec<Vec<V2>> = holes.iter().filter(|h| h.len() >= 3).cloned().collect();
-    // Rightmost holes first, as usual for this.
     holes.sort_by(|a, b| {
         let mx = |h: &Vec<V2>| h.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
         mx(b).total_cmp(&mx(a))
@@ -1130,8 +929,6 @@ pub fn bridge(outer: &[V2], holes: &[Vec<V2>]) -> Vec<V2> {
     poly
 }
 
-/// Split a triangle where `busy` says (down to `min` meters), and anyway
-/// until no side is longer than `max`.
 fn split_where(t: [[f64; 3]; 3], busy: &dyn Fn(&[[f64; 3]; 3]) -> bool, max: f64, min: f64, depth: u8, out: &mut Vec<[[f64; 3]; 3]>) {
     let len = |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
     let sides = [len(t[0], t[1]), len(t[1], t[2]), len(t[2], t[0])];
@@ -1146,13 +943,6 @@ fn split_where(t: [[f64; 3]; 3], busy: &dyn Fn(&[[f64; 3]; 3]) -> bool, max: f64
     split_where([m, b, c], busy, max, min, depth - 1, out);
 }
 
-/// The triangles of one solid: an outline and the holes in it
-/// (courtyards). `hidden`: stretches of the outline where another
-/// building stands against it, and up to what height (the wall starts
-/// there).
-/// The smallest outline drawn (m²): what is less is a slip, not a thing.
-/// Pillars, mullions, letters on a sign are a tenth of a square metre or
-/// so, and parts of their building.
 const MIN_AREA: f64 = 0.01;
 
 pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &Shape, prim: Prim, out: &mut Vec<Tri>, edges: &mut Vec<Edge>) {
@@ -1160,8 +950,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
     if ring.len() < 3 || signed_area(&ring).abs() < MIN_AREA {
         return;
     }
-    // Outline counter-clockwise, holes clockwise: walls then face out of
-    // the building, into a courtyard too.
     if signed_area(&ring) < 0.0 {
         ring.reverse();
     }
@@ -1180,20 +968,13 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
     let roof_h = shape.top - eaves;
     let tri = |p: [[f64; 3]; 3], color: [u8; 3], roof: bool| Tri { p: p.map(|v| v.map(|c| c as f32)), color, prim, roof, under: false };
     let edge = |edges: &mut Vec<Edge>, a: [f64; 3], b: [f64; 3]| edges.push(Edge { a: a.map(|c| c as f32), b: b.map(|c| c as f32), prim, floor: false });
-    // In bands about a level high: small pieces sort better when drawn
-    // far to near.
     let wall = |out: &mut Vec<Tri>, edges: &mut Vec<Edge>, a: V2, b: V2, ha: f64, hb: f64| {
         let (ta, tb) = (eaves + ha, eaves + hb);
-        // Against a neighbour: only what rises above it. A roof alone: only
-        // its gable ends (above its eaves).
         let base = if shape.roof_only { eaves } else { covered_to(hidden, a, b).map_or(base, |h| h.max(base)) };
         if base >= ta.max(tb) - 0.01 {
             return;
         }
         let (ta, tb) = (ta.max(base), tb.max(base));
-        // A line at each floor (when its levels are tagged).
-        // Levels count from the ground (a part starting up high has its
-        // first ones below it).
         if let Some(n) = shape.levels.filter(|_| !shape.roof_only) {
             let fh = eaves / n as f64;
             for i in 1..n {
@@ -1203,12 +984,10 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
                 }
             }
         }
-        // Its foot and its corners (its top is the roof's edge).
         edge(edges, [a[0], a[1], base], [b[0], b[1], base]);
         edge(edges, [a[0], a[1], base], [a[0], a[1], ta]);
         edge(edges, [b[0], b[1], base], [b[0], b[1], tb]);
         let bands = (((ta.max(tb) - base) / 4.0).ceil() as usize).clamp(1, 40);
-        // And in stretches about 6 m long.
         let len = (b[0] - a[0]).hypot(b[1] - a[1]);
         let stretches = ((len / 6.0).ceil() as usize).clamp(1, 60);
         for k in 0..stretches {
@@ -1226,16 +1005,10 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
         }
     };
 
-    // Its underside, facing down, when it starts above the ground (an
-    // overhang, a part on pillars, a roof alone, whose underside is the
-    // roof's): without it the solid is open below and seen through.
-    // Facing down, it is never drawn from above (backs aren't), so it
-    // can't flicker on a roof it rests on.
     if base > 0.05 {
         let (color, roof) = if shape.roof_only { (shape.roof_color, true) } else { (shape.wall, false) };
         let rings: Vec<Vec<V2>> = std::iter::once(ring.clone()).chain(holes.iter().cloned()).collect();
         for [p, mut q, mut r] in triangulate_rings(&rings) {
-            // Clockwise seen from above.
             if (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0.0 {
                 std::mem::swap(&mut q, &mut r);
             }
@@ -1243,8 +1016,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
         }
     }
 
-    // Domes and onions: rings shrinking to a top (an onion bulging out
-    // first), each ring the outline scaled around its middle.
     let rings_profile: Option<Vec<(f64, f64)>> = match shape.roof.as_str() {
         "dome" => Some((0..=8).map(|i| (i as f64 * std::f64::consts::FRAC_PI_2 / 8.0).sin_cos()).map(|(s, c)| (c, s)).collect()),
         "onion" => Some(ONION.to_vec()),
@@ -1252,8 +1023,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
     };
     let n = ring.len() as f64;
     let mid = ring.iter().fold([0.0, 0.0], |s, p| [s[0] + p[0] / n, s[1] + p[1] / n]);
-    // Rings around the middle only where every side sees it (else the
-    // roof below follows the outline).
     if let Some(profile) = rings_profile.filter(|_| roof_h > 0.0 && holes.is_empty() && sees(&ring, mid)) {
         for i in 0..ring.len() {
             let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -1274,7 +1043,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
         return;
     }
 
-    // Roof facets in the frame, the outline cut by each one's region.
     let (c, u, a, b) = axes(&ring, shape.direction, shape.across);
     let frame = Frame { c, u };
     let to_frame = |p: V2| frame.to(p);
@@ -1283,7 +1051,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
     let made = if roof_h > 0.0 && b > 0.1 { roof(&shape.roof, &framed_rings, a, b, roof_h) } else { roof("flat", &framed_rings, a, b, 0.0) };
     let fs = match made {
         Roof::Facets(fs, gables) => {
-            // Only where the outline is (an L isn't a rectangle).
             for g in gables.into_iter().filter(|g| g.iter().all(|q| point_in(&framed_rings[0], [q[0] * 0.999, q[1] * 0.999]))) {
                 let p3 = g.map(|q| {
                     let w = from_frame([q[0], q[1]]);
@@ -1294,8 +1061,6 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             fs
         }
         Roof::Apex(top, k) => {
-            // A face from each side to the top (in bands when curved);
-            // hips from each corner.
             let outer = &framed_rings[0];
             let bands = if k == 1.0 { 1 } else { 6 };
             let at = |q: V2, t: f64| {
@@ -1319,11 +1084,7 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             return;
         }
         Roof::Field(profile) => {
-            // Each corner as high as its distance in says; pieces split
-            // finer only where they straddle two faces (a ridge, a hip).
             let mut small = Vec::new();
-            // How fine along ridges and valleys: finer on small houses,
-            // coarser on big or intricate outlines (a comb, courtyards).
             let corners: usize = framed_rings.iter().map(Vec::len).sum();
             let fine = (signed_area(&framed_rings[0]).abs().sqrt() / 50.0).max(0.25);
             let depth = if corners > 40 { 9 } else { 14 };
@@ -1356,12 +1117,7 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             return;
         }
     };
-    // Each facet over the outline: the outline's triangles (made once)
-    // cut by its region, a triangle at a time (a triangle is convex, so
-    // the cut is exact; a whole U-shaped outline cut by a half-plane
-    // isn't one polygon any more).
     let base = triangulate_rings(&framed_rings);
-    // Ridges and hips are on two facets' edges: drawn once.
     let mut drawn: rustc_hash::FxHashSet<[i64; 4]> = Default::default();
     let key = |p: V2, q: V2| {
         let k = |v: V2| [(v[0] * 1e4).round() as i64, (v[1] * 1e4).round() as i64];
@@ -1397,13 +1153,9 @@ pub fn solid(ring: &[V2], holes: &[Vec<V2>], hidden: &[(V2, V2, f64)], shape: &S
             for i in 0..n {
                 let (p, q) = (piece[i], piece[(i + 1) % n]);
                 let outline = on_outline(&framed_rings, p, q);
-                // Walls up to the roof's edge along the outline.
                 if outline {
                     wall(out, edges, from_frame(p), from_frame(q), height(p), height(q));
                 }
-                // The roof's edges: along the outline, ridges and hips
-                // (where facets meet); not the triangles' own seams. A
-                // round roof's strips are one curve: only its outline.
                 let curve = matches!(shape.roof.as_str(), "round" | "bellcast_gable");
                 if (outline || (!curve && on_region(p, q))) && drawn.insert(key(p, q)) {
                     let (wp, wq) = (from_frame(p), from_frame(q));

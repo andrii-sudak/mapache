@@ -1,22 +1,12 @@
-//! Where a brand exists: the Name Suggestion Index's `locationSet`s
-//! (`{include: […], exclude: […]}`) checked at a place. Their entries are
-//! country and region codes (`es`, `150` Europe, `eu`, `gb-eng`…, read
-//! from country-coder's borders, `mapache_core::borders`), custom regions of
-//! the index (`es-ca.geojson`, from its `featureCollection.json`) and
-//! circles (`[lon, lat]`, 25 km, or `[lon, lat, km]`).
-
 pub use mapache_core::borders::{Area, Borders};
 use mapache_core::LatLon;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
-/// One entry of a location set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Loc {
     Code(String),
-    /// A custom region of the index (`es-ca.geojson`).
     Region(String),
-    /// Centre and radius in km.
     Circle(f64, f64, f64),
 }
 
@@ -44,7 +34,6 @@ impl LocationSet {
     }
 }
 
-/// A place, with the codes it is in (worked out once, asked many times).
 pub struct Here<'a> {
     pub at: LatLon,
     codes: FxHashSet<String>,
@@ -66,13 +55,11 @@ impl<'a> Here<'a> {
         }
     }
 
-    /// Does the set take in this place?
     pub fn within(&self, set: &LocationSet) -> bool {
         set.include.iter().any(|l| self.is_in(l)) && !set.exclude.iter().any(|l| self.is_in(l))
     }
 }
 
-/// The index's custom regions, by id (lower case).
 pub fn parse_regions(json: &str) -> Result<FxHashMap<String, Area>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("regions: {e}"))?;
     Ok(v["features"]
@@ -90,18 +77,14 @@ mod tests {
     #[test]
     fn places_and_their_codes() {
         let b = Borders::builtin();
-        // Madrid: Spain, the EU, Europe, the world.
         let c = b.codes_at(-3.70, 40.42);
         for code in ["es", "esp", "724", "eu", "150", "001"] {
             assert!(c.contains(code), "{code} not in {c:?}");
         }
         assert!(!c.contains("pt"));
-        // Mallorca: also its own code.
         assert!(b.codes_at(2.65, 39.57).contains("es-ib"));
-        // London: England in Great Britain.
         let c = b.codes_at(-0.12, 51.5);
         assert!(c.contains("gb") && c.contains("gb-eng"));
-        // At sea: the world only.
         let c = b.codes_at(-30.0, 30.0);
         assert!(c.contains("001") && !c.contains("150"));
     }

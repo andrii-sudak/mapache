@@ -1,5 +1,3 @@
-//! Tools of the public transport module.
-
 use mapache_core::{Command, DataSet, Edit, Member, Prim};
 use mapache_tools::{Category, Output, ParamKind, ParamSpec, Tool, ToolInfo};
 use serde_json::Value;
@@ -14,7 +12,6 @@ fn route_ready(ds: &DataSet, sel: &[Prim]) -> Result<mapache_core::RelIdx, Strin
     Ok(r)
 }
 
-/// Stops and platforms first in travel order, then the ways end to end.
 pub struct SortRoute;
 
 impl Tool for SortRoute {
@@ -46,7 +43,6 @@ impl Tool for SortRoute {
     }
 }
 
-/// The route or stop area selected, and its members' wrong roles.
 fn roles_target(ds: &DataSet, sel: &[Prim]) -> Result<(mapache_core::RelIdx, Vec<(usize, Prim, &'static str)>), String> {
     if let Some(r) = route::selected_route(ds, sel) {
         return Ok((r, route::analyze(ds, r).wrong_roles));
@@ -59,7 +55,6 @@ fn roles_target(ds: &DataSet, sel: &[Prim]) -> Result<(mapache_core::RelIdx, Vec
     Ok((r, route::stop_area_wrong_roles(ds, r)))
 }
 
-/// Roles from the members' tags: stop, platform, or none for ways.
 pub struct FixRoles;
 
 impl Tool for FixRoles {
@@ -96,8 +91,6 @@ impl Tool for FixRoles {
     }
 }
 
-/// Close the route's gaps with the shortest drivable path between their
-/// ends, splitting ways where the path turns off them.
 pub struct FillGaps;
 
 impl Tool for FillGaps {
@@ -121,7 +114,6 @@ impl Tool for FillGaps {
         Ok(())
     }
 
-    /// `gaps`: which (positions among the route's gaps); default all.
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
         let r = route_ready(ds, sel)?;
         let which: Option<Vec<usize>> = params.get("gaps").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as usize).collect());
@@ -130,8 +122,6 @@ impl Tool for FillGaps {
     }
 }
 
-/// Add a clicked way (reached by the shortest path from the route's end)
-/// or stop (in its place along the route).
 pub struct ExtendRoute;
 
 impl Tool for ExtendRoute {
@@ -151,8 +141,6 @@ impl Tool for ExtendRoute {
         route_ready(ds, sel).map(|_| ())
     }
 
-    /// `target`: the way or node ("w123", "n45"); `at`: [lat, lon] of the
-    /// click (which way along the way to go).
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
         let r = route_ready(ds, sel)?;
         let target = mapache_tools::prim_param(ds, params, "target")?.ok_or("Click a way, a stop or a platform")?;
@@ -163,7 +151,6 @@ impl Tool for ExtendRoute {
     }
 }
 
-/// The vehicles a new route can be for: tag value and label.
 pub const VEHICLES: &[(&str, &str)] = &[
     ("bus", "Bus"),
     ("trolleybus", "Trolleybus"),
@@ -177,8 +164,6 @@ pub const VEHICLES: &[(&str, &str)] = &[
     ("ferry", "Ferry"),
 ];
 
-/// A new PTv2 route, tagged and named, starting at the selected stop (if
-/// one is); the panel then traces it stop by stop on the map.
 pub struct NewRoute;
 
 impl NewRoute {
@@ -229,7 +214,6 @@ impl Tool for NewRoute {
         }
         let (rf, network, operator, colour) = (get("ref"), get("network"), get("operator"), get("colour"));
         let name = crate::edit::route_name(&vehicle, Some(&rf), None, None);
-        // Starting at a stop with a name: that's where it comes from.
         let from = start.and_then(|(p, _)| ds.tag(p, "name").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).unwrap_or_default();
         let mut tags: Vec<(&str, &str)> = vec![("type", "route"), ("route", &vehicle), ("public_transport:version", "2"), ("name", &name)];
         for (k, v) in [("ref", &rf), ("network", &network), ("operator", &operator), ("colour", &colour), ("from", &from)] {
@@ -245,7 +229,6 @@ impl Tool for NewRoute {
     }
 }
 
-/// The route the other way round.
 pub struct ReverseRoute;
 
 impl Tool for ReverseRoute {
@@ -271,10 +254,7 @@ impl Tool for ReverseRoute {
     }
 }
 
-/// The selected routes (or one given as `route`), else the first route of
-/// a selected line.
 fn routes_for(ds: &DataSet, sel: &[Prim], params: &Value) -> Result<Vec<mapache_core::RelIdx>, String> {
-    // A route named but wrong is an error, not the selection's routes.
     match mapache_tools::prim_param(ds, params, "route")? {
         Some(Prim::Relation(r)) if route::is_route(ds, r) => return Ok(vec![r]),
         Some(p) => return Err(format!("{} isn't a public transport route", ds.osm_id(p))),
@@ -289,8 +269,6 @@ fn routes_for(ds: &DataSet, sel: &[Prim], params: &Value) -> Result<Vec<mapache_
         .collect())
 }
 
-/// A line (route master) for the selected routes: its directions and
-/// variants, with the tags they share.
 pub struct CreateMaster;
 
 impl Tool for CreateMaster {
@@ -320,7 +298,6 @@ impl Tool for CreateMaster {
     }
 }
 
-/// A copy of a route the other way round, in the same lines.
 pub struct CreateReturn;
 
 impl Tool for CreateReturn {
@@ -337,7 +314,6 @@ impl Tool for CreateReturn {
     }
 
     fn check(&self, ds: &DataSet, sel: &[Prim]) -> Result<(), String> {
-        // A route, or a line (whose panel names the route).
         let line = sel.iter().any(|&p| matches!(p, Prim::Relation(r) if ds.is_live(p) && route::is_route_master(ds, r)));
         if routes_for(ds, sel, &Value::Null).unwrap_or_default().len() == 1 || line {
             Ok(())
@@ -346,7 +322,6 @@ impl Tool for CreateReturn {
         }
     }
 
-    /// `route`: which (default: the selected one).
     fn run(&self, ds: &mut DataSet, sel: &[Prim], params: &Value) -> Result<Output, String> {
         let r = *routes_for(ds, sel, params)?.first().ok_or("Select a public transport route")?;
         let (cmd, back) = crate::master::create_return(ds, r)?;

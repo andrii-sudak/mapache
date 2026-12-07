@@ -1,9 +1,3 @@
-//! Changing a street's sidewalks: tool `sidewalk_set` {way, side, key,
-//! value}. side: left, right or both (as seen along the way); key:
-//! presence (yes, no, separate; null: unknown), surface, width,
-//! smoothness (null removes). The road's sidewalk tags are rewritten in
-//! one tidy form (see tags::write).
-
 use mapache_core::{Command, DataSet, Edit, Prim};
 use mapache_tools::{Category, Output, Tool, ToolInfo};
 use serde_json::Value;
@@ -62,7 +56,6 @@ impl Tool for SetSidewalk {
                 }
                 k => return Err(format!("unknown key {k}")),
             }
-            // Saying how it is means there is one.
             if key != "presence" && value.is_some() && sides[i].presence != Presence::Yes {
                 sides[i].presence = Presence::Yes;
             }

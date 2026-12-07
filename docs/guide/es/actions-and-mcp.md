@@ -192,11 +192,15 @@ necesita una acción además de los datos abiertos.
 | Descargar vías y relaciones que lo usan | `osm.download_referrers` | [`ids`] | red |
 | Ignorar un problema | `issue.ignore` | `index` [`all`] |  |
 | Volver a mostrar los problemas ignorados | `issue.unignore` | [`key`] |  |
-| Comprobaciones y reglas del validador | `validator.catalog` | [`set`] |  |
-| Activar o desactivar una comprobación o regla | `validator.set_enabled` | `id` `enabled` |  |
+| Comprobaciones y reglas del validador | `validator.catalog` | [`pack`] |  |
+| Activar o desactivar una comprobación o regla | `validator.set_enabled` | [`id`] [`pack`] [`rule`] `enabled` | archivos |
+| Cambiar la gravedad de una comprobación o regla | `validator.set_severity` | [`id`] [`pack`] [`rule`] `severity` | archivos |
+| Descartar mis cambios a un pack | `validator.discard_changes` | `pack` | archivos |
 | Probar una regla con los datos | `validator.test_rule` | [`rule`] [`mapcss`] |  |
-| Archivos de reglas del validador | `validator.rules` |  |  |
-| Añadir un archivo de reglas del validador | `validator.load_rules` | `path` | archivos |
+| Mis reglas | `validator.my_rules` |  |  |
+| Guardar mis reglas | `validator.set_my_rules` | `rules` | archivos |
+| Mi MapCSS | `validator.my_mapcss` |  |  |
+| Guardar mi MapCSS | `validator.set_my_mapcss` | `mapcss` | archivos |
 | Obtener las reglas del validador de JOSM | `validator.get_josm_rules` |  | red, archivos |
 | Historial del objeto | `osm.history` | `id` | red |
 | Inspeccionar la selección | `data.inspect` |  |  |
@@ -213,13 +217,24 @@ necesita una acción además de los datos abiertos.
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Añadir un paquete de preajustes | `preset.add_pack` | [`path`] [`url`] | archivos, red |
 | Paquetes de preajustes | `preset.packs` |  |  |
-| Activar o desactivar un paquete de preajustes | `preset.set_pack_enabled` | `id` `enabled` | archivos |
-| Quitar un paquete de preajustes | `preset.remove_pack` | `id` | archivos |
 | Buscar preajustes | `preset.search` | `query` [`geometry`] [`limit`] |  |
 | Preajuste | `preset.get` | `id` |  |
 | Aplicar preajuste | `preset.apply` | `preset` [`ids`] |  |
+
+### Packs
+
+| Acción | id | Parámetros | Accede a |
+| --- | --- | --- | --- |
+| Packs | `pack.list` |  |  |
+| Pack | `pack.get` | `id` [`merged`] |  |
+| Catálogo de packs | `pack.catalog` | [`refresh`] | red |
+| Instalar un pack | `pack.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] [`enable`] | archivos, red |
+| Quitar un pack | `pack.remove` | `id` [`force`] | archivos |
+| Restaurar un pack | `pack.restore` | `id` | archivos, red |
+| Duplicar un pack | `pack.duplicate` | `id` [`new_id`] [`name`] | archivos |
+| Extender un pack | `pack.extend` | `id` [`new_id`] [`name`] | archivos |
+| Activar o desactivar un pack | `pack.enable` | `id` `on` | archivos |
 
 ### App
 
@@ -261,16 +276,10 @@ necesita una acción además de los datos abiertos.
 
 | Acción | id | Parámetros | Accede a |
 | --- | --- | --- | --- |
-| Pack de ontología | `ontology.get` | `id` [`merged`] |  |
-| Packs de ontología | `ontology.list` |  |  |
-| Catálogo de ontologías | `ontology.catalog` | [`refresh`] | red |
-| Instalar un pack de ontología | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | archivos, red |
-| Exportar un pack de ontología | `ontology.export` | `id` [`path`] [`merged`] | archivos |
-| Quitar un pack de ontología | `ontology.remove` | `id` [`force`] | archivos |
-| Activar o desactivar un pack de ontología | `ontology.enable` | `id` `on` | archivos |
-| Crear un pack de ontología | `ontology.generate` | `source` | archivos |
-| Clasificar con ontologías | `ontology.classify` | [`ids`] [`pack`] |  |
-| Comprobar con ontologías | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
+| Exportar un pack como OWL | `ontology.export` | `id` [`path`] [`merged`] | archivos |
+| Crear un pack de clases | `ontology.generate` | `source` | archivos |
+| Clasificar con packs | `ontology.classify` | [`ids`] [`pack`] |  |
+| Comprobar con packs | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
 
 ### Transformación
 

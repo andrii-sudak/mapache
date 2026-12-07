@@ -1,28 +1,15 @@
-//! Tasking Manager tasks met through remote control. The Tasking
-//! Manager's JOSM button sends a task's boundary as an import of
-//! `…/api/v2/projects/{project}/tasks/queries/xml/?tasks={ids}`
-//! (marked never to upload): that layer opens as a reference layer and
-//! knows its task, so the review can point out edits outside it and the
-//! task's page is a click away. Nothing here talks to the Tasking
-//! Manager's API: the task is locked, marked and validated on its site.
-
 use mapache_core::{DataSet, LatLon, Prim};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TaskArea {
-    /// The API's base, up to `/projects/` (`https://…/api/v2`).
     pub api: String,
     pub project: u64,
     pub tasks: Vec<u64>,
-    /// The Tasking Manager's site (`https://tasks.hotosm.org`), from the
-    /// request's origin, when the browser sent it.
     pub site: Option<String>,
 }
 
 impl TaskArea {
-    /// The task an import URL is about, if it is a Tasking Manager task's
-    /// boundary.
     pub fn from_url(url: &str, site: Option<&str>) -> Option<TaskArea> {
         let at = url.find("/projects/")?;
         let (api, rest) = (&url[..at], &url[at + "/projects/".len()..]);
@@ -44,23 +31,19 @@ impl TaskArea {
         Some(TaskArea { api: api.to_string(), project, tasks, site: site.and_then(origin) })
     }
 
-    /// The boundary's URL again (to reopen it, e.g. from a session).
     pub fn boundary_url(&self) -> String {
         format!("{}/projects/{}/tasks/queries/xml/?tasks={}", self.api, self.project, self.tasks.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
     }
 
-    /// The project's task page on the Tasking Manager's site.
     pub fn page(&self) -> Option<String> {
         Some(format!("{}/projects/{}/tasks", self.site.as_ref()?, self.project))
     }
 
-    /// The task numbers, `12` or `12, 13`.
     pub fn task_list(&self) -> String {
         self.tasks.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
     }
 }
 
-/// A site's origin (`https://host[:port]`), or nothing for anything else.
 fn origin(s: &str) -> Option<String> {
     let s = s.trim().trim_end_matches('/');
     let host = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"))?;
@@ -68,8 +51,6 @@ fn origin(s: &str) -> Option<String> {
     ok.then(|| s.to_string())
 }
 
-/// Changed objects (created or modified, not deleted) none of whose
-/// points is inside any of the areas.
 pub fn outside(ds: &DataSet, areas: &[&[LatLon]]) -> Vec<Prim> {
     let inside = |p: LatLon| areas.iter().any(|r| mapache_core::geo::ring_contains(r, p));
     let mut out = Vec::new();
@@ -78,7 +59,6 @@ pub fn outside(ds: &DataSet, areas: &[&[LatLon]]) -> Vec<Prim> {
         if !ds.is_live(p) {
             continue;
         }
-        // A way's untagged points go with their way.
         if let Prim::Node(n) = p
             && ds.tags(p).is_empty()
             && ds.ways_of(n).next().is_some()
@@ -91,7 +71,6 @@ pub fn outside(ds: &DataSet, areas: &[&[LatLon]]) -> Vec<Prim> {
             Prim::Relation(r) => ds.relation(r).members.iter().any(|m| match m.prim {
                 Prim::Node(n) => inside(ds.coord(n)),
                 Prim::Way(w) => ds.way(w).nodes.iter().any(|&n| inside(ds.coord(n))),
-                // Relations of relations: not looked into.
                 Prim::Relation(_) => true,
             }),
         };
@@ -122,7 +101,6 @@ mod tests {
 
     #[test]
     fn changes_outside_the_boundary() {
-        // A square task, -1..1 degrees.
         let area = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(a, b)| LatLon::from_degrees(a, b));
         let xml = r#"<osm version="0.6">
             <node id="-1" lat="0.5" lon="0.5"><tag k="amenity" v="bench"/></node>
@@ -135,8 +113,6 @@ mod tests {
         </osm>"#;
         let (ds, _) = mapache_io::osm_xml::read(xml.as_bytes()).unwrap();
         let out: Vec<String> = ds.id_strings(outside(&ds, &[&area]));
-        // The bench outside and the path outside; a path half in is in;
-        // a way's untagged points go with it; unchanged objects don't count.
         assert_eq!(out, ["n-2", "w-8"]);
     }
 
@@ -152,7 +128,6 @@ mod tests {
         ] {
             assert!(TaskArea::from_url(u, None).is_none(), "{u}");
         }
-        // A site that isn't an origin is left out.
         let t = TaskArea::from_url("https://tm.example.org/api/v2/projects/5/tasks/queries/xml/?tasks=1", Some("javascript:alert(1)")).unwrap();
         assert_eq!(t.site, None);
     }

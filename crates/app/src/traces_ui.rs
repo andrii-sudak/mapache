@@ -1,8 +1,3 @@
-//! Your GPS traces (Layers → Reference → +): the signed-in mapper's traces
-//! on the server (`gpx.mine`), each opened as a reference layer
-//! (`gpx.open`). Without the permission to read them, a way to sign in
-//! again allowing it.
-
 use eframe::egui::{self, RichText};
 use mapache_editor::{Account, ActionCall, Editor};
 use serde_json::{json, Value};
@@ -11,15 +6,11 @@ use crate::i18n::{tr, trf};
 use crate::icons;
 use crate::loader::Pending;
 
-/// What the window asks the app to do.
 pub enum Out {
-    /// Run this call (its network part first, off the window's thread).
     Fetch(ActionCall),
-    /// Sign in again to this account's server, allowing GPS traces.
     SignIn,
 }
 
-/// A trace as the list shows it.
 struct Row {
     id: u64,
     name: String,
@@ -45,7 +36,6 @@ fn row(v: &Value) -> Option<Row> {
 #[derive(Default)]
 pub struct TracesWindow {
     pub open: bool,
-    /// The list for an account (`server|user`), or why it failed.
     list: Option<(String, Result<Vec<Row>, String>)>,
     list_rx: Option<Pending<Result<Vec<Row>, String>>>,
     filter: String,

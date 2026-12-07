@@ -1,8 +1,3 @@
-//! Downloading editable OSM data from Overpass (`out meta` keeps versions,
-//! so the data can be edited and uploaded like an API download). Used for
-//! areas too big for the main API, polygons and corridors (as boxes,
-//! `crate::cover`), whole relations, and queries.
-
 use std::io::BufReader;
 use std::sync::Arc;
 
@@ -11,14 +6,6 @@ use mapache_core::{BBox, DataSet};
 use crate::osm_xml::{self, ReadStats};
 use crate::progress::{CountingReader, Progress};
 
-/// The public instances with all of OpenStreetMap, up to date and with
-/// versions (`out meta`), free and without a key: (name, endpoint), the
-/// first the default, the others asked in this order when it is busy.
-/// Those the OSM wiki lists (Overpass API → Public Overpass API
-/// instances), and OSM France's, which isn't listed there but answers for
-/// the whole planet. They are run by volunteers and often busy: the user
-/// picks one in Settings ([`set_endpoint`]), or another address (one's
-/// own, a service with a key).
 pub const PUBLIC: &[(&str, &str)] = &[
     ("overpass-api.de", "https://overpass-api.de/api/interpreter"),
     ("overpass.openstreetmap.fr", "https://overpass.openstreetmap.fr/api/interpreter"),
@@ -26,14 +13,10 @@ pub const PUBLIC: &[(&str, &str)] = &[
     ("maps.mail.ru (VK)", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"),
 ];
 
-/// How long an instance that answered 429 (too many requests) is left
-/// alone, as overpass-api.de's usage policy asks.
 const PAUSE_AFTER_429: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// When each instance last answered 429.
 static TOLD_TO_WAIT: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
-/// How long `endpoint` still asks to be left alone (zero: not at all).
 fn wait_left(endpoint: &str) -> std::time::Duration {
     let told = TOLD_TO_WAIT.lock().unwrap_or_else(|e| e.into_inner());
     told.iter().find(|(e, _)| e == endpoint).map_or(std::time::Duration::ZERO, |(_, t)| PAUSE_AFTER_429.saturating_sub(t.elapsed()))
@@ -48,34 +31,21 @@ fn told_to_wait(endpoint: &str) {
 static CHOSEN: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 static NO_FALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether a busy or unreachable instance is followed by the other public
-/// ones by themselves (the setting `overpass_no_fallback`, inverted). Off,
-/// queries go to the chosen instance only, unless the user asks for
-/// another ([`Progress::skip`]).
 pub fn set_fallback(on: bool) {
     NO_FALLBACK.store(!on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The instance to ask first for openstreetmap.org (the setting
-/// `overpass`); empty, anything not http(s), or another world's instance
-/// (a server's own in the table, invariant U10): the default.
 pub fn set_endpoint(url: &str) {
     let url = url.trim();
     let url = if (url.starts_with("https://") || url.starts_with("http://")) && !other_worlds(url) { url } else { "" };
     *CHOSEN.write().unwrap_or_else(|e| e.into_inner()) = url.to_string();
 }
 
-/// Whether `url` is the Overpass of a server of another world than
-/// OpenStreetMap's.
 fn other_worlds(url: &str) -> bool {
     let url = url.trim_end_matches('/');
     crate::osm_auth::servers().iter().any(|s| s.world != crate::osm_auth::OSM_WORLD && matches!(&s.overpass, crate::osm_auth::OverpassAt::At(u) if u.trim_end_matches('/') == url))
 }
 
-/// The instances to ask after `endpoint` when it is busy: those with the
-/// same data. OpenStreetMap's (the chosen one or a public one) fall back
-/// on the public ones; any other instance is alone (a server's own, with
-/// its world's data: invariant U10).
 fn fallbacks(endpoint: &str) -> Vec<String> {
     let osm = PUBLIC.iter().any(|(_, e)| *e == endpoint) || endpoint == self::endpoint();
     if !osm {
@@ -84,7 +54,6 @@ fn fallbacks(endpoint: &str) -> Vec<String> {
     PUBLIC.iter().map(|(_, e)| e.to_string()).filter(|e| e != endpoint).collect()
 }
 
-/// The instance asked first: the chosen one, else the default.
 pub fn endpoint() -> String {
     let chosen = CHOSEN.read().unwrap_or_else(|e| e.into_inner());
     if chosen.is_empty() { PUBLIC[0].1.to_string() } else { chosen.clone() }
@@ -92,14 +61,6 @@ pub fn endpoint() -> String {
 
 type Answer = ureq::http::Response<ureq::Body>;
 
-/// Send `query` to `endpoint`; when it is busy or down (an answer saying
-/// so, or no connection: unless [`set_fallback`] is off), or the user asks
-/// for another ([`Progress::skip`]), to the public instances in turn. One that
-/// connects and then says nothing ends it: it may be working on the
-/// query, and the next would make the user wait as long again. The
-/// instance asked is named in `progress` ([`Progress::source`]). One that
-/// answered 429 isn't asked again for [`PAUSE_AFTER_429`]. Returns its
-/// answer (200) and its host.
 fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer, String), String> {
     let mut endpoints = vec![endpoint.to_string()];
     endpoints.extend(fallbacks(endpoint));
@@ -117,9 +78,6 @@ fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer
             continue;
         }
         progress.set_source(&name);
-        // The request waits on a thread of its own, so that cancelling or
-        // leaving for another instance needn't wait for the server; a
-        // request left behind ends on its own and its answer is dropped.
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, q) = (ep.clone(), query.to_string());
         std::thread::spawn(move || {
@@ -139,11 +97,9 @@ fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer
             }
         };
         let mut resp = match answer {
-            // Left by the user, or not answering.
             None if alone && !last.ends_with("was left for another instance") => return Err(last),
             None => continue,
             Some(Ok(r)) => r,
-            // Connected and then silent (not just unreachable).
             Some(Err(ureq::Error::Timeout(t))) if !matches!(t, ureq::Timeout::Resolve | ureq::Timeout::Connect) => return Err(format!("{name} didn't answer in time; try another Overpass instance (Settings → Account)")),
             Some(Err(e)) if alone => return Err(format!("Overpass request failed: {e}")),
             Some(Err(e)) => {
@@ -152,10 +108,8 @@ fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer
             }
         };
         let body = |resp: &mut Answer| resp.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default();
-        // Overloaded, down or failing: the next instance.
         last = match resp.status().as_u16() {
             200 => return Ok((resp, name)),
-            // The query itself is wrong: every instance would say so.
             400 => return Err(rejected(&body(&mut resp))),
             429 => {
                 told_to_wait(&ep);
@@ -172,14 +126,12 @@ fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer
     Err(last)
 }
 
-/// [`post`], its answer read as OSM data.
 fn run(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     let (resp, _) = post(endpoint, query, progress)?;
     let counted = CountingReader::new(resp.into_body().into_reader(), progress.clone());
     osm_xml::read_with(BufReader::with_capacity(1 << 16, counted), Some(progress)).and_then(failed_partway)
 }
 
-/// How many objects a query would bring, by kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
     pub nodes: u64,
@@ -193,8 +145,6 @@ impl Count {
     }
 }
 
-/// How many objects `ql` (as [`ql_for`] gives it) would bring, without
-/// bringing them: its `out` statements turned into `out count`.
 pub fn count(endpoint: &str, ql: &str, progress: &Arc<Progress>) -> Result<Count, String> {
     let ql = resolve_places(ql)?;
     let counting: Vec<String> = ql
@@ -212,7 +162,6 @@ pub fn count(endpoint: &str, ql: &str, progress: &Arc<Progress>) -> Result<Count
     if let Some(r) = body.split("runtime error:").nth(1) {
         return Err(format!("Overpass stopped partway: {}; try a smaller area", r.split('<').next().unwrap_or("").trim()));
     }
-    // <count id="0"><tag k="nodes" v="12"/>…</count>, one an out statement.
     let mut c = Count::default();
     for (k, v) in body.split("<tag ").skip(1).filter_map(|t| Some((attr(t, "k")?, attr(t, "v")?.parse::<u64>().ok()?))) {
         match k.as_str() {
@@ -225,19 +174,14 @@ pub fn count(endpoint: &str, ql: &str, progress: &Arc<Progress>) -> Result<Count
     Ok(c)
 }
 
-/// `name="value"` in an element's text.
 fn attr(element: &str, name: &str) -> Option<String> {
     let start = element.find(&format!("{name}=\""))? + name.len() + 2;
     let len = element[start..].find('"')?;
     Some(osm_xml::unescape(&element[start..start + len]))
 }
 
-/// How an instance is doing: how long it took to answer a query that
-/// finds nothing, and when its data is from (seconds since 1970); or why
-/// it didn't.
 pub type Probe = Result<(std::time::Duration, Option<i64>), String>;
 
-/// Try an instance ([`Probe`]); within 20 s.
 pub fn probe(endpoint: &str) -> Probe {
     let agent: ureq::Agent = crate::http::config(std::time::Duration::from_secs(20)).timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
     let started = std::time::Instant::now();
@@ -256,20 +200,16 @@ pub fn probe(endpoint: &str) -> Probe {
     Ok((took, base))
 }
 
-/// An endpoint's host, to name it.
 fn host(endpoint: &str) -> &str {
     endpoint.split("://").nth(1).unwrap_or(endpoint).split('/').next().unwrap_or(endpoint)
 }
 
-/// Why Overpass refused a query, from its answer (a page with a line
-/// per problem: `<strong …>Error</strong>: line 1: parse error: …`).
 fn rejected(page: &str) -> String {
     let reasons: Vec<String> = page
         .split("Error</strong>:")
         .skip(1)
         .map(|part| {
             let line = part.split("</p>").next().unwrap_or(part);
-            // Without tags, as text.
             let mut text = String::new();
             let mut in_tag = false;
             for c in line.chars() {
@@ -288,10 +228,6 @@ fn rejected(page: &str) -> String {
     if reasons.is_empty() { "Overpass rejected the query (HTTP 400)".into() } else { format!("Overpass rejected the query: {}", reasons.join("; ")) }
 }
 
-/// Overpass reports errors met after it started answering (a timeout,
-/// running out of memory) as `200 OK` with a `<remark> runtime error: …`
-/// and whatever data it had: incomplete, so an error, and nothing of it
-/// is kept (nor the area recorded as downloaded).
 fn failed_partway((ds, stats): (DataSet, ReadStats)) -> Result<(DataSet, ReadStats), String> {
     match &stats.remark {
         Some(r) if r.contains("runtime error") => {
@@ -302,18 +238,11 @@ fn failed_partway((ds, stats): (DataSet, ReadStats)) -> Result<(DataSet, ReadSta
     }
 }
 
-/// The same selection the OSM API's `/map` makes, for boxes: all nodes in
-/// them, the ways using those nodes (complete, so they can be edited), and
-/// the relations that contain any of them — as references only, without
-/// pulling in their whole geometry (a city boundary or a bus route would
-/// otherwise drag in hundreds of thousands of nodes).
 fn map_like_query(boxes: &[BBox]) -> String {
     let nodes: String = boxes.iter().map(|b| format!("node({});", b.overpass())).collect();
     format!("[out:xml][timeout:300];({nodes})->.n;way(bn.n)->.w;(.w;>;)->.wn;(rel(bn.n);rel(bw.w);)->.r;(.n;.w;.wn;.r;);out meta;")
 }
 
-/// Everything in boxes, as the API's `/map` would give it box by box,
-/// in one query; the boxes are recorded as the downloaded areas.
 pub fn download_boxes(endpoint: &str, boxes: &[BBox], progress: &Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     if boxes.is_empty() {
         return Err("nothing to download".into());
@@ -323,18 +252,12 @@ pub fn download_boxes(endpoint: &str, boxes: &[BBox], progress: &Arc<Progress>) 
     Ok((ds, stats))
 }
 
-/// The result of an Overpass QL query (written by [`ql_for`] or checked
-/// by it: `out meta`, XML). No download area is recorded: a query brings
-/// matching objects, not everything there.
 pub fn download_ql(endpoint: &str, ql: &str, progress: &Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     let (mut ds, stats) = run(endpoint, &resolve_places(ql)?, progress)?;
     ds.bounds.clear();
     Ok((ds, stats))
 }
 
-/// A query as Overpass QL to read or edit: search syntax turned into QL
-/// with overpass-turbo's `{{bbox}}` for the area, or the text itself if
-/// it already is QL.
 pub fn ql_text(query: &str) -> Result<String, String> {
     let q = query.trim();
     if looks_ql(q) {
@@ -344,12 +267,9 @@ pub fn ql_text(query: &str) -> Result<String, String> {
     if parsed.asks_local() {
         return Err("modified and new are about edits in Mapache, not on the server; leave them out".into());
     }
-    Ok(parsed.to_overpass("{{bbox}}"))
+    parsed.to_overpass("{{bbox}}")
 }
 
-/// The Overpass QL to send for a query ([`ql_text`], `{{bbox}}` filled
-/// in), refused when its answer couldn't be edited: an output other than
-/// XML, or no `out meta` (objects without versions can't be uploaded).
 pub fn ql_for(query: &str, bbox: &BBox) -> Result<String, String> {
     let q = ql_text(query)?;
     let c = bbox.center();
@@ -372,24 +292,15 @@ pub fn ql_for(query: &str, bbox: &BBox) -> Result<String, String> {
     Ok(ql)
 }
 
-/// The `{{…}}` shortcuts in a text, without their braces.
 fn shortcuts(ql: &str) -> impl Iterator<Item = &str> {
     ql.split("{{").skip(1).map(|s| s.split("}}").next().unwrap_or(s))
 }
 
-/// overpass-turbo's shortcuts for a place by name, filled in from
-/// Nominatim when sent: (kind, name), the kind being `geocodeArea`,
-/// `geocodeId`, `geocodeBbox` or `geocodeCoords`.
 fn place_shortcut(s: &str) -> Option<(&str, &str)> {
     let (kind, name) = s.split_once(':')?;
     ["geocodeArea", "geocodeId", "geocodeBbox", "geocodeCoords"].contains(&kind).then_some((kind, name.trim()))
 }
 
-/// `ql` with its place shortcuts filled in, as overpass-turbo does: the
-/// place Nominatim finds first by that name (for an area, the first that
-/// is one): `area(id:3600000000 + relation)` for `geocodeArea`,
-/// `relation(id:…)` for `geocodeId`, `s,w,n,e` for `geocodeBbox`,
-/// `lat,lon` for `geocodeCoords`. Asks Nominatim (blocks).
 pub fn resolve_places(ql: &str) -> Result<String, String> {
     let mut out = ql.to_string();
     let wanted: Vec<String> = shortcuts(ql).filter(|s| place_shortcut(s).is_some()).map(str::to_string).collect();
@@ -399,7 +310,6 @@ pub fn resolve_places(ql: &str) -> Result<String, String> {
         let id = |p: &crate::geocode::Place| p.osm.as_deref().and_then(|o| Some((o.chars().next()?, o[1..].parse::<u64>().ok()?)));
         let filled = match kind {
             "geocodeArea" => {
-                // Overpass's areas: a relation's id + 3600000000, a way's + 2400000000.
                 let area = places.iter().filter_map(id).find_map(|(t, n)| match t {
                     'r' => Some(3_600_000_000 + n),
                     'w' => Some(2_400_000_000 + n),
@@ -426,18 +336,12 @@ pub fn resolve_places(ql: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Whether the text is Overpass QL rather than search syntax: settings
-/// first (`[out:xml]`), a `{{…}}` shortcut, an `out` statement, or a
-/// statement starting with a type (`node[…]`, `way(…)`). A `;` alone
-/// isn't enough: values have them (`cuisine=pizza;burger`).
 pub fn looks_ql(q: &str) -> bool {
     const TYPES: &[&str] = &["node", "way", "rel", "relation", "nwr", "nw", "nr", "wr", "area"];
     let starts_statement = TYPES.iter().any(|t| q.strip_prefix(t).is_some_and(|rest| rest.starts_with(['[', '(', '.'])));
     q.starts_with('[') || q.starts_with('(') || q.contains("{{") || starts_statement || out_statements(q).next().is_some()
 }
 
-/// The words of each `out` statement (`out meta;`, `.r out meta qt;`),
-/// set names left out.
 fn out_statements(ql: &str) -> impl Iterator<Item = Vec<&str>> {
     ql.split(';').map(|s| s.split_whitespace().filter(|w| !w.starts_with('.')).collect::<Vec<_>>()).filter(|w| w.first() == Some(&"out"))
 }
@@ -446,9 +350,6 @@ fn out_statements(ql: &str) -> impl Iterator<Item = Vec<&str>> {
 mod tests {
     use super::*;
 
-    /// A busy instance falls back only on others with the same data:
-    /// OpenStreetMap's on the public ones, another world's on none
-    /// (invariant U10).
     #[test]
     fn a_busy_instance_falls_back_within_its_world() {
         use crate::osm_auth::{set_servers, OverpassAt, ServerInfo};
@@ -462,15 +363,11 @@ mod tests {
             assert_eq!(f.len(), PUBLIC.len() - 1);
             assert!(!f.iter().any(|x| x == theirs || x == e));
         }
-        // An address nobody claims isn't OpenStreetMap's either.
         assert!(fallbacks("https://example.org/api/interpreter").is_empty());
-        // Theirs can't be chosen for openstreetmap.org.
         assert!(other_worlds(theirs) && !other_worlds(PUBLIC[1].1));
         set_servers("test-overpass", Vec::new());
     }
 
-    /// Overpass's answer when a query runs out of time: 200 OK, a
-    /// remark, and the data it had.
     #[test]
     fn a_runtime_error_is_an_error() {
         let partial = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -491,8 +388,6 @@ mod tests {
         assert!(h.join().unwrap()[0].starts_with("POST /api/interpreter"));
     }
 
-    /// A query Overpass can't parse: its reasons, and no other instance
-    /// tried (each would refuse it the same).
     #[test]
     fn a_refused_query_says_why() {
         let page = r#"<!DOCTYPE html><html><body>
@@ -511,15 +406,12 @@ mod tests {
     #[test]
     fn search_syntax_or_overpass_ql() {
         let b = BBox::from_degrees(19.0, -99.0, 19.5, -98.5);
-        // Search syntax, also with a ; in a value.
         let ql = ql_for("cuisine=pizza;burger", &b).unwrap();
         assert!(ql.contains(r#"  nwr["cuisine"="pizza;burger"](19.0000000,-99.0000000,19.5000000,-98.5000000);"#), "{ql}");
         assert!(ql_text("cuisine=pizza;burger").unwrap().contains(r#"nwr["cuisine"="pizza;burger"]({{bbox}});"#));
-        // Generated QL, edited, is still good QL.
         let edited = ql_text("amenity=cafe").unwrap().replace("out meta;", "out meta qt;");
         assert_eq!(ql_for(&edited, &b).map(|_| ()), Ok(()));
         assert!(ql_for("amenity=cafe new", &b).unwrap_err().contains("modified and new"));
-        // Overpass QL: {{bbox}} filled in, checked for an editable answer.
         assert_eq!(ql_for("node[amenity=cafe]({{bbox}});\nout meta;", &b).unwrap(), "node[amenity=cafe](19.0000000,-99.0000000,19.5000000,-98.5000000);\nout meta;");
         assert_eq!(ql_for("[timeout:60];way(123);(._;>;);.x out meta qt;", &b).map(|_| ()), Ok(()));
         for (bad, says) in [
@@ -533,7 +425,6 @@ mod tests {
             assert!(e.contains(says), "{bad}: {e}");
         }
         assert_eq!(ql_for("[out:xml];node(1);out meta;", &b).map(|_| ()), Ok(()));
-        // overpass-turbo's shortcuts: the centre now, places when sent.
         assert_eq!(ql_for("node(around:100,{{center}});out meta;", &b).unwrap(), "node(around:100,19.2500000,-98.7500000);out meta;");
         let q = ql_for("{{geocodeArea:Ciudad de México}}->.a;node(area.a)[shop];out meta;", &b).unwrap();
         assert!(q.contains("{{geocodeArea:Ciudad de México}}"), "{q}");
@@ -551,12 +442,9 @@ mod tests {
         assert_eq!(endpoint(), PUBLIC[0].1);
     }
 
-    /// Against real services: an instance's state, a count, and a place
-    /// by name (Nominatim).
     #[test]
     #[ignore]
     fn live_overpass_count_probe_and_places() {
-        // The first public instance that answers.
         let (ep, took, base) = PUBLIC.iter().find_map(|(_, e)| probe(e).ok().map(|(t, b)| (*e, t, b))).expect("no public instance answers");
         assert!(base.is_some(), "its data's date");
         eprintln!("{ep}: {took:?}, data from {:?}", base.map(mapache_core::timestamp::format));
@@ -567,11 +455,8 @@ mod tests {
         assert!(q.contains("area(id:36"), "{q}");
     }
 
-    /// Tests that turn the fallback off, one at a time (they mustn't reach
-    /// the real public instances).
     static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Told not to, a busy instance isn't followed by the public ones.
     #[test]
     fn without_fallback_only_the_chosen_instance_is_asked() {
         let _one = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -584,7 +469,6 @@ mod tests {
         assert_eq!(h.join().unwrap().len(), 1);
     }
 
-    /// After a 429 the instance is left alone for a while.
     #[test]
     fn an_instance_that_says_wait_is_left_alone() {
         let _one = ALONE.lock().unwrap_or_else(|e| e.into_inner());

@@ -5,9 +5,6 @@ use serde_json::Value;
 use crate::util::remove_nodes_from_way;
 use crate::{Category, Output, Tool, ToolInfo};
 
-/// Delete the selection, keeping the data consistent: nodes are removed
-/// from their ways, ways that degenerate are deleted, untagged nodes left
-/// orphaned by deleted ways go too, and relation memberships are dropped.
 pub struct Delete;
 
 impl Tool for Delete {
@@ -35,7 +32,6 @@ impl Tool for Delete {
         let mut deleted: FxHashSet<Prim> = sel.iter().copied().filter(|&p| ds.is_live(p)).collect();
         let mut cmd = Command::new(mapache_core::text::trn("Delete {n} object", "Delete {n} objects", deleted.len()));
 
-        // Ways that lose nodes; may degenerate and be deleted as well.
         let mut touched_ways: FxHashSet<WayIdx> = FxHashSet::default();
         for &p in &deleted {
             if let Prim::Node(n) = p {
@@ -56,7 +52,6 @@ impl Tool for Delete {
             }
         }
 
-        // Orphaned nodes of deleted ways.
         let deleted_ways: Vec<WayIdx> = deleted
             .iter()
             .filter_map(|p| p.way())
@@ -70,7 +65,6 @@ impl Tool for Delete {
             }
         }
 
-        // Drop memberships in relations that survive.
         let mut rels = FxHashSet::default();
         for &p in &deleted {
             rels.extend(ds.relations_of(p).iter().copied());
@@ -91,7 +85,7 @@ impl Tool for Delete {
 
         cmd.edits.extend(way_edits);
         let mut order: Vec<Prim> = deleted.into_iter().collect();
-        order.sort(); // nodes before ways before relations; deterministic
+        order.sort();
         for p in order {
             cmd.push(ds.delete_edit(p));
         }
@@ -99,15 +93,9 @@ impl Tool for Delete {
     }
 }
 
-/// Purge: take objects out of the layer without deleting them on OSM
-/// (JOSM's Purge). Nothing about them is uploaded: a server object stays
-/// as it is there, local edits to it are dropped, a new one never
-/// existed. A purged way takes its untagged nodes nothing else uses.
-/// Undoable like any edit.
 pub struct Purge;
 
 impl Purge {
-    /// The objects to purge: the selection, plus the nodes only its ways use.
     fn targets(ds: &DataSet, sel: &[Prim]) -> Result<FxHashSet<Prim>, String> {
         let mut out: FxHashSet<Prim> = sel.iter().copied().filter(|&p| ds.is_live(p)).collect();
         if out.is_empty() {
@@ -124,7 +112,6 @@ impl Purge {
                 }
             }
         }
-        // Something kept that uses a purged object would point at nothing.
         for &p in &out {
             let user = ds
                 .relations_of(p)
@@ -214,7 +201,6 @@ mod tests {
         let w1 = b.way(&[a, c], &[("highway", "path")]);
         let w2 = b.way(&[c, d], &[("highway", "path")]);
         let mut ds = b.done();
-        // Edit the way, then purge it: its own node goes, the shared one stays.
         ds.apply_all(vec![Edit::Coord { node: a, coord: mapache_core::LatLon::from_degrees(0.0, -0.0001) }]);
         assert_eq!(ds.changes().modified.len(), 1);
         assert!(Purge.check(&ds, &[n(c)]).unwrap_err().contains("uses"), "a node a kept way uses");

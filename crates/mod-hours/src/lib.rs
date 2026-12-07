@@ -1,20 +1,3 @@
-//! Opening hours module (opt-in): `opening_hours` as a week to see and
-//! edit. The panel shows each day's open spans on a 24-hour bar; days are
-//! set by typing or dragging, and the module writes the week in one tidy
-//! form (`syntax::format`). Values a week can't show (months, school
-//! holidays, sunrise, comments…) are left as they are, to edit as text.
-//!
-//! The panel is for places that usually have opening hours (shops,
-//! restaurants, offices, health care…) and for anything already tagged
-//! with them; other `opening_hours:*` keys an object has (kitchen, drive
-//! through…) get a week of their own.
-//!
-//! Where things are: the weekly subset, open ends, the sun's times with
-//! offsets, comments and seasons (`Period`: months, dates, weeks, SH) read
-//! and written in one tidy form (`syntax`); the `hours_set` tool; which
-//! places get the panel (`has_hours`). The app draws the week
-//! (`hours_ui.rs`).
-
 pub mod syntax;
 pub mod tools;
 
@@ -23,16 +6,12 @@ use mapache_editor::module::{HoursField, HoursForm, HoursSeason, Inspector, Modu
 
 pub struct Hours;
 
-/// `opening_hours:*` keys that are not hours.
 const NOT_HOURS: &[&str] = &["opening_hours:signed", "opening_hours:url", "opening_hours:note"];
 
-/// Is this an opening-hours key (`opening_hours`, `opening_hours:kitchen`…)?
 pub fn is_hours_key(k: &str) -> bool {
     (k == "opening_hours" || k.strip_prefix("opening_hours:").is_some_and(|s| !s.is_empty())) && !NOT_HOURS.contains(&k)
 }
 
-/// Kinds of places that usually open and close (the keys whose every
-/// value does, and the values of others that do).
 const ANY_VALUE: &[&str] = &["shop", "craft", "office", "healthcare"];
 const SOME_VALUES: &[(&str, &[&str])] = &[
     (
@@ -47,8 +26,6 @@ const SOME_VALUES: &[(&str, &[&str])] = &[
     ("leisure", &["sports_centre", "fitness_centre", "swimming_pool", "water_park", "amusement_arcade", "escape_game", "bowling_alley", "sauna", "dance"]),
 ];
 
-/// Does this object get the panel: tagged with hours, or a kind of place
-/// that usually has them?
 pub fn has_hours(ds: &DataSet, p: Prim) -> bool {
     if ds.tag_pairs(p).any(|(k, _)| is_hours_key(k)) {
         return true;

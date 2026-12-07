@@ -1,23 +1,12 @@
-//! MapCSS as text: comments, blocks, lists of selectors, declarations and
-//! quoted strings. One lexer for all of it, so a quote, a bracket or a
-//! regex hides what is inside it alike everywhere.
-
-/// Where the lexer is.
 #[derive(Default)]
 struct Lex {
-    /// Inside a string opened by this quote.
     quote: Option<u8>,
-    /// Inside a condition `[…]`.
     bracket: bool,
-    /// Inside a regex `/…/` of a condition.
     regex: bool,
-    /// The last character that wasn't a space, outside strings.
     last: u8,
 }
 
 impl Lex {
-    /// Feed byte `i` of `b`; how many bytes it took (2 for an escape) and
-    /// whether it is plain MapCSS (outside strings, conditions, regexes).
     fn step(&mut self, b: &[u8], i: usize) -> (usize, bool) {
         let c = b[i];
         if self.quote.is_some() || self.regex {
@@ -45,8 +34,6 @@ impl Lex {
                 self.bracket = false;
                 false
             }
-            // A regex starts a condition (`[/key/]`, `[!/key/]`) or follows
-            // `=~` / `!~`; elsewhere a slash is text (`[opening_hours=24/7]`).
             b'/' if self.bracket && matches!(self.last, b'[' | b'!' | b'~') => {
                 self.regex = true;
                 false
@@ -60,9 +47,6 @@ impl Lex {
     }
 }
 
-/// The source without its comments (`/* */`, and `//` to the end of the
-/// line but in `://`), strings and conditions kept; a block comment
-/// leaves its newlines, so lines keep their numbers.
 pub fn strip_comments(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = String::with_capacity(src.len());
@@ -92,8 +76,6 @@ pub fn strip_comments(src: &str) -> String {
     out
 }
 
-/// A top-level block: its selectors as written, its body, and the line
-/// the selectors start on (1 the first).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub selectors: String,
@@ -101,14 +83,11 @@ pub struct Block {
     pub line: usize,
 }
 
-/// The top-level blocks of a source without comments. A statement ended
-/// by `;` (`@import "…";`) is a block with no body.
 pub fn blocks(src: &str) -> Vec<Block> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut lex = Lex::default();
     let (mut i, mut line, mut sel_start, mut sel_line) = (0, 1, 0, 1);
-    // The selectors' own line: past the blank lines before them.
     let own_line = |head: &str, from: usize| from + head[..head.len() - head.trim_start().len()].matches('\n').count();
     while i < b.len() {
         let c = b[i];
@@ -124,7 +103,6 @@ pub fn blocks(src: &str) -> Vec<Block> {
             sel_start = i + 1;
             sel_line = line;
         } else if plain && c == b'{' {
-            // The body, up to the matching brace (strings hide theirs).
             let body_start = i + 1;
             let (mut depth, mut j) = (1, body_start);
             let mut inner = Lex::default();
@@ -160,9 +138,6 @@ pub fn blocks(src: &str) -> Vec<Block> {
     out
 }
 
-/// `s` split at `sep` where it is plain MapCSS (not in strings,
-/// conditions, regexes or parentheses), each piece trimmed; empty pieces
-/// kept.
 pub fn split_at(s: &str, sep: u8) -> Vec<&str> {
     let b = s.as_bytes();
     let mut out = Vec::new();
@@ -187,17 +162,12 @@ pub fn split_at(s: &str, sep: u8) -> Vec<&str> {
     out
 }
 
-/// A list of selectors split at its commas (not those in conditions,
-/// strings or parentheses).
 pub fn split_selectors(s: &str) -> Vec<&str> {
     let mut out = split_at(s, b',');
     out.retain(|x| !x.is_empty());
     out
 }
 
-/// The `name: value` declarations of a body, in order. A `;` inside a
-/// string or parentheses (`eval(…)`) doesn't end one; a declaration
-/// without `:` (`set .x`) has an empty value.
 pub fn declarations(body: &str) -> Vec<(String, String)> {
     split_at(body, b';')
         .into_iter()
@@ -209,8 +179,6 @@ pub fn declarations(body: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A string without its quotes (`"…"` or `'…'`) and escapes (`\"` → `"`);
-/// anything else trimmed as it is.
 pub fn unquote(s: &str) -> String {
     let s = s.trim();
     let quoted = s.len() >= 2 && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')));

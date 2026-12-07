@@ -1,0 +1,24 @@
+[package]
+name = "mapache-packs"
+description = "Packs in Mapache's own format: classes, constraints and rules, compiled and run on objects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Test helpers for other crates' tests (`testkit`).
+testkit = ["mapache-core/testkit"]
+
+[dependencies]
+mapache-core.workspace = true
+mapache-presets.workspace = true
+mapache-io.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustc-hash.workspace = true
+regex = "1"
+
+[dev-dependencies]
+mapache-core = { workspace = true, features = ["testkit"] }
+mapache-presets = { workspace = true, features = ["bundled-id"] }

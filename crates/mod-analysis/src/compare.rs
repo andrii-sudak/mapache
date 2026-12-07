@@ -1,37 +1,24 @@
-//! A measure compared with an earlier one: the figures of a JSON export
-//! (`analysis.export`) read back, and what changed since. Both should be
-//! of the same area; nothing here can tell.
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
 use crate::Summary;
 
-/// One class's figures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Class {
     pub objects: usize,
     pub unfit: usize,
-    /// Objects without every key they should carry, and the mean share
-    /// of those keys (classes with such keys only).
     pub incomplete: Option<(usize, f64)>,
 }
 
-/// What a measure counted, as an export keeps it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Figures {
-    /// "2026-12-04T10:20:00Z" (exports made before it was written have
-    /// none).
     pub measured_at: Option<String>,
     pub objects: usize,
     pub with_problems: usize,
     pub untagged: usize,
-    /// Issues per check.
     pub issues: BTreeMap<String, usize>,
-    /// Per pack and class.
     pub classes: BTreeMap<(String, String), Class>,
-    /// Objects that can't be passed, per pack and profile.
     pub impassable: BTreeMap<(String, String), usize>,
 }
 
@@ -53,8 +40,6 @@ impl Figures {
         }
     }
 
-    /// From a JSON export's text (`analysis.export` format json, or
-    /// `analysis.summary`'s answer).
     pub fn read(text: &str) -> Result<Figures, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("not a JSON export of the analysis: {e}"))?;
         let n = |v: &Value| v.as_u64().map(|x| x as usize);
@@ -82,14 +67,10 @@ impl Figures {
     }
 }
 
-/// How much a count went up (+) or down (−).
 pub fn delta(now: usize, before: usize) -> i64 {
     now as i64 - before as i64
 }
 
-/// What changed from `before` to `now`, as `analysis.summary` gives it
-/// (`compared`): each count's change, and per class and check those
-/// that changed (gone ones counted as 0 now).
 pub fn compare(now: &Figures, before: &Figures) -> Value {
     let mut issues = serde_json::Map::new();
     for code in now.issues.keys().chain(before.issues.keys()) {

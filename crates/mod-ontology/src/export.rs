@@ -1,27 +1,16 @@
-//! A pack written as OWL + SHACL in Turtle, with `mapache:` terms for
-//! what neither says, so other tools can use packs made or tuned in
-//! Mapache. What it writes reads back into the same pack (`import`): the
-//! two are tested together. Packs whose licence forbids derivatives
-//! aren't exported. A pack that extends another is written as its author
-//! wrote it: the base imported, its classes named in the base's namespace.
-
 use std::fmt::Write as _;
 
 use crate::import::graph::MAPACHE;
 use crate::pack::{At, Constraint, Need, Pack, PropertyRef, Text, ValueType};
 
-/// Where exported classes live: the pack's own namespace.
 fn base(pack: &Pack) -> String {
     format!("https://w3id.org/mapache/ontologies/{}#", pack.id)
 }
 
-/// The pack's ontology IRI: its own, else one in Mapache's namespace.
 fn ontology_iri(pack: &Pack) -> String {
     if pack.iri.is_empty() { base(pack).trim_end_matches('#').to_string() } else { pack.iri.clone() }
 }
 
-// Percent-encoded so any id or key is one IRI (`amenity/restaurant`,
-// `sidewalk:left`).
 use mapache_io::url::encode as pct;
 
 fn lit(s: &str) -> String {
@@ -45,7 +34,6 @@ fn texts(t: &Text) -> String {
 }
 
 fn number(n: f64) -> String {
-    // A decimal literal: always with a point.
     if n.fract() == 0.0 { format!("{n:.1}") } else { format!("{n}") }
 }
 
@@ -53,13 +41,10 @@ fn name<T: serde::Serialize>(v: T) -> String {
     serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-/// A licence that forbids derivatives.
 pub fn no_derivatives(licence: &str) -> bool {
     licence.to_ascii_uppercase().contains("-ND")
 }
 
-/// The pack as Turtle; `of`: the pack it extends, if any (its classes
-/// are named in its namespace).
 pub fn to_turtle(pack: &Pack, of: Option<&Pack>) -> Result<String, String> {
     if no_derivatives(&pack.licence) {
         return Err(format!("{} is under {}, which forbids derivatives: it can't be exported", pack.id, pack.licence));
@@ -83,7 +68,6 @@ pub fn to_turtle(pack: &Pack, of: Option<&Pack>) -> Result<String, String> {
     }
     let _ = writeln!(o, "\n<{}> a owl:Ontology", ontology_iri(pack));
     let _ = write!(o, "    ; mapache:id {}", lit(&pack.id));
-    // Its base: by IRI for other tools, by id for Mapache.
     let mut imports = pack.imports.clone();
     if let Some(b) = of
         && !imports.iter().any(|i| i.trim_end_matches(['#', '/']) == ontology_iri(b).trim_end_matches(['#', '/']))
@@ -115,9 +99,12 @@ pub fn to_turtle(pack: &Pack, of: Option<&Pack>) -> Result<String, String> {
             let _ = write!(o, "\n    ; {pred} <{v}>");
         }
     }
-    // Assessments have no RDF vocabulary (yet): the pack format's JSON.
     if let Some(a) = &pack.assessments {
         let _ = write!(o, "\n    ; mapache:assessments {}", lit(&serde_json::to_string(a).map_err(|e| e.to_string())?));
+    }
+    let plain: Vec<&crate::pack::Rule> = pack.rules.iter().filter(|r| r.when.is_some()).collect();
+    if !plain.is_empty() {
+        let _ = write!(o, "\n    ; mapache:plainRules {}", lit(&serde_json::to_string(&plain).map_err(|e| e.to_string())?));
     }
     o.push_str(" .\n");
 
@@ -264,7 +251,6 @@ fn constraint(c: &Constraint) -> String {
         let _ = write!(s, " ; mapache:replacedBy {}", lit(k));
     }
     if let Some(v) = c.severity {
-        // sh:severity can't say "error": a mapache: term keeps every level.
         let _ = write!(s, " ; mapache:severity {}", lit(&name(v)));
     }
     if let Some(e) = c.element {
@@ -280,13 +266,11 @@ fn constraint(c: &Constraint) -> String {
 mod tests {
     use super::*;
     use crate::import::{import, Format};
-    use crate::pack::tests::EXAMPLE;
+    use mapache_packs::testkit::EXAMPLE;
 
-    /// What exporting and importing again must keep: everything but the
-    /// fields of later versions (`other`) and shared properties, which are
-    /// written inline.
     fn normalized(mut p: Pack) -> Pack {
         p.other.clear();
+        p.name_rules();
         for c in &mut p.classes {
             for v in c.properties.values_mut() {
                 if let PropertyRef::Shared(id) = v {
@@ -305,7 +289,6 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut pack = Pack::parse(EXAMPLE).unwrap();
-        // Everything the format has, once.
         pack.attribution = "Someone \"quoted\"".into();
         pack.homepage = "https://example.org/walks".into();
         pack.properties.insert("common_width".into(), serde_json::from_str(r#"{"type":"number","unit":"m","min":0.5,"severity":"error","element":"domain_consistency","same_as":"x_width"}"#).unwrap());
@@ -323,6 +306,8 @@ mod tests {
           "rules":[{"id":"steep","when":["|incline|>8%"],"effects":{"wheelchair":{"level":3,"impact":{"en":"Steep \"climb\""}}}}]}"#).unwrap());
         pack.iri = "https://example.org/walks/ontology".into();
         pack.rules.push(serde_json::from_str(r#"{"id":"bench-near","near":{"class":"amenity/bench","of":"crossing","within":30}}"#).unwrap());
+        pack.rules.push(serde_json::from_str(r#"{"id":"comma","when":"width~/,/ | height~/,/","say":{"en":"{0.key}: \"comma\"","es":"{0.key}: coma"},"severity":"info",
+          "fix":{"tags":{"{0.key}":"{0.value|replace(',', '.')}","note":null}}}"#).unwrap());
         pack.validate().unwrap();
         let ttl = to_turtle(&pack, None).unwrap();
         let (back, report) = import(&ttl, Format::Turtle, "ignored", None).unwrap();

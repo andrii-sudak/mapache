@@ -1,14 +1,3 @@
-//! Turn restrictions module: a junction's roads and turns as a diagram in
-//! the properties panel (click a turn to forbid it, make it the only one
-//! or allow it again), checks for broken or pointless restrictions.
-//!
-//! The editor doesn't know about it: the app registers it as a module
-//! (`Editor::add_module`), and users can turn it off.
-//!
-//! Where things are: junction analysis (`junction`: arms, turn states),
-//! the `turn_set` tool, checks. The app draws the diagram
-//! (`junction_ui.rs`).
-
 pub mod checks;
 pub mod junction;
 pub mod tools;
@@ -44,7 +33,6 @@ impl Module for Turns {
     }
 
     fn inspect(&self, ds: &DataSet, sel: &[Prim]) -> Option<Inspector> {
-        // One junction node, or a restriction (its via node).
         if sel.len() != 1 {
             return None;
         }
@@ -60,7 +48,6 @@ impl Module for Turns {
     }
 }
 
-/// A restriction value in words ("no_left_turn" → "No left turn").
 pub fn value_label(v: &str) -> String {
     match v {
         "no_left_turn" => "No left turn",
@@ -78,8 +65,6 @@ pub fn value_label(v: &str) -> String {
     .to_string()
 }
 
-/// What a click on a turn does next: allowed → forbidden → the only one
-/// → allowed.
 fn next_button(ds: &DataSet, a: &Analysis, t: &junction::TurnInfo) -> Option<Button> {
     let (state, label, icon) = match t.state {
         TurnState::Allowed => ("no", "Forbid this turn", "ban"),
@@ -143,7 +128,6 @@ pub fn inspect(ds: &DataSet, n: NodeIdx) -> Inspector {
             prims: vec![Prim::Way(a.arms[t.from].way), Prim::Way(a.arms[t.to].way)],
         })
         .collect();
-    // The restrictions here, each a click from its relation.
     let items: Vec<Item> = a
         .restrictions
         .iter()

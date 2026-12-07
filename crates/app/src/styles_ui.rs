@@ -1,7 +1,3 @@
-//! JOSM's style catalog: find a map paint style and install it as a layer
-//! over the map style (Settings → Map lists the installed ones).
-
-
 use eframe::egui::{self, RichText};
 use mapache_io::styles::CatalogEntry;
 
@@ -35,8 +31,6 @@ impl StyleCatalog {
         }
     }
 
-    /// The style to install, when one is picked. `installed`: ids already
-    /// installed; `busy`: one is being installed.
     pub fn ui(&mut self, ctx: &egui::Context, installed: &[String], busy: bool) -> Option<CatalogEntry> {
         if !self.open {
             return None;
@@ -53,7 +47,6 @@ impl StyleCatalog {
         let mut pick = None;
         let mut open = true;
         crate::theme::window(ctx, icons::with("palette", tr("JOSM map styles")), egui::Id::unique("style_catalog")).open(&mut open).collapsible(false).default_size([560.0, 520.0]).show(ctx, |ui| {
-            // What these are in an (i), as in Settings.
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(icons::with("search", tr("Find a style"))).desired_width(ui.available_width() - crate::theme::ROW));
                 crate::theme::info(ui, tr("Map paint styles from JOSM's list, drawn over the map style. Each has its author's license; they are downloaded on request. Rules Mapache can't draw yet are left out."));

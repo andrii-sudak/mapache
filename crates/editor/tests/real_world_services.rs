@@ -1,8 +1,3 @@
-//! Every service of the real world goes through the one check of whether
-//! the data is of real places (`mapache_io::osm_auth::on_earth`,
-//! `Editor::on_earth`; ADR 0027). A new one is added here, and to the
-//! list in the ADR: this fails if one of them stops asking.
-
 const SERVICES: &[(&str, &str)] = &[
     ("brand suggestions", "crates/mod-brands/src/lib.rs"),
     ("brand checks", "crates/mod-brands/src/checks.rs"),

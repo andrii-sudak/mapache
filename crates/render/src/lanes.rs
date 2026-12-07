@@ -1,13 +1,3 @@
-//! Roads drawn lane by lane on the GPU: meshes in metres (asphalt,
-//! strips, lines, junctions), one per tile of the map, built on the CPU
-//! when the data changes and kept on the GPU; panning and zooming only
-//! update a uniform. Each mesh is in groups (a level and a pass); every
-//! frame draws the first group of every tile, then the next, so roads
-//! from neighbouring tiles stack as one. Less than opaque, they are drawn
-//! whole into a texture first and that is laid over the map at the
-//! opacity asked: where pieces overlap (a junction's asphalt over its
-//! roads) they don't show darker.
-
 use std::collections::{BTreeSet, HashMap};
 
 use std::sync::{Arc, Mutex};
@@ -86,30 +76,19 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// One vertex of the lanes mesh (44 bytes), in metres from the scene's
-/// origin.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct LaneVert {
     pub p: [f32; 2],
     pub color: [u8; 4],
-    /// Which way this vertex goes to widen its strip (unit; 0: a fill).
     pub n: [f32; 2],
-    /// From the strip's middle (metres, signed: −half on one edge, +half on
-    /// the other) and its half width (0: a fill, no soft edge).
     pub across: f32,
     pub half: f32,
-    /// Metres along the line, for its dashes.
     pub along: f32,
-    /// Dash and gap (metres; 0: solid).
     pub dash: [f32; 2],
-    /// Pixels each side a thin line keeps whole when zoomed out (0: it
-    /// fades as it thins).
     pub keep: f32,
 }
 
-/// A lanes mesh: vertices and indices, and its groups (a level, a pass,
-/// and their indices: first, how many) in drawing order.
 #[derive(Default)]
 pub struct LaneMesh {
     pub verts: Vec<LaneVert>,
@@ -118,8 +97,6 @@ pub struct LaneMesh {
 }
 
 impl LaneMesh {
-    /// A fill: a convex or fan-shaped polygon (triangulated from its
-    /// first point), one colour.
     pub fn fan(&mut self, pts: &[[f32; 2]], color: [u8; 4]) {
         if pts.len() < 3 {
             return;
@@ -131,22 +108,16 @@ impl LaneMesh {
         }
     }
 
-    /// Triangles over given points (`tris` index into `pts`), one colour.
     pub fn triangles(&mut self, pts: &[[f32; 2]], tris: &[u32], color: [u8; 4]) {
         let base = self.verts.len() as u32;
         self.verts.extend(pts.iter().map(|&p| LaneVert { p, color, ..Default::default() }));
         self.idx.extend(tris.iter().map(|&i| base + i));
     }
 
-    /// A strip between two lines `a` (−half side) and `b` (+half side) of
-    /// as many points, `along` metres at each point, with a soft edge
-    /// (`soft`) or hard (fills under other strips).
     pub fn strip(&mut self, a: &[[f32; 2]], b: &[[f32; 2]], along: &[f32], color: [u8; 4], dash: [f32; 2], soft: bool) {
         self.strip_keeping(a, b, along, color, dash, soft, 0.0);
     }
 
-    /// The same, a thin line keeping `keep` pixels each side whole zoomed
-    /// out (edge lines, kerbs).
     #[allow(clippy::too_many_arguments)]
     pub fn strip_keeping(&mut self, a: &[[f32; 2]], b: &[[f32; 2]], along: &[f32], color: [u8; 4], dash: [f32; 2], soft: bool, keep: f32) {
         let n = a.len().min(b.len()).min(along.len());
@@ -180,16 +151,12 @@ pub struct LanesView {
     pub _pad: f32,
 }
 
-/// A change to the tiles on the GPU.
 pub enum LanesChange {
-    /// A tile's mesh, new or rebuilt.
     Put(u64, Arc<LaneMesh>),
     Drop(u64),
     Clear,
 }
 
-/// Changes waiting for the GPU (kept until a `prepare` takes them: egui
-/// may drop a frame's callbacks).
 pub type LanesQueue = Arc<Mutex<Vec<LanesChange>>>;
 
 struct TileGpu {
@@ -203,21 +170,14 @@ struct LanesGpu {
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     tiles: HashMap<u64, TileGpu>,
-    /// Every group any tile has, in drawing order.
     order: Vec<(i32, u8)>,
-    /// Laying a texture over the map at an opacity: its pipeline, its
-    /// layout and its opacity's uniform.
     over: wgpu::RenderPipeline,
     over_bgl: wgpu::BindGroupLayout,
     over_uniform: wgpu::Buffer,
-    /// This frame drawn into a texture (less than opaque): it (its size)
-    /// and what binds it.
     target: Option<([u32; 2], wgpu::Texture, wgpu::BindGroup)>,
     through_target: bool,
 }
 
-/// A texture laid over the callback's rectangle at an opacity (its colours
-/// premultiplied, as the lanes draw them).
 const OVER: &str = r#"
 struct Over { alpha: f32, _a: f32, _b: f32, _c: f32 };
 @group(0) @binding(0) var<uniform> over: Over;
@@ -242,7 +202,6 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 "#;
 
 impl LanesGpu {
-    /// Every tile's groups in order (all of a group, then the next).
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
@@ -266,7 +225,6 @@ impl LanesGpu {
         let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4, 2 => Float32x2, 3 => Float32, 4 => Float32, 5 => Float32, 6 => Float32x2, 7 => Float32];
         let pipeline = kit.pipeline(device, format, "vs", "fs", std::mem::size_of::<LaneVert>(), &attrs, wgpu::VertexStepMode::Vertex);
         let (uniform, bind_group) = crate::gpu::uniform(device, &kit.bgl, "mapache lanes view", std::mem::size_of::<LanesView>());
-        // Laid over at an opacity.
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mapache lanes over"), source: wgpu::ShaderSource::Wgsl(OVER.into()) });
         let over_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mapache lanes over"),
@@ -297,7 +255,6 @@ impl LanesGpu {
     }
 }
 
-/// This frame's lanes: the view, and a new mesh if the data changed.
 pub struct LanesPaint {
     pub view: LanesView,
     pub queue: LanesQueue,
@@ -332,8 +289,6 @@ impl egui_wgpu::CallbackTrait for LanesPaint {
             let order: BTreeSet<(i32, u8)> = gpu.tiles.values().flat_map(|t| t.groups.iter().map(|g| (g.0, g.1))).collect();
             gpu.order = order.into_iter().collect();
         }
-        // Less than opaque: drawn whole into a texture as big as the map,
-        // laid over it in `paint`.
         let size = [self.view.viewport[0].round().max(0.0) as u32, self.view.viewport[1].round().max(0.0) as u32];
         gpu.through_target = self.view.alpha < 0.999 && size[0] > 0 && size[1] > 0 && !gpu.tiles.is_empty();
         if !gpu.through_target {

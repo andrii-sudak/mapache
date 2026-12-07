@@ -1,16 +1,3 @@
-//! Mapache for AI agents through the Model Context Protocol (ADR 0014):
-//! JSON-RPC 2.0 over stdio, one message per line,
-//! answered in order.
-//!
-//! Resources can be subscribed to: `mapache://view/current` (the view and
-//! the selection) is announced with `notifications/resources/updated`
-//! when the user changes them in the open app.
-//!
-//! The server only translates. Every tool runs editor actions through a
-//! [`Backend`]: the open app (bridged, `bridge.rs`) or a session of its
-//! own (the CLI's editor). What an agent may reach beyond the data in
-//! memory is the backend's to enforce (`Editor::run_with`).
-
 use std::io::{BufRead, Write};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -23,29 +10,19 @@ mod tools;
 
 pub use tools::{actions_of, names as tool_names};
 
-/// Where actions run.
 pub trait Backend {
-    /// Run an action: an editor action, or one the app answers
-    /// (`app.view`, `view.zoom_selection`). Its result, or why not.
     fn run(&mut self, action: &str, params: Value) -> Result<Value, String>;
-    /// "app" (the open app) or "own" (a session of its own).
     fn mode(&self) -> &'static str;
-    /// The client said who it is (MCP's `initialize`).
     fn hello(&mut self, _client: &str) {}
-    /// What the app announces (`{"event": "view"}`), taken once.
     fn events(&mut self) -> Option<Receiver<Value>> {
         None
     }
 }
 
-/// The resource announced when the user changes the view or selection.
 pub const VIEW: &str = "mapache://view/current";
 
-/// The protocol versions understood, newest first.
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// Answer messages from `input` on `output` until the input ends; what
-/// the backend announces goes out as notifications meanwhile.
 pub fn serve<W: Write + Send + 'static>(input: impl BufRead, output: W, backend: &mut dyn Backend) -> Result<(), String> {
     let output = Arc::new(Mutex::new(output));
     if let Some(events) = backend.events() {
@@ -83,12 +60,10 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-/// One message's answer; None for notifications (no id).
 pub fn handle(msg: &Value, backend: &mut dyn Backend) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
-    // Notifications (initialized, cancelled…) and answers get no answer.
     let id = id?;
     let result = match method {
         "initialize" => {
@@ -117,7 +92,6 @@ pub fn handle(msg: &Value, backend: &mut dyn Backend) -> Option<Value> {
             Some(uri) => resources::read(uri, backend).map_err(|e| (-32002, e)),
             None => Err((-32602, "missing uri".to_string())),
         },
-        // Only the view changes by itself (the user's doing).
         "resources/subscribe" | "resources/unsubscribe" => match params.get("uri").and_then(Value::as_str) {
             Some(VIEW) => backend.run("app.subscribe", json!({ "on": method == "resources/subscribe" })).map(|_| json!({})).map_err(|e| (-32603, e)),
             Some(_) => Ok(json!({})),

@@ -1,11 +1,3 @@
-//! Help while tagging, from outside the open data: the keys and values
-//! the whole of OpenStreetMap uses most (taginfo), and which tags the OSM
-//! wiki marks as outdated. Looked up in the background; values and wiki
-//! answers are kept on disk for two weeks. Only keys and values are sent.
-//! Settings → Tagging turns it off. With the wiki downloaded for
-//! offline use (`tag.wiki_offline`), wiki answers come from that copy and
-//! nothing is sent for them.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -14,14 +6,9 @@ use mapache_io::taginfo::Used;
 use mapache_io::wiki::Outdated;
 use serde::{Deserialize, Serialize};
 
-
-/// The offline copy of the wiki: loaded, being downloaded (progress
-/// text), or why the last download failed.
 #[derive(Default)]
 struct Offline {
     pack: Option<std::sync::Arc<mapache_io::wiki_pack::Pack>>,
-    /// The pack on disk was built by an older Mapache: not used until
-    /// downloaded again.
     stale: bool,
     working: Option<String>,
     error: Option<String>,
@@ -32,13 +19,10 @@ fn offline() -> std::sync::MutexGuard<'static, Offline> {
     O.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The offline wiki, when downloaded.
 pub fn pack() -> Option<std::sync::Arc<mapache_io::wiki_pack::Pack>> {
     offline().pack.clone()
 }
 
-/// What Settings shows: when the offline copy was made, a download on
-/// the way, or the last error.
 pub struct OfflineStatus {
     pub data_until: Option<String>,
     pub stale: bool,
@@ -51,8 +35,6 @@ pub fn offline_status() -> OfflineStatus {
     OfflineStatus { data_until: o.pack.as_ref().map(|p| p.data_until.chars().take(10).collect()), stale: o.stale, working: o.working.clone(), error: o.error.clone() }
 }
 
-/// Load the offline wiki if it was downloaded (in the background: it
-/// takes a moment).
 pub fn load_offline() {
     let Some(path) = mapache_editor::config::wiki_pack_path().filter(|p| p.exists()) else { return };
     std::thread::spawn(move || {
@@ -68,7 +50,6 @@ pub fn load_offline() {
     });
 }
 
-/// Download (or update) the offline wiki, or delete it.
 pub fn offline_action(ctx: &egui::Context, remove: bool) {
     let Some(path) = mapache_editor::config::wiki_pack_path() else { return };
     if remove {
@@ -115,7 +96,6 @@ pub fn offline_action(ctx: &egui::Context, remove: bool) {
         ctx.request_repaint();
     });
 }
-/// Values asked per key, keys per typed text.
 const VALUES: usize = 40;
 const KEYS: usize = 12;
 
@@ -132,14 +112,10 @@ struct Disk {
 }
 
 pub struct TagHints {
-    /// Look things up (off: only the open data and presets are used).
     pub on: bool,
     values: HashMap<String, Option<Vec<Used>>>,
     keys: HashMap<String, Vec<Used>>,
-    /// A key search is on the way (text typed meanwhile waits for it).
     keys_busy: bool,
-    /// "key\tvalue" → what the wiki says (None: nothing); pending ones are
-    /// missing here and in `asked`.
     outdated: HashMap<String, Option<Outdated>>,
     asked: HashSet<String>,
     disk: Option<Disk>,
@@ -172,15 +148,12 @@ fn tag_id(key: &str, value: Option<&str>) -> String {
     format!("{key}\t{}", value.unwrap_or(""))
 }
 
-/// Keys whose values are free text (names, addresses, notes…): only the
-/// key is looked up in the wiki, never what was written.
 fn free_text(key: &str) -> bool {
     const PARTS: &[&str] = &["name", "addr:", "note", "description", "fixme", "source", "operator", "brand", "network", "website", "url", "email", "phone", "contact:", "wikipedia", "wikidata", "ref", "opening_hours", "date", "inscription", "image", "mapillary", "panoramax"];
     let k = key.to_lowercase();
     PARTS.iter().any(|p| k.contains(p))
 }
 
-/// A word-like value (residential, yes, bus_stop): worth a wiki lookup.
 fn word_value(v: &str) -> bool {
     !v.is_empty() && v.len() <= 40 && v.starts_with(|c: char| c.is_ascii_lowercase()) && v.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == ':')
 }
@@ -201,7 +174,6 @@ impl TagHints {
         }
     }
 
-    /// Take in finished lookups.
     fn receive(&mut self) {
         let mut changed = false;
         while let Ok(m) = self.rx.try_recv() {
@@ -227,7 +199,6 @@ impl TagHints {
                         }
                         changed = true;
                     }
-                    // Offline or the wiki is down: ask again another time.
                     Err(_) => {
                         for id in ids {
                             self.asked.remove(&id);
@@ -241,7 +212,6 @@ impl TagHints {
         }
     }
 
-    /// The most used values of `key` (empty while they're on the way).
     pub fn values(&mut self, ctx: &egui::Context, key: &str) -> Vec<Used> {
         if !self.on || key.trim().is_empty() {
             return Vec::new();
@@ -260,8 +230,6 @@ impl TagHints {
         self.values.get(key).cloned().flatten().unwrap_or_default()
     }
 
-    /// The most used keys containing `typed` (two letters or more). One
-    /// search at a time: what's typed meanwhile is searched after it.
     pub fn keys(&mut self, ctx: &egui::Context, typed: &str) -> Vec<Used> {
         let typed = typed.trim().to_lowercase();
         if !self.on || typed.chars().count() < 2 {
@@ -276,7 +244,6 @@ impl TagHints {
             let next = typed.clone();
             crate::loader::reply(&self.tx, ctx, move || Msg::Keys(next.clone(), mapache_io::taginfo::keys(&next, KEYS)));
         }
-        // Meanwhile: the answer for a shorter text, narrowed down.
         (1..typed.len())
             .rev()
             .filter(|&n| typed.is_char_boundary(n))
@@ -285,10 +252,7 @@ impl TagHints {
             .unwrap_or_default()
     }
 
-    /// What the wiki says about each tag (None: not outdated, or not known
-    /// yet). Unknown ones are looked up together.
     pub fn outdated(&mut self, ctx: &egui::Context, tags: &[(String, Option<String>)]) -> Vec<Option<Outdated>> {
-        // The offline copy answers everything, sending nothing.
         if let Some(p) = pack() {
             return tags.iter().map(|(k, v)| p.outdated(k, v.as_deref())).collect();
         }
@@ -296,7 +260,6 @@ impl TagHints {
             return vec![None; tags.len()];
         }
         self.receive();
-        // Free text is never sent: those tags are looked up by key.
         let asked: Vec<(String, Option<String>)> = tags.iter().map(|(k, v)| (k.clone(), v.clone().filter(|v| !free_text(k) && word_value(v)))).collect();
         let mut missing: Vec<(String, Option<String>)> = Vec::new();
         let mut ids: Vec<String> = Vec::new();

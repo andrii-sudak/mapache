@@ -1,27 +1,13 @@
-//! A copy of some objects around a place, in a data set of their own: what
-//! is made from them (a 3D scene) can then be built on another thread
-//! while the original goes on being edited. Every copy remembers its
-//! original, so what is found in the copy points back at the editor's
-//! objects.
-
 use rustc_hash::FxHashMap;
 
 use crate::{BBox, DataSet, Member, Prim, RelIdx, WayIdx};
 
 pub struct Excerpt {
     pub ds: DataSet,
-    /// Each copy's original.
     back: FxHashMap<Prim, Prim>,
 }
 
 impl Excerpt {
-    /// The ways in `bb` that `keep` wants, the relations holding any way
-    /// there that it wants, and those it wants whose members' box covers
-    /// `bb` (the middle of a lake whose rings are all far away), with
-    /// their members (a multipolygon's rings, relations inside it that it
-    /// wants too); the ways it wants that go on from the ends of those
-    /// (a bridge's next stretch, to know it stays up); the nodes in `bb`
-    /// that it wants, and every node of the ways copied.
     pub fn new(ds: &DataSet, bb: &BBox, keep: impl Fn(&DataSet, Prim) -> bool) -> Excerpt {
         let mut ways: Vec<WayIdx> = Vec::new();
         let mut rels: Vec<RelIdx> = Vec::new();
@@ -42,14 +28,12 @@ impl Excerpt {
                 }
             }
         }
-        // Relations around `bb` without a member in it.
         for r in ds.relations_around(bb) {
             if !seen.contains(&r) && wanted_rel(r) {
                 seen.insert(r);
                 rels.push(r);
             }
         }
-        // Ways going on from the ends of those wanted.
         let ends: Vec<WayIdx> = ways
             .iter()
             .flat_map(|&w| [ds.way(w).nodes.first().copied(), ds.way(w).nodes.last().copied()])
@@ -94,7 +78,6 @@ impl Excerpt {
             way_map.insert(w, nw);
             back.insert(Prim::Way(nw), Prim::Way(w));
         }
-        // Relations made of ways first, then those holding relations.
         rels.sort_by_key(|&r| ds.relation(r).members.iter().any(|m| matches!(m.prim, Prim::Relation(_))));
         let mut rel_map = FxHashMap::default();
         for r in rels {
@@ -121,7 +104,6 @@ impl Excerpt {
         Excerpt { ds: sub, back }
     }
 
-    /// The original of a copy (itself if it isn't one).
     pub fn original(&self, p: Prim) -> Prim {
         self.back.get(&p).copied().unwrap_or(p)
     }
@@ -136,7 +118,6 @@ mod tests {
     fn a_big_area_around_the_box_and_the_next_stretch_of_a_way() {
         let mut ds = DataSet::new();
         let node = |ds: &mut DataSet, id: i64, lat: f64, lon: f64| ds.load_node(Meta { id, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon));
-        // A lake 0.02° across of four outer ways; a box in its middle.
         let c = [(1, -0.01, -0.01), (2, -0.01, 0.01), (3, 0.01, 0.01), (4, 0.01, -0.01)].map(|(id, a, b)| node(&mut ds, id, a, b));
         let role = ds.intern("outer");
         let sides: Vec<Member> = (0..4)
@@ -148,7 +129,6 @@ mod tests {
             .collect();
         let t = ds.make_tags([("type", "multipolygon"), ("natural", "water")]);
         let lake = ds.load_relation(Meta { id: 1, version: 1, ..Default::default() }, t, sides);
-        // A bridge crossing the box's edge, and its next stretch beyond.
         let (a, b, d) = (node(&mut ds, 5, 0.0, -0.0005), node(&mut ds, 6, 0.0, 0.0015), node(&mut ds, 7, 0.0, 0.004));
         let t = ds.make_tags([("highway", "primary"), ("bridge", "yes")]);
         let first = ds.load_way(Meta { id: 200, version: 1, ..Default::default() }, t, vec![a, b]);
@@ -187,7 +167,6 @@ mod tests {
         let bb = BBox::from_degrees(-0.01, -0.01, 0.01, 0.01);
         let e = Excerpt::new(&ds, &bb, |ds, p| ds.tag(p, "highway").is_some() || ds.tag(p, "landuse").is_some() || ds.tag(p, "natural").is_some());
         let (n, w, r) = e.ds.live_counts();
-        // a, b, c and the tree; the road and the ring (the multipolygon's member).
         assert_eq!((n, w, r), (4, 2, 1));
         let originals: Vec<Prim> = e.ds.ways_in(&bb).into_iter().map(|w| e.original(Prim::Way(w))).collect();
         assert!(originals.contains(&Prim::Way(road)) && originals.contains(&Prim::Way(outer)));
@@ -210,17 +189,13 @@ mod tests {
         ds.finish_load();
         let here = BBox::from_degrees(-0.001, -0.001, 0.001, 0.001);
         assert!(ds.relations_around(&here).is_empty());
-        // Its ring stretched to the box: found there now.
         ds.apply_all(vec![crate::Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, -0.002) }]);
         assert_eq!(ds.relations_around(&here), [r]);
-        // A trial taking it away and back, then another edit at the
-        // trial's generation: measured again.
         let t = ds.trial_start();
         let undo = ds.apply_all(vec![crate::Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, 0.010) }]);
         assert!(ds.relations_around(&here).is_empty());
         ds.apply_all(undo);
         ds.trial_end(t);
-        // (The ring still reaches the box: what the trial saw is gone.)
         ds.apply_all(vec![crate::Edit::Coord { node: c, coord: LatLon::from_degrees(0.0, 0.013) }]);
         assert_eq!(ds.relations_around(&here), [r]);
     }

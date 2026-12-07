@@ -1,8 +1,3 @@
-//! Changing a turn: tool `turn_set` {node, from, to, state}. Arms are
-//! referenced as "w12/n34" (the way and its next node from the junction);
-//! state is "no", "only" or "allowed". Ways that run through the junction
-//! are split there first (a restriction's from and to must end at it).
-
 use mapache_core::{Command, DataSet, Member, NodeIdx, Prim, RelIdx, WayIdx};
 use mapache_editor::module::TurnState;
 use mapache_tools::split::Splitter;
@@ -52,7 +47,6 @@ impl Tool for SetTurn {
         let turn = a.turns.iter().find(|t| t.from == fi && t.to == ti).ok_or("no such turn")?.clone();
         let mut cmd = Command::new("Set a turn");
         let mut sp = Splitter::new();
-        // Plain restrictions from this arm (others are left alone).
         let from_here: Vec<(RelIdx, Rule, Vec<WayIdx>)> = a
             .restrictions
             .iter()
@@ -61,7 +55,6 @@ impl Tool for SetTurn {
             .collect();
         let to_way = a.arms[ti].way;
         let mut delete: Vec<RelIdx> = Vec::new();
-        // (to arm, no?) restrictions to add.
         let mut add: Vec<(usize, bool)> = Vec::new();
         match state {
             "only" => {
@@ -81,8 +74,6 @@ impl Tool for SetTurn {
             }
             "allowed" => {
                 delete.extend(from_here.iter().filter(|x| x.2.contains(&to_way)).map(|x| x.0));
-                // Another turn was the only one: forbid the rest one by one
-                // instead, so this one opens and nothing else changes.
                 let others: Vec<&(RelIdx, Rule, Vec<WayIdx>)> = from_here.iter().filter(|x| x.1 == Rule::Only && !x.2.contains(&to_way)).collect();
                 if !others.is_empty() {
                     delete.extend(others.iter().map(|x| x.0));
@@ -103,8 +94,6 @@ impl Tool for SetTurn {
         if delete.is_empty() && add.is_empty() {
             return Ok(Output { command: cmd, select: None });
         }
-        // The ways in new restrictions must end at the junction: split
-        // the ones that run through it and keep the piece on each arm.
         let at: FxHashSet<NodeIdx> = [n].into_iter().collect();
         let mut piece = |ds: &mut DataSet, cmd: &mut Command, arm: usize| -> WayIdx {
             let x = &a.arms[arm];
@@ -118,7 +107,6 @@ impl Tool for SetTurn {
             let k = junction::kind(&a.arms, fi, to);
             new_rels.push((from_w, to_w, junction::value(no, k)));
         }
-        // Deleted restrictions drop out of the split's member updates.
         sp.finish(ds, &mut cmd);
         for r in delete {
             cmd.push(ds.delete_edit(Prim::Relation(r)));

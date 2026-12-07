@@ -1,7 +1,3 @@
-//! A street seen across (sidewalks module): left sidewalk | road | right
-//! sidewalk, as seen along the way. Click a side (or the road, for both)
-//! to say below whether it has a sidewalk and how it is.
-
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use mapache_editor::module::{StreetProfile, StreetSide};
 use mapache_editor::ActionCall;
@@ -17,9 +13,6 @@ fn surface_label(s: &str) -> String {
 
 use crate::theme::rgb;
 
-/// The sidewalks drawn apart along the side: each to select, what this
-/// module's checks find on it, and what the enabled packs still expect
-/// of it.
 fn separate(ui: &mut egui::Ui, ids: &[String], ds: &mapache_core::DataSet, onto: bool, out: &mut Vec<ActionCall>, hover: &mut Vec<mapache_core::Prim>) {
     for id in ids {
         let Some(w) = id.parse().ok().and_then(|i| ds.find(i)) else { continue };
@@ -54,21 +47,16 @@ fn separate(ui: &mut egui::Ui, ids: &[String], ds: &mapache_core::DataSet, onto:
     }
 }
 
-/// Which sides are being edited: 0 left, 1 right, 2 both.
 fn pick_key(p: &StreetProfile) -> egui::Id {
     egui::Id::unique(("street_profile_side", p.way.as_str()))
 }
 
-/// Draws the profile; returns the call to preview on the map (drawing the
-/// sidewalk apart, while the pointer is on that row or its distance
-/// changes).
 pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, onto: bool, out: &mut Vec<ActionCall>, hover: &mut Vec<mapache_core::Prim>) -> Option<ActionCall> {
     let mut preview = None;
     let key = pick_key(p);
     let mut pick: usize = ui.data(|d| d.get_temp(key)).unwrap_or(2);
     let call = |side: &str, k: &str, v: Option<&str>| ActionCall::new(&p.action, json!({ "way": p.way, "side": side, "key": k, "value": v }));
 
-    // ---- the cross-section
     ui.label(crate::theme::hint(tr("As seen along the way (its arrows on the map). Click a side, or the road for both.")));
     let w = ui.available_width();
     let h = 78.0;
@@ -82,7 +70,6 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     let sel = crate::theme::emphasis(ui);
     let small = egui::FontId::proportional(crate::theme::size::SMALL);
     let icon_font = egui::FontId::proportional(14.0);
-    // Road: asphalt, lane lines, which way traffic goes.
     let road_resp = ui.interact(road, ui.scope_id().with("road"), Sense::click()).on_hover_text(tr("Both sides"));
     painter.rect_filled(road, 2.0, Color32::from_gray(58));
     let lanes = p.lanes.unwrap_or(if p.oneway == 0 { 2 } else { 1 }).clamp(1, 6);
@@ -98,7 +85,6 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     match p.oneway {
         1 => arrow(road.center().x, true),
         -1 => arrow(road.center().x, false),
-        // Two-way (right-hand traffic): up on the right, down on the left.
         _ => {
             arrow(road.left() + road.width() * 0.25, false);
             arrow(road.left() + road.width() * 0.75, true);
@@ -112,11 +98,9 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     if road_resp.clicked() {
         pick = 2;
     }
-    // Kerbs.
     for x in [left.right() + kerb / 2.0, right.left() - kerb / 2.0] {
         painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(kerb, Color32::from_gray(150)));
     }
-    // Sides.
     for (i, r) in [(0usize, left), (1usize, right)] {
         let s = &p.sides[i];
         let resp = ui.interact(r, ui.scope_id().with(("side", i)), Sense::click()).on_hover_text(if i == 0 { tr("Left side") } else { tr("Right side") });
@@ -156,7 +140,6 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     }
     ui.data_mut(|d| d.insert_temp(key, pick));
 
-    // ---- what the picked side(s) have
     let side_name = ["left", "right", "both"][pick];
     let shown: StreetSide = match pick {
         0 | 1 => p.sides[pick].clone(),
@@ -206,12 +189,8 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     if shown.presence == "no" {
         return preview;
     }
-    // Both forms' values in one column: their labels as wide as the
-    // widest.
     let label_w = label_width(ui, [tr("Surface"), tr("Width"), tr("State"), tr("Distance from street"), tr("Distance from buildings")]);
-    // What the sidewalk is like: surface, width, state.
     egui::Grid::new(("sidewalk_attrs", p.way.as_str(), pick)).num_columns(2).min_col_width(label_w).spacing(Vec2::new(crate::theme::space::M, crate::theme::space::XS)).show(ui, |ui| {
-        // A material's name after a swatch in its color.
         let swatch = |ui: &egui::Ui, s: &str, c: [u8; 3]| {
             let mut job = egui::text::LayoutJob::default();
             let font = egui::FontId::proportional(crate::theme::size::BODY);
@@ -263,15 +242,11 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     if pick == 2 && shown.presence == "mixed" {
         ui.label(crate::theme::hint(trf("The sides differ, so changes here apply to {both}.", &[("both", &tr("both"))])));
     }
-    // Draw it as its own way, at a distance from the street's axis
-    // (previewed on the map while pointing at these controls).
     ui.add_space(crate::theme::space::XS);
     ui.separator();
     let dist_key = egui::Id::unique(("street_profile_offset", p.way.as_str()));
     let mut dist: f32 = ui.data(|d| d.get_temp(dist_key)).unwrap_or(p.default_offset);
     let mut with_crossings: bool = crate::theme::pref("sidewalks.draw.crossings").unwrap_or(true);
-    // Two numbers decide where it goes, kept with the choices for
-    // generating several streets (the building distance).
     let mut c: GenerateChoices = crate::theme::pref(GENERATE_KEY).unwrap_or_default();
     let mut focus = Focus::None;
     let mut hot = false;
@@ -288,7 +263,6 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     crate::theme::set_pref(GENERATE_KEY, &c);
     let cb = ui.checkbox(&mut with_crossings, tr("With crossings over the streets")).on_hover_text(tr("So its pieces join across those streets (their kind left to review)"));
     hot |= cb.hovered();
-    // How it comes out at a corner, to this street's numbers.
     ui.add_space(crate::theme::space::XS);
     let road = 2.0 * (p.default_offset - mapache_mod_sidewalks::draw::BEYOND_KERB as f32);
     crate::sidewalk_diagram::show(
@@ -325,12 +299,8 @@ pub fn show(ui: &mut egui::Ui, p: &StreetProfile, ds: &mapache_core::DataSet, on
     preview
 }
 
-/// The width of the panel's meter fields (sidewalk width, distances).
 const METERS_W: f32 = 84.0;
 
-/// The generation form's choices (kept between uses).
-/// Where the generation choices are kept in the settings (shared by one
-/// street's "Create sidewalk way" and the form for several).
 const GENERATE_KEY: &str = "sidewalks.generate";
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -348,8 +318,6 @@ impl Default for GenerateChoices {
     }
 }
 
-/// The width of the widest of `labels` (hints), for a grid's label
-/// column: forms one under the other line up their values.
 fn label_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
     labels
         .into_iter()
@@ -357,9 +325,6 @@ fn label_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> 
         .fold(0.0, f32::max)
 }
 
-/// A grid row "label [value] m ↺" (texts already translated): meters,
-/// dragged or typed, with a button back to `default` (`back` its tip)
-/// when changed. Whether the pointer is on it (to preview).
 #[allow(clippy::too_many_arguments)]
 fn meters_cell(ui: &mut egui::Ui, label: &str, tip: &str, v: &mut f32, default: f32, back: &str, range: std::ops::RangeInclusive<f32>) -> bool {
     ui.label(crate::theme::hint(label));
@@ -382,24 +347,15 @@ fn meters_cell(ui: &mut egui::Ui, label: &str, tip: &str, v: &mut f32, default: 
     on
 }
 
-/// Generating sidewalks for several streets, laid out as one street's
-/// "Create sidewalk way": the two distances, crossings or not, which
-/// sides, a corner drawn to those numbers and the button; the result
-/// previewed on the map while pointing at the form. Returns the call to
-/// preview.
 pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm, out: &mut Vec<ActionCall>) -> Option<ActionCall> {
-    // Kept in the settings: the same choices next time, also after an
-    // update of the app.
     const KEY: &str = GENERATE_KEY;
     let mut c: GenerateChoices = crate::theme::pref(KEY).unwrap_or_default();
-    // The number the pointer was on last frame, highlighted in the picture.
     let focus_key = egui::Id::unique("sidewalks_generate_focus");
     let shown_focus: Focus = ui.data(|d| d.get_temp(focus_key)).unwrap_or_default();
     let mut focus = Focus::None;
     let form = ui.scope(|ui| {
         ui.label(crate::theme::hint(tr("Sidewalks drawn apart along each selected street, on both sides, joined at the corners.")));
         let mut hot = false;
-        // Streets differ in width: the distance is from each one's kerb.
         let label_w = label_width(ui, [tr("Distance from kerb"), tr("Distance from buildings"), tr("Sides with no sidewalk info")]);
         egui::Grid::new("sidewalks_generate").num_columns(2).min_col_width(label_w).spacing(Vec2::new(crate::theme::space::M, crate::theme::space::XS)).show(ui, |ui| {
             if meters_cell(ui, &tr("Distance from kerb"), &tr("From each street's kerb (half its width, from width, lanes or else its kind) to the sidewalk's axis"), &mut c.beyond, 1.5, &trf("Back to {v} m", &[("v", &"1.5")]), 0.3..=20.0) {
@@ -422,7 +378,6 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
         if g.drawn > 0 {
             ui.label(crate::theme::hint(crate::i18n::trn("{n} of them already has both sides drawn apart and is left as it is.", "{n} of them already have both sides drawn apart and are left as they are.", g.drawn)));
         }
-        // How it comes out at a corner, for a residential street.
         ui.add_space(crate::theme::space::XS);
         crate::sidewalk_diagram::show(
             ui,
@@ -443,7 +398,6 @@ pub fn show_generate(ui: &mut egui::Ui, g: &mapache_editor::module::GenerateForm
                 out.push(ActionCall::new("app.settings", json!({ "section": "modules" })));
             }
         });
-        // At the bottom, the whole width: what the form is for.
         ui.add_space(crate::theme::space::XS);
         let go = ui
             .add_sized([ui.available_width(), crate::theme::ROW + crate::theme::space::S], egui::Button::new(icons::with("pen-line", tr("Create sidewalk ways"))))

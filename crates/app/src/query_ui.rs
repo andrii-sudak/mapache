@@ -1,12 +1,3 @@
-//! "Download with a query": the objects matching a query in an area, from
-//! openstreetmap.org through Overpass. The query is written in the same
-//! syntax as search and filters (`building -addr:housenumber`) or directly
-//! in Overpass QL, with `{{bbox}}` for the area (and overpass-turbo's other
-//! shortcuts); the QL a search makes can be taken into the field and
-//! edited. Queries run are kept (recent ones, and saved ones by name), a
-//! query can be counted before it is downloaded, and one Overpass refuses
-//! comes back here with its line marked.
-
 use eframe::egui::{self, text::LayoutJob, Color32, RichText, TextFormat};
 use mapache_core::BBox;
 use mapache_io::overpass::Count;
@@ -16,14 +7,10 @@ use crate::icons;
 use crate::loader::Pending;
 use crate::theme::space;
 
-/// The language's reference, on the OpenStreetMap wiki.
 const OVERPASS_QL_DOCS: &str = "https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL";
 
-/// Example queries, one click away.
 const EXAMPLES: &[&str] = &["highway=bus_stop", "building -addr:housenumber", "amenity -name", "fixme | FIXME", "shop type:node"];
 
-/// Where the queries run last and those saved by name are kept
-/// (`theme::pref`), and how many recent ones.
 const RECENT: &str = "query.recent";
 const SAVED: &str = "query.saved";
 const MAX_RECENT: usize = 12;
@@ -34,21 +21,14 @@ pub struct QueryWindow {
     pub text: String,
     new_layer: bool,
     focus: bool,
-    /// The name being typed to save the query under (Some: the field
-    /// shown), and whether it is to take the keyboard.
     saving: Option<String>,
     name_focus: bool,
-    /// What Overpass said of the query last run, for the text it was said
-    /// of (gone once the text changes).
     failed: Option<(String, String)>,
-    /// A count asked (for this QL), and its answer.
     counting: Option<(String, Pending<Result<Count, String>>)>,
     counted: Option<(String, Result<Count, String>)>,
 }
 
-/// What to run: Overpass QL, a short label, into a new layer.
 pub struct Run {
-    /// What was typed: search syntax or Overpass QL (`osm.download_query`).
     pub query: String,
     pub new_layer: bool,
 }
@@ -59,24 +39,18 @@ impl QueryWindow {
         self.focus = true;
     }
 
-    /// Back with a query that failed: its text, and why (a line of it
-    /// that Overpass names is marked).
     pub fn show_failed(&mut self, query: &str, why: &str) {
         self.text = query.to_string();
         self.failed = Some((query.to_string(), why.to_string()));
         self.show();
     }
 
-    /// `area`: where the query looks, and whether it is the drawn download
-    /// rectangle (else the visible map). `server`: the one queries go to
-    /// (`Editor::query_server`), or why there is none.
     pub fn ui(&mut self, ctx: &egui::Context, area: BBox, from_rectangle: bool, server: &Result<mapache_io::osm_auth::Server, String>) -> Option<Run> {
         if !self.open {
             return None;
         }
         let mut run = None;
         let mut open = true;
-        // A count that came back.
         if let Some((ql, p)) = &self.counting
             && let Some(r) = p.take()
         {
@@ -86,7 +60,6 @@ impl QueryWindow {
         crate::theme::window(ctx, tr("Download with a query"), egui::Id::unique("query_download_window")).open(&mut open).collapsible(false).default_width(820.0).min_width(560.0).show(ctx, |ui| {
             self.top_row(ui, &area, from_rectangle);
             ui.add_space(space::M);
-            // Overpass QL runs to several lines: room for it, and colours.
             let is_ql = self.text.contains('\n') || mapache_io::overpass::looks_ql(self.text.trim());
             let failed = self.failed.as_ref().filter(|(t, _)| *t == self.text).map(|(_, e)| e.clone());
             let bad_line = failed.as_deref().and_then(error_line);
@@ -132,7 +105,6 @@ impl QueryWindow {
                 }
             });
             let ql = if self.text.trim().is_empty() { Err(String::new()) } else { mapache_io::overpass::ql_for(&self.text, &area) };
-            // The QL a search makes, to read or to take into the field.
             if let (false, Ok(text)) = (is_ql, text_ql) {
                 ui.add_space(space::L);
                 let mut edit = false;
@@ -187,8 +159,6 @@ impl QueryWindow {
         run
     }
 
-    /// Where the query looks; at the right, the recent and saved queries
-    /// (and the field to save this one under a name).
     fn top_row(&mut self, ui: &mut egui::Ui, area: &BBox, from_rectangle: bool) {
         let size = mapache_core::measure::format_box(area);
         let where_ = if from_rectangle { trf("In the download rectangle ({size})", &[("size", &size)]) } else { trf("In the visible map ({size})", &[("size", &size)]) };
@@ -242,14 +212,12 @@ impl QueryWindow {
                 });
             });
         });
-        // Saving: a name, then Save (Enter) or Cancel (Escape).
         if let Some(name) = &mut self.saving {
             ui.add_space(space::S);
             let mut done = None;
             ui.horizontal(|ui| {
                 ui.label(tr("Save as"));
                 let r = ui.add(egui::TextEdit::singleline(name).desired_width(ui.available_width() - crate::theme::ROW * 8.0));
-                // The keyboard goes to the name when the field appears.
                 if std::mem::take(&mut self.name_focus) {
                     r.request_focus();
                 }
@@ -276,8 +244,6 @@ impl QueryWindow {
         }
     }
 
-    /// What stands in the way or is worth knowing before downloading: the
-    /// query's problem, Overpass's answer to it, a large area, a count.
     fn messages(&self, ui: &mut egui::Ui, ql: &Result<String, String>, failed: Option<&str>, area: &BBox) {
         let error = ql.as_ref().err().filter(|e| !e.is_empty());
         let large = (area.max.lat() - area.min.lat()) * (area.max.lon() - area.min.lon()) > 1.0;
@@ -317,7 +283,6 @@ impl QueryWindow {
     }
 }
 
-/// Keep `query` first among the recent ones.
 fn remember_recent(query: &str) {
     let q = query.trim().to_string();
     let mut recent: Vec<String> = crate::theme::pref(RECENT).unwrap_or_default();
@@ -327,23 +292,18 @@ fn remember_recent(query: &str) {
     crate::theme::set_pref(RECENT, &recent);
 }
 
-/// A name to start from when saving: the query's first line, short.
 fn default_name(query: &str) -> String {
     let line = query.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('[') && !l.chars().all(|c| "();".contains(c))).unwrap_or(query.trim());
     line.chars().take(40).collect()
 }
 
-/// The line (from 1) an Overpass error names: "line 3: parse error: …".
 fn error_line(e: &str) -> Option<usize> {
     let rest = &e[e.find("line ")? + 5..];
     rest[..rest.find(':')?].trim().parse().ok()
 }
 
-/// The query on overpass-turbo, over the same area: its QL with
-/// `{{bbox}}` (turbo fills it in from its map).
 fn turbo_url(ql: &str, area: &BBox) -> String {
     let c = area.center();
-    // Turbo's zoom showing about the area's width.
     let width = (area.max.lon() - area.min.lon()).max(1e-6);
     let zoom = (360.0 / width).log2().round().clamp(1.0, 19.0) + 1.0;
     format!("https://overpass-turbo.eu/?Q={}&C={:.5};{:.5};{zoom:.0}", mapache_io::url::encode(ql), c.lat(), c.lon())
@@ -353,14 +313,10 @@ fn mono(ui: &egui::Ui) -> egui::FontId {
     egui::TextStyle::Monospace.resolve(ui.style())
 }
 
-/// Search syntax as it is typed.
 fn plain_job(ui: &egui::Ui, text: &str) -> LayoutJob {
     LayoutJob::simple(text.to_string(), mono(ui), ui.visuals().text_color(), f32::INFINITY)
 }
 
-/// Overpass QL in colours: statements' words, strings, overpass-turbo's
-/// shortcuts and comments; `bad`, a line (from 1) Overpass refused, on a
-/// red ground.
 fn ql_job(ui: &egui::Ui, text: &str, bad: Option<usize>) -> LayoutJob {
     const WORDS: &[&str] = &[
         "node", "way", "rel", "relation", "nwr", "nw", "nr", "wr", "area", "out", "meta", "body", "skel", "ids", "tags", "geom", "center", "bb", "qt", "asc", "count", "timeout", "maxsize", "bbox", "date",
@@ -372,7 +328,6 @@ fn ql_job(ui: &egui::Ui, text: &str, bad: Option<usize>) -> LayoutJob {
     let font = mono(ui);
     let mut job = LayoutJob::default();
     let mut line = 1;
-    // Each piece line by line, so the refused line's ground is whole.
     let mut push = |job: &mut LayoutJob, piece: &str, color: Color32| {
         for part in piece.split_inclusive('\n') {
             let background = if Some(line) == bad { red } else { Color32::TRANSPARENT };
@@ -392,7 +347,6 @@ fn ql_job(ui: &egui::Ui, text: &str, bad: Option<usize>) -> LayoutJob {
         } else if rest.starts_with("{{") {
             (end_of(rest, "}}", 2), shortcut)
         } else if let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
-            // To the closing quote (not an escaped one), or the line's end.
             let mut len = rest.len();
             let mut escaped = false;
             for (i, c) in rest.char_indices().skip(1) {

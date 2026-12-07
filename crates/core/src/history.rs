@@ -1,6 +1,3 @@
-//! Undo/redo stacks built on reversible edits. Each step keeps when it
-//! was made and what it did (for a history worth reading).
-
 use std::time::SystemTime;
 
 use crate::dataset::{flags, DataSet};
@@ -9,38 +6,25 @@ use crate::Prim;
 
 struct Entry {
     name: String,
-    /// Edits that take the data to the other side of this step.
     edits: Vec<Edit>,
     at: SystemTime,
     summary: Summary,
-    /// Who made it: None for the user, else an agent's name (ADR 0014).
     by: Option<String>,
-    /// Made at once over many objects (Find and replace, a macro): an
-    /// automated edit, as OpenStreetMap's code of conduct sees it.
     mechanical: bool,
 }
 
-/// What a step did, worked out when it was made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub created: usize,
     pub deleted: usize,
-    /// Nodes moved (not counting new ones).
     pub moved: usize,
-    /// Objects whose tags changed (not counting new ones).
     pub retagged: usize,
-    /// Ways whose nodes changed (not counting new ones).
     pub reshaped: usize,
-    /// Relations whose members changed (not counting new ones).
     pub members: usize,
-    /// The objects it touched, at most [`Summary::MAX_TOUCHED`].
     pub touched: Vec<Prim>,
-    /// How tags changed on the first objects, at most
-    /// [`Summary::MAX_TAG_CHANGES`] lines.
     pub tags: Vec<TagChange>,
 }
 
-/// One tag of one object: added (no `old`), removed (no `new`) or changed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TagChange {
     pub key: String,
@@ -52,11 +36,9 @@ impl Summary {
     pub const MAX_TOUCHED: usize = 2000;
     pub const MAX_TAG_CHANGES: usize = 6;
 
-    /// What the edits `undo` take back did to `ds` (as it is now).
     fn of(ds: &DataSet, undo: &[Edit]) -> Self {
         let mut s = Summary::default();
         let mut seen = rustc_hash::FxHashSet::default();
-        // New objects: deleted (or never there) before, live now.
         let mut created = rustc_hash::FxHashSet::default();
         for e in undo {
             if let Edit::Flags { prim, flags: old } = *e {
@@ -137,12 +119,10 @@ impl Summary {
     }
 }
 
-/// A step as the history lists it.
 pub struct Step<'a> {
     pub name: &'a str,
     pub at: SystemTime,
     pub summary: &'a Summary,
-    /// Who made it: None for the user, else an agent's name.
     pub by: Option<&'a str>,
 }
 
@@ -150,26 +130,21 @@ pub struct Step<'a> {
 pub struct History {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
-    /// `DataSet::outside_history` when the redo steps were recorded: if
-    /// the data changed outside the history since (a download brought a
-    /// newer version), redoing would write our old edit over it.
     redo_basis: u64,
 }
 
 impl History {
-    /// Apply `cmd` and record it. Empty commands are ignored.
     pub fn commit(&mut self, ds: &mut DataSet, cmd: Command) -> bool {
         self.commit_by(ds, cmd, None)
     }
 
-    /// `commit`, recording who made the step (None: the user).
     pub fn commit_by(&mut self, ds: &mut DataSet, cmd: Command, by: Option<String>) -> bool {
         if cmd.is_empty() {
             return false;
         }
         let inv = ds.apply_all(cmd.edits);
         if inv.is_empty() {
-            return false; // nothing actually changed
+            return false;
         }
         let summary = Summary::of(ds, &inv);
         self.undo.push(Entry { name: cmd.name, edits: inv, at: SystemTime::now(), summary, by, mechanical: false });
@@ -195,16 +170,11 @@ impl History {
         Some(name)
     }
 
-    /// Undo or redo until exactly `n` commands are applied.
     pub fn go_to(&mut self, ds: &mut DataSet, n: usize) {
         while self.undo.len() > n && self.undo(ds).is_some() {}
         while self.undo.len() < n && self.redo(ds).is_some() {}
     }
 
-    /// `p`'s tags before the first step that changed them, if a step
-    /// still in the history did (None: unchanged since, as far as it
-    /// knows). Within a step the undo edits run last-first, so the last
-    /// one for `p` holds what it had before.
     pub fn original_tags(&self, p: Prim) -> Option<&crate::dataset::Tags> {
         self.original(|x| match x {
             Edit::Tags { prim, tags } if *prim == p => Some(tags),
@@ -212,8 +182,6 @@ impl History {
         })
     }
 
-    /// Where node `n` was before the first step still in the history that
-    /// moved it (None: not moved since).
     pub fn original_coord(&self, n: crate::NodeIdx) -> Option<crate::LatLon> {
         self.original(|x| match x {
             Edit::Coord { node, coord } if *node == n => Some(*coord),
@@ -221,8 +189,6 @@ impl History {
         })
     }
 
-    /// Way `w`'s nodes before the first step still in the history that
-    /// changed them (None: unchanged since).
     pub fn original_nodes(&self, w: crate::WayIdx) -> Option<&[crate::NodeIdx]> {
         self.original(|x| match x {
             Edit::WayNodes { way, nodes } if *way == w => Some(nodes.as_slice()),
@@ -230,8 +196,6 @@ impl History {
         })
     }
 
-    /// The first undo edit `pick` takes, oldest step first (within a step,
-    /// the undo edits run last-first: the last one holds what was before).
     fn original<'a, T>(&'a self, pick: impl Fn(&'a Edit) -> Option<T>) -> Option<T> {
         self.undo.iter().find_map(|e| e.edits.iter().rev().find_map(&pick))
     }
@@ -243,8 +207,6 @@ impl History {
         !self.redo.is_empty()
     }
 
-    /// Forget the redo steps if the data changed outside the history
-    /// since they were recorded (see `redo_basis`).
     fn drop_stale_redo(&mut self, ds: &DataSet) {
         if self.redo_basis != ds.outside_history() {
             self.redo.clear();
@@ -252,23 +214,18 @@ impl History {
         }
     }
 
-    /// Like `can_redo`, also false when the redo steps are stale.
     pub fn can_redo_on(&self, ds: &DataSet) -> bool {
         !self.redo.is_empty() && self.redo_basis == ds.outside_history()
     }
-    /// Names of applied commands, oldest first.
     pub fn done(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.undo.iter().map(|e| e.name.as_str())
     }
-    /// Names of undone commands, next-to-redo first.
     pub fn undone(&self) -> impl Iterator<Item = &str> {
         self.redo.iter().rev().map(|e| e.name.as_str())
     }
-    /// Applied steps, oldest first.
     pub fn done_steps(&self) -> impl DoubleEndedIterator<Item = Step<'_>> {
         self.undo.iter().map(Entry::step)
     }
-    /// Undone steps, next-to-redo first.
     pub fn undone_steps(&self) -> impl Iterator<Item = Step<'_>> {
         self.redo.iter().rev().map(Entry::step)
     }
@@ -276,14 +233,10 @@ impl History {
         self.undo.len()
     }
 
-    /// Who made the step undo would take back, and the one redo would do
-    /// (None: the user's, or no step).
     pub fn last_by(&self) -> (Option<&str>, Option<&str>) {
         (self.undo.last().and_then(|e| e.by.as_deref()), self.redo.last().and_then(|e| e.by.as_deref()))
     }
 
-    /// How many objects the applied steps after the first `n` changed,
-    /// and the last one's name.
     pub fn changed_since(&self, n: usize) -> (usize, Option<&str>) {
         let tail = self.undo.get(n..).unwrap_or(&[]);
         let mut v: Vec<crate::Prim> = tail.iter().flat_map(|e| e.edits.iter().map(Edit::prim)).collect();
@@ -292,10 +245,6 @@ impl History {
         (v.len(), tail.last().map(|e| e.name.as_str()))
     }
 
-    /// What the last `k` applied steps (`done`) or the last `k` undone
-    /// ones changed, to redraw just there: the objects, the nodes and
-    /// members they had on the other side of the step, and where the
-    /// nodes they moved were on that side (the data shows only this one).
     pub fn recent_changes(&self, k: usize, done: bool) -> (Vec<crate::Prim>, Vec<crate::LatLon>) {
         let stack = if done { &self.undo } else { &self.redo };
         let mut prims = Vec::new();
@@ -314,7 +263,6 @@ impl History {
         (prims, places)
     }
 
-    /// The agents that made applied steps, in order of first step.
     pub fn agents(&self) -> Vec<&str> {
         let mut v: Vec<&str> = Vec::new();
         for b in self.undo.iter().filter_map(|e| e.by.as_deref()) {
@@ -325,25 +273,18 @@ impl History {
         v
     }
 
-    /// The objects the applied steps of agents touched, every one (a
-    /// step's summary keeps only a few).
     pub fn touched_by_agents(&self) -> Vec<crate::Prim> {
         self.touched_by(true)
     }
 
-    /// What the user's own steps touched, sorted.
     pub fn touched_by_user(&self) -> Vec<crate::Prim> {
         self.touched_by(false)
     }
 
-    /// What agent `name`'s steps touched, sorted.
     pub fn touched_by_agent(&self, name: &str) -> Vec<crate::Prim> {
         self.touched_where(|e| e.by.as_deref() == Some(name))
     }
 
-    /// Agent `name`'s steps: (how many are done, how many of them are the
-    /// last ones done, with none of anyone else's after them). Undoing
-    /// that many takes back its last steps only.
     pub fn agent_steps(&self, name: &str) -> (usize, usize) {
         let all = self.undo.iter().filter(|e| e.by.as_deref() == Some(name)).count();
         let on_top = self.undo.iter().rev().take_while(|e| e.by.as_deref() == Some(name)).count();
@@ -354,7 +295,6 @@ impl History {
         self.touched_where(|e| e.by.is_some() == agents)
     }
 
-    /// The objects the applied steps `pick` takes touched, sorted.
     fn touched_where(&self, pick: impl Fn(&Entry) -> bool) -> Vec<crate::Prim> {
         let mut v: Vec<crate::Prim> = self.undo.iter().filter(|e| pick(e)).flat_map(|e| e.edits.iter().map(Edit::prim)).collect();
         v.sort_unstable();
@@ -362,31 +302,23 @@ impl History {
         v
     }
 
-    /// Mark the last applied step as made at once over many objects (Find
-    /// and replace, a macro).
     pub fn mark_mechanical(&mut self) {
         if let Some(e) = self.undo.last_mut() {
             e.mechanical = true;
         }
     }
 
-    /// The objects the applied mechanical steps touched, sorted.
     pub fn touched_mechanically(&self) -> Vec<crate::Prim> {
         self.touched_where(|e| e.mechanical)
     }
 
-    /// Make the steps recorded since there were `since` into one, named
-    /// `name` (a batch of changes undone at once). False if none were.
     pub fn squash(&mut self, since: usize, name: &str) -> bool {
         if self.undo.len() <= since {
             return false;
         }
-        // Undone last first: their undo edits, latest step's first.
         let tail = self.undo.split_off(since);
         let at = tail.last().map_or_else(SystemTime::now, |e| e.at);
-        // An agent's when all of it was that agent's; else the user's.
         let by = tail.first().and_then(|e| e.by.clone()).filter(|b| tail.iter().all(|e| e.by.as_ref() == Some(b)));
-        // Mechanical when any of it was: it's in the batch.
         let mechanical = tail.iter().any(|e| e.mechanical);
         let mut summary = Summary::default();
         for e in &tail {
@@ -400,7 +332,6 @@ impl History {
         true
     }
 
-    /// Forget what could be redone (steps undone to roll a batch back).
     pub fn discard_redo(&mut self) {
         self.redo.clear();
     }
@@ -423,13 +354,11 @@ mod tests {
         let n = ds.load_node(Meta { id: 1, version: 1, ..Default::default() }, Default::default(), LatLon::from_degrees(0.0, 0.0));
         ds.finish_load();
         let mut h = History::default();
-        // A new tagged node.
         let new = ds.alloc_node(LatLon::from_degrees(0.0, 0.001));
         let mut c = Command::new("Add a bench");
         c.push(Edit::Flags { prim: Prim::Node(new), flags: crate::flags::MODIFIED });
         c.push(Edit::Tags { prim: Prim::Node(new), tags: ds.tags_with(Prim::Node(new), &[("amenity", Some("bench"))]) });
         h.commit(&mut ds, c);
-        // The old node moved and renamed.
         let mut c = Command::new("Edit");
         c.push(Edit::Coord { node: n, coord: LatLon::from_degrees(0.0, 0.0001) });
         c.push(Edit::Tags { prim: Prim::Node(n), tags: ds.tags_with(Prim::Node(n), &[("name", Some("Plaza"))]) });
@@ -440,7 +369,6 @@ mod tests {
         assert_eq!(a.tags, [TagChange { key: "amenity".into(), old: None, new: Some("bench".into()) }]);
         assert_eq!((b.created, b.moved, b.retagged, b.touched.len()), (0, 1, 1, 1));
         assert_eq!(b.tags[0].new.as_deref(), Some("Plaza"));
-        // Undone and redone, a step keeps its time and summary.
         let at = steps[1].at;
         h.undo(&mut ds);
         assert_eq!(h.undone_steps().next().map(|s| (s.at, s.summary.moved)), Some((at, 1)));
@@ -456,7 +384,6 @@ mod tests {
         let p = Prim::Node(n);
         let mut h = History::default();
         assert!(h.original_tags(p).is_none(), "nothing changed it");
-        // Two retaggings in one step, then another step.
         let mut c = Command::new("Tag");
         c.push(Edit::Tags { prim: p, tags: ds.tags_with(p, &[("amenity", Some("bench"))]) });
         h.commit(&mut ds, c);
@@ -468,7 +395,6 @@ mod tests {
         h.undo(&mut ds);
         h.undo(&mut ds);
         assert!(h.original_tags(p).is_none(), "undone, it is as loaded");
-        // Moved twice: where it was first.
         let start = ds.coord(n);
         for lon in [0.001, 0.002] {
             let mut c = Command::new("Move");
@@ -487,9 +413,7 @@ mod tests {
         let mut c = Command::new("Move");
         c.push(Edit::Coord { node: n, coord: LatLon::from_degrees(0.0, 0.001) });
         h.commit(&mut ds, c);
-        // Done: where it was.
         assert_eq!(h.recent_changes(1, true), (vec![Prim::Node(n)], vec![LatLon::from_degrees(0.0, 0.0)]));
-        // Undone: where it went.
         h.undo(&mut ds);
         assert_eq!(h.recent_changes(1, false), (vec![Prim::Node(n)], vec![LatLon::from_degrees(0.0, 0.001)]));
         assert_eq!(h.recent_changes(1, true), (vec![], vec![]));
@@ -521,12 +445,10 @@ mod tests {
         h.commit(&mut ds, c);
         assert_eq!(h.agent_steps("agent"), (1, 0), "the user's came after it");
         h.undo(&mut ds);
-        // Undone and redone, it stays the agent's.
         h.undo(&mut ds);
         assert_eq!(h.last_by(), (None, Some("agent")));
         assert!(h.touched_by_agents().is_empty(), "only applied steps count");
         h.redo(&mut ds);
-        // Squashed: the agent's only when all of it was.
         let c = tag(&mut ds, b, "z");
         h.commit_by(&mut ds, c, Some("agent".into()));
         h.squash(1, "batch");
@@ -556,21 +478,16 @@ mod tests {
         h.commit(&mut ds, c);
         h.mark_mechanical();
         assert_eq!(h.touched_mechanically(), [Prim::Node(b)], "only the marked step");
-        // Undone, it doesn't count; redone, it is marked still.
         h.undo(&mut ds);
         assert!(h.touched_mechanically().is_empty());
         h.redo(&mut ds);
         assert_eq!(h.touched_mechanically(), [Prim::Node(b)]);
-        // Squashed with the user's: the whole batch is.
         h.squash(0, "batch");
         assert_eq!(h.touched_mechanically(), [Prim::Node(a), Prim::Node(b)]);
     }
 
     #[test]
     fn a_download_after_undo_drops_the_redo_steps() {
-        // Renamed, undone; then a download brings the server's newer
-        // version (another mapper's name). Redoing would put our old
-        // edit over it, marked as ours on the new version: not offered.
         let load = |ver: u32, name: &str| {
             let mut ds = DataSet::new();
             let t = ds.make_tags([("name", name)]);
@@ -591,7 +508,6 @@ mod tests {
         assert!(!h.can_redo_on(&ds));
         assert_eq!(h.redo(&mut ds), None);
         assert_eq!((ds.tag(n, "name"), ds.meta(n).is_modified()), (Some("Theirs"), false));
-        // A download with nothing newer leaves redo alone.
         let mut c = Command::new("Rename");
         c.push(Edit::Tags { prim: n, tags: ds.tags_with(n, &[("name", Some("Mine"))]) });
         h.commit(&mut ds, c);

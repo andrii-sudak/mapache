@@ -1,14 +1,9 @@
-//! Multipolygon geometry: join a relation's member ways into closed rings
-//! (members may be split into several open ways), outer and inner.
-
 use crate::dataset::{DataSet, NodeIdx, Prim, RelIdx, WayIdx};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rings {
-    /// Closed node lists (first == last).
     pub outer: Vec<Vec<NodeIdx>>,
     pub inner: Vec<Vec<NodeIdx>>,
-    /// Ways that could not be closed into a ring.
     pub unclosed: Vec<WayIdx>,
 }
 
@@ -16,7 +11,6 @@ pub fn is_multipolygon(ds: &DataSet, r: RelIdx) -> bool {
     matches!(ds.tag(Prim::Relation(r), "type"), Some("multipolygon" | "boundary"))
 }
 
-/// Join ways end to end into rings. Ways that never close are reported.
 pub fn join(ds: &DataSet, ways: &[WayIdx]) -> (Vec<Vec<NodeIdx>>, Vec<WayIdx>) {
     let mut rings = Vec::new();
     let mut open: Vec<(WayIdx, Vec<NodeIdx>)> = Vec::new();
@@ -41,7 +35,6 @@ pub fn join(ds: &DataSet, ways: &[WayIdx]) -> (Vec<Vec<NodeIdx>>, Vec<WayIdx>) {
             }
             let end = *cur.last().unwrap();
             let start = cur[0];
-            // Extend at the end (either direction), else at the start.
             if let Some(i) = open.iter().position(|(_, n)| n[0] == end || *n.last().unwrap() == end) {
                 let (w, mut n) = open.swap_remove(i);
                 if n[0] != end {
@@ -63,14 +56,10 @@ pub fn join(ds: &DataSet, ways: &[WayIdx]) -> (Vec<Vec<NodeIdx>>, Vec<WayIdx>) {
             }
         }
     }
-    // Rings touching at a node may have been joined into one figure 8.
     let rings = rings.into_iter().flat_map(split_touching).collect();
     (rings, unclosed)
 }
 
-/// A closed ring split wherever it comes back to a node it already went
-/// through: a figure 8 is two rings. Back-and-forth spikes (fewer than
-/// three distinct nodes) are dropped.
 fn split_touching(ring: Vec<NodeIdx>) -> Vec<Vec<NodeIdx>> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeIdx> = Vec::with_capacity(ring.len());
@@ -94,8 +83,6 @@ fn split_touching(ring: Vec<NodeIdx>) -> Vec<Vec<NodeIdx>> {
     out
 }
 
-/// Rings of a multipolygon relation, from its live way members. Members
-/// without a role are guessed: outer unless inside another ring.
 pub fn rings(ds: &DataSet, r: RelIdx) -> Rings {
     let mut outer_w = Vec::new();
     let mut inner_w = Vec::new();
@@ -127,14 +114,10 @@ pub fn rings(ds: &DataSet, r: RelIdx) -> Rings {
     Rings { outer, inner, unclosed: un1 }
 }
 
-/// Point in a closed ring (even-odd). Nodes not downloaded (placeholders
-/// at 0, 0) are left out of the ring.
 pub fn ring_contains(ds: &DataSet, ring: &[NodeIdx], p: crate::LatLon) -> bool {
     crate::geo::ring_contains(&ds.placed(ring), p)
 }
 
-/// Whether a point lies inside an area: a closed way, or a multipolygon's
-/// outer rings but none of its holes. Nodes not downloaded are left out.
 pub fn area_contains(ds: &DataSet, area: Prim, q: crate::LatLon) -> bool {
     match area {
         Prim::Way(w) => ds.way(w).is_closed() && ring_contains(ds, &ds.way(w).nodes, q),
@@ -146,8 +129,6 @@ pub fn area_contains(ds: &DataSet, area: Prim, q: crate::LatLon) -> bool {
     }
 }
 
-/// Whether ring `a` lies inside ring `b` (all of a's known nodes not on b
-/// inside).
 pub fn ring_inside(ds: &DataSet, a: &[NodeIdx], b: &[NodeIdx]) -> bool {
     let mut any = false;
     for &n in a {
@@ -162,11 +143,6 @@ pub fn ring_inside(ds: &DataSet, a: &[NodeIdx], b: &[NodeIdx]) -> bool {
     any
 }
 
-/// A multipolygon's polygons: each outer ring with its holes. A hole goes
-/// to the smallest outer it is inside (an island's lake to the island,
-/// not to the big ring around both), judged by its own points (a node it
-/// shares with the outer decides nothing). A hole inside no outer is
-/// left out.
 pub fn polygons(ds: &DataSet, rings: &Rings) -> Vec<(Vec<NodeIdx>, Vec<Vec<NodeIdx>>)> {
     let mut out: Vec<(Vec<NodeIdx>, Vec<Vec<NodeIdx>>)> = rings.outer.iter().map(|o| (o.clone(), Vec::new())).collect();
     let areas: Vec<f64> = rings.outer.iter().map(|o| crate::measure::ring_area(ds, o).abs()).collect();
@@ -179,9 +155,6 @@ pub fn polygons(ds: &DataSet, rings: &Rings) -> Vec<(Vec<NodeIdx>, Vec<Vec<NodeI
     out
 }
 
-/// An area's polygons as node rings (each closed: first == last): a
-/// closed way's ring alone, a multipolygon's outer rings with their holes
-/// ([`polygons`]); none for a node or a way that isn't a ring.
 pub fn area_polygons(ds: &DataSet, p: Prim) -> Vec<(Vec<NodeIdx>, Vec<Vec<NodeIdx>>)> {
     match p {
         Prim::Way(w) if ds.way(w).is_ring() => vec![(ds.way(w).nodes.clone(), Vec::new())],
@@ -190,10 +163,6 @@ pub fn area_polygons(ds: &DataSet, p: Prim) -> Vec<(Vec<NodeIdx>, Vec<Vec<NodeId
     }
 }
 
-/// A multipolygon's polygons (outer ring, its holes) made only of rings
-/// whose nodes are all downloaded: one not downloaded has no place (it
-/// would be drawn at 0°, 0°). For writing them out (GeoJSON, a reference
-/// layer).
 pub fn placed_polygons(ds: &DataSet, r: RelIdx) -> Vec<(Vec<NodeIdx>, Vec<Vec<NodeIdx>>)> {
     let mut rings = rings(ds, r);
     let whole = |ring: &Vec<NodeIdx>| ring.iter().all(|&n| ds.is_placed(n));
@@ -215,7 +184,6 @@ mod tests {
             id += 1;
             ds.load_node(Meta { id, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon))
         };
-        // Two squares sharing the corner n, each in two open ways.
         let n = node(&mut ds, 0.001, 0.001);
         let [a, b, c, d, e, f] = [(0.001, 0.002), (0.002, 0.002), (0.002, 0.001), (0.0, 0.001), (0.0, 0.0), (0.001, 0.0)].map(|(la, lo)| node(&mut ds, la, lo));
         let way = |ds: &mut DataSet, id, nodes| ds.load_way(Meta { id, ..Default::default() }, Default::default(), nodes);
@@ -228,9 +196,7 @@ mod tests {
         assert_eq!(rr.outer.len(), 2, "{:?}", rr.outer);
         assert!(rr.outer.iter().all(|o| o.len() == 5 && o.first() == o.last()));
         let area = crate::measure::measure(&ds, &[Prim::Relation(r)]).area;
-        // Two squares of 0.001° at the equator on the ellipsoid.
         assert!((area - 2.0 * 110.574 * 111.319).abs() < 2.0, "{area}");
-        // A closed way drawn as a figure 8 too.
         let eight = way(&mut ds, 104, vec![n, a, b, c, n, d, e, f, n]);
         let (r8, _) = join(&ds, &[eight]);
         assert_eq!(r8.len(), 2);
@@ -240,7 +206,6 @@ mod tests {
     fn placeholders_are_not_in_the_ring() {
         let mut ds = DataSet::new();
         let m = |id| Meta { id, version: 1, ..Default::default() };
-        // A square around (10, 10) with a node not downloaded (at 0, 0).
         let c: Vec<_> = [(9.0, 9.0), (9.0, 11.0), (11.0, 11.0), (11.0, 9.0)].iter().enumerate().map(|(i, &(la, lo))| ds.load_node(m(i as i64 + 1), Default::default(), LatLon::from_degrees(la, lo))).collect();
         let gone = ds.load_node_ref(99);
         let ring = vec![c[0], c[1], c[2], gone, c[3], c[0]];
@@ -256,7 +221,6 @@ mod tests {
             id += 1;
             ds.load_node(Meta { id, ..Default::default() }, Default::default(), LatLon::from_degrees(lat, lon))
         };
-        // Outer square split in two open ways (one reversed); inner square.
         let a = node(&mut ds, 0.0, 0.0);
         let b = node(&mut ds, 0.0, 1.0);
         let c = node(&mut ds, 1.0, 1.0);
@@ -297,12 +261,10 @@ mod tests {
             ring.push(ring[0]);
             ring
         };
-        // Land with a lake, an island in the lake, a pond on the island.
         let land = square(&mut ds, 0.0, 1.0, 0.0, 1.0);
         let lake = square(&mut ds, 0.2, 0.8, 0.2, 0.8);
         let island = square(&mut ds, 0.4, 0.6, 0.4, 0.6);
         let pond = square(&mut ds, 0.45, 0.55, 0.45, 0.55);
-        // A hole whose first node is a corner of the land.
         let mut bay = square(&mut ds, 0.05, 0.15, 0.9, 0.95);
         bay[1] = land[1];
         bay.rotate_left(1);

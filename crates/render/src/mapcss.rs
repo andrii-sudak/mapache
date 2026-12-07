@@ -1,47 +1,3 @@
-//! Map styles in MapCSS, the language of JOSM's map paint styles.
-//!
-//! ```css
-//! /* comments */
-//! meta   { title: "Dark"; }
-//! canvas { fill-color: #101114; selected-color: #ff4d4d; }   /* palette */
-//! way[highway=motorway] { color: #809bc0; width: 3.5; z-index: 9; casing-width: 1; casing-color: #222; }
-//! way[highway=path]|z16- { dashes: 4, 3; }
-//! area[building] { fill-color: #cb9999; fill-opacity: 0.25; }
-//! node[amenity] { symbol-fill-color: #8fa8ff; symbol-size: 6; icon-image: "maki-bench"; text: auto; }
-//! ```
-//!
-//! Selectors: `node`, `way`, `area`, `relation`, `*`, `canvas`/`meta`,
-//! `parent > child` with `[role=…]` / `[index=…]` (−1 the last) on the
-//! link, subparts `::name`; conditions `[k]`, `[!k]`, `[k=v]`, `[k!=v]`,
-//! `[k^=v]`, `[k$=v]`, `[k*=v]`, `[k=~/re/]`, `[k!~/re/]`, `[/re/]` (a key
-//! matches), `[/k/ =~ /v/]`, `[k=*other]` and `[k!=*other]` (another
-//! tag's value), `[k>n]` (and `<`, `>=`, `<=`), `[k?]`, `[k?!]`,
-//! `[setting("name")]`; classes `.name` / `!.name` (from `set name;`); zoom
-//! ranges `|z12-`, `|z-16`, `|z14-17`; pseudo-classes `:closed`, `:new`,
-//! `:tagged`, `:untagged`, `:modified`, `:connection`, `:unconnected`.
-//! Style options: `setting::name { type: boolean; label: …; default: …;
-//! group: … }` (see `Style::with_settings`). Properties: `color`, `width`,
-//! `opacity`, `z-index` (draw layer 0–9), `casing-width`, `casing-color`,
-//! `casing-dashes`, `casing-opacity`, `dashes`, `dashes-background-color`
-//! (and `-opacity`), `fill-color`, `fill-opacity`, `symbol-shape` (square,
-//! circle, triangle … decagon), `symbol-size`, `symbol-fill-color`,
-//! `symbol-fill-opacity`, `symbol-stroke-color`, `symbol-stroke-width`,
-//! `symbol-stroke-opacity`, `icon-image`, `icon-width`, `icon-height`,
-//! `icon-opacity`, `text` (`auto`, a key, `eval(…)`), `font-size`,
-//! `font-weight`, `text-color`, `text-opacity`, `text-halo-color`,
-//! `text-halo-radius`, `text-halo-opacity`, `text-offset(-x/-y)`,
-//! `text-position` (line, center; long names bend along the way),
-//! `object-z-index`, `fill-extent` (and `-threshold`), `fill-image`
-//! (also from a web address), `left-casing-*` / `right-casing-*`
-//! (width, color, opacity, dashes), `repeat-image` (with `-width`,
-//! `-height`, `-spacing`, `-offset`, `-phase`, `-align`, `-opacity`),
-//! `visibility: hidden`. All matching rules apply in order, later
-//! properties win. Links: `parent > child`, `child < parent`, `A B`
-//! (as `>`), `inner ∈ area` / `⊆`, `outer ⊇ inner`, `⊈`, `⊉`, `way ⧉ way`
-//! (crossing, same layer); `:clockwise`, `:anticlockwise`. Rules this
-//! engine doesn't understand (`@import`, a few pseudo-classes) are skipped
-//! and counted, so JOSM's styles load as far as they can.
-
 use mapache_core::plane::{self, P};
 use mapache_core::{DataSet, Prim};
 use mapache_mapcss::{blocks, declarations, parse_selector, split_selectors, strip_comments, unquote, Cond, Kind, Link, Options, Selector};
@@ -49,13 +5,10 @@ use rustc_hash::FxHashMap;
 
 use crate::style::{rgb, Rgba, LAYERS};
 
-/// Where a label's text comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TextSrc {
-    /// name, else ref, else housenumber…
     Auto,
     Tag(String),
-    /// Worked out by an expression.
     Literal(String),
 }
 
@@ -79,9 +32,7 @@ pub struct Props {
     pub text_color: Option<Rgba>,
     pub halo_color: Option<Rgba>,
     pub halo_radius: Option<f32>,
-    /// z-index as written (orders a way's subparts: below 0, under).
     pub z_raw: Option<f32>,
-    /// 0 square, 1 circle, else sides of a polygon.
     pub symbol_shape: Option<u8>,
     pub symbol_stroke_color: Option<Rgba>,
     pub symbol_stroke_width: Option<f32>,
@@ -89,7 +40,6 @@ pub struct Props {
     pub symbol_stroke_opacity: Option<f32>,
     pub casing_dashes: Option<[f32; 4]>,
     pub casing_opacity: Option<f32>,
-    /// The color in a dashed line's gaps.
     pub dashes_bg: Option<Rgba>,
     pub dashes_bg_opacity: Option<f32>,
     pub icon_width: Option<f32>,
@@ -100,12 +50,9 @@ pub struct Props {
     pub text_offset_y: Option<f32>,
     pub text_opacity: Option<f32>,
     pub halo_opacity: Option<f32>,
-    /// "line" (along the way), "center" (inside the area).
     pub text_position: Option<String>,
-    /// Casings on one side: width, color, opacity, dashes.
     pub left_casing: SideCasing,
     pub right_casing: SideCasing,
-    /// An image repeated along the line.
     pub repeat_image: Option<String>,
     pub repeat_width: Option<f32>,
     pub repeat_height: Option<f32>,
@@ -114,17 +61,12 @@ pub struct Props {
     pub repeat_phase: Option<f32>,
     pub repeat_align: Option<String>,
     pub repeat_opacity: Option<f32>,
-    /// Order among objects of the same draw layer.
     pub object_z: Option<f32>,
-    /// Fill only a band this wide inside the outline (points), unless
-    /// the band would cover this share of the area.
     pub fill_extent: Option<f32>,
     pub fill_extent_threshold: Option<f32>,
-    /// An image tiled over the area.
     pub fill_image: Option<String>,
 }
 
-/// A casing drawn on one side of a line only.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SideCasing {
     pub width: Option<f32>,
@@ -160,24 +102,18 @@ impl Props {
 struct Rule {
     selectors: Vec<Selector>,
     props: Props,
-    /// Classes `set` by the rule.
     sets: Vec<String>,
-    /// Properties given by `eval(…)`, worked out per object.
     dynamic: Vec<(String, mapache_mapcss::eval::Expr)>,
 }
 
-/// An option a style offers (`setting::name { type: boolean; label: …;
-/// default: …; group: … }`), turned on and off by the user.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleSetting {
     pub name: String,
     pub label: String,
     pub default: bool,
-    /// The group's label, if it is in one.
     pub group: Option<String>,
 }
 
-/// Colors outside the data: background, selection, hover…
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub background: Rgba,
@@ -185,7 +121,6 @@ pub struct Palette {
     pub hover: Rgba,
     pub vertex: Rgba,
     pub new: Rgba,
-    /// Whether the style is light (for overlays drawn on top).
     pub light: bool,
 }
 
@@ -207,30 +142,18 @@ pub struct Style {
     pub title: String,
     pub palette: Palette,
     rules: Vec<Rule>,
-    /// Rules that need a key, by that key; the rest apply to everything.
     by_key: FxHashMap<String, Vec<u32>>,
     keyless: Vec<u32>,
-    /// Rules left out (unsupported MapCSS), and where.
     pub skipped: usize,
     pub warnings: Vec<String>,
-    /// Some rule's drawing (not texts or icons) depends on the zoom level.
     pub uses_zoom: bool,
-    /// Zoom levels where the drawing may change from the level below
-    /// (where some zoom range starts or ends), ascending.
     zoom_breaks: Vec<u8>,
-    /// The same for anything a rule gives (texts and icons too).
     look_breaks: Vec<u8>,
-    /// Images that came with the style (a zip), by path, for icon-image.
     pub images: std::sync::Arc<FxHashMap<String, Vec<u8>>>,
-    /// Named subparts of rules (drawn as more lines of a way).
     subparts: Vec<String>,
-    /// The options it offers (boolean ones).
     pub settings: Vec<StyleSetting>,
 }
 
-/// One more line of a way (a subpart, a casing on one side): its color,
-/// width, dashes, whether it goes under the main line, and how far to its
-/// left it runs (points; negative: right).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExtraLine {
     pub color: Rgba,
@@ -240,54 +163,39 @@ pub struct ExtraLine {
     pub offset: f32,
 }
 
-/// An image repeated along a line (`repeat-image`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RepeatLook {
     pub image: String,
-    /// Its size along and across the line (None: the image's own).
     pub width: Option<f32>,
     pub height: Option<f32>,
-    /// Gap between images, start along the line, and shift to the left
-    /// (points).
     pub spacing: f32,
     pub phase: f32,
     pub offset: f32,
-    /// "top", "center", "bottom": which edge of the image is on the line.
     pub align: String,
     pub opacity: f32,
 }
 
-/// How to draw a way.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WayLook {
     pub color: Rgba,
     pub width: f32,
     pub layer: u8,
     pub fill: Option<Rgba>,
-    /// Color and width (on each side) of a casing drawn under the line,
-    /// and its dashes.
     pub casing: Option<(Rgba, f32)>,
     pub casing_dashes: Option<[f32; 4]>,
-    /// Dash and gap length, in points.
     pub dashes: Option<[f32; 4]>,
-    /// The way's subparts drawn as lines of their own.
     pub extra: Vec<ExtraLine>,
-    /// Order among the ways of its draw layer (`object-z-index`).
     pub order: f32,
 }
 
-/// How to draw a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NodeLook {
     pub color: Rgba,
     pub size: f32,
-    /// 0 square, 1 circle, else sides of a polygon.
     pub shape: u8,
-    /// Outline color and width.
     pub stroke: Option<(Rgba, f32)>,
 }
 
-/// A text to show by an object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
     pub text: String,
@@ -295,14 +203,10 @@ pub struct Label {
     pub color: Rgba,
     pub halo: Option<(Rgba, f32)>,
     pub bold: bool,
-    /// Moved right and down, in points (MapCSS's y goes up).
     pub offset: [f32; 2],
-    /// Where the style wants it: "line", "center" or "" (the usual).
     pub position: String,
 }
 
-/// An icon to show on an object, its size (None: the image's own) and
-/// opacity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IconLook {
     pub name: String,
@@ -310,8 +214,6 @@ pub struct IconLook {
     pub height: Option<f32>,
     pub opacity: f32,
 }
-
-// ------------------------------------------------------------------ parsing
 
 fn parse_color(v: &str) -> Option<Rgba> {
     let v = v.trim().trim_matches('"').trim_matches('\'');
@@ -360,10 +262,6 @@ fn parse_color(v: &str) -> Option<Rgba> {
     })
 }
 
-/// "word" or 'word' or word.
-/// A color with an opacity applied (None: as it is).
-/// An area's fill: its colour at the fill opacity (a quarter unless
-/// said).
 fn area_fill(props: &Props) -> Option<Rgba> {
     props.fill.map(|mut f| {
         f[3] = (props.fill_opacity.unwrap_or(0.25).clamp(0.0, 1.0) * 255.0) as u8;
@@ -378,11 +276,9 @@ fn with_opacity(mut c: Rgba, o: Option<f32>) -> Rgba {
     c
 }
 
-/// `tr("Text")` → "Text" (labels are shown as written).
 fn untr(s: &str) -> String {
     let t = s.trim();
     match t.strip_prefix("tr(").and_then(|r| r.strip_suffix(')')) {
-        // The first argument (more are its {0} {1}… values).
         Some(inner) => {
             let inner = inner.trim();
             match inner.chars().next() {
@@ -394,8 +290,6 @@ fn untr(s: &str) -> String {
     }
 }
 
-/// `dashes: 4,2` (dash, gap, dash, gap; an odd list repeats, as in SVG).
-/// Up to four values are kept. None: solid; Some([0; 4]): nothing drawn.
 fn parse_dashes(raw: &str) -> Option<[f32; 4]> {
     let mut v: Vec<f32> = raw.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).map(|x| x.max(0.0)).collect();
     if v.is_empty() || unquote(raw) == "none" {
@@ -418,14 +312,12 @@ fn parse_dashes(raw: &str) -> Option<[f32; 4]> {
     Some(d)
 }
 
-/// `eval(tag("name"))` → Some("name").
 fn eval_tag(v: &str) -> Option<String> {
     let inner = v.strip_prefix("eval(")?.strip_suffix(')')?.trim();
     let k = inner.strip_prefix("tag(")?.strip_suffix(')')?;
     Some(unquote(k))
 }
 
-/// A property cascaded so far, as `prop(k)` reads it in an expression.
 fn style_prop(props: &Props, k: &str) -> mapache_mapcss::eval::Val {
     use mapache_mapcss::eval::Val;
     let color = |c: Option<crate::style::Rgba>| c.map_or(Val::Null, |c| Val::Str(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])));
@@ -453,8 +345,6 @@ fn parse_props(body: &str, props: &mut Props, sets: &mut Vec<String>, extra: &mu
         } else if name.starts_with("set ") || name.starts_with("set.") {
             sets.push(name[3..].trim().trim_start_matches('.').to_string());
         } else if let Some(e) = raw.trim().strip_prefix("eval(").and_then(|r| r.strip_suffix(')')) {
-            // `eval(tag("name"))` stays a plain text source; the rest is worked
-            // out per object.
             if name == "text" {
                 if let Some(k) = eval_tag(raw.trim()) {
                     props.text = Some(TextSrc::Tag(k));
@@ -470,7 +360,6 @@ fn parse_props(body: &str, props: &mut Props, sets: &mut Vec<String>, extra: &mu
     }
 }
 
-/// One property from its text.
 fn set_prop(name: &str, raw: &str, props: &mut Props, extra: &mut FxHashMap<String, String>) {
     let num = || raw.trim().trim_matches('"').parse::<f32>().ok();
     match name {
@@ -540,7 +429,6 @@ fn set_prop(name: &str, raw: &str, props: &mut Props, extra: &mut FxHashMap<Stri
         "text-halo-opacity" => props.halo_opacity = num(),
         "text-position" => props.text_position = Some(unquote(raw)),
         "object-z-index" => props.object_z = num(),
-        // `none` takes back an extent given before.
         "fill-extent" => props.fill_extent = Some(num().unwrap_or(0.0)),
         "fill-extent-threshold" => props.fill_extent_threshold = num(),
         "fill-image" => props.fill_image = Some(unquote(raw)).filter(|s| !s.is_empty()),
@@ -570,8 +458,6 @@ fn set_prop(name: &str, raw: &str, props: &mut Props, extra: &mut FxHashMap<Stri
 }
 
 impl Style {
-    /// Parse a style. Only a style without any usable rule is an error;
-    /// rules it can't use are skipped (see `skipped`, `warnings`).
     pub fn parse(src: &str) -> Result<Style, String> {
         let src = strip_comments(src.trim_start_matches('\u{feff}'));
         let mut rules = Vec::new();
@@ -615,7 +501,7 @@ impl Style {
                 continue;
             }
             if sel.starts_with("meta[") {
-                continue; // translated meta blocks
+                continue;
             }
             if word == "setting" || word == "settings" {
                 let name = sel.split_once("::").map(|x| x.1.trim().to_string()).unwrap_or_default();
@@ -636,7 +522,6 @@ impl Style {
                 skipped += 1;
                 continue;
             }
-            // Pseudo-classes the map doesn't know are guessed: a style only draws.
             let mut selectors = Vec::new();
             let mut bad = None;
             for part in split_selectors(&sel) {
@@ -663,7 +548,6 @@ impl Style {
         if rules.is_empty() && (skipped > 0 || !any_block) {
             return Err(warnings.first().cloned().unwrap_or_else(|| "no usable rules".into()));
         }
-        // Groups by their label (their block may come after).
         for st in &mut settings {
             if let Some(g) = &mut st.group {
                 if let Some((_, label)) = groups.iter().find(|(n, _)| n == g) {
@@ -676,8 +560,6 @@ impl Style {
         Ok(style.with_settings(&Default::default()))
     }
 
-    /// The same style with its options set (those not given keep their
-    /// default).
     pub fn with_settings(mut self, values: &std::collections::BTreeMap<String, bool>) -> Style {
         let value = |n: &str| values.get(n).copied().or_else(|| self.settings.iter().find(|s| s.name == n).map(|s| s.default)).unwrap_or(false);
         fn walk(c: &mut Cond, value: &dyn Fn(&str) -> bool) {
@@ -701,9 +583,6 @@ impl Style {
         let mut by_key: FxHashMap<String, Vec<u32>> = FxHashMap::default();
         let mut keyless = Vec::new();
         for (i, r) in rules.iter().enumerate() {
-            // Indexable when every selector needs some key and none uses
-            // classes (set by other rules); the rule is listed under each
-            // selector's first required key.
             let keys: Vec<Option<&str>> = r.selectors.iter().map(|s| s.conds.iter().find_map(Cond::required_key)).collect();
             let classes = r.selectors.iter().any(|s| s.conds.iter().any(|c| matches!(c, Cond::Class(..))));
             if keys.iter().all(Option::is_some) && !classes {
@@ -717,14 +596,8 @@ impl Style {
                 keyless.push(i as u32);
             }
         }
-        // Only zoom ranges that change the drawing (not texts or icons,
-        // drawn per frame) make scenes follow the zoom.
         let draws = |p: &Props| p.color.is_some() || p.width.is_some() || p.opacity.is_some() || p.z.is_some() || p.fill.is_some() || p.fill_opacity.is_some() || p.symbol_color.is_some() || p.symbol_size.is_some() || p.hidden.is_some() || p.casing_width.is_some() || p.casing_color.is_some() || p.dashes.is_some() || p.symbol_shape.is_some() || p.symbol_stroke_width.is_some() || p.dashes_bg.is_some() || p.fill_extent.is_some() || p.object_z.is_some();
-        // A band that turns into a full fill depends on the zoom too.
         let uses_zoom = rules.iter().any(|r| (draws(&r.props) && r.selectors.iter().any(|s| s.zoom != (0, 30))) || r.props.fill_extent_threshold.is_some());
-        // Rules that may change the drawing (and those setting classes or
-        // computing properties, which can feed it): where their ranges
-        // start and end. A band turning into a full fill: at every level.
         let mut zoom_breaks: Vec<u8> = if rules.iter().any(|r| r.props.fill_extent_threshold.is_some()) {
             (1..=30).collect()
         } else {
@@ -749,14 +622,11 @@ impl Style {
         Style { title, palette, rules, by_key, keyless, skipped, warnings, uses_zoom, zoom_breaks, look_breaks, images, subparts, settings: Vec::new() }
     }
 
-    /// The same style with images that came with it.
     pub fn with_images(mut self, images: FxHashMap<String, Vec<u8>>) -> Style {
         self.images = std::sync::Arc::new(images);
         self
     }
 
-    /// This style with others on top (their rules after its own; the
-    /// palette and title stay this one's).
     pub fn stack(&self, layers: &[&Style]) -> Style {
         let mut rules = self.rules.clone();
         let mut images: FxHashMap<String, Vec<u8>> = (*self.images).clone();
@@ -770,12 +640,10 @@ impl Style {
         s
     }
 
-    /// Matching rules' properties, cascaded (the default subpart).
     fn cascade(&self, ds: &DataSet, p: Prim, tags: &[(&str, &str)], zoom: Option<u8>) -> Props {
         self.cascade_part(ds, p, tags, zoom, "default", None)
     }
 
-    /// The same for one subpart (rules for it and for `::*`).
     fn cascade_part(&self, ds: &DataSet, p: Prim, tags: &[(&str, &str)], zoom: Option<u8>, part: &str, base: Option<&Props>) -> Props {
         let mut cand: Vec<u32> = self.keyless.clone();
         for (k, _) in tags {
@@ -795,7 +663,6 @@ impl Style {
             if hit {
                 out.apply(&r.props);
                 for (name, e) in &r.dynamic {
-                    // `prop(k)`: as cascaded so far; `prop(k, "default")`: the default subpart's.
                     let prop = |k: &str, sub: &str| match (sub, base) {
                         ("default", Some(base)) => style_prop(base, k),
                         _ => style_prop(&out, k),
@@ -814,33 +681,26 @@ impl Style {
         out
     }
 
-    /// An object's tags and what the style gives it, or None when it
-    /// hides it: where every look of an object starts.
     fn shown<'a>(&self, ds: &'a DataSet, p: Prim, zoom: Option<u8>) -> Option<(Vec<(&'a str, &'a str)>, Props)> {
         let tags: Vec<(&str, &str)> = ds.tag_pairs(p).collect();
         let props = self.cascade(ds, p, &tags, zoom);
         (props.hidden != Some(true)).then_some((tags, props))
     }
 
-    /// How to draw a way, or None when the style hides it.
     pub fn way(&self, ds: &DataSet, p: Prim) -> Option<WayLook> {
         self.way_at(ds, p, None)
     }
 
-    /// The same at a zoom level (rules with zoom ranges count only there;
-    /// None: all of them).
     pub fn way_at(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<WayLook> {
         let (tags, props) = self.shown(ds, p, zoom)?;
         let closed = matches!(p, Prim::Way(w) if ds.way(w).is_closed());
         let color = with_opacity(props.color.unwrap_or(rgb(0x7a7a7a)), props.opacity);
         let mut fill = if closed { area_fill(&props) } else { None };
-        // Only a band along the inside of the outline (fill-extent).
         let mut band = None;
         if let (Some(f), Some(extent), Prim::Way(w)) = (fill, props.fill_extent.filter(|e| *e > 0.0), p) {
             let r = ring(ds, w);
             let area = plane::signed_area(&r);
             let perimeter = plane::length(&r);
-            // At a known zoom, a band covering most of the area is a full fill.
             let full = match (props.fill_extent_threshold, zoom) {
                 (Some(t), Some(z)) => {
                     let mpp = 156_543.03 / 2f64.powi(z as i32);
@@ -849,20 +709,16 @@ impl Style {
                 _ => false,
             };
             if !full && area != 0.0 {
-                // Counterclockwise (north up): the inside is to the left.
                 let side = if area > 0.0 { 1.0 } else { -1.0 };
                 band = Some(ExtraLine { color: f, width: extent, dashes: None, below: true, offset: side * extent / 2.0 });
                 fill = None;
             }
         }
         let casing = props.casing_width.filter(|w| *w > 0.0).map(|w| (with_opacity(props.casing_color.unwrap_or(rgb(0x202020)), props.casing_opacity), w));
-        // Named subparts: more lines, under or over this one by z-index.
         let mut extra: Vec<ExtraLine> = band.into_iter().collect();
-        // A dashed line's gaps in a color: a solid line under it.
         if let (Some(bg), Some(_)) = (props.dashes_bg, props.dashes) {
             extra.push(ExtraLine { color: with_opacity(bg, props.dashes_bg_opacity.or(props.opacity)), width: props.width.unwrap_or(1.0), dashes: None, below: true, offset: 0.0 });
         }
-        // Casings on one side, along the line's edge.
         for (c, sign) in [(&props.left_casing, 1.0f32), (&props.right_casing, -1.0)] {
             if let Some(w) = c.width.filter(|w| *w > 0.0) {
                 let color = with_opacity(c.color.or(props.casing_color).unwrap_or(rgb(0x202020)), c.opacity);
@@ -888,7 +744,6 @@ impl Style {
         Some(WayLook { color, width: props.width.unwrap_or(1.0), layer: props.z.unwrap_or(crate::style::layer::OTHER), fill, casing, casing_dashes: props.casing_dashes, dashes: props.dashes, extra, order: props.object_z.unwrap_or(0.0) })
     }
 
-    /// Fill of a multipolygon relation (styled like an `area`).
     pub fn multipolygon_fill(&self, ds: &DataSet, p: Prim) -> Option<Rgba> {
         self.multipolygon_fill_at(ds, p, None)
     }
@@ -898,7 +753,6 @@ impl Style {
         area_fill(&props)
     }
 
-    /// How to draw a standalone or tagged node, or None when hidden.
     pub fn node(&self, ds: &DataSet, p: Prim) -> Option<NodeLook> {
         self.node_at(ds, p, None)
     }
@@ -906,7 +760,6 @@ impl Style {
     pub fn node_at(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<NodeLook> {
         let (tags, props) = self.shown(ds, p, zoom)?;
         let stroke = props.symbol_stroke_color.or(props.symbol_stroke_width.map(|_| rgb(0xffc800))).map(|c| (with_opacity(c, props.symbol_stroke_opacity), props.symbol_stroke_width.unwrap_or(1.0)));
-        // A shape with only an outline is hollow.
         let fill = match (props.symbol_color.or(props.color), props.symbol_shape, stroke) {
             (Some(c), ..) => with_opacity(c, props.symbol_fill_opacity),
             (None, Some(_), Some(_)) => [0, 0, 0, 0],
@@ -915,7 +768,6 @@ impl Style {
         Some(NodeLook { color: fill, size: props.symbol_size.unwrap_or(if tags.is_empty() { 4.5 } else { 6.0 }), shape: props.symbol_shape.unwrap_or(0), stroke })
     }
 
-    /// The text to show by an object, if the style labels it.
     pub fn label(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<Label> {
         let (tags, props) = self.shown(ds, p, zoom)?;
         let get = |k: &str| tags.iter().find(|(tk, _)| *tk == k).map(|(_, v)| v.to_string());
@@ -936,13 +788,11 @@ impl Style {
         })
     }
 
-    /// The icon-image the style gives an object.
     pub fn icon(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<IconLook> {
         let (_, props) = self.shown(ds, p, zoom)?;
         Some(IconLook { name: props.icon?, width: props.icon_width, height: props.icon_height, opacity: props.icon_opacity.unwrap_or(1.0).clamp(0.0, 1.0) })
     }
 
-    /// The image a style repeats along a way, if any.
     pub fn repeat_image(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<RepeatLook> {
         let (_, props) = self.shown(ds, p, zoom)?;
         Some(RepeatLook {
@@ -957,23 +807,19 @@ impl Style {
         })
     }
 
-    /// The image a style tiles over an area, with the fill's opacity.
     pub fn fill_image(&self, ds: &DataSet, p: Prim, zoom: Option<u8>) -> Option<(String, f32)> {
         let (_, props) = self.shown(ds, p, zoom)?;
         Some((props.fill_image?, props.fill_opacity.unwrap_or(1.0).clamp(0.0, 1.0)))
     }
 
-    /// Does any rule tile images over areas?
     pub fn has_fill_images(&self) -> bool {
         self.rules.iter().any(|r| r.props.fill_image.is_some())
     }
 
-    /// Does any rule repeat images along lines?
     pub fn has_repeat_images(&self) -> bool {
         self.rules.iter().any(|r| r.props.repeat_image.is_some())
     }
 
-    /// Does any rule give labels or icons (worth drawing them)?
     pub fn has_labels(&self) -> bool {
         self.rules.iter().any(|r| r.props.text.is_some())
     }
@@ -990,14 +836,10 @@ impl Style {
         Style::parse(include_str!("../styles/light.mapcss")).expect("built-in light style")
     }
 
-    /// The bare geometry (JOSM's wireframe mode): thin lines, no fills.
     pub fn wireframe() -> Style {
         Style::parse(include_str!("../styles/wireframe.mapcss")).expect("built-in wireframe style")
     }
 
-    /// Whether the drawing (lines, areas, points: not texts or icons) is
-    /// the same at zoom levels `a` and `b`: no zoom range of a rule starts
-    /// or ends between them.
     pub fn same_drawing(&self, a: Option<u8>, b: Option<u8>) -> bool {
         match (a, b) {
             _ if a == b => true,
@@ -1009,15 +851,10 @@ impl Style {
         }
     }
 
-    /// Which band of zoom levels `z` is in: within one, every rule gives
-    /// the same (texts and icons too), so what was worked out at one
-    /// level holds at the others.
     pub fn zoom_band(&self, z: Option<u8>) -> usize {
         z.map_or(0, |z| 1 + self.look_breaks.partition_point(|&b| b <= z))
     }
 
-    /// Whether some rule styles objects by the relations holding them
-    /// (`relation > way`): changing a relation restyles its members.
     pub fn styles_members(&self) -> bool {
         self.rules.iter().any(|r| r.selectors.iter().any(|s| matches!(&s.link, Some((Link::Child, parent, _)) if matches!(parent.kind, Kind::Relation | Kind::Any))))
     }
@@ -1027,12 +864,10 @@ impl Style {
     }
 }
 
-/// A way's corners in meters (east, north).
 fn ring(ds: &DataSet, w: mapache_core::WayIdx) -> Vec<P> {
     ds.projected(&ds.way(w).nodes)
 }
 
-/// The zoom level (as on web maps) of a scale in meters per point.
 pub fn zoom_of(meters_per_point: f64) -> u8 {
     mapache_core::geo::zoom_at(meters_per_point.max(0.001)).clamp(0.0, 30.0) as u8
 }
@@ -1051,7 +886,6 @@ mod tests {
         assert!(!s.same_drawing(Some(17), Some(18)));
         assert!(s.same_drawing(Some(18), Some(25)));
         assert!(!s.same_drawing(None, Some(15)));
-        // A band turning into a fill depends on every level.
         let band = Style::parse("area[landuse] { fill-color: #00ff00; fill-extent: 10; fill-extent-threshold: 0.5; }").unwrap();
         assert!(!band.same_drawing(Some(12), Some(13)));
     }
@@ -1102,8 +936,6 @@ mod tests {
 
     #[test]
     fn zoom_bands_end_where_a_rule_s_range_does() {
-        // Only a text has a range: the drawing doesn't follow the zoom,
-        // what the style gives does.
         let s = Style::parse("way { color: red; }\nway|z15- { text: name; }").unwrap();
         assert!(!s.uses_zoom);
         assert_eq!(s.zoom_band(Some(10)), s.zoom_band(Some(14)));
@@ -1236,7 +1068,6 @@ mod josm_more_tests {
     use super::*;
     use mapache_core::{LatLon, Member, Meta};
 
-    /// A node `fixme=x`, a path with two nodes, a route holding both nodes.
     fn data() -> (DataSet, NodeIdx, NodeIdx, NodeIdx, mapache_core::WayIdx) {
         let mut ds = DataSet::new();
         let m = |id| Meta { id, ..Default::default() };
@@ -1256,7 +1087,6 @@ mod josm_more_tests {
 
     #[test]
     fn settings_regex_keys_and_escapes() {
-        // The quote in the regex is escaped: the rest of the file is read.
         let src = r#"
             setting::show_fixme { type: boolean; label: tr("Show fixme, please"); default: true; group: "checks"; }
             settings::checks { label: tr("Checks"); }
@@ -1347,19 +1177,16 @@ mod link_tests {
             let t = ds.make_tags(tags.iter().copied());
             ds.load_node(m(id), t, LatLon::from_degrees(lat, lon))
         };
-        // A street with a bump in the middle.
         let a = node(&mut ds, 0.0, 0.0, &[]);
         let bump = node(&mut ds, 0.0, 0.001, &[("traffic_calming", "bump")]);
         let c = node(&mut ds, 0.0, 0.002, &[]);
         let t = ds.make_tags([("highway", "residential")]);
         let street = ds.load_way(m(100), t, vec![a, bump, c]);
-        // A park holding a bench; another bench outside.
         let p: Vec<_> = [(0.01, 0.0), (0.01, 0.01), (0.02, 0.01), (0.02, 0.0)].iter().map(|&(la, lo)| node(&mut ds, la, lo, &[])).collect();
         let t = ds.make_tags([("leisure", "park")]);
         let park = ds.load_way(m(101), t, vec![p[0], p[1], p[2], p[3], p[0]]);
         let bench = node(&mut ds, 0.015, 0.005, &[("amenity", "bench")]);
         let outside = node(&mut ds, 0.05, 0.005, &[("amenity", "bench")]);
-        // Two buildings overlapping, a third apart.
         let mut square = |ds: &mut DataSet, la: f64, lo: f64, wid: i64| {
             let q: Vec<_> = [(0.0, 0.0), (0.0, 0.001), (0.001, 0.001), (0.001, 0.0)].iter().map(|&(x, y)| node(ds, la + x, lo + y, &[])).collect();
             let t = ds.make_tags([("building", "yes")]);
@@ -1378,14 +1205,12 @@ mod link_tests {
         assert_eq!(s.way(&ds, Prim::Way(b1)).unwrap().color, rgb(0x0000ff));
         assert_eq!(s.way(&ds, Prim::Way(b2)).unwrap().color, rgb(0x0000ff));
         assert_ne!(s.way(&ds, Prim::Way(b3)).unwrap().color, rgb(0x0000ff));
-        // A band inside the area instead of its fill; order; tiled image.
         let more = Style::parse("area[building] { fill-color: #f00; fill-opacity: 1; fill-extent: 6; object-z-index: 2; fill-image: \"p.png\"; }").unwrap();
         let look = more.way(&ds, Prim::Way(b1)).unwrap();
         assert_eq!(look.fill, None);
         assert_eq!(look.order, 2.0);
         assert_eq!(look.extra[0], ExtraLine { color: rgb(0xff0000), width: 6.0, dashes: None, below: true, offset: 3.0 }, "counterclockwise: inside on the left");
         assert_eq!(more.fill_image(&ds, Prim::Way(b1), None), Some(("p.png".into(), 1.0)));
-        // Corners listed counterclockwise (north up).
         let turn = Style::parse("area:clockwise { color: #111; } area:anticlockwise { color: #222; }").unwrap();
         assert_eq!(turn.way(&ds, Prim::Way(b1)).unwrap().color, rgb(0x222222));
     }
@@ -1394,7 +1219,6 @@ mod link_tests {
     fn descendants_bom_and_odd_text() {
         let s = Style::parse("\u{feff}meta { title: \"T\"; }\nway[incline=~/^[0-9]+[%°]$/] node { symbol-size: 4; }\nnode[name=\"Ñandú°\"] { symbol-size: 3; }").unwrap();
         assert_eq!((s.title.as_str(), s.skipped), ("T", 0));
-        // Nothing in a style makes the parser fall over.
         for junk in ["way[°=°]", "node[name=~/°/]°", "way|z°", "*::°", "area[⧉] ⧉ ⧉", "node!°"] {
             let _ = Style::parse(&format!("{junk} {{ color: red; }}"));
         }

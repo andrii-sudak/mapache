@@ -1,7 +1,3 @@
-//! The route editor's lists and map marks: stops (a stop position and
-//! its platform together, numbered in travel order) and the stretches of
-//! road the route takes, with its gaps.
-
 use mapache_core::{DataSet, LatLon, NodeIdx, Prim, RelIdx, WayIdx};
 use mapache_editor::module::{Button, Item, List, Mark, Status};
 use rustc_hash::FxHashSet;
@@ -9,16 +5,12 @@ use serde_json::json;
 
 use crate::route::{self, Analysis, Role};
 
-/// A stop of the route: its stop position and/or platform.
 pub struct StopGroup {
-    /// (member index, object, kind), in member order.
     pub members: Vec<(usize, Prim, Role)>,
     pub name: Option<String>,
     pub at: LatLon,
 }
 
-/// Stops and platforms listed one after the other and close together (or
-/// with the same name) are one stop.
 pub fn stop_groups(ds: &DataSet, a: &Analysis) -> Vec<StopGroup> {
     let mut out: Vec<StopGroup> = Vec::new();
     for &(i, p, role) in &a.stops {
@@ -33,7 +25,6 @@ pub fn stop_groups(ds: &DataSet, a: &Analysis) -> Vec<StopGroup> {
                 if g.name.is_none() || role == Role::Platform && name.is_some() {
                     g.name = name.or(g.name.take());
                 }
-                // Drawn where the vehicle stops, when it's known.
                 if role == Role::Stop {
                     g.at = at;
                 }
@@ -60,7 +51,6 @@ pub fn stop_list(ds: &DataSet, r: RelIdx, a: &Analysis) -> List {
     let off: FxHashSet<Prim> = a.stops_off_route.iter().copied().collect();
     let wrong: FxHashSet<Prim> = a.wrong_roles.iter().map(|x| x.1).collect();
     let n = groups.len();
-    // What a stop is made of, said only where stops differ.
     let makeup = |s: &StopGroup| (s.members.iter().any(|m| m.2 == Role::Stop), s.members.iter().any(|m| m.2 == Role::Platform));
     let uniform = groups.windows(2).all(|w| makeup(&w[0]) == makeup(&w[1]));
     let items = groups
@@ -119,7 +109,6 @@ pub fn stop_list(ds: &DataSet, r: RelIdx, a: &Analysis) -> List {
     List { id: "pt.stops", title: "Stops".into(), count: n, items, opens: false }
 }
 
-/// Consecutive ways along the same street (no gap between them).
 pub fn stretches(ds: &DataSet, a: &Analysis) -> Vec<(Vec<usize>, bool)> {
     let key = |w: WayIdx| ds.name_or_ref(Prim::Way(w)).map(str::to_string);
     let mut out: Vec<(Vec<usize>, bool)> = Vec::new();
@@ -143,7 +132,6 @@ pub fn way_list(ds: &DataSet, r: RelIdx, a: &Analysis) -> List {
         let ways: Vec<WayIdx> = ks.iter().map(|&k| a.ways[k].1).collect();
         if after_gap {
             let prev = a.ways[ks[0] - 1].1;
-            // Where the route stops and where it goes on.
             let ends: Vec<[f64; 2]> = a.breaks.get(gap_no).filter(|&&b| b > 0 && b < a.chain.len()).map(|&b| vec![ll(ds.coord(a.chain[b - 1])), ll(ds.coord(a.chain[b]))]).unwrap_or_default();
             let mut buttons = Vec::new();
             if !ends.is_empty() {
@@ -203,12 +191,8 @@ pub fn way_list(ds: &DataSet, r: RelIdx, a: &Analysis) -> List {
     List { id: "pt.ways", title: "Ways".into(), count: a.ways.len(), items, opens: false }
 }
 
-/// The route on the map: its path with arrows (one piece per stretch
-/// without gaps), the gaps, and the numbered stops.
 pub fn marks(ds: &DataSet, a: &Analysis, stops: &List) -> Vec<Mark> {
     let mut marks = Vec::new();
-    // Dozens of gaps (members all mixed up) would only scribble over the
-    // map; the panel says to sort them.
     let draw_gaps = a.breaks.len() <= 30;
     let pt = |n: NodeIdx| ll(ds.coord(n));
     let mut start = 0;

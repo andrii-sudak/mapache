@@ -1,31 +1,13 @@
-//! Data checks, run while editing and before upload. Each issue names the
-//! objects involved and, when there is an obvious repair, a fix expressed
-//! as an editor action (run with the issue's objects selected), so fixes
-//! are undoable and scriptable like everything else.
-
 use std::collections::BTreeMap;
 
 pub mod mapcss;
+pub mod mapcss_pack;
 
-/// Extra rule files (JOSM tag-checker MapCSS) checked with the built-in
-/// rules. Replaced as a whole when the user's rule files change.
-static RULES: std::sync::RwLock<Vec<std::sync::Arc<mapcss::RuleSet>>> = std::sync::RwLock::new(Vec::new());
-
-pub fn set_rule_sets(sets: Vec<std::sync::Arc<mapcss::RuleSet>>) {
-    if let Ok(mut r) = RULES.write() {
-        *r = sets;
-    }
-}
-
-/// A check contributed by a module: looks at one object, adds issues.
 pub type Check = fn(&DataSet, Prim, &mut Vec<Issue>);
 
 static CHECKS: std::sync::RwLock<Vec<Check>> = std::sync::RwLock::new(Vec::new());
-/// The codes and titles of the module checks.
 static MODULE_CATALOG: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
 
-/// Replace the module checks (when modules are turned on or off), with
-/// their codes and titles.
 pub fn set_checks(checks: Vec<Check>, catalog: Vec<(&'static str, &'static str)>) {
     if let Ok(mut c) = CHECKS.write() {
         *c = checks;
@@ -33,27 +15,31 @@ pub fn set_checks(checks: Vec<Check>, catalog: Vec<(&'static str, &'static str)>
     if let Ok(mut c) = MODULE_CATALOG.write() {
         *c = catalog;
     }
+    mapache_packs::checks::set_stands_in(stands_in);
 }
 
-/// What the user turned off: check codes ("crossing_ways", "pt_gaps"),
-/// whole rule files ("set:josm-deprecated") and single rules
-/// ("rule:josm-deprecated:1a2b3c4d5e6f").
-static DISABLED: std::sync::RwLock<Option<FxHashSet<String>>> = std::sync::RwLock::new(None);
+pub fn stands_in(code: &str) -> bool {
+    is_enabled(code) && (module_catalog().iter().any(|(c, _)| *c == code) || BUILTIN.iter().any(|(c, _)| *c == code))
+}
 
-pub fn set_disabled(ids: impl IntoIterator<Item = String>) {
-    if let Ok(mut d) = DISABLED.write() {
-        *d = Some(ids.into_iter().collect());
+pub fn check_title(code: &str) -> Option<&'static str> {
+    BUILTIN.iter().chain(mapache_packs::checks::CATALOG).copied().chain(module_catalog()).find(|(c, _)| *c == code).map(|(_, t)| t)
+}
+
+static GIVEN: std::sync::RwLock<Option<BTreeMap<String, CheckSetting>>> = std::sync::RwLock::new(None);
+
+pub fn set_check_settings(given: Option<BTreeMap<String, CheckSetting>>) {
+    if let Ok(mut g) = GIVEN.write() {
+        *g = given;
     }
 }
 
-pub fn disabled() -> Vec<String> {
-    let mut v: Vec<String> = DISABLED.read().ok().and_then(|d| d.clone()).unwrap_or_default().into_iter().collect();
-    v.sort();
-    v
+pub fn check_settings() -> BTreeMap<String, CheckSetting> {
+    GIVEN.read().ok().and_then(|g| g.clone()).unwrap_or_else(mapache_packs::manage::check_settings)
 }
 
-/// Check codes that are off until the user turns them on (they speak of
-/// most old data, or are only tidiness): registered by modules.
+pub const INTEGRITY: &[&str] = &["degenerate_way", "empty_relation", "deleted_reference", "multipolygon_unclosed", "multipolygon_inner_outside"];
+
 static OFF_BY_DEFAULT: std::sync::RwLock<Vec<&'static str>> = std::sync::RwLock::new(Vec::new());
 
 pub fn set_off_by_default(codes: Vec<&'static str>) {
@@ -63,35 +49,43 @@ pub fn set_off_by_default(codes: Vec<&'static str>) {
 }
 
 pub fn is_off_by_default(id: &str) -> bool {
-    OFF_BY_DEFAULT.read().is_ok_and(|o| o.contains(&id))
+    mapache_packs::checks::ON_REQUEST.contains(&id) || OFF_BY_DEFAULT.read().is_ok_and(|o| o.contains(&id))
 }
 
-/// Whether a check runs: not turned off; for one off by default, turned
-/// on (kept as `on:<code>` in the same list as what is turned off).
 pub fn is_enabled(id: &str) -> bool {
-    let quiet = is_off_by_default(id);
-    let Ok(d) = DISABLED.read() else { return !quiet };
-    match d.as_ref() {
-        None => !quiet,
-        Some(d) if quiet => d.contains(&format!("on:{id}")),
-        Some(d) => !d.contains(id),
-    }
+    enabled_with(id, &check_settings())
 }
 
-/// Turn a check (or a rule file, or a rule) on or off.
-pub fn set_enabled(id: &str, on: bool) {
-    let mut list = disabled();
-    let (turned_on, plain) = (format!("on:{id}"), id.to_string());
-    list.retain(|x| *x != turned_on && *x != plain);
-    match (is_off_by_default(id), on) {
-        (true, true) => list.push(turned_on),
-        (false, false) => list.push(plain),
-        _ => {}
-    }
-    set_disabled(list);
+fn enabled_with(id: &str, settings: &BTreeMap<String, CheckSetting>) -> bool {
+    INTEGRITY.contains(&id) || settings.get(id).and_then(|s| s.off).map_or_else(|| !is_off_by_default(id), |off| !off)
 }
 
-/// The built-in checks: code and title.
+pub fn set_check(code: &str, on: Option<bool>, severity: Option<Option<mapache_packs::pack::Severity>>) -> Result<(), String> {
+    if INTEGRITY.contains(&code) {
+        return Err(format!("{code} checks the data's integrity: it is always on"));
+    }
+    let mut s = mapache_packs::manage::check_changes().get(code).cloned().unwrap_or_default();
+    if let Some(on) = on {
+        let default_on = enabled_with(code, &mapache_packs::manage::pack_check_settings());
+        s.off = (on != default_on).then_some(!on);
+    }
+    if let Some(sev) = severity {
+        s.severity = sev;
+    }
+    mapache_packs::manage::set_check(code, s)
+}
+
+fn severity_with(id: &str, settings: &BTreeMap<String, CheckSetting>) -> Option<Severity> {
+    if INTEGRITY.contains(&id) {
+        return None;
+    }
+    settings.get(id).and_then(|s| s.severity).map(|s| match s {
+        mapache_packs::pack::Severity::Error => Severity::Error,
+        mapache_packs::pack::Severity::Warning => Severity::Warning,
+        mapache_packs::pack::Severity::Info => Severity::Info,
+    })
+}
+
 pub const BUILTIN: &[(&str, &str)] = &[
     ("deprecated_tags", "Outdated tags"),
     ("fixme", "Marked fixme"),
@@ -108,6 +102,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("unclosed_area", "Unclosed area"),
     ("unknown_highway", "Unknown highway value"),
     ("decimal_comma", "Decimal comma in a measurement"),
+    ("field_value", "Value that doesn't fit its field"),
     ("almost_junction", "Road ends near another"),
     ("disconnected_way", "Road not connected"),
     ("duplicate_nodes", "Duplicate nodes"),
@@ -120,63 +115,22 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("multipolygon_untagged", "Multipolygon without area tags"),
 ];
 
-/// The module checks now registered.
 pub fn module_catalog() -> Vec<(&'static str, &'static str)> {
     MODULE_CATALOG.read().map(|c| c.clone()).unwrap_or_default()
 }
 
+pub mod packs;
 pub mod wikidata;
 pub use wikidata::{set_wikidata, ItemFacts, WikidataLookup};
 
-/// Where the OSM wiki says a tag goes (points, lines, areas, relations;
-/// None when it doesn't say), from the offline copy of the wiki.
 pub type TagGeometry = std::sync::Arc<dyn Fn(&str, Option<&str>) -> Option<[bool; 4]> + Send + Sync>;
 
 static WIKI_GEOMETRY: std::sync::RwLock<Option<TagGeometry>> = std::sync::RwLock::new(None);
 
-/// Check tags against where the wiki says they go (None: no wiki copy,
-/// no check).
 pub fn set_wiki_geometry(f: Option<TagGeometry>) {
     if let Ok(mut g) = WIKI_GEOMETRY.write() {
         *g = f;
     }
-}
-
-/// What validate skips, read once per run.
-struct Off {
-    codes: FxHashSet<String>,
-    sets: FxHashSet<String>,
-    /// Per rule file, its rules turned off.
-    rules: FxHashMap<String, FxHashSet<String>>,
-}
-
-impl Off {
-    fn now() -> Off {
-        let all = DISABLED.read().ok().and_then(|d| d.clone()).unwrap_or_default();
-        let mut off = Off { codes: FxHashSet::default(), sets: FxHashSet::default(), rules: FxHashMap::default() };
-        for id in all {
-            if let Some(s) = id.strip_prefix("set:") {
-                off.sets.insert(s.to_string());
-            } else if let Some(r) = id.strip_prefix("rule:") {
-                if let Some((set, rule)) = r.rsplit_once(':') {
-                    off.rules.entry(set.to_string()).or_default().insert(rule.to_string());
-                }
-            } else if !id.starts_with("on:") {
-                off.codes.insert(id);
-            }
-        }
-        // Off by default unless turned on.
-        for code in OFF_BY_DEFAULT.read().map(|o| o.clone()).unwrap_or_default() {
-            if !is_enabled(code) {
-                off.codes.insert(code.to_string());
-            }
-        }
-        off
-    }
-}
-
-pub fn rule_sets() -> Vec<std::sync::Arc<mapcss::RuleSet>> {
-    RULES.read().map(|r| r.clone()).unwrap_or_default()
 }
 
 use mapache_core::{plane, BBox, DataSet, LatLon, NodeIdx, Prim, WayIdx};
@@ -184,100 +138,59 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    Error,
-    Warning,
-    Info,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Fix {
-    pub label: String,
-    /// Editor action id, run with the issue's objects selected.
-    pub action: String,
-    pub params: Value,
-}
-
-impl Fix {
-    /// A fix running editor action `action` with `params`.
-    pub fn new(label: impl Into<String>, action: &str, params: Value) -> Fix {
-        Fix { label: label.into(), action: action.into(), params }
-    }
-}
+pub use mapache_packs::pack::CheckSetting;
+pub use mapache_packs::{Fix, Severity, Source};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Issue {
     pub severity: Severity,
     pub code: &'static str,
-    /// Short title ("Roads cross").
     pub message: String,
-    /// Specifics, when any ("highway=… crosses … with no shared node").
     pub detail: String,
     #[serde(skip)]
     pub prims: Vec<Prim>,
     pub fix: Option<Fix>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
-/// An issue about `prims` (for checks, built-in and the modules').
 pub fn issue(severity: Severity, code: &'static str, message: &str, detail: String, prims: Vec<Prim>, fix: Option<Fix>) -> Issue {
-    Issue { severity, code, message: message.into(), detail, prims, fix }
+    Issue { severity, code, message: message.into(), detail, prims, fix, source: None }
 }
 
-/// A fix that sets these tags on the issue's objects (null removes).
-pub fn set_tags_fix(changes: impl Into<Value>, label: impl Into<String>) -> Option<Fix> {
-    Some(Fix::new(label, "edit.set_tags", json!({ "tags": changes.into() })))
+impl Issue {
+    pub fn from_rule(mut self, pack: &str, rule: &str) -> Issue {
+        self.source = Some(Source { pack: pack.to_string(), rule: rule.to_string() });
+        self
+    }
 }
 
-/// As [`set_tags_fix`], on these objects only (OSM ids such as `w12`), not
-/// all the issue's.
-pub fn set_tags_fix_on(ids: &[String], changes: impl Into<Value>, label: impl Into<String>) -> Option<Fix> {
-    Some(Fix::new(label, "edit.set_tags", json!({ "tags": changes.into(), "ids": ids })))
-}
+pub use mapache_packs::{set_tags_fix, set_tags_fix_on};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// New and modified objects (what an upload would send).
     Changes,
-    /// Everything loaded.
     All,
 }
 
-/// iD's list of deprecated tags (ISC license, see data/).
-struct Deprecation {
-    old: Vec<(String, String)>,
-    replace: Vec<(String, String)>,
-}
-
-/// Deprecations indexed by a key every one of them requires.
 struct Deprecations {
-    all: Vec<Deprecation>,
+    all: Vec<mapache_presets::Deprecation>,
     by_key: FxHashMap<String, Vec<usize>>,
 }
 
-fn deprecations() -> &'static Deprecations {
-    static D: std::sync::OnceLock<Deprecations> = std::sync::OnceLock::new();
-    D.get_or_init(|| {
-        let v: Value = serde_json::from_str(include_str!("../data/deprecated.min.json")).expect("bundled deprecated tags");
-        let pairs = mapache_core::json::string_pairs;
-        let all: Vec<Deprecation> = v
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|d| Deprecation { old: pairs(&d["old"]), replace: pairs(&d["replace"]) })
-            .filter(|d| !d.old.is_empty())
-            .collect();
+impl Deprecations {
+    fn of(idx: &mapache_presets::PresetIndex) -> Deprecations {
+        let all: Vec<mapache_presets::Deprecation> = idx.packs().filter(|(_, on)| *on).flat_map(|(p, _)| p.deprecated.iter().cloned()).filter(|d| !d.old.is_empty()).collect();
         let mut by_key: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         for (i, d) in all.iter().enumerate() {
-            by_key.entry(d.old[0].0.clone()).or_default().push(i);
+            if let Some(k) = d.old.keys().next() {
+                by_key.entry(k.clone()).or_default().push(i);
+            }
         }
         Deprecations { all, by_key }
-    })
+    }
 }
 
-/// Tags that make a way an area, as iD decides from its presets (so an
-/// open way with them is a mistake): `presets::area`.
 fn is_area_tagged(ds: &DataSet, p: Prim) -> bool {
     mapache_presets::area::tag_suggesting_area(ds.tag_pairs(p)).is_some()
 }
@@ -286,12 +199,8 @@ fn ids(ds: &DataSet, prims: &[Prim]) -> Value {
     json!(ds.id_strings(prims.iter().copied()))
 }
 
-/// A fix that asks for a choice instead of making an edit: the object
-/// selected and the feature types offered (the app opens its search;
-/// scripts get the selection and apply a preset themselves).
 pub const CHOOSE_TYPE: &str = "ui.choose_type";
 
-/// Untagged: say what it is (a fresh point or way is rarely meant to go).
 fn choose_type_fix() -> Option<Fix> {
     Some(Fix::new("Choose a type…", CHOOSE_TYPE, Value::Null))
 }
@@ -305,7 +214,6 @@ pub fn validate(ds: &DataSet, scope: Scope) -> Vec<Issue> {
         Scope::Changes => {
             let c = ds.changes();
             let mut v: Vec<Prim> = c.created.into_iter().chain(c.modified).filter(|&p| ds.is_live(p)).collect();
-            // Relations containing what changed (a route whose way moved).
             let mut parents: FxHashSet<Prim> = FxHashSet::default();
             for &p in &v {
                 let mut add = |q: Prim| parents.extend(ds.relations_of(q).iter().map(|&r| Prim::Relation(r)));
@@ -331,8 +239,6 @@ pub fn validate(ds: &DataSet, scope: Scope) -> Vec<Issue> {
     run(ds, objects, scope)
 }
 
-/// Check these objects only (as a check of all the data would check
-/// them): for measures that follow edits object by object.
 pub fn validate_objects(ds: &DataSet, objects: &[Prim]) -> Vec<Issue> {
     run(ds, objects.iter().copied().filter(|&p| ds.is_live(p)).collect(), Scope::All)
 }
@@ -349,8 +255,9 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
     use rayon::prelude::*;
     let module_checks: Vec<Check> = CHECKS.read().map(|c| c.clone()).unwrap_or_default();
     let wiki = WIKI_GEOMETRY.read().ok().and_then(|g| g.clone());
+    let active = active();
     let items = wikidata::lookup();
-    let off = Off::now();
+    let settings = check_settings();
     let mut issues: Vec<Issue> = objects
         .par_iter()
         .flat_map_iter(|&p| {
@@ -358,14 +265,15 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
             for check in &module_checks {
                 check(ds, p, &mut out);
             }
-            tag_checks(ds, p, &mut out, &off);
-            geometry_check(ds, p, &mut out);
-            highway_value_check(ds, p, &mut out);
+            packs::check(ds, p, &mut out);
+            tag_checks(ds, p, &active, &mut out);
+            geometry_check(ds, p, &active, &mut out);
+            highway_value_check(ds, p, &active, &mut out);
             decimal_comma_check(ds, p, &mut out);
+            field_value_check(ds, p, &active.value_fields, &mut out);
             if let Some(wiki) = &wiki {
-                wiki_geometry_check(ds, p, wiki, &mut out);
+                wiki_geometry_check(ds, p, wiki, &active, &mut out);
             }
-            // Only what you edited: the items were looked up for those.
             if let Some(items) = &items
                 && edited(ds, p)
             {
@@ -384,7 +292,6 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
         .collect();
     let ways: Vec<WayIdx> = objects.iter().filter_map(|p| p.way()).collect();
     let nodes: Vec<NodeIdx> = objects.iter().filter_map(|p| p.node()).collect();
-    // A moved node can create crossings on its ways.
     let mut crossing_ways: FxHashSet<WayIdx> = ways.iter().copied().collect();
     for &n in &nodes {
         crossing_ways.extend(ds.parent_ways(n));
@@ -394,8 +301,6 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
     lap("crossings");
     duplicates(ds, &nodes, &ways, &mut issues);
     lap("duplicates");
-    // Ways and relations still listing what is deleted: those checked, and
-    // in a check of the changes, the parents of what was deleted too.
     let mut holders: Vec<Prim> = objects.iter().copied().filter(|p| !matches!(p, Prim::Node(_))).collect();
     if scope == Scope::Changes {
         for p in ds.changes().deleted {
@@ -411,26 +316,27 @@ fn run(ds: &DataSet, objects: Vec<Prim>, scope: Scope) -> Vec<Issue> {
         deleted_references(ds, p, &mut issues);
     }
     lap("deleted references");
-    issues.retain(|i| !off.codes.contains(i.code));
-    // A rule file's issue whose fix a check of Mapache's (built in, or a
-    // module's) already makes on the same objects: only Mapache's, so it
-    // isn't said twice (JOSM's decimal comma and `decimal_comma`).
-    let tags_set = |i: &Issue| i.fix.as_ref().filter(|f| f.action == "edit.set_tags" && f.params.get("ids").is_none()).and_then(|f| f.params.get("tags")?.as_object().cloned());
-    let ours: Vec<(Vec<Prim>, serde_json::Map<String, Value>)> = issues.iter().filter(|i| i.code != "rule").filter_map(|i| Some((i.prims.clone(), tags_set(i)?))).collect();
-    if !ours.is_empty() {
-        issues.retain(|i| i.code != "rule" || !tags_set(i).is_some_and(|t| ours.iter().any(|(p, o)| *p == i.prims && t.iter().all(|(k, v)| o.get(k) == Some(v)))));
+    issues.retain(|i| enabled_with(i.code, &settings));
+    for i in issues.iter_mut().filter(|i| i.source.is_none()) {
+        if let Some(s) = severity_with(i.code, &settings) {
+            i.severity = s;
+        }
     }
-    // A check that looks at related objects (a part's building) can find
-    // the same issue from each of them: once.
+    said_once(&mut issues);
     let mut seen = FxHashSet::default();
     issues.retain(|i| seen.insert((i.code, i.message.clone(), i.detail.clone(), i.prims.clone())));
     issues.sort_by_key(|i| i.severity);
     issues
 }
 
-/// What iD's list of deprecated tags would change in these tags: the
-/// tags removed or changed ("k=v"), the ones added, and the changes for
-/// edit.set_tags (null removes). None when nothing is outdated.
+fn said_once(issues: &mut Vec<Issue>) {
+    let tags_set = |i: &Issue| i.fix.as_ref().filter(|f| f.action == "edit.set_tags" && f.params.get("ids").is_none()).and_then(|f| f.params.get("tags")?.as_object().cloned());
+    let ours: Vec<(Vec<Prim>, serde_json::Map<String, Value>)> = issues.iter().filter(|i| i.source.is_none()).filter_map(|i| Some((i.prims.clone(), tags_set(i)?))).collect();
+    if !ours.is_empty() {
+        issues.retain(|i| i.source.is_none() || !tags_set(i).is_some_and(|t| ours.iter().any(|(p, o)| *p == i.prims && t.iter().all(|(k, v)| o.get(k) == Some(v)))));
+    }
+}
+
 pub struct Upgrade {
     pub removed: Vec<String>,
     pub added: Vec<String>,
@@ -438,9 +344,10 @@ pub struct Upgrade {
 }
 
 pub fn upgrade_tags(tags: &BTreeMap<&str, &str>) -> Option<Upgrade> {
-    // Apply every matching upgrade, then report only real differences
-    // (some entries just add a tag the object may already have).
-    let deps = deprecations();
+    upgrade_with(&active().deprecations, tags)
+}
+
+fn upgrade_with(deps: &Deprecations, tags: &BTreeMap<&str, &str>) -> Option<Upgrade> {
     let mut upgraded: BTreeMap<String, String> = tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let mut any = false;
     for key in tags.keys() {
@@ -459,12 +366,10 @@ pub fn upgrade_tags(tags: &BTreeMap<&str, &str>) -> Option<Upgrade> {
                 continue;
             }
             any = true;
-            for (k, _) in &d.old {
+            for k in d.old.keys() {
                 upgraded.remove(k);
             }
             for (k, v) in &d.replace {
-                // As iD: `*` keeps the value there is (else `yes`); a
-                // fixed value doesn't overwrite another one already there.
                 let have = upgraded.get(k).filter(|h| h.as_str() != "no");
                 let value = match (v.as_str(), have) {
                     ("*", Some(_)) => continue,
@@ -501,36 +406,18 @@ pub fn upgrade_tags(tags: &BTreeMap<&str, &str>) -> Option<Upgrade> {
     (!changes.is_empty()).then_some(Upgrade { removed, added, changes })
 }
 
-fn tag_checks(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>, off: &Off) {
+fn tag_checks(ds: &DataSet, p: Prim, active: &Active, issues: &mut Vec<Issue>) {
     if ds.tags(p).is_empty() {
         return;
     }
     let tags: BTreeMap<&str, &str> = ds.tag_pairs(p).collect();
-    if let Some(Upgrade { removed, added, changes }) = upgrade_tags(&tags) {
+    if let Some(Upgrade { removed, added, changes }) = upgrade_with(&active.deprecations, &tags) {
         let detail = match (removed.is_empty(), added.is_empty()) {
             (false, false) => format!("{} → {}", removed.join(", "), added.join(", ")),
             (false, true) => format!("remove {}", removed.join(", ")),
             _ => format!("add {}", added.join(", ")),
         };
         issues.push(issue(Severity::Warning, "deprecated_tags", "Outdated tags", detail, vec![p], set_tags_fix(changes, "Upgrade tags")));
-    }
-    // Rule files (JOSM tag checker).
-    for set in RULES.read().map(|r| r.clone()).unwrap_or_default() {
-        if off.sets.contains(&set.name) {
-            continue;
-        }
-        let rules_off = off.rules.get(&set.name);
-        for h in set.check_some(ds, p, &|id| rules_off.is_none_or(|o| !o.contains(id))) {
-            let mut detail = h.group.clone().unwrap_or_default();
-            if let Some(s) = &h.suggestion {
-                detail = if detail.is_empty() { format!("use {s}") } else { format!("{detail} · use {s}") };
-            }
-            let fix = h.fix.and_then(|changes| {
-                let tags: serde_json::Map<String, Value> = changes.into_iter().map(|(k, v)| (k, v.map_or(Value::Null, Value::String))).collect();
-                set_tags_fix(tags, "Apply suggested fix")
-            });
-            issues.push(issue(h.severity, "rule", &h.message, detail, vec![p], fix));
-        }
     }
     if let Some(f) = tags.get("fixme").or(tags.get("FIXME")) {
         issues.push(issue(Severity::Info, "fixme", "Marked fixme", f.to_string(), vec![p], None));
@@ -554,23 +441,19 @@ fn way_checks(ds: &DataSet, w: WayIdx, issues: &mut Vec<Issue>) {
     }
 }
 
-/// The `highway` values known: iD's presets', iD's outdated ones (the
-/// outdated tags check takes those), and documented values iD has no
-/// preset for.
-fn known_highways() -> &'static FxHashSet<String> {
-    static K: std::sync::OnceLock<FxHashSet<String>> = std::sync::OnceLock::new();
-    K.get_or_init(|| {
-        let mut k: FxHashSet<String> = ["proposed", "via_ferrata"].into_iter().map(String::from).collect();
-        for (pack, _) in presets().packs() {
-            k.extend(pack.presets.iter().filter_map(|p| p.tags.get("highway").cloned()));
-        }
-        k.extend(deprecations().all.iter().flat_map(|d| &d.old).filter(|(key, _)| key == "highway").map(|(_, v)| v.clone()));
-        k.remove("*");
-        k
-    })
+fn known_highways(idx: &mapache_presets::PresetIndex, deps: &Deprecations) -> FxHashSet<String> {
+    if !idx.packs().any(|(p, on)| on && !p.presets.is_empty()) {
+        return FxHashSet::default();
+    }
+    let mut k: FxHashSet<String> = ["proposed", "via_ferrata"].into_iter().map(String::from).collect();
+    for (pack, _) in idx.packs().filter(|(_, on)| *on) {
+        k.extend(pack.presets.iter().filter_map(|p| p.tags.get("highway").cloned()));
+    }
+    k.extend(deps.all.iter().flat_map(|d| &d.old).filter(|(key, _)| *key == "highway").map(|(_, v)| v.clone()));
+    k.remove("*");
+    k
 }
 
-/// Edits from `a` to `b` (insertions, deletions, substitutions).
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -586,15 +469,15 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// A `highway` value no one knows (a typo, most often): edited objects
-/// only. The fix, when one known value is clearly meant (other case, or
-/// at most two letters off, one for short values), sets it.
-fn highway_value_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
+fn highway_value_check(ds: &DataSet, p: Prim, active: &Active, issues: &mut Vec<Issue>) {
     let Some(v) = ds.tag(p, "highway") else { return };
     if !edited(ds, p) {
         return;
     }
-    let known = known_highways();
+    let known = &active.highways;
+    if known.is_empty() {
+        return;
+    }
     if v.split(';').all(|part| known.contains(part.trim())) {
         return;
     }
@@ -602,7 +485,6 @@ fn highway_value_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     let reach = if lower.chars().count() <= 5 { 1 } else { 2 };
     let mut near: Vec<(usize, &String)> = known.iter().map(|k| (edit_distance(&lower, k), k)).filter(|(d, _)| *d <= reach).collect();
     near.sort();
-    // One closest value, not a tie: else no guess.
     let meant = match near.as_slice() {
         [(_, k)] => Some(*k),
         [(d0, k), (d1, _), ..] if d0 < d1 => Some(*k),
@@ -614,12 +496,8 @@ fn highway_value_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     });
 }
 
-/// Measurements read as numbers (lengths, weights, the elevation).
 const MEASURES: &[&str] = &["height", "min_height", "roof:height", "maxheight", "maxlength", "width", "maxwidth", "distance", "ele", "maxweight", "maxaxleload"];
 
-/// A measurement written with a decimal comma (`2,5`, `5,5 m`, `12,5'`)
-/// as it reads with a point; None otherwise. One or two figures after the
-/// comma only: `12,000` is likely thousands.
 fn with_point(v: &str) -> Option<String> {
     let (whole, rest) = v.split_once(',')?;
     let figures = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -629,8 +507,6 @@ fn with_point(v: &str) -> Option<String> {
     fits.then(|| format!("{whole}.{rest}"))
 }
 
-/// Measurements written with a decimal comma: most software reads none
-/// of them (OSM's decimal mark is the point).
 fn decimal_comma_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     let found: Vec<(&str, &str, String)> = MEASURES.iter().filter_map(|&k| ds.tag(p, k).and_then(|v| with_point(v).map(|f| (k, v, f)))).collect();
     if found.is_empty() {
@@ -641,26 +517,92 @@ fn decimal_comma_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     issues.push(issue(Severity::Warning, "decimal_comma", "Decimal comma in a measurement", detail, vec![p], set_tags_fix(changes, "Use a decimal point")));
 }
 
-/// The tags describe something usually mapped with another geometry.
-fn presets() -> &'static mapache_presets::PresetIndex {
-    static PRESETS: std::sync::OnceLock<mapache_presets::PresetIndex> = std::sync::OnceLock::new();
-    PRESETS.get_or_init(mapache_presets::PresetIndex::builtin)
+pub struct ValueFields {
+    by_key: FxHashMap<String, (mapache_presets::Field, regex::Regex)>,
+    generation: u64,
 }
 
-fn geometry_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
-    // Only what you edited: existing data has plenty of oddities that are
-    // not yours to answer for.
+impl ValueFields {
+    fn of(idx: &mapache_presets::PresetIndex) -> ValueFields {
+        let by_key = idx
+            .value_fields()
+            .filter_map(|f| Some((f.key.clone(), (f.clone(), regex::Regex::new(f.pattern.as_deref()?).ok()?))))
+            .collect();
+        ValueFields { by_key, generation: idx.generation() }
+    }
+
+    fn get(&self, key: &str) -> Option<&(mapache_presets::Field, regex::Regex)> {
+        self.by_key.get(key).or_else(|| self.by_key.get(mapache_presets::numbered_base(key)?).filter(|(f, _)| f.numbered))
+    }
+}
+
+pub struct Active {
+    presets: mapache_presets::PresetIndex,
+    value_fields: ValueFields,
+    deprecations: Deprecations,
+    highways: FxHashSet<String>,
+}
+
+impl Active {
+    fn of(idx: &mapache_presets::PresetIndex) -> Active {
+        let deprecations = Deprecations::of(idx);
+        Active { presets: idx.clone(), value_fields: ValueFields::of(idx), highways: known_highways(idx, &deprecations), deprecations }
+    }
+}
+
+static ACTIVE: std::sync::RwLock<Option<std::sync::Arc<Active>>> = std::sync::RwLock::new(None);
+
+pub fn use_presets(idx: &mapache_presets::PresetIndex) {
+    if ACTIVE.read().ok().and_then(|v| v.as_ref().map(|v| v.value_fields.generation)) == Some(idx.generation()) {
+        return;
+    }
+    if let Ok(mut v) = ACTIVE.write() {
+        *v = Some(std::sync::Arc::new(Active::of(idx)));
+    }
+}
+
+fn active() -> std::sync::Arc<Active> {
+    if let Some(v) = ACTIVE.read().ok().and_then(|v| v.clone()) {
+        return v;
+    }
+    static BUNDLED: std::sync::OnceLock<std::sync::Arc<Active>> = std::sync::OnceLock::new();
+    BUNDLED.get_or_init(|| std::sync::Arc::new(Active::of(&mapache_presets::PresetIndex::new(mapache_packs::manage::bundled_presets("en"))))).clone()
+}
+
+fn field_value_check(ds: &DataSet, p: Prim, fields: &ValueFields, issues: &mut Vec<Issue>) {
+    for (k, v) in ds.tag_pairs(p) {
+        let Some((field, re)) = fields.get(k) else { continue };
+        let bad: Vec<&str> = field.values(v).into_iter().filter(|x| !re.is_match(x)).collect();
+        if bad.is_empty() {
+            continue;
+        }
+        let ids: Option<Vec<(&str, String)>> = bad.iter().map(|b| Some((*b, field.id_in_url(b).filter(|id| re.is_match(id))?))).collect();
+        let fix = ids.and_then(|ids| {
+            let fixed = ids.iter().fold(v.to_string(), |acc, (b, id)| acc.replacen(b, id, 1));
+            let mut tags = serde_json::Map::new();
+            tags.insert(k.to_string(), Value::String(fixed));
+            set_tags_fix(tags, "Keep only the id")
+        });
+        let label = &field.label;
+        if bad.len() == 1 && bad[0] == v.trim() {
+            issues.push(issue(Severity::Warning, "field_value", "Value that doesn't fit its field", format!("{k}={v} doesn't look like a valid {label}"), vec![p], fix));
+        } else {
+            let bad = bad.join(", ");
+            issues.push(issue(Severity::Warning, "field_value", "Value that doesn't fit its field", format!("{k}: {bad} doesn't look like a valid {label}"), vec![p], fix));
+        }
+    }
+}
+
+fn geometry_check(ds: &DataSet, p: Prim, active: &Active, issues: &mut Vec<Issue>) {
     if ds.tags(p).is_empty() || matches!(p, Prim::Relation(_)) || !edited(ds, p) {
         return;
     }
-    // A vertex with tags may be a legit point-on-line (crossings…).
     if let Prim::Node(n) = p {
         if !ds.is_standalone(n) {
             return;
         }
     }
-    let presets = presets();
-    // Some preset fits this geometry: fine, even if a generic one.
+    let presets = &active.presets;
     if presets.match_prim(ds, p).is_some() {
         return;
     }
@@ -689,24 +631,19 @@ fn geometry_check(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     issues.push(issue(Severity::Warning, "mismatched_geometry", &format!("{} as a {here}", preset.name), format!("usually mapped as {}", wanted.join(" or ")), vec![p], None));
 }
 
-/// Tags on an object of a kind their wiki page doesn't list (a `oneway`
-/// on a point, `natural=tree` on a line). Only what you edited, and not
-/// the tags `mismatched_geometry` already speaks about.
-fn wiki_geometry_check(ds: &DataSet, p: Prim, wiki: &TagGeometry, issues: &mut Vec<Issue>) {
+fn wiki_geometry_check(ds: &DataSet, p: Prim, wiki: &TagGeometry, active: &Active, issues: &mut Vec<Issue>) {
     if ds.tags(p).is_empty() || !edited(ds, p) {
         return;
     }
     use mapache_presets::Geometry as G;
     let g = mapache_presets::geometry_of(ds, p);
-    let presets = presets();
+    let presets = &active.presets;
     let covered: Vec<String> = match presets.match_prim(ds, p) {
         Some(_) => Vec::new(),
         None => presets.geometry_mismatch(ds, p).map(|r| presets.get(r).tags.keys().cloned().collect()).unwrap_or_default(),
     };
     let is_way = matches!(p, Prim::Way(_));
-    // A boundary relation outlines an area, as a multipolygon does.
     let g = if g == G::Relation && ds.tag(p, "type") == Some("boundary") { G::Area } else { g };
-    // An open way with area tags: unclosed_area says so.
     let unclosed = g == G::Line && is_area_tagged(ds, p);
     for (k, v) in ds.tags(p) {
         let (k, v) = (ds.str(*k), ds.str(*v));
@@ -717,7 +654,6 @@ fn wiki_geometry_check(ds: &DataSet, p: Prim, wiki: &TagGeometry, issues: &mut V
         let fits = match g {
             G::Point | G::Vertex => node,
             G::Line => way,
-            // A closed way is a way too; a multipolygon a relation.
             G::Area => area || (if is_way { way } else { relation }),
             G::Relation => relation,
         };
@@ -730,14 +666,11 @@ fn wiki_geometry_check(ds: &DataSet, p: Prim, wiki: &TagGeometry, issues: &mut V
             G::Area => "Tag the OSM wiki doesn't list for areas",
             G::Relation => "Tag the OSM wiki doesn't list for relations",
         };
-        // "points or lines or areas", nested so each part translates.
         let list = [(node, "points"), (way, "lines"), (area, "areas"), (relation, "relations")]
             .iter()
             .filter(|(on, _)| *on)
             .rev()
             .fold(String::new(), |rest, (_, w)| if rest.is_empty() { w.to_string() } else { format!("{w} or {rest}") });
-        // The wiki is a guide, not a rule (its pages miss uses), so
-        // information rather than a warning.
         issues.push(issue(Severity::Info, "wiki_geometry", message, format!("{k}={v} goes on {list}, says the OSM wiki"), vec![p], None));
     }
 }
@@ -746,19 +679,15 @@ fn edited(ds: &DataSet, p: Prim) -> bool {
     ds.meta(p).is_edited()
 }
 
-/// Roads cars drive on (paths and tracks often end near roads on purpose).
 fn is_vehicle_road(ds: &DataSet, w: WayIdx) -> bool {
     mapache_core::highway::is_car_road(ds, w)
 }
 
-
-/// Roads that almost meet, and new roads joined to nothing.
 fn connection_checks(ds: &DataSet, w: WayIdx, issues: &mut Vec<Issue>) {
     if !mapache_core::highway::is_way(ds, w) || ds.way(w).is_closed() || !edited(ds, Prim::Way(w)) {
         return;
     }
     let nodes = &ds.way(w).nodes;
-    // Ends within a few meters of another road they don't touch.
     const NEAR_M: f64 = 3.0;
     for &end in [nodes[0], *nodes.last().unwrap()].iter().filter(|_| is_vehicle_road(ds, w)) {
         let connected = ds.parent_ways(end).into_iter().any(|o| o != w && mapache_core::highway::is_way(ds, o));
@@ -773,13 +702,12 @@ fn connection_checks(ds: &DataSet, w: WayIdx, issues: &mut Vec<Issue>) {
                 code: "almost_junction",
                 message: "Road ends near another".into(),
                 detail: format!("{dist:.1} m from {} without joining it", ds.osm_id(Prim::Way(o))),
-                // The end node (not the other road): the fix runs on it.
                 prims: vec![Prim::Node(end), Prim::Way(w)],
                 fix: Some(Fix::new("Connect", "tool.connect_ends", json!({ "max": (dist + 0.5).max(NEAR_M) }))),
+                source: None,
             });
         }
     }
-    // A new road touching no other road is unreachable.
     if ds.meta(Prim::Way(w)).is_new() && !nodes.iter().any(|&n| ds.parent_ways(n).into_iter().any(|o| o != w && mapache_core::highway::is_way(ds, o))) {
         issues.push(issue(Severity::Warning, "disconnected_way", "Road not connected", "it doesn't touch any other road".into(), vec![Prim::Way(w)], None));
     }
@@ -796,7 +724,6 @@ fn relation_checks(ds: &DataSet, r: mapache_core::RelIdx, issues: &mut Vec<Issue
         issues.push(issue(Severity::Warning, "relation_type", "Relation without type", "add type=… (e.g. multipolygon, route)".into(), vec![p], None));
     }
     if ds.tag(p, "type") == Some("multipolygon") {
-        // Only judge what is fully downloaded.
         if rel.members.iter().any(|m| !ds.is_live(m.prim) || ds.meta(m.prim).is_incomplete()) {
             return;
         }
@@ -818,9 +745,6 @@ fn relation_checks(ds: &DataSet, r: mapache_core::RelIdx, issues: &mut Vec<Issue
     }
 }
 
-/// A live way with deleted nodes, or a relation with deleted members: the
-/// server refuses it (412), so it is an error. The deleted objects go with
-/// it in the issue (an upload sending their deletion is held back too).
 fn deleted_references(ds: &DataSet, p: Prim, issues: &mut Vec<Issue>) {
     if !ds.is_live(p) {
         return;
@@ -849,7 +773,6 @@ fn node_checks(ds: &DataSet, n: NodeIdx, issues: &mut Vec<Issue>) {
     }
 }
 
-/// Nodes at exactly the same position.
 fn duplicates(ds: &DataSet, nodes: &[NodeIdx], ways: &[WayIdx], issues: &mut Vec<Issue>) {
     let mut check: FxHashSet<NodeIdx> = nodes.iter().copied().collect();
     for &w in ways {
@@ -857,7 +780,6 @@ fn duplicates(ds: &DataSet, nodes: &[NodeIdx], ways: &[WayIdx], issues: &mut Vec
     }
     let mut pairs: Vec<(NodeIdx, NodeIdx)> = Vec::new();
     if check.len() > 5_000 {
-        // Many nodes: group them by position instead of a spatial query each.
         let mut at: FxHashMap<LatLon, NodeIdx> = FxHashMap::default();
         let mut sorted: Vec<NodeIdx> = check.into_iter().filter(|&n| ds.node(n).meta.is_live()).collect();
         sorted.sort_unstable();
@@ -884,7 +806,6 @@ fn duplicates(ds: &DataSet, nodes: &[NodeIdx], ways: &[WayIdx], issues: &mut Vec
     }
 }
 
-/// What a way is, for crossing rules.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Class {
     Highway,
@@ -908,7 +829,6 @@ fn class(ds: &DataSet, w: WayIdx) -> Option<Class> {
     }
 }
 
-/// Ways that pass over or under others legitimately.
 fn elevated(ds: &DataSet, w: WayIdx) -> bool {
     let p = Prim::Way(w);
     mapache_core::filter::is_bridge(ds, p)
@@ -917,9 +837,6 @@ fn elevated(ds: &DataSet, w: WayIdx) -> bool {
         || ds.tag(p, "location").is_some_and(|v| v == "underground")
 }
 
-/// Title and hint for a crossing between two kinds of ways.
-/// Crossings that are usually junctions get a one-click join (roads and
-/// railways); the others need a bridge, culvert or layer instead.
 fn join_fix(a: Class, b: Class) -> Option<Fix> {
     use Class::*;
     matches!((a.min_by_key(b), a.max_by_key(b)), (Highway, Highway) | (Highway, Railway) | (Railway, Railway))
@@ -957,22 +874,15 @@ impl MinMax for Class {
     }
 }
 
-/// Whether two segments cross (in degrees: only whether, not where).
 fn seg_cross(a: LatLon, b: LatLon, c: LatLon, d: LatLon) -> bool {
     let p = |q: LatLon| [q.lon as f64, q.lat as f64];
     plane::segments_cross(p(a), p(b), p(c), p(d))
 }
 
-/// Whether point `p` is inside ring `r` (degrees, x lon) and not on (or
-/// within a few centimetres of) its edge.
 fn strictly_inside(r: &[plane::P], p: plane::P) -> bool {
-    // ~5 cm: a shared wall's points are on the edge, not in.
     plane::ring_contains(r, p) && r.windows(2).all(|s| plane::segment_distance(p, s[0], s[1]) > 5e-7)
 }
 
-/// Two buildings (closed ways) that take the same ground although their
-/// outlines don't cross: a corner or a wall of one inside the other (they
-/// meet at shared nodes, or one lies within the other).
 fn buildings_overlap(ds: &DataSet, a: WayIdx, b: WayIdx) -> bool {
     let (na, nb) = (&ds.way(a).nodes, &ds.way(b).nodes);
     if !mapache_core::is_ring(na) || !mapache_core::is_ring(nb) {
@@ -990,8 +900,6 @@ fn buildings_overlap(ds: &DataSet, a: WayIdx, b: WayIdx) -> bool {
     into(na, nb) || into(nb, na)
 }
 
-/// Ways `a` and `b`, of these classes, crossing (a pair `crossing_rule`
-/// takes).
 fn crossing_issue(a: WayIdx, ca: Class, b: WayIdx, cb: Class) -> Option<Issue> {
     let (message, detail) = crossing_rule(ca, cb)?;
     let (x, y) = (a.min(b), a.max(b));
@@ -1020,20 +928,16 @@ fn crossings(ds: &DataSet, ways: &FxHashSet<WayIdx>, issues: &mut Vec<Issue>) {
             let Some(cw) = class(ds, w) else { return out };
             let lw = layer(w);
             let na = &ds.way(w).nodes;
-            // Candidates near each segment (a long way's whole bbox would
-            // pull in half the city).
             let mut cands: Vec<WayIdx> = Vec::new();
             for s in na.windows(2) {
                 cands.extend(ds.ways_in(&seg_box(s[0], s[1])));
             }
-            // A building may hold another away from its walls: its box.
             if cw == Class::Building {
                 cands.extend(ds.way_bbox(w).map(|b| ds.ways_in(&b)).unwrap_or_default());
             }
             cands.sort_unstable();
             cands.dedup();
             for o in cands {
-                // Each pair once: when both are checked, the lower index does it.
                 if o == w || (o < w && ways.contains(&o)) || !ds.is_live(Prim::Way(o)) {
                     continue;
                 }
@@ -1045,7 +949,6 @@ fn crossings(ds: &DataSet, ways: &FxHashSet<WayIdx>, issues: &mut Vec<Issue>) {
                 let hit = na.windows(2).any(|s| {
                     let sb = seg_box(s[0], s[1]);
                     nb.windows(2).any(|t| {
-                        // Segments meeting at a shared node are joined, not crossing.
                         if s[0] == t[0] || s[0] == t[1] || s[1] == t[0] || s[1] == t[1] {
                             return false;
                         }
@@ -1062,11 +965,9 @@ fn crossings(ds: &DataSet, ways: &FxHashSet<WayIdx>, issues: &mut Vec<Issue>) {
     issues.extend(found);
 }
 
-/// Crossings among many ways (a whole download): bucket the segments of
-/// the ways that matter in a fine grid and test pairs within each cell.
 fn crossings_grid(ds: &DataSet, list: &[WayIdx], issues: &mut Vec<Issue>) {
     use rayon::prelude::*;
-    const CELL: i32 = 20_000; // 0.002° ≈ 200 m
+    const CELL: i32 = 20_000;
     let layer = |w: WayIdx| ds.layer(Prim::Way(w)).unwrap_or(0);
     let info: FxHashMap<WayIdx, (Class, i32)> = list
         .par_iter()
@@ -1081,7 +982,7 @@ fn crossings_grid(ds: &DataSet, list: &[WayIdx], issues: &mut Vec<Issue>) {
             let (x0, x1) = (a.lon.min(b.lon).div_euclid(CELL), a.lon.max(b.lon).div_euclid(CELL));
             let (y0, y1) = (a.lat.min(b.lat).div_euclid(CELL), a.lat.max(b.lat).div_euclid(CELL));
             if (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 > 4_096 {
-                continue; // absurdly long segment; skip rather than flood the grid
+                continue;
             }
             for x in x0..=x1 {
                 for y in y0..=y1 {
@@ -1118,9 +1019,6 @@ fn crossings_grid(ds: &DataSet, list: &[WayIdx], issues: &mut Vec<Issue>) {
             out
         })
         .collect();
-    // Buildings that overlap without their outlines crossing (one's corner
-    // inside the other, or all of it): those whose boxes meet, as the
-    // path for fewer ways looks for them.
     let buildings: Vec<WayIdx> = info.iter().filter(|(_, c)| c.0 == Class::Building).map(|(&w, _)| w).collect();
     let near: Vec<(WayIdx, WayIdx)> = buildings
         .par_iter()
@@ -1137,7 +1035,6 @@ fn crossings_grid(ds: &DataSet, list: &[WayIdx], issues: &mut Vec<Issue>) {
     issues.extend(pairs.into_iter().filter_map(|(a, b)| crossing_issue(a, info[&a].0, b, info[&b].0)));
 }
 
-/// JSON view of issues, with ids of the objects involved.
 pub fn to_json(ds: &DataSet, issues: &[Issue]) -> Value {
     Value::Array(
         issues
@@ -1156,17 +1053,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checks_off_by_default() {
+    fn checks_on_off_and_their_severity() {
         set_off_by_default(vec!["test_quiet"]);
-        set_disabled(Vec::new());
-        assert!(!is_enabled("test_quiet") && is_enabled("test_loud"));
-        set_enabled("test_quiet", true);
-        set_enabled("test_loud", false);
-        assert!(is_enabled("test_quiet") && !is_enabled("test_loud"));
-        assert_eq!(disabled(), ["on:test_quiet", "test_loud"]);
-        set_enabled("test_quiet", false);
-        set_enabled("test_loud", true);
-        assert!(!is_enabled("test_quiet") && is_enabled("test_loud") && disabled().is_empty());
+        let set = |off: Option<bool>, severity: Option<mapache_packs::pack::Severity>| CheckSetting { off, severity };
+        let mut s = BTreeMap::new();
+        assert!(!enabled_with("test_quiet", &s) && enabled_with("test_loud", &s));
+        s.insert("test_quiet".to_string(), set(Some(false), None));
+        s.insert("test_loud".to_string(), set(Some(true), Some(mapache_packs::pack::Severity::Error)));
+        assert!(enabled_with("test_quiet", &s) && !enabled_with("test_loud", &s));
+        assert_eq!(severity_with("test_loud", &s), Some(Severity::Error));
+        s.insert("empty_relation".to_string(), set(Some(true), Some(mapache_packs::pack::Severity::Info)));
+        assert!(enabled_with("empty_relation", &s) && severity_with("empty_relation", &s).is_none());
         set_off_by_default(Vec::new());
     }
     use mapache_core::Meta;
@@ -1189,7 +1086,6 @@ mod tests {
         let r = ds.load_relation(Meta { id: 100, ..Default::default() }, t, members);
         ds.finish_load();
         assert!(validate(&ds, Scope::Changes).is_empty());
-        // Deleted, but the way and the relation (unchanged) still list them.
         let edits = vec![ds.delete_edit(Prim::Node(ns[1])), ds.delete_edit(Prim::Node(bench))];
         ds.apply_all(edits);
         let found: Vec<Issue> = validate(&ds, Scope::Changes).into_iter().filter(|i| i.code == "deleted_reference").collect();
@@ -1218,9 +1114,6 @@ mod tests {
 
     #[test]
     fn buildings_overlapping_without_crossing_outlines() {
-        // Two row houses sharing a wall: fine. A third building from the
-        // top corner they share, its corners inside each of them (its
-        // outline only meets theirs at shared nodes), overlaps both.
         let mut b = B::new();
         let k = 0.0001;
         let (p00, p10, p20) = (b.node(0.0, 0.0, &[]), b.node(0.0, k, &[]), b.node(0.0, 2.0 * k, &[]));
@@ -1239,8 +1132,6 @@ mod tests {
 
     #[test]
     fn a_building_inside_another_on_either_path() {
-        // No node shared, no outline crossing: found by few ways and by
-        // the grid of a whole download alike.
         let mut b = B::new();
         let sq = |b: &mut B, lo: f64, hi: f64| {
             let n = [b.node(lo, lo, &[]), b.node(lo, hi, &[]), b.node(hi, hi, &[]), b.node(hi, lo, &[])];
@@ -1280,10 +1171,8 @@ mod tests {
             c.sort();
             c
         };
-        // amenity=shop → shop=*: the shop there is stays, else shop=yes.
         assert_eq!(up(&[("amenity", "shop"), ("shop", "bakery")]), ["amenity=-"]);
         assert_eq!(up(&[("amenity", "shop")]), ["amenity=-", "shop=yes"]);
-        // A fixed value doesn't overwrite another one already there.
         assert_eq!(up(&[("aerodrome", "military"), ("military", "base")]), ["aerodrome=-"]);
     }
 
@@ -1304,7 +1193,7 @@ mod tests {
     fn untagged_duplicates_and_unclosed() {
         let mut b = B::new();
         let (a, c) = (b.node(0.0, 0.0, &[]), b.node(0.0, 0.001, &[]));
-        let d = b.node(0.0, 0.001, &[]); // same place as c
+        let d = b.node(0.0, 0.001, &[]);
         let lone = b.node(0.5, 0.5, &[]);
         b.way(&[a, c], &[]);
         b.way(&[c, d, a], &[("building", "yes")]);
@@ -1321,14 +1210,13 @@ mod tests {
     fn near_misses_geometry_and_relations() {
         let mut b = B::new();
         let (a, c) = (b.node(0.0, -0.001, &[]), b.node(0.0, 0.001, &[]));
-        let (d, e) = (b.node(0.000_02, 0.0, &[]), b.node(0.001, 0.0, &[])); // ~2 m short of the first road
+        let (d, e) = (b.node(0.000_02, 0.0, &[]), b.node(0.001, 0.0, &[]));
         b.way(&[a, c], &[("highway", "residential")]);
         b.way(&[d, e], &[("highway", "residential")]);
-        b.node(0.5, 0.5, &[("landuse", "forest")]); // a forest drawn as a point
+        b.node(0.5, 0.5, &[("landuse", "forest")]);
         let mut ds = b.ds;
         let r = ds.load_relation(mapache_core::Meta { id: 900, ..Default::default() }, Default::default(), Vec::new());
         ds.finish_load();
-        // These checks look at edited objects only: touch them all.
         let all: Vec<Prim> = ds.node_indices().map(Prim::Node).chain(ds.way_indices().map(Prim::Way)).collect();
         for p in all {
             let flags = ds.meta(p).flags | mapache_core::flags::MODIFIED;
@@ -1364,7 +1252,7 @@ mod tests {
     fn no_layer_is_layer_zero() {
         let mut b = B::new();
         let (a, c) = (b.node(0.0, -0.001, &[]), b.node(0.0, 0.001, &[]));
-        let (d, e) = (b.node(0.000_02, 0.0, &[]), b.node(0.001, 0.0, &[])); // ~2 m short of the first road
+        let (d, e) = (b.node(0.000_02, 0.0, &[]), b.node(0.001, 0.0, &[]));
         b.way(&[a, c], &[("highway", "residential"), ("layer", "0")]);
         let w = b.way(&[d, e], &[("highway", "residential")]);
         let mut ds = b.ds;
@@ -1382,14 +1270,17 @@ mod tests {
         ds.finish_load();
         let rules = r#"*[height=~/,/] { throwWarning: "comma"; fixAdd: concat("height=", replace(tag("height"), ",", ".")); }
 *[width=~/,/] { throwWarning: "other"; fixAdd: "width=1"; }"#;
-        set_rule_sets(vec![std::sync::Arc::new(mapcss::RuleSet::parse("dedup-test", rules))]);
-        let found = |ds: &DataSet| validate(ds, Scope::All).into_iter().filter(|i| i.prims == [Prim::Node(x)]).map(|i| (i.code, i.message)).collect::<Vec<_>>();
-        let issues = found(&ds);
-        set_rule_sets(Vec::new());
-        // The rule's height=2.5 is in decimal_comma's fix; width=1 isn't.
+        let set = mapcss::RuleSet::parse("dedup-test", rules);
+        let mut all: Vec<Issue> = validate(&ds, Scope::All).into_iter().filter(|i| i.prims == [Prim::Node(x)]).collect();
+        for h in set.check(&ds, Prim::Node(x)) {
+            let (detail, fix) = h.detail_and_fix();
+            all.push(issue(h.severity, "pack_rule", &h.message, detail, vec![Prim::Node(x)], fix).from_rule("dedup-test", &h.rule));
+        }
+        said_once(&mut all);
+        let issues: Vec<_> = all.into_iter().map(|i| (i.code, i.message)).collect();
         assert!(issues.contains(&("decimal_comma", "Decimal comma in a measurement".into())), "{issues:?}");
-        assert!(!issues.contains(&("rule", "comma".into())), "{issues:?}");
-        assert!(issues.contains(&("rule", "other".into())), "{issues:?}");
+        assert!(!issues.contains(&("pack_rule", "comma".into())), "{issues:?}");
+        assert!(issues.contains(&("pack_rule", "other".into())), "{issues:?}");
     }
 
     #[test]
@@ -1397,7 +1288,6 @@ mod tests {
         for (v, point) in [("2,5", Some("2.5")), ("5,5 m", Some("5.5 m")), ("12,5'", Some("12.5'")), ("-1,25", Some("-1.25")), ("3,5 t", Some("3.5 t")), ("2,5m", Some("2.5m"))] {
             assert_eq!(with_point(v).as_deref(), point, "{v}");
         }
-        // Thousands, lists, words, a point already: left alone.
         for v in ["12,000", "3,50,5", "2.5", "4", "a,5", ",5", "2,", "2,5.0"] {
             assert_eq!(with_point(v), None, "{v}");
         }
@@ -1413,6 +1303,38 @@ mod tests {
         let tags = &issues[0].fix.as_ref().unwrap().params["tags"];
         assert_eq!((tags["height"].as_str(), tags["width"].as_str(), tags.get("name")), (Some("2.5"), Some("0.3 m"), None));
         assert!(!issues.iter().any(|i| i.prims == [Prim::Node(y)]));
+    }
+
+    #[test]
+    fn values_that_dont_fit_their_field() {
+        let (a, b) = ("0c5a7f3e-1d2b-4c3a-9e8f-7a6b5c4d3e2f", "1d6b8a4f-2e3c-5d4b-af90-8b7c6d5e4f30");
+        let two = format!("{a};{b}");
+        let address = format!("https://api.panoramax.xyz/#focus=pic&pic={b}");
+        let mut bb = B::new();
+        let ok = bb.node(0.0, 0.0, &[("amenity", "bench"), ("panoramax", &two), ("panoramax:1", a)]);
+        let bad = bb.node(0.0, 0.001, &[("amenity", "bench"), ("panoramax", &format!("{a};nope"))]);
+        let numbered = bb.node(0.0, 0.002, &[("amenity", "bench"), ("panoramax:2", "nope")]);
+        let pasted = bb.node(0.0, 0.003, &[("amenity", "bench"), ("panoramax", &format!("{a};{address}"))]);
+        let mut ds = bb.ds;
+        ds.finish_load();
+        let mut issues: Vec<Issue> = Vec::new();
+        let mut idx = mapache_presets::PresetIndex::new(mapache_packs::manage::bundled_presets("en"));
+        let fields = ValueFields::of(&idx);
+        for n in [ok, bad, numbered, pasted] {
+            field_value_check(&ds, Prim::Node(n), &fields, &mut issues);
+        }
+        let on = |n| issues.iter().filter(|i| i.prims == [Prim::Node(n)]).collect::<Vec<_>>();
+        assert!(on(ok).is_empty(), "{issues:?}");
+        assert_eq!(on(bad).len(), 1);
+        assert!(on(bad)[0].detail.starts_with("panoramax: nope doesn't look like a valid"), "{}", on(bad)[0].detail);
+        assert!(on(bad)[0].fix.is_none());
+        assert!(on(numbered)[0].detail.starts_with("panoramax:2=nope"));
+        let fix = on(pasted)[0].fix.as_ref().expect("keep the id");
+        assert_eq!(fix.params["tags"]["panoramax"].as_str(), Some(two.as_str()));
+        idx.set_enabled(mapache_presets::BUILT_IN, false);
+        let mut none = Vec::new();
+        field_value_check(&ds, Prim::Node(bad), &ValueFields::of(&idx), &mut none);
+        assert!(none.is_empty());
     }
 
     #[test]
@@ -1446,6 +1368,12 @@ mod tests {
             assert_eq!(fix.as_deref(), *meant, "{v}");
         }
         assert!(of(untouched).is_none(), "only what was edited");
+        let mut idx = mapache_presets::PresetIndex::new(mapache_packs::manage::bundled_presets("en"));
+        idx.set_enabled(mapache_presets::BUILT_IN, false);
+        let none = Active::of(&idx);
+        let mut out = Vec::new();
+        highway_value_check(&ds, Prim::Way(ways[0]), &none, &mut out);
+        assert!(none.highways.is_empty() && out.is_empty());
     }
 
     #[test]
@@ -1471,7 +1399,7 @@ mod tests {
         ds.finish_load();
         let found = |ds: &DataSet, p: Prim| {
             let mut out = Vec::new();
-            wiki_geometry_check(ds, p, &wiki, &mut out);
+            wiki_geometry_check(ds, p, &wiki, &active(), &mut out);
             out.into_iter().map(|i| i.detail).collect::<Vec<_>>()
         };
         assert!(found(&ds, Prim::Node(point)).is_empty(), "only what was edited");
@@ -1480,11 +1408,8 @@ mod tests {
             ds.apply_all(vec![mapache_core::Edit::Flags { prim: p, flags }]);
         }
         assert_eq!(found(&ds, Prim::Node(point)), ["highway=residential goes on lines, says the OSM wiki", "oneway=yes goes on lines or relations, says the OSM wiki"]);
-        // A tree drawn as a line: mismatched_geometry says so (its preset).
         assert!(found(&ds, Prim::Way(line)).is_empty());
-        // A closed way is a way too: its oneway fits.
         assert!(found(&ds, Prim::Way(area)).is_empty());
-        // An open building: unclosed_area says so.
         assert!(found(&ds, Prim::Way(unclosed)).is_empty());
     }
 
@@ -1508,9 +1433,7 @@ mod catalog_tests {
         let src = src.split("#[cfg(test)]").next().unwrap();
         for part in src.split("code: \"").skip(1) {
             let code = part.split('"').next().unwrap();
-            if code != "rule" {
-                assert!(super::BUILTIN.iter().any(|(c, _)| *c == code), "{code} missing from BUILTIN");
-            }
+            assert!(super::BUILTIN.iter().any(|(c, _)| *c == code), "{code} missing from BUILTIN");
         }
     }
 }

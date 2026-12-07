@@ -1,9 +1,3 @@
-//! What Wikidata says about the items on objects you edited, for the
-//! validator's `wikidata` checks: looked up on request (`fetch`, sending
-//! only the item ids) and kept for the session. Items not looked up yet
-//! aren't checked. After a failed lookup (Wikimedia limits how often
-//! clients ask) nothing is asked for a minute; then the same items are.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -12,21 +6,15 @@ use mapache_core::{DataSet, Prim};
 use mapache_validator::ItemFacts;
 
 static FACTS: RwLock<Option<HashMap<String, ItemFacts>>> = RwLock::new(None);
-/// Asked, or being asked.
 static ASKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// No lookups before this, after one failed.
 static PAUSE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 const PAUSE: Duration = Duration::from_secs(60);
 
-/// Let the validator read what has been looked up.
 pub fn install() {
     mapache_validator::set_wikidata(Some(Arc::new(|id: &str| FACTS.read().ok()?.as_ref()?.get(id).cloned())));
 }
 
-/// Items on edited objects not asked about yet.
 pub fn wanted(ds: &DataSet) -> Vec<String> {
-    // Wikidata's items are of real places: none to check on another map
-    // (ADR 0027), and unknown items aren't checked.
     if !mapache_io::osm_auth::on_earth(ds.server.as_deref()) {
         return Vec::new();
     }
@@ -50,7 +38,6 @@ pub fn wanted(ds: &DataSet) -> Vec<String> {
     out
 }
 
-/// Look these items up (blocking) and keep the answers.
 pub fn fetch(ids: &[String]) -> Result<usize, String> {
     if let Ok(mut a) = ASKED.lock() {
         a.get_or_insert_with(HashSet::new).extend(ids.iter().cloned());

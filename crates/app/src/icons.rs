@@ -1,6 +1,3 @@
-//! Lucide icons (ISC license) rendered from the Lucide icon font.
-//! Any tool or action can name any Lucide icon; unknown names show nothing.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -20,12 +17,10 @@ fn table() -> &'static HashMap<&'static str, char> {
     })
 }
 
-/// The glyph for a Lucide icon name, as a string usable in any label.
 pub fn icon(name: &str) -> String {
     table().get(name).map(|c| c.to_string()).unwrap_or_default()
 }
 
-/// "icon  label"
 pub fn with(name: &str, label: &str) -> String {
     let i = icon(name);
     if i.is_empty() {
@@ -35,8 +30,6 @@ pub fn with(name: &str, label: &str) -> String {
     }
 }
 
-/// Shortcut as users expect to read it: "⇧⌘Z", "⇧Y", "⌫" on macOS,
-/// "Ctrl+Shift+Z" elsewhere.
 pub fn shortcut(s: &str) -> String {
     if cfg!(target_os = "macos") {
         mac_shortcut(s)
@@ -45,9 +38,6 @@ pub fn shortcut(s: &str) -> String {
     }
 }
 
-/// A shortcut as macOS writes it: modifier symbols in Apple's order
-/// (⌥ ⇧ ⌘, as the menu bar shows them, whatever order `s` gives),
-/// then the key: "Cmd+Shift+U" → "⇧⌘U".
 fn mac_shortcut(s: &str) -> String {
     let rank = |p: &str| match p {
         "Alt" => Some(0),
@@ -74,26 +64,19 @@ fn mac_shortcut(s: &str) -> String {
         .collect()
 }
 
-/// "Comma" → ",", "Backslash" → "\\"…
 fn key_symbol(name: &str) -> &str {
     eframe::egui::Key::from_name(name).map(|k| k.symbol_or_name()).unwrap_or(name)
 }
 
-/// The app icon at 512 px: the raccoon art cut to the macOS rounded square
-/// (corner radius 22.4% of the side, close to what macOS does with
-/// Mapache.icon), edge antialiased.
 pub fn app_icon() -> (Vec<u8>, u32, u32) {
     cut_logo(512)
 }
 
-/// The app icon `side` px across, as an image to show (the start
-/// window's, beside the version).
 pub fn logo(side: u32) -> eframe::egui::ColorImage {
     let (px, w, h) = cut_logo(side);
     eframe::egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &px)
 }
 
-/// The raccoon art `side` px across, cut to the rounded square.
 fn cut_logo(side: u32) -> (Vec<u8>, u32, u32) {
     let img = image::load_from_memory(include_bytes!("../assets/icon/Mapache.icon/Assets/mapache.png")).expect("bundled icon").to_rgba8();
     let img = image::imageops::resize(&img, side, side, image::imageops::FilterType::Lanczos3);
@@ -103,7 +86,6 @@ fn cut_logo(side: u32) -> (Vec<u8>, u32, u32) {
     let radius = w as f32 * 0.224;
     for y in 0..h {
         for x in 0..w {
-            // Signed distance to the rounded square (negative inside).
             let qx = (x as f32 + 0.5 - half).abs() - (half - radius);
             let qy = (y as f32 + 0.5 - half).abs() - (half - radius);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
@@ -115,11 +97,6 @@ fn cut_logo(side: u32) -> (Vec<u8>, u32, u32) {
     (px, w, h)
 }
 
-/// The icon eframe gives the window. On macOS that is also the Dock icon,
-/// so the icon gets the margins of the macOS icon grid (824 of 1024 px)
-/// to sit at the size of other apps. Inside Mapache.app it is empty (eframe
-/// then leaves the Dock alone) and the bundle's compiled icon
-/// (scripts/make-icon.sh) shows instead.
 pub fn window_icon() -> eframe::egui::IconData {
     use eframe::egui::IconData;
     let (rgba, width, height) = app_icon();
@@ -139,11 +116,6 @@ pub fn window_icon() -> eframe::egui::IconData {
     IconData { rgba: canvas.into_raw(), width, height }
 }
 
-/// A relation's icon (Lucide): routes by what travels
-/// them, areas by what they are, boundaries by kind, then the other
-/// relation types.
-/// An object's icon by kind: a point, a line, a relation by its type (a
-/// relation not downloaded: the generic one).
 pub fn prim(ds: &mapache_core::DataSet, p: mapache_core::Prim) -> &'static str {
     match p {
         mapache_core::Prim::Node(_) => "map-pin",
@@ -180,7 +152,6 @@ pub fn relation(ds: &mapache_core::DataSet, p: mapache_core::Prim) -> &'static s
         Some("administrative") => "landmark",
         _ => "map",
     };
-    // A multipolygon by its main tag.
     let area = || {
         if t("building").is_some() {
             "building-2"
@@ -243,7 +214,6 @@ mod tests {
         let img = super::logo(64);
         assert_eq!(img.size, [64, 64]);
         let alpha = |x: usize, y: usize| img.pixels[y * 64 + x].a();
-        // The rounded corner out; the middle and the middle of an edge in.
         assert_eq!(alpha(1, 1), 0);
         assert_eq!(alpha(32, 32), 255);
         assert_eq!(alpha(32, 1), 255);

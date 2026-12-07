@@ -1,8 +1,3 @@
-//! The History tab: the layer's edits as a timeline, newest on top. Each
-//! step says what it did (objects added, moved, retagged… and how the tags
-//! changed) and when; pointing at one lights its objects on the map, a
-//! click goes back (or forward) to it, a double click frames it.
-
 use std::time::SystemTime;
 
 use eframe::egui::{self, pos2, Color32, RichText, Sense, Stroke};
@@ -15,7 +10,6 @@ use crate::i18n::{tr, trf, trn};
 use crate::icons;
 use crate::review::{CREATED, DELETED, MODIFIED};
 
-/// What the list asks for besides actions.
 #[derive(Default)]
 pub struct Out {
     pub hover: Vec<Prim>,
@@ -49,8 +43,6 @@ pub fn ui(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>) -> Ou
     let n_done = done.len();
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Newest on top: what can be redone (farthest first), then what
-        // is done (latest first), then the start.
         let rows = undone
             .iter()
             .enumerate()
@@ -68,9 +60,6 @@ pub fn ui(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>) -> Ou
             }
             if r.double_clicked() {
                 if let Some(s) = step {
-                    // What the step touched, live now (deleted objects have no
-                    // place to show); relations not through their members,
-                    // which can be far wider than the change.
                     let touched: Vec<Prim> = s.summary.touched.iter().copied().filter(|p| !matches!(p, Prim::Relation(_))).collect();
                     let b = l.ds.bbox_of(&touched);
                     if !b.is_empty() {
@@ -87,19 +76,15 @@ pub fn ui(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>) -> Ou
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// Undone: can be redone.
     Undone,
-    /// The state the data is in.
     Current,
     Done,
 }
 
-/// One step: a dot on the timeline, what it was, when, what it did.
 fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: bool, last: bool) -> egui::Response {
     let gutter = 22.0;
     let weak = place == Place::Undone;
     let accent = ui.visuals().selection.bg_fill;
-    // The hover background goes under the row, painted once its size is known.
     let bg = ui.painter().add(egui::Shape::Noop);
     let r = egui::Frame::new().inner_margin(egui::Margin { left: gutter as i8, right: 4, top: 5, bottom: 5 }).corner_radius(crate::theme::ROW_RADIUS).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -120,14 +105,12 @@ fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: 
             let title = if place == Place::Current { title.strong() } else { title };
             ui.add(egui::Label::new(title).truncate()).on_hover_text(&name);
         });
-        // When, and what it did; who, when an agent did it.
         let what = what_it_did(s);
         let mut line = if what.is_empty() { ago(step.at) } else { format!("{} · {what}", ago(step.at)) };
         if let Some(by) = step.by {
             line = format!("{} · {line}", icons::with("bot", &trf("by {agent}", &[("agent", &by)])));
         }
         ui.label(RichText::new(line).color(dim(ui.visuals().weak_text_color())).size(crate::theme::size::SMALL));
-        // How the tags changed, when it's about a few objects.
         if s.retagged + s.created <= 3 {
             for t in s.tags.iter().take(3) {
                 ui.label(tag_line(t, weak).size(crate::theme::size::SMALL));
@@ -140,7 +123,6 @@ fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: 
     if resp.hovered() {
         p.set(bg, egui::Shape::rect_filled(rect, crate::theme::ROW_RADIUS, ui.visuals().widgets.hovered.weak_bg_fill));
     }
-    // The timeline: a line through the dots, faint over what's undone.
     let x = rect.left() + gutter / 2.0;
     let dot_y = rect.top() + 5.0 + crate::theme::size::BODY * 0.7;
     let ink = ui.visuals().weak_text_color();
@@ -175,7 +157,6 @@ fn row(ui: &mut egui::Ui, key: usize, step: Option<&Step>, place: Place, first: 
     resp.on_hover_text(tip)
 }
 
-/// The step's icon, and its color when it added or deleted.
 fn look(s: &Summary) -> (&'static str, Option<Color32>) {
     let other = s.moved + s.retagged + s.reshaped + s.members;
     if s.deleted > 0 && s.created == 0 {
@@ -197,7 +178,6 @@ fn look(s: &Summary) -> (&'static str, Option<Color32>) {
     }
 }
 
-/// "2 added · 5 points moved · tags of 1 object"
 fn what_it_did(s: &Summary) -> String {
     let mut parts = Vec::new();
     if s.created > 0 {
@@ -221,7 +201,6 @@ fn what_it_did(s: &Summary) -> String {
     parts.join(" · ")
 }
 
-/// "+ amenity=bench", "− fixme=…", "name: Calle A → Avenida A"
 fn tag_line(t: &TagChange, weak: bool) -> RichText {
     let short = |v: &str| crate::theme::ellipsize(v, 28);
     let (text, color) = match (&t.old, &t.new) {
@@ -236,4 +215,3 @@ fn tag_line(t: &TagChange, weak: bool) -> RichText {
 pub(crate) fn ago(at: SystemTime) -> String {
     crate::autosave::ago(at.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
 }
-

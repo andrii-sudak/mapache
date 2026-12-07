@@ -1,13 +1,3 @@
-//! Opening hours as a week (hours module): one 24-hour bar per day,
-//! Monday to Sunday then public holidays, its open spans filled. A click
-//! picks a day (⇧ a range, ⌘/Ctrl more), and the picked days' hours are
-//! typed below; dragging across a bar adds a span to that day, dragging a
-//! span's end moves it. Every change writes the whole week (tool
-//! `hours_set`), which the module writes in one tidy form. Seasons
-//! (months with hours of their own) are tabs over the week; a span with
-//! an open end (`17:00+`) runs to the bar's end with a `+`; hours past
-//! midnight show faintly at the next day's start too.
-
 use eframe::egui::{self, pos2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Vec2};
 use mapache_editor::module::{DayHours, HoursField, HoursForm, HoursSeason};
 use mapache_editor::ActionCall;
@@ -17,34 +7,26 @@ use crate::i18n::{tr, trc, trf};
 use crate::icons;
 use crate::theme::{self, space};
 
-/// Drags snap to quarters of an hour.
 const SNAP: u16 = 15;
 const DAY: u16 = 1440;
 const PH: usize = 7;
-/// Room for "00:00" in a time field.
 const TIME_W: f32 = 60.0;
 use mapache_mod_hours::syntax::{approx, is_event, DAWN, DUSK, OPEN_END, SUNRISE, SUNSET};
 
-/// The sun's times: how they are written, and their names here.
 fn sun_times() -> [(u16, &'static str, &'static str); 4] {
     [(DAWN, "dawn", tr("dawn")), (SUNRISE, "sunrise", tr("sunrise")), (SUNSET, "sunset", tr("sunset")), (DUSK, "dusk", tr("dusk"))]
 }
-/// Months as OSM writes them, January first.
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// A month's short name in the interface's language.
 fn month_name(i: usize) -> &'static str {
     // TRANSLATORS: a month's short name (a season's tab: "Jun–Sep").
     [trc("month", "Jan"), trc("month", "Feb"), trc("month", "Mar"), trc("month", "Apr"), trc("month", "May"), trc("month", "Jun"), trc("month", "Jul"), trc("month", "Aug"), trc("month", "Sep"), trc("month", "Oct"), trc("month", "Nov"), trc("month", "Dec")][i]
 }
 
-/// A season's months as read: "Jun–Sep", "Jan, Mar".
 fn months_text(label: &str) -> String {
     if label == "SH" {
         return tr("School holidays").to_string();
     }
-    // Word by word: months and `week` in the interface's language, ranges
-    // with an en dash, lists with a space.
     let mut out = String::new();
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
@@ -83,8 +65,6 @@ fn names() -> [&'static str; 8] {
     [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun"), tr("Holidays")]
 }
 
-/// A drag on a day's bar: a new span from a time, or a span's start (0)
-/// or end (1) moving.
 #[derive(Clone, Copy)]
 enum Drag {
     New { day: usize, from: u16 },
@@ -95,7 +75,6 @@ pub fn show(ui: &mut egui::Ui, f: &HoursForm, out: &mut Vec<ActionCall>) {
     if f.fields.is_empty() {
         return;
     }
-    // Several keys (opening_hours, opening_hours:kitchen…): one at a time.
     let tab_id = egui::Id::unique("hours_tab");
     let mut tab: usize = ui.data(|d| d.get_temp(tab_id)).unwrap_or(0).min(f.fields.len() - 1);
     if f.fields.len() > 1 {
@@ -122,8 +101,6 @@ pub fn show(ui: &mut egui::Ui, f: &HoursForm, out: &mut Vec<ActionCall>) {
 
 fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<ActionCall>) {
     let key = field.key.as_str();
-    // "Start a new week" over hours a week can't show (or that differ):
-    // an empty week, written only once something is set.
     let fresh_id = egui::Id::unique(("hours_fresh", key));
     let fresh = ui.data(|d| d.get_temp::<(Option<String>, bool)>(fresh_id)).is_some_and(|(over, m)| over == field.value && m == field.mixed);
     let base: Vec<DayHours> = match (&field.week, fresh) {
@@ -147,9 +124,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
             return;
         }
     };
-    // Seasons: tabs over the week (0: the rest of the year). Those being
-    // added show, for these objects, until a day of them is set (an
-    // empty season says nothing, so isn't written).
     let season_id = egui::Id::unique(("hours_season", key));
     let pending_id = egui::Id::unique(("hours_pending", key, &f.ids));
     let pending: Vec<String> = ui.data(|d| d.get_temp::<Vec<String>>(pending_id)).unwrap_or_default().into_iter().filter(|m| !field.seasons.iter().any(|s| s.months == *m)).collect();
@@ -159,9 +133,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
         let p: Vec<String> = seasons[field.seasons.len().min(seasons.len())..].iter().map(|s| s.months.clone()).collect();
         ui.data_mut(|d| d.insert_temp(pending_id, p));
     };
-    // UI checks (MAPACHE_HOURS_SEASON=Jun-Sep): that season just added.
-    // The tab picked, by its months (its place moves once it is written:
-    // written seasons come first).
     let hook = ui.data(|d| d.get_temp::<Option<String>>(season_id)).is_none().then(|| std::env::var("MAPACHE_HOURS_SEASON").ok()).flatten();
     if let Some(m) = hook {
         add_season(&mut seasons, &m);
@@ -172,7 +143,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
     let mut season: usize = picked.and_then(|m| seasons.iter().position(|s| s.months == m)).map_or(0, |i| i + 1);
     let mut remove = false;
     let adding_id = egui::Id::unique(("hours_adding", key));
-    // UI checks (MAPACHE_HOURS_ADDING=1): the form to add a season open.
     let mut adding: bool = ui.data(|d| d.get_temp(adding_id)).unwrap_or_else(|| std::env::var_os("MAPACHE_HOURS_ADDING").is_some());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
@@ -185,8 +155,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
                 season = i + 1;
             }
         }
-        // A form below rather than a menu: a month list opened inside a
-        // menu closes the menu (egui).
         if ui.selectable_label(adding, icons::with("plus", tr("Season"))).on_hover_text(tr("Months with hours of their own")).clicked() {
             adding = !adding;
         }
@@ -194,7 +162,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
     if adding {
         let range_id = egui::Id::unique(("hours_range", key));
         let (mut a, mut b): (usize, usize) = ui.data(|d| d.get_temp(range_id)).unwrap_or((5, 8));
-        // Days too: dates (Dec 24, Dec 24–Jan 06) rather than months.
         let days_id = egui::Id::unique(("hours_range_days", key));
         let (mut da, mut db): (String, String) = ui.data(|d| d.get_temp(days_id)).unwrap_or_default();
         ui.label(theme::hint(tr("Months with hours of their own; with days, dates (Dec 24–26)")));
@@ -258,11 +225,9 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
         let mut rest = seasons.clone();
         rest.remove(season - 1);
         ui.data_mut(|d| d.insert_temp(season_id, None::<String>));
-        // The seasons not written yet stay, but the one removed.
         let gone = &seasons[season - 1].months;
         let pending: Vec<String> = seasons[field.seasons.len().min(seasons.len())..].iter().map(|s| s.months.clone()).filter(|m| m != gone).collect();
         ui.data_mut(|d| d.insert_temp(pending_id, pending));
-        // A season not written yet goes without a change to the value.
         if season <= field.seasons.len() {
             out.push(call(&base, &rest));
         }
@@ -279,11 +244,8 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
     };
     ui.add_space(space::S);
     let sel_id = egui::Id::unique(("hours_days", key));
-    // Test hook: MAPACHE_HOURS_PICK=31 (days as bits, Monday first) picks
-    // days at start.
     let (mut picked, mut anchor): (u8, usize) = ui.data(|d| d.get_temp(sel_id)).unwrap_or_else(|| (std::env::var("MAPACHE_HOURS_PICK").ok().and_then(|s| s.parse().ok()).unwrap_or(0), 0));
 
-    // The bars.
     let names = names();
     let body = FontId::proportional(theme::size::BODY);
     let small = FontId::proportional(theme::size::SMALL);
@@ -291,11 +253,8 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
     let width = ui.available_width();
     let bar_x = |r: Rect| (r.left() + label_w, r.right() - space::S);
     let v = ui.visuals().clone();
-    // Open spans in the text's colour: it stands out on the bar in light
-    // and dark themes, whatever the accent.
     let fill = v.widgets.inactive.weak_bg_fill.lerp_to_gamma(v.strong_text_color(), 0.8);
     let accent = v.selection.bg_fill;
-    // Hours along the top.
     let (top, _) = ui.allocate_exact_size(Vec2::new(width, theme::size::SMALL + space::XS), Sense::hover());
     let (x0, x1) = bar_x(top);
     for h in [0u16, 6, 12, 18, 24] {
@@ -339,9 +298,7 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
                 DayHours::Open { spans, .. } => spans,
                 _ => &[],
             };
-            // The sun's times where they usually are.
             let span_rect = |s: [u16; 2]| Rect::from_min_max(pos2(x_of(approx(s[0])), bar.top()), pos2(x_of(approx(s[1])), bar.bottom()));
-            // The day before's hours past midnight, faintly.
             if day < PH
                 && let DayHours::Open { spans: before, .. } = &week[(day + 6) % 7]
             {
@@ -352,11 +309,9 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
             for &s in spans {
                 let r = span_rect(s);
                 p.rect_filled(r, 2.0, fill);
-                // Into the next day, or an end not said: a mark at midnight.
                 if s[1] == OPEN_END {
                     p.text(pos2(r.right() - 1.0, r.center().y), Align2::RIGHT_CENTER, "+", small.clone(), theme::ink_on(fill));
                 } else if is_event(s[0]) || is_event(s[1]) {
-                    // The sun's: said, as the place shown is only typical.
                     p.text(r.center(), Align2::CENTER_CENTER, "☀", small.clone(), theme::ink_on(fill));
                 } else if s[1] > DAY {
                     p.text(pos2(r.right() - 1.0, r.center().y), Align2::RIGHT_CENTER, "›", small.clone(), theme::ink_on(fill));
@@ -374,7 +329,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
                 }
                 _ => {}
             }
-            // Where the pointer is, in time.
             if drag.is_none()
                 && let Some(at) = resp.hover_pos().filter(|at| at.x >= x0)
             {
@@ -401,7 +355,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
                     None => Drag::New { day, from: minute_at(at.x) },
                 });
             }
-            // This day's drag: the span it would make.
             let dragged: Option<Vec<[u16; 2]>> = match drag {
                 Some(Drag::New { day: d, from }) if d == day => {
                     let to = ui.input(|i| i.pointer.interact_pos()).map_or(from, |at| minute_at(at.x));
@@ -469,7 +422,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
         }
     });
 
-    // Picking days.
     ui.add_space(space::S);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
@@ -491,8 +443,6 @@ fn field(ui: &mut egui::Ui, f: &HoursForm, field: &HoursField, out: &mut Vec<Act
     ui.add(egui::Label::new(theme::hint(shown).monospace()).wrap());
 }
 
-/// The picked days' hours, typed: their spans, a new one, closed, all
-/// day, or left out.
 fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out: &mut Vec<ActionCall>, set: &dyn Fn(&[DayHours]) -> ActionCall) {
     let days: Vec<usize> = (0..8).filter(|d| picked & (1 << d) != 0).collect();
     let first = &week[days[0]];
@@ -511,7 +461,6 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
         DayHours::Open { spans, .. } => spans.clone(),
         _ => Vec::new(),
     };
-    // The rule's comment stays with hours typed or dragged.
     let note = first.comment().map(str::to_string);
     let mut changed: Option<Vec<[u16; 2]>> = None;
     for (i, s) in spans.iter().enumerate() {
@@ -541,7 +490,6 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
             }
         });
     }
-    // A new span: written once both times are typed.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
         let buf_id = egui::Id::unique(("hours_new", key, picked));
@@ -579,7 +527,6 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
             }
         }
     });
-    // The rule's comment ("by appointment"), for days with hours or closed.
     if *first != DayHours::Unset {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
@@ -598,27 +545,21 @@ fn days_editor(ui: &mut egui::Ui, key: &str, week: &[DayHours], picked: u8, out:
     }
 }
 
-/// A text field like `time_edit`, as wide as there is room.
 fn text_edit(ui: &mut egui::Ui, id: egui::Id, shown: &str, hint: &str) -> Option<String> {
     theme::commit_field(ui, id, shown, |ui, buf| ui.add(egui::TextEdit::singleline(buf).id(id.with("edit")).desired_width(f32::INFINITY).hint_text(hint)))
 }
 
-/// An end into the next day when both are clock times and it is before
-/// the start.
 fn wrap(a: u16, b: u16) -> u16 {
     if !is_event(a) && !is_event(b) && b <= a { b + DAY } else { b }
 }
 
-/// A time field: the text typed, once it loses focus changed.
 fn time_edit(ui: &mut egui::Ui, id: egui::Id, shown: &str, hint: &str) -> Option<String> {
     theme::commit_field(ui, id, shown, |ui, buf| {
-        // Wide enough for the sun's times ("sunrise+1:00").
         let width = TIME_W.max(ui.fonts_mut(|f| f.layout_no_wrap(buf.clone(), egui::FontId::proportional(theme::size::BODY), egui::Color32::WHITE).size().x) + 3.0 * space::M);
         ui.add(egui::TextEdit::singleline(buf).id(id.with("edit")).desired_width(width).hint_text(hint))
     })
 }
 
-/// Minutes from a typed time: 9, 09, 9:30, 9.30, 930, 0930, 24:00.
 pub fn parse_time(s: &str) -> Option<u16> {
     let s = s.trim();
     let (h, m) = match s.split_once([':', '.', 'h']) {
@@ -633,18 +574,12 @@ pub fn parse_time(s: &str) -> Option<u16> {
     (h < 24 && m < 60 || h == 24 && m == 0).then_some(h * 60 + m)
 }
 
-/// Months `a` to `b` (round the year if needed) as the value writes them
-/// (`Jul,Aug`, `Jun-Sep`), so a season added matches the one read back.
-/// The period from the form: months `a` to `b`, or with days on both
-/// ends, the dates from day `da` of `a` to day `db` of `b`; as the value
-/// writes it. None when a day isn't one.
 fn season_period(a: usize, b: usize, da: &str, db: &str) -> Option<String> {
     use mapache_mod_hours::syntax::{period_label, Period};
     let day = |s: &str| s.trim().parse::<u8>().ok().filter(|d| (1..=31).contains(d));
     match (da.trim().is_empty(), db.trim().is_empty()) {
         (true, true) => Some(season_months(a, b)),
         (false, false) => Some(period_label(&Period::Dates(vec![[(a as u8, day(da)?), (b as u8, day(db)?)]]))),
-        // One day alone: that date.
         (false, true) if a == b => Some(period_label(&Period::Dates(vec![[(a as u8, day(da)?), (a as u8, day(da)?)]]))),
         _ => None,
     }
@@ -663,8 +598,6 @@ fn season_months(a: usize, b: usize) -> String {
     mapache_mod_hours::syntax::months_label(mask)
 }
 
-/// Pick the season with `months`, or add it (empty). Its tab: 1 for the
-/// first season.
 fn add_season(seasons: &mut Vec<HoursSeason>, months: &str) -> usize {
     if let Some(i) = seasons.iter().position(|s| s.months == months) {
         return i + 1;
@@ -673,20 +606,16 @@ fn add_season(seasons: &mut Vec<HoursSeason>, months: &str) -> usize {
     seasons.len()
 }
 
-/// An end typed: a time, or `+` (not said: open end).
 fn parse_end(s: &str) -> Option<u16> {
     if s.trim() == "+" { Some(OPEN_END) } else { sun(s).or_else(|| parse_time(s)) }
 }
 
-/// A start typed: a time of the day, or the sun's.
 fn parse_start(s: &str) -> Option<u16> {
     sun(s).or_else(|| parse_time(s).filter(|m| *m < DAY))
 }
 
-/// The sun's time named, as OSM writes it or in the interface's language.
 fn sun(s: &str) -> Option<u16> {
     let s = s.trim().to_lowercase();
-    // `sunrise`, `amanecer+1:00`, `sunset-0:30`.
     let (name, off) = match s.find(['+', '-']) {
         Some(at) => {
             let sign: i16 = if &s[at..at + 1] == "-" { -1 } else { 1 };
@@ -699,8 +628,6 @@ fn sun(s: &str) -> Option<u16> {
     mapache_mod_hours::syntax::sun(which, off)
 }
 
-/// 09:30; 24:00 at midnight's end; the next day's hours as the clock
-/// reads; `+` for an end not said.
 fn clock(m: u16) -> String {
     if m == OPEN_END {
         return "+".into();
@@ -732,7 +659,6 @@ fn with_note(text: String, note: &Option<String>) -> String {
     }
 }
 
-/// "Mon–Fri, Sun": runs of three days or more as a range.
 fn days_label(days: &[usize], names: &[&str; 8]) -> String {
     let mut parts = Vec::new();
     let mut i = 0;
@@ -777,7 +703,6 @@ mod tests {
         assert_eq!(season_period(11, 11, "25", "").as_deref(), Some("Dec 25"));
         assert_eq!(season_period(11, 0, "24", ""), None);
         assert_eq!(season_period(11, 11, "40", "41"), None);
-        // Their tabs, word by word.
         assert_eq!(months_text("week 01-10").matches('–').count(), 1);
     }
 
@@ -795,10 +720,8 @@ mod tests {
         let mut seasons = vec![written.clone()];
         assert_eq!(add_season(&mut seasons, "Jul,Aug"), 1, "already there");
         assert_eq!(add_season(&mut seasons, "Jun-Sep"), 2);
-        // Another while that one is still empty: both stay.
         assert_eq!(add_season(&mut seasons, "Dec"), 3);
         assert_eq!(seasons.iter().map(|s| s.months.as_str()).collect::<Vec<_>>(), ["Jul,Aug", "Jun-Sep", "Dec"]);
-        // The tab always has its season.
         let mut none = Vec::new();
         let tab = add_season(&mut none, "Jan");
         assert!(tab >= 1 && tab <= none.len());
@@ -816,8 +739,6 @@ mod tests {
         assert_eq!((parse_start("sunrise"), parse_end("Sunset")), (Some(SUNRISE), Some(SUNSET)));
         assert_eq!(parse_start("sunrise+1:00"), mapache_mod_hours::syntax::sun(1, 60));
         assert_eq!(parse_end("sunset-0:30"), mapache_mod_hours::syntax::sun(2, -30));
-        // Read back as shown, unless another test changed the language
-        // between showing and reading.
         let shown = clock(mapache_mod_hours::syntax::sun(2, -30).unwrap());
         let back = parse_end(&shown);
         if shown == clock(mapache_mod_hours::syntax::sun(2, -30).unwrap()) {
@@ -825,7 +746,6 @@ mod tests {
         }
         assert_eq!(wrap(SUNRISE, 600), 600, "the sun's: no next day");
         assert_eq!(wrap(1320, 120), 1560);
-        // Its shape, whatever the language other tests set meanwhile.
         let t = months_text("Jun-Sep,Dec");
         assert_eq!((t.matches('–').count(), t.matches(", ").count()), (1, 1), "{t}");
         assert_eq!(months_text("Xyz"), "Xyz");

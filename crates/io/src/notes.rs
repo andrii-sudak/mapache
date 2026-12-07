@@ -1,7 +1,3 @@
-//! OSM notes: read the notes of an area, open new ones, comment, close
-//! and reopen (writing needs a token with the write_notes permission).
-
-
 use mapache_core::{BBox, LatLon};
 use serde_json::Value;
 
@@ -11,7 +7,6 @@ use crate::url::encode;
 pub struct Comment {
     pub date: String,
     pub user: String,
-    /// opened, commented, closed, reopened…
     pub action: String,
     pub text: String,
 }
@@ -50,12 +45,10 @@ pub fn parse_list(json: &str) -> Result<Vec<Note>, String> {
     Ok(v["features"].as_array().into_iter().flatten().filter_map(parse_note).collect())
 }
 
-/// The body of an answer of 200, else a refusal in `known`'s words.
 fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, known: &[(u16, &str)]) -> Result<String, String> {
     crate::http::ok_body(r, 10 << 20, "notes", known)
 }
 
-/// Notes in an area: open ones and those closed in the last week. Blocks.
 pub fn fetch(api: &str, b: &BBox) -> Result<Vec<Note>, String> {
     let url = format!("{api}/notes.json?bbox={:.6},{:.6},{:.6},{:.6}&limit=500&closed=7", b.min.lon(), b.min.lat(), b.max.lon(), b.max.lat());
     parse_list(&answer(crate::http::status_agent().get(&url).call(), &[])?)
@@ -70,14 +63,11 @@ fn write(api: &str, token: &str, path: &str) -> Result<Note, String> {
 }
 
 impl Note {
-    /// As the editor's note actions answer: `{id, lat, lon, open,
-    /// comments: [{date, user, action, text}]}`.
     pub fn to_json(&self) -> Value {
         let comments: Vec<Value> = self.comments.iter().map(|c| serde_json::json!({ "date": c.date, "user": c.user, "action": c.action, "text": c.text })).collect();
         serde_json::json!({ "id": self.id, "lat": self.at.lat(), "lon": self.at.lon(), "open": self.open, "comments": comments })
     }
 
-    /// Back from [`Note::to_json`].
     pub fn from_json(v: &Value) -> Option<Note> {
         let s = |c: &Value, k: &str| c[k].as_str().unwrap_or("").to_string();
         Some(Note {
@@ -93,7 +83,6 @@ pub fn create(api: &str, token: &str, at: LatLon, text: &str) -> Result<Note, St
     write(api, token, &format!("/notes.json?lat={:.7}&lon={:.7}&text={}", at.lat(), at.lon(), encode(text)))
 }
 
-/// Comment on a note; `close`/`reopen` change its state with the text.
 pub fn act(api: &str, token: &str, id: i64, text: &str, what: &str) -> Result<Note, String> {
     let verb = match what {
         "close" => "close",
@@ -124,4 +113,3 @@ mod tests {
         assert_eq!(n.comments[1].date, "2026-11-18 16:00");
     }
 }
-

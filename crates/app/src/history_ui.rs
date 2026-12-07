@@ -1,6 +1,3 @@
-//! An object's history window: versions newest first, with what each
-//! changed compared to the one before.
-
 use eframe::egui::{self, RichText};
 use mapache_core::OsmId;
 use mapache_io::history::Version;
@@ -13,12 +10,9 @@ pub struct HistoryWindow {
     pub shown: Option<(OsmId, Result<Vec<Version>, String>)>,
 }
 
-/// "2024-03-05 14:20" (UTC) from Unix seconds.
 pub use mapache_core::timestamp::minutes as date;
 
-
 impl HistoryWindow {
-    /// `server`: where the history came from, for the web links.
     pub fn ui(&mut self, ctx: &egui::Context, server: &mapache_io::osm_auth::Server) {
         let Some((id, result)) = &self.shown else { return };
         let mut open = true;

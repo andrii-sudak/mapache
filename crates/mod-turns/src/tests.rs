@@ -8,9 +8,6 @@ use crate::tools::SetTurn;
 
 use mapache_core::testkit::Builder as B;
 
-/// A crossing: a north–south street and an east–west one, both running
-/// through the middle node. Returns the data, the middle node and the
-/// ways (ns, ew).
 fn cross(ew_tags: &[(&str, &str)]) -> (DataSet, NodeIdx, WayIdx, WayIdx) {
     let mut b = B::new();
     let c = b.point(0.0, 0.0);
@@ -39,7 +36,6 @@ fn arms_and_kinds() {
     let a = junction::analyze(&ds, c);
     assert_eq!(a.arms.len(), 4);
     let (north, east, south, west) = (arm(&ds, &a, 0.0), arm(&ds, &a, 90.0), arm(&ds, &a, 180.0), arm(&ds, &a, 270.0));
-    // Coming in from the south (heading north): east is a right turn.
     assert_eq!(junction::kind(&a.arms, south, east), "right");
     assert_eq!(junction::kind(&a.arms, south, west), "left");
     assert_eq!(junction::kind(&a.arms, south, north), "straight");
@@ -50,8 +46,6 @@ fn arms_and_kinds() {
 
 #[test]
 fn one_way_streets() {
-    // East–west only goes east: nobody comes in from the east, nobody
-    // turns into the west arm.
     let (ds, c, _, _) = cross(&[("oneway", "yes")]);
     let a = junction::analyze(&ds, c);
     let (east, west, south) = (arm(&ds, &a, 90.0), arm(&ds, &a, 270.0), arm(&ds, &a, 180.0));
@@ -68,7 +62,6 @@ fn forbid_splits_and_creates_a_restriction() {
     let a = junction::analyze(&ds, c);
     let (south, west) = (a.arms[arm(&ds, &a, 180.0)].id(&ds), a.arms[arm(&ds, &a, 270.0)].id(&ds));
     set(&mut ds, c, &south, &west, "no");
-    // Both streets now end at the junction.
     for w in [ns, ew] {
         let nodes = &ds.way(w).nodes;
         assert!(nodes.first() == Some(&c) || nodes.last() == Some(&c), "{nodes:?}");
@@ -83,7 +76,6 @@ fn forbid_splits_and_creates_a_restriction() {
     assert_eq!(r.to, vec![a.arms[w].way]);
     let t = a.turns.iter().find(|t| t.from == s && t.to == w).unwrap();
     assert_eq!(t.state, TurnState::No);
-    // Only the asked turn changed.
     assert_eq!(a.turns.iter().filter(|t| t.state != TurnState::Allowed).count(), 1);
     let mut issues = Vec::new();
     crate::checks::restriction_issues(&ds, r.rel, &mut issues);
@@ -99,7 +91,6 @@ fn cycle_no_only_allowed() {
     };
     let (south, north) = (id(&ds, 180.0), id(&ds, 0.0));
     set(&mut ds, c, &south, &north, "no");
-    // Arm ids change when ways split: ask again.
     let (south, north) = (id(&ds, 180.0), id(&ds, 0.0));
     set(&mut ds, c, &south, &north, "only");
     let a = junction::analyze(&ds, c);
@@ -109,7 +100,6 @@ fn cycle_no_only_allowed() {
     let from_south: Vec<TurnState> = a.turns.iter().filter(|t| t.from == s).map(|t| t.state).collect();
     assert_eq!(from_south.iter().filter(|&&x| x == TurnState::Only).count(), 1);
     assert_eq!(from_south.iter().filter(|&&x| x == TurnState::NotOnly).count(), 3);
-    // Allowing the right turn: the only_ becomes no_ for the rest.
     let east = { let a = junction::analyze(&ds, c); a.arms[arm(&ds, &a, 90.0)].id(&ds) };
     set(&mut ds, c, &south, &east, "allowed");
     let a = junction::analyze(&ds, c);
@@ -119,7 +109,6 @@ fn cycle_no_only_allowed() {
     assert_eq!(state(e), TurnState::Allowed);
     assert_eq!(state(arm(&ds, &a, 270.0)), TurnState::No);
     assert_eq!(state(s), TurnState::No, "U-turn");
-    // And allowed again.
     let west = a.arms[arm(&ds, &a, 270.0)].id(&ds);
     set(&mut ds, c, &south, &west, "allowed");
     let a = junction::analyze(&ds, c);
@@ -128,7 +117,6 @@ fn cycle_no_only_allowed() {
 
 #[test]
 fn checks_find_broken_and_pointless() {
-    // A restriction whose from runs through the junction.
     let mut b = B::new();
     let c = b.point(0.0, 0.0);
     let (n, s, e) = (b.point(0.001, 0.0), b.point(-0.001, 0.0), b.point(0.0, 0.001));

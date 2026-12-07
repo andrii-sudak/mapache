@@ -1,6 +1,3 @@
-//! The real Name Suggestion Index, downloaded (network: run with
-//! `--ignored live_`).
-
 use mapache_core::{DataSet, LatLon, Meta, Prim};
 
 #[test]

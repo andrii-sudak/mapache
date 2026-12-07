@@ -1,7 +1,3 @@
-//! Validator checks for lane tags: turn arrows for as many lanes as the
-//! road has, counts each way that add up, known arrows, and the keys that
-//! suit one-way and two-way roads.
-
 use mapache_core::{DataSet, Prim};
 use mapache_validator::{Fix, Issue, Severity};
 use serde_json::json;
@@ -21,7 +17,6 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("ln_parking_orientation", "Parking orientation without parking"),
 ];
 
-/// An issue about one road.
 fn issue(severity: Severity, code: &'static str, message: &str, detail: String, p: Prim, fix: Option<Fix>) -> Issue {
     mapache_validator::issue(severity, code, message, detail, vec![p], fix)
 }
@@ -34,7 +29,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
         return;
     }
     let id = ds.osm_id(p).to_string();
-    // Parking: the old scheme (fixed to the new), an orientation for none.
     let old = tags::old_parking_keys(ds, p);
     if !old.is_empty() {
         let fix = Fix::new("Tag it as parking:*", "tool.lanes_set", json!({ "way": id, "key": "parking_tidy" }));
@@ -50,7 +44,6 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
     if !ds.tag_pairs(p).any(|(k, _)| k.contains("lanes")) {
         return;
     }
-    // A crossing's two kerbs and its node on the road, in line.
     let off = crate::tools::kerbs_out_of_line(ds, w);
     if !off.is_empty() {
         let fix = Fix::new("Snap kerbs to the road's edges", "tool.lanes_snap_kerbs", json!({ "way": id }));
@@ -58,10 +51,8 @@ pub fn check(ds: &DataSet, p: Prim, out: &mut Vec<Issue>) {
         out.push(mapache_validator::issue(Severity::Warning, "ln_kerbs_line", "Kerbs of a crossing not in line with it", detail, vec![p], Some(fix)));
     }
     let tidy = |label: &str| Some(Fix::new(label, "tool.lanes_set", json!({ "way": id, "key": "tidy" })));
-    // A one-way road with contraflow lanes says them by direction.
     let oneway = if tags::contraflow(ds, w) { 0 } else { tags::oneway(ds, w) };
 
-    // Each turn key's lanes against the count it goes with.
     let pairs: &[(&str, &str)] = if oneway != 0 { &[("lanes", "lanes")] } else { &[("lanes:forward", "lanes:forward"), ("lanes:backward", "lanes:backward")] };
     for (suffix, count_key) in pairs {
         let Some(n) = count(ds, p, count_key) else { continue };
@@ -121,13 +112,11 @@ mod tests {
         assert_eq!(codes(&[("highway", "primary"), ("oneway", "yes"), ("lanes", "3"), ("bus:lanes", "yes|designated")]), ["ln_bus_count"]);
         assert_eq!(codes(&[("highway", "primary"), ("oneway", "yes"), ("lanes", "3"), ("hgv:lanes", "|no")]), ["ln_access_count"]);
         assert_eq!(codes(&[("highway", "primary"), ("oneway", "yes"), ("lanes", "2"), ("turn:lanes", "left|up")]), ["ln_turn_value"]);
-        // Every documented value: moving over a lane without merging too.
         assert!(codes(&[("highway", "primary"), ("oneway", "yes"), ("lanes", "4"), ("turn:lanes", "reverse;left|slide_left|slide_right;through|merge_to_left;none")]).is_empty());
         assert_eq!(codes(&[("highway", "primary"), ("oneway", "yes"), ("lanes:forward", "2")]), ["ln_oneway_directional"]);
         assert_eq!(codes(&[("highway", "primary"), ("lanes", "2"), ("turn:lanes", "left|right")]), ["ln_twoway_turns"]);
         assert_eq!(codes(&[("highway", "residential"), ("parking:lane:both", "parallel")]), ["ln_parking_old"]);
         assert_eq!(codes(&[("highway", "residential"), ("parking:both", "no"), ("parking:both:orientation", "parallel")]), ["ln_parking_orientation"]);
-        // Not a road: left alone.
         assert!(codes(&[("highway", "footway"), ("lanes", "2"), ("turn:lanes", "x")]).is_empty());
     }
 }

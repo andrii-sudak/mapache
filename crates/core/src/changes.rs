@@ -1,16 +1,9 @@
-//! What would be uploaded: the local changes of a data set, in the order
-//! the OSM API needs them, and applying the server's answer afterwards.
-
 use crate::dataset::{flags, DataSet, NodeIdx, OsmType, Prim, RelIdx, WayIdx};
 
-/// Local changes, each list in upload order.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Changes {
-    /// New objects: nodes, then ways, then relations (referenced new
-    /// relations before the relations that contain them).
     pub created: Vec<Prim>,
     pub modified: Vec<Prim>,
-    /// Deleted objects that exist on the server: relations, ways, nodes.
     pub deleted: Vec<Prim>,
 }
 
@@ -23,25 +16,19 @@ impl Changes {
     }
 }
 
-/// One entry of the API's `diffResult`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UploadResult {
     pub kind: OsmType,
     pub old_id: i64,
-    /// `None` for deletions.
     pub new_id: Option<i64>,
     pub new_version: Option<u32>,
 }
 
 impl DataSet {
-    /// What an upload would send, in its order. Worked out once per
-    /// generation (see `changes_cache`); a copy of it.
     pub fn changes(&self) -> Changes {
         self.with_changes(Changes::clone)
     }
 
-    /// `f` on what an upload would send, worked out first when the data
-    /// changed since.
     pub(crate) fn with_changes<R>(&self, f: impl FnOnce(&Changes) -> R) -> R {
         let mut cache = self.changes_cache.lock().unwrap_or_else(|e| e.into_inner());
         match &*cache {
@@ -73,15 +60,11 @@ impl DataSet {
             }
         }
         c.created.extend(self.children_first(new_rels).into_iter().map(Prim::Relation));
-        // Deletions: relations first, then ways, then nodes.
         c.deleted.sort_by_key(|p| match p {
             Prim::Relation(_) => 0,
             Prim::Way(_) => 1,
             Prim::Node(_) => 2,
         });
-        // Among relations, parents before the relations they contain: the
-        // server refuses to delete a relation another one still uses, and
-        // an upload in parts can put the parent in a later part.
         let rels = c.deleted.iter().take_while(|p| matches!(p, Prim::Relation(_))).count();
         let deleted_rels: Vec<RelIdx> = c.deleted[..rels].iter().filter_map(|p| p.relation()).collect();
         let mut ordered = self.children_first(deleted_rels);
@@ -92,11 +75,6 @@ impl DataSet {
         c
     }
 
-    /// The changes among `prims` (an upload of the selection), with the
-    /// new objects they refer to: a new way's or a modified way's new
-    /// nodes, a relation's new members, and so on down. The server needs
-    /// those to accept them. Same order as [`DataSet::changes`]; other
-    /// changes stay pending.
     pub fn changes_of(&self, prims: impl IntoIterator<Item = Prim>) -> Changes {
         let mut need = std::collections::HashSet::new();
         let mut stack: Vec<Prim> = prims.into_iter().collect();
@@ -118,9 +96,6 @@ impl DataSet {
         c
     }
 
-    /// `rels` ordered so that those of them a relation contains come
-    /// before it (cycles, which OSM allows, keep their original order).
-    /// New relations go in this order, deleted ones in the reverse.
     fn children_first(&self, rels: Vec<RelIdx>) -> Vec<RelIdx> {
         let set: std::collections::HashSet<RelIdx> = rels.iter().copied().collect();
         let mut done = std::collections::HashSet::with_capacity(rels.len());
@@ -140,14 +115,12 @@ impl DataSet {
                 !ready
             });
             if pending.len() == before {
-                out.append(&mut pending); // cycle
+                out.append(&mut pending);
             }
         }
         out
     }
 
-    /// Apply the server's answer to an upload: new objects get their real
-    /// ids, versions are updated, and nothing is marked modified anymore.
     pub fn apply_upload(&mut self, results: &[UploadResult]) {
         for r in results {
             let prim = match r.kind {
@@ -170,8 +143,6 @@ impl DataSet {
                     });
                 }
                 None => {
-                    // Deleted on the server: stays deleted locally, no
-                    // longer a change to upload.
                     self.update_meta(p, |m| m.flags = flags::DELETED);
                 }
             }
@@ -195,9 +166,6 @@ mod tests {
     use super::*;
     use crate::{Edit, LatLon, Meta, Tags};
 
-    /// Asked again at the same generation: the same answer, worked out
-    /// once; after an edit, the new one. A trial's edits, undone, leave
-    /// nothing behind, though a later edit takes their generation again.
     #[test]
     fn changes_follow_edits_and_trials() {
         let mut ds = DataSet::new();
@@ -213,13 +181,11 @@ mod tests {
         assert!(!ds.has_changes_to_upload(), "undone: nothing to upload");
         let kept = ds.changes_cache.lock().unwrap().as_ref().map(|c| c.0);
         assert_eq!(kept, Some(ds.generation()), "what it found is kept, not searched again next time");
-        // A trial: b moved, seen, undone.
         let t = ds.trial_start();
         let undo = ds.apply_all(vec![Edit::Coord { node: b, coord: LatLon::from_degrees(0.0, 0.002) }]);
         assert!(ds.changes().modified.contains(&Prim::Node(b)));
         ds.apply_all(undo);
         ds.trial_end(t);
-        // A real edit of a: its generation is the trial's.
         ds.apply_all(vec![Edit::Coord { node: a, coord: LatLon::from_degrees(0.0, 0.0007) }]);
         assert!(!ds.changes().modified.contains(&Prim::Node(b)), "nothing of the trial: {:?}", ds.changes());
     }
@@ -234,7 +200,6 @@ mod tests {
         let w = ds.load_way(m(10), Tags::default(), vec![a, b]);
         ds.finish_load();
 
-        // New node + new way, a moved node, a deleted node.
         let c = ds.alloc_node(LatLon::from_degrees(0.001, 0.0));
         let nw = ds.alloc_way();
         ds.apply_all(vec![
@@ -286,7 +251,6 @@ mod tests {
         let member = |r| crate::Member { prim: Prim::Relation(r), role: crate::Sym::EMPTY };
         let a = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(0.0, 0.0));
         let w = ds.load_way(m(10), Tags::default(), vec![a]);
-        // In file order the children come first.
         let child = ds.load_relation(m(20), Tags::default(), vec![crate::Member { prim: Prim::Way(w), role: crate::Sym::EMPTY }]);
         let parent = ds.load_relation(m(21), Tags::default(), vec![member(child)]);
         let top = ds.load_relation(m(22), Tags::default(), vec![member(parent), member(child)]);
@@ -307,8 +271,6 @@ mod tests {
         let w = ds.load_way(m(10), Tags::default(), vec![a, b]);
         ds.finish_load();
 
-        // The existing way gets a new node; elsewhere, a node moves and a
-        // new way is drawn with new nodes.
         let c = ds.alloc_node(LatLon::from_degrees(0.001, 0.0));
         let (d, e) = (ds.alloc_node(LatLon::from_degrees(0.002, 0.0)), ds.alloc_node(LatLon::from_degrees(0.002, 0.001)));
         let other = ds.alloc_way();

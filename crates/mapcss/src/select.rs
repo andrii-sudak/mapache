@@ -1,15 +1,8 @@
-//! Selectors and their conditions, parsed: `way[highway=primary]|z14-:closed`,
-//! `relation[type=route] >[role=stop] node`, `area[landuse] ∈ node`…
-//! Anything this doesn't read is an `Err`: the caller skips the rule and
-//! counts it, never applying half of it.
-
 use regex::Regex;
 
 use crate::eval::{self, Expr};
 use crate::text::unquote;
 
-/// The objects a selector is about. `Area` is a closed way or a
-/// multipolygon (or boundary) relation, as in JOSM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Node,
@@ -27,65 +20,41 @@ pub enum NumOp {
     Le,
 }
 
-/// One condition on an object.
 #[derive(Clone, Debug)]
 pub enum Cond {
     Has(String),
     Lacks(String),
     Eq(String, String),
     Ne(String, String),
-    /// `[a=*b]`: a and b are both there, with the same value.
     EqTag(String, String),
-    /// `[a!=*b]`: not so.
     NeTag(String, String),
     Prefix(String, String),
     Suffix(String, String),
     Contains(String, String),
-    /// `=~` (false) or `!~` (true).
     Regex(String, Regex, bool),
-    /// `~=`: one of the `;` list's values (trimmed).
     ListHas(String, String),
     Num(String, NumOp, f64),
-    /// `[k?]`: yes, true or 1.
     Truthy(String),
-    /// `[k?!]`: no, false or 0.
     Falsy(String),
-    /// `.name` (false) or `!.name` (true): a class set by another rule.
     Class(String, bool),
-    /// A closed way or an area relation.
     Closed,
     New,
     Modified,
     Tagged,
     Untagged,
-    /// A node shared by several ways.
     Connection,
-    /// A node in no way.
     Unconnected,
-    /// A pseudo-class the map doesn't track, taken as its usual value
-    /// (only with `Options::approximate`).
     Const(bool),
-    /// `[/re/]`: some key matches (or, negated, none does).
     KeyRegex(Regex, bool),
-    /// `[/key re/ =~ /value re/]`: some key matching the first has a value
-    /// matching the second; with `!~` (true), none has.
     KeyValueRegex(Regex, Regex, bool),
-    /// A closed way going clockwise (true) or the other way.
     Clockwise(bool),
-    /// `:righthandtraffic` (true) or `!:righthandtraffic`: by the object's
-    /// `driving_side`, else by its place. Where neither says (a map of
-    /// another world, no place), neither holds.
     RightHandTraffic(bool),
-    /// `[setting("name")]`: a style option, with its current value.
     Setting(String, bool),
-    /// `[count(split("|", tag("turn:lanes"))) != tag(lanes)]`: an
-    /// expression, true when it gives something true.
     Expr(Expr),
     Not(Box<Cond>),
 }
 
 impl Cond {
-    /// The key it is about, for `{0.key}` in messages.
     pub fn key(&self) -> Option<&str> {
         match self {
             Cond::Has(k)
@@ -106,7 +75,6 @@ impl Cond {
         }
     }
 
-    /// A key the object must have for it to hold (to index rules by).
     pub fn required_key(&self) -> Option<&str> {
         match self {
             Cond::Has(k) | Cond::Eq(k, _) | Cond::EqTag(k, _) | Cond::Prefix(k, _) | Cond::Suffix(k, _) | Cond::Contains(k, _) | Cond::ListHas(k, _) | Cond::Num(k, _, _) | Cond::Truthy(k) => Some(k),
@@ -116,49 +84,32 @@ impl Cond {
     }
 }
 
-/// How the object a selector is about (on the right) relates to the
-/// other one (on the left).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
-    /// `parent > this`: a relation holding it, a way holding the node.
     Child,
-    /// `child < this`: one of its nodes or members.
     Parent,
-    /// `inner ∈ this` (also `⊆`): an area holding something matching.
     Contains,
-    /// `⊈`: an area holding nothing matching.
     ContainsNone,
-    /// `outer ⊇ this`: inside an area matching.
     Inside,
-    /// `⊉`: inside no area matching.
     InsideNone,
-    /// `other ⧉ this`: a way crossing one matching (same layer).
     Crossing,
 }
 
-/// A selector: the kind of object, its conditions, the zoom levels it
-/// applies at, maybe a link to another object, and its subpart.
 #[derive(Clone, Debug)]
 pub struct Selector {
     pub kind: Kind,
     pub conds: Vec<Cond>,
-    /// Zoom levels (inclusive); (0, 30) when it doesn't say.
     pub zoom: (u8, u8),
-    /// `other OP this`, with conditions on the link (`[role=outer]`,
-    /// `[index=1]`).
     pub link: Option<(Link, Box<Selector>, Vec<Cond>)>,
-    /// `::name`: "default", "*" (every subpart) or a named one.
     pub subpart: String,
 }
 
 impl Selector {
-    /// Every condition: its own, the linked selector's and the link's.
     pub fn all_conds(&self) -> impl Iterator<Item = &Cond> {
         let linked = self.link.iter().flat_map(|(_, other, link)| other.all_conds().chain(link.iter()).collect::<Vec<_>>());
         self.conds.iter().chain(linked)
     }
 
-    /// Every condition, to change (a style's settings' values).
     pub fn all_conds_mut(&mut self) -> Vec<&mut Cond> {
         let mut out: Vec<&mut Cond> = self.conds.iter_mut().collect();
         if let Some((_, other, link)) = &mut self.link {
@@ -169,16 +120,11 @@ impl Selector {
     }
 }
 
-/// How to read what only some readers can use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
-    /// Take pseudo-classes the map doesn't track (`:selected`, `:hover`,
-    /// `:sameTags`…) as their usual value: fine for drawing, not for a
-    /// check (which then refuses the rule).
     pub approximate: bool,
 }
 
-/// `|z12-`, `|z-16`, `|z14-17`, `|z15`.
 fn parse_zoom(s: &str) -> Option<(u8, u8)> {
     let r = s.strip_prefix('z')?;
     let (a, b) = r.split_once('-').unwrap_or((r, r));
@@ -187,7 +133,6 @@ fn parse_zoom(s: &str) -> Option<(u8, u8)> {
     Some((lo, hi))
 }
 
-/// `/re/` or `/re/i`.
 fn regex_lit(s: &str) -> Result<Regex, String> {
     let inner = s.trim().strip_prefix('/').ok_or("bad regex")?;
     let end = inner.rfind('/').ok_or("bad regex")?;
@@ -196,7 +141,6 @@ fn regex_lit(s: &str) -> Result<Regex, String> {
     Regex::new(&pat).map_err(|e| e.to_string())
 }
 
-/// Where `op` first appears outside quotes and regexes.
 fn find_op(c: &str, op: &str) -> Option<usize> {
     let b = c.as_bytes();
     let (mut q, mut re, mut i) = (None, false, 0);
@@ -216,15 +160,12 @@ fn find_op(c: &str, op: &str) -> Option<usize> {
     None
 }
 
-/// One condition inside `[…]`.
 pub fn parse_cond(c: &str) -> Result<Cond, String> {
     let c = c.trim();
     let (neg, bare) = match c.strip_prefix('!') {
         Some(r) => (true, r.trim()),
         None => (false, c),
     };
-    // `[/re/]`: some key matches; `[!/re/]`: none does; `[/k/ =~ /v/]`:
-    // some key matching k has a value matching v; `[/k/ !~ /v/]`: none has.
     if bare.starts_with('/') {
         let b = bare.as_bytes();
         let mut end = 1;
@@ -239,17 +180,14 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
             _ => Err(format!("key regex in [{c}]")),
         };
     }
-    // `[setting("name")]`: a style option of the user's.
     if let Some(name) = bare.strip_prefix("setting(").and_then(|r| r.trim_end().strip_suffix(')')) {
         let c = Cond::Setting(unquote(name.trim()), false);
         return Ok(if neg { Cond::Not(Box::new(c)) } else { c });
     }
     if neg {
-        // `[!k?]`: not true (also when there is no k).
         if let Some(k) = bare.strip_suffix('?') {
             return Ok(Cond::Not(Box::new(Cond::Truthy(unquote(k)))));
         }
-        // `[!has_tag_key(…)]`: an expression that doesn't hold.
         if find_op(bare, "(").is_some_and(|at| !bare[..at].contains(['=', '<', '>', '~'])) {
             return expr_cond(bare).map(|e| Cond::Not(Box::new(e)));
         }
@@ -264,17 +202,14 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
     if let Some(k) = c.strip_suffix('?') {
         return Ok(Cond::Truthy(unquote(k)));
     }
-    // Operators, longest first.
     for op in ["=~", "!~", "!=", "^=", "$=", "*=", ">=", "<=", "~=", "=", ">", "<"] {
         let Some(at) = find_op(c, op) else { continue };
         let k = c[..at].trim();
-        // `[count(…) > 2]`, `[tag(a) = parent_tag(a)]`: an expression.
         if k.contains('(') {
             return expr_cond(c);
         }
         let k = unquote(k);
         let v = c[at + op.len()..].trim();
-        // `[a=*b]`, `[a!=*b]`: compared with another tag's value.
         if let Some(other) = v.strip_prefix('*').filter(|_| op != "*=") {
             return match op {
                 "=" => Ok(Cond::EqTag(k, unquote(other.trim()))),
@@ -302,9 +237,6 @@ pub fn parse_cond(c: &str) -> Result<Cond, String> {
     Ok(Cond::Has(unquote(c)))
 }
 
-/// A condition written as an expression, if every function in it is one
-/// [`eval`](crate::eval) or the matching knows; else an `Err` (as
-/// `JOSM_search("…")`). `prop()` isn't read in a condition.
 fn expr_cond(c: &str) -> Result<Cond, String> {
     let e = eval::parse(c).map_err(|why| format!("{why} in [{c}]"))?;
     let known = |f: &&str| *f != "prop" && (eval::FUNCTIONS.contains(f) || crate::matching::PLACE_FUNCTIONS.contains(f));
@@ -314,17 +246,11 @@ fn expr_cond(c: &str) -> Result<Cond, String> {
     }
 }
 
-/// The link operators.
 const OPS: [char; 8] = ['>', '<', '∈', '⊆', '⊇', '⊈', '⊉', '⧉'];
 
-/// One selector, maybe linked to another: `parent > child`,
-/// `child < parent`, `inner ∈ area`, `area ⊇ inner`, `way ⧉ way`…, with
-/// conditions on the link (`>[role=x]`).
 pub fn parse_selector(s: &str, opts: Options) -> Result<Selector, String> {
-    // `relation way` (or `relation[…]way`): the same as `relation > way`.
     let s = with_descendants(s.trim());
     let s = s.as_str();
-    // The last operator outside brackets splits the two.
     let (mut depth, mut split, mut q) = (0, None, None);
     for (i, c) in s.char_indices() {
         match (q, c) {
@@ -351,7 +277,6 @@ pub fn parse_selector(s: &str, opts: Options) -> Result<Selector, String> {
     if parent.link.is_some() {
         return Err(format!("more than one link in \"{}\"", s.chars().take(70).collect::<String>()));
     }
-    // Link conditions right after the operator, then the object itself.
     let mut rest = s[at + op.len_utf8()..].trim_start();
     let mut link = Vec::new();
     while let Some(r) = rest.strip_prefix('[') {
@@ -359,7 +284,6 @@ pub fn parse_selector(s: &str, opts: Options) -> Result<Selector, String> {
         let c = parse_cond(&r[..end])?;
         match &c {
             Cond::Eq(k, _) | Cond::Ne(k, _) | Cond::Has(k) | Cond::Lacks(k) | Cond::Regex(k, _, _) if k == "role" => link.push(c),
-            // The child's place in its parent (1 first; -1 last).
             Cond::Eq(k, _) | Cond::Ne(k, _) | Cond::Num(k, _, _) if k == "index" => link.push(c),
             Cond::Setting(..) => link.push(c),
             Cond::Not(inner) if matches!(**inner, Cond::Setting(..)) => link.push(c),
@@ -372,14 +296,11 @@ pub fn parse_selector(s: &str, opts: Options) -> Result<Selector, String> {
     Ok(child)
 }
 
-/// `A B` and `A[…]B` (a selector right after another, no operator) as
-/// `A > B`, the way JOSM reads them.
 fn with_descendants(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
     let (mut depth, mut q) = (0, None);
     let mut prev_sig: Option<char> = None;
     let mut gap = false;
-    // Only link conditions (`>[role=x]`) since the last operator.
     let mut on_link = false;
     let starts_kind = |rest: &str| {
         ["node", "way", "area", "relation", "line", "*"].iter().any(|k| rest.strip_prefix(k).is_some_and(|r| r.chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'))))
@@ -419,7 +340,6 @@ fn with_descendants(s: &str) -> String {
     out
 }
 
-/// One selector without links, e.g. `way[highway=primary]|z14-:closed`.
 fn parse_simple(s: &str, opts: Options) -> Result<Selector, String> {
     let s = s.trim();
     let b = s.as_bytes();
@@ -440,7 +360,6 @@ fn parse_simple(s: &str, opts: Options) -> Result<Selector, String> {
     while i < b.len() {
         match b[i] {
             b'[' => {
-                // Up to the matching ], past strings and regexes.
                 let mut j = i + 1;
                 let (mut q, mut re) = (None, false);
                 while j < b.len() {
@@ -487,7 +406,6 @@ fn parse_simple(s: &str, opts: Options) -> Result<Selector, String> {
             b'!' if b.get(i + 1) == Some(&b':') => {
                 let name = name_at(i + 2, &[]);
                 sel.conds.push(match pseudo(&name, opts)? {
-                    // Not "not right-hand": left-hand, where that is known.
                     Cond::RightHandTraffic(right) => Cond::RightHandTraffic(!right),
                     c => Cond::Not(Box::new(c)),
                 });
@@ -521,7 +439,6 @@ fn pseudo(name: &str, opts: Options) -> Result<Cond, String> {
         "unconnected" => Cond::Unconnected,
         "clockwise" => Cond::Clockwise(true),
         "anticlockwise" => Cond::Clockwise(false),
-        // Mapache checks what it holds, as if all of it were downloaded.
         "completely_downloaded" | "in-downloaded-area" => Cond::Const(true),
         "righthandtraffic" => Cond::RightHandTraffic(true),
         "lefthandtraffic" | "selected" | "hover" | "sameTags" | "unclosed_multipolygon" if opts.approximate => Cond::Const(false),
@@ -549,14 +466,12 @@ mod tests {
         assert!(matches!(parse_cond("/^name:/i"), Ok(Cond::KeyRegex(re, false)) if re.is_match("NAME:es")));
         assert!(matches!(parse_cond("/^wikipedia:[a-z]+$/ =~ /%[0-9A-F]{2}/"), Ok(Cond::KeyValueRegex(k, v, false)) if k.is_match("wikipedia:de") && v.is_match("Foo%27s")));
         assert!(matches!(parse_cond("/^oneway:/!~/^no$/"), Ok(Cond::KeyValueRegex(_, _, true))));
-        // Not read, rather than read as something else.
         assert!(parse_cond("!/^a/ =~ /b/").is_err());
         assert!(parse_cond("/^a/ = b").is_err());
         assert!(matches!(parse_cond(r#""sidewalk:left"=*"sidewalk:right""#), Ok(Cond::EqTag(a, b)) if a == "sidewalk:left" && b == "sidewalk:right"));
         assert!(matches!(parse_cond("construction:building != *construction"), Ok(Cond::NeTag(a, b)) if a == "construction:building" && b == "construction"));
         assert!(parse_cond("a>*b").is_err());
         assert!(matches!(parse_cond("'addr:street'"), Ok(Cond::Has(k)) if k == "addr:street"));
-        // Expressions, when every function in them is known.
         for e in ["eval(number_of_tags()) = 1", "mod(tag(lanes),2)=0", r#"tag("building")=="chapel"||tag("amenity")=="place_of_worship""#, r#"tag("amenity") = parent_tag("amenity")"#, "count(parent_osm_primitives(\"railway\")) > 2", "!has_tag_key(tag(\"fixme\"))"] {
             assert!(matches!(parse_cond(e), Ok(Cond::Expr(_) | Cond::Not(_))), "{e}");
         }
@@ -580,7 +495,6 @@ mod tests {
 
     #[test]
     fn descendants_are_children() {
-        // `A B` and `A[…]B` mean `A > B`; link conditions stay links.
         assert_eq!(with_descendants("relation[type=route] way"), "relation[type=route]  > way");
         assert_eq!(with_descendants("relation[x]way::dashes"), "relation[x] > way::dashes");
         assert_eq!(with_descendants("relation >[role=outer] way"), "relation >[role=outer] way");

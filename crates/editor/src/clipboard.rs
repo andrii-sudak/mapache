@@ -1,13 +1,8 @@
-//! Copy and paste of objects, also from one layer to another. Pasted
-//! objects are always new (negative ids): they can be uploaded anywhere,
-//! and pasting data back where it came from duplicates it, as in JOSM.
-
 use mapache_core::{Command, DataSet, EastNorth, Edit, LatLon, Member, NodeIdx, Prim, RelIdx, WayIdx};
 use rustc_hash::FxHashMap;
 
 type TagList = Vec<(String, String)>;
 
-/// A member of a copied relation: an index into the clip's lists.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClipRef {
     Node(usize),
@@ -15,15 +10,10 @@ pub enum ClipRef {
     Relation(usize),
 }
 
-/// Copied objects, independent of any layer.
 #[derive(Clone, Debug, Default)]
 pub struct Clip {
-    /// The server of the layer they were copied from (its web address),
-    /// if it had one: they go only into layers of its world (invariant
-    /// U10).
     pub from: Option<String>,
     pub nodes: Vec<(LatLon, TagList)>,
-    /// Indices into `nodes` (a closed way repeats its first).
     pub ways: Vec<(Vec<usize>, TagList)>,
     pub relations: Vec<(Vec<(ClipRef, String)>, TagList)>,
 }
@@ -33,8 +23,6 @@ fn tag_list(ds: &DataSet, p: Prim) -> TagList {
 }
 
 impl Clip {
-    /// The selection, complete: ways with all their nodes, relations with
-    /// their node and way members (sub-relations only if selected too).
     pub fn from_selection(ds: &DataSet, sel: &[Prim]) -> Clip {
         let live = |p: Prim| ds.is_live(p);
         let rels: Vec<RelIdx> = sel.iter().filter_map(|&p| p.relation()).filter(|&r| live(Prim::Relation(r))).collect();
@@ -94,16 +82,12 @@ impl Clip {
         self.len() == 0
     }
 
-    /// The middle of what was copied.
     pub fn center(&self) -> Option<LatLon> {
         let mut b = mapache_core::BBox::EMPTY;
         self.nodes.iter().for_each(|(p, _)| b.extend(*p));
         (!b.is_empty()).then(|| b.center())
     }
 
-    /// New objects in `ds`, moved so the clip's center lands on `at`
-    /// (None: where they were). Returns the command and what to select:
-    /// the pasted objects that aren't just way vertices.
     pub fn paste(&self, ds: &mut DataSet, at: Option<LatLon>) -> (Command, Vec<Prim>) {
         let shift = match (at, self.center()) {
             (Some(to), Some(from)) => {
@@ -132,7 +116,6 @@ impl Clip {
             }
             new_ways.push(w);
         }
-        // Relations first allocated, then filled: they may refer to each other.
         let new_rels: Vec<RelIdx> = self.relations.iter().map(|_| ds.alloc_relation()).collect();
         for (i, (members, tags)) in self.relations.iter().enumerate() {
             let r = new_rels[i];
@@ -154,8 +137,6 @@ impl Clip {
                 cmd.push(Edit::Tags { prim: Prim::Relation(r), tags: t });
             }
         }
-        // Select what was copied at the top: relations, ways, and nodes that
-        // aren't only vertices.
         let in_way: rustc_hash::FxHashSet<usize> = self.ways.iter().flat_map(|(ns, _)| ns.iter().copied()).collect();
         let mut select: Vec<Prim> = new_rels.iter().map(|&r| Prim::Relation(r)).collect();
         select.extend(new_ways.iter().map(|&w| Prim::Way(w)));

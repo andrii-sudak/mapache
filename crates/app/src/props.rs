@@ -1,7 +1,3 @@
-//! Properties panel: preset header with a form, plus the raw tags as live
-//! text (`key=value` per line). Works on multiple selected objects: common
-//! values are shown, differing ones as ‹mixed›, and edits apply to all.
-
 use std::collections::BTreeMap;
 
 use crate::icons;
@@ -15,9 +11,6 @@ use crate::i18n::{tr, tr_msg, trf, trn};
 
 const MIXED: &str = "‹mixed›";
 
-/// A selection told apart cheaply, to work things out for it once: the
-/// data's generation, how many objects and a hash of them (no copy of a
-/// selection that may be half a million objects).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelKey(u64, usize, u64);
 
@@ -30,7 +23,6 @@ impl SelKey {
     }
 }
 
-/// What the panel shows for one selection of one state of the data.
 struct Shown {
     key: SelKey,
     tags: BTreeMap<String, Option<String>>,
@@ -39,152 +31,78 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Props {
-    /// A left drag on empty map moves it (Settings > Keyboard and mouse), for the hints
-    /// shown with nothing selected.
+    pub tags_copied: bool,
     pub drag_pans: bool,
-    /// Two fingers on a trackpad move the map (else they zoom), for the
-    /// same hints.
     pub pad_pans: bool,
-    /// The selection shown, and what is worked out for it.
     shown: Option<Shown>,
-    /// What the panel button under the pointer would do, on the map.
     button_marks: Vec<mapache_editor::module::Mark>,
-    /// The gap under the pointer in a relation's members list.
     gap_mark: Option<mapache_editor::module::Mark>,
     text: String,
     fields: FxHashMap<String, String>,
     pub(crate) search: Option<String>,
-    /// Tags as `key=value` text instead of the table.
     text_mode: bool,
-    /// Table edit buffers: original key -> (key, value) being edited.
     rows: FxHashMap<String, (String, String)>,
     new_row: (String, String),
-    /// Member role being edited: (relation, index, text).
     role_edit: Option<(Prim, usize, String)>,
-    /// A member just moved: the relation, where it went, where it was, and
-    /// when (its row flashes, the one it swapped with too, more faintly).
     moved: Option<(Prim, usize, usize, std::time::Instant)>,
-    /// The last mark a warning above the members went to (relation, row):
-    /// the next click goes to the one after it.
+    member_drag: Option<(Prim, Vec<usize>, String, u64)>,
     went: Option<(Prim, usize)>,
-    /// The members picked in the members list.
     picked: Option<crate::members_list::Picked>,
-    /// "Give them a role" open over the picked members: the role typed.
     role_for: Option<String>,
-    /// A relation's continuity column, per relation and state of the data.
     links: Option<((Prim, u64), Vec<crate::continuity::Link>)>,
-    /// The members list, while it is drawn: it may hold the keyboard (its
-    /// arrows, Delete and Enter aren't the map's then).
     pub members_list: Option<egui::Id>,
-    /// The picked members, drawn on the map apart from what is under the
-    /// pointer.
     pub picked_prims: Vec<Prim>,
-    /// "Add to relation" search and role, and the selection they are for
-    /// (another one starts them empty).
     add_rel: (Vec<Prim>, String, String),
-    /// The relations that search finds, per (layer, data, language,
-    /// text): each relation's name and kind is worked out to match it, too
-    /// much to do every frame with thousands.
     rel_found: Option<RelFound>,
-    /// The relations the selection belongs to (Member of), per layer, data
-    /// and selection: thousands of objects selected take a while.
     member_of: Option<MemberOf>,
-    /// The History button was pressed (the app fetches it).
     pub wants_history: bool,
-    /// "Show only this" was pressed (the app runs view.isolate).
     pub wants_isolate: bool,
-    /// The panel's scrolling part is longer than it (has a scroll bar),
-    /// as of the last frame.
     pub scrolls: bool,
-    /// A panel asks to preview this tool call on the map (set each frame).
     pub preview_call: Option<ActionCall>,
-    /// Field showing suggestions: ("v:<key>" for a value, "k:new" for the
-    /// new row's key, "v:new"), and where to show them.
-    /// The tag suggestions open: for which field (and its widget), where.
     suggest: Option<(String, egui::Rect, egui::Id)>,
-    /// The suggestion picked with the arrow keys (Enter takes it).
     suggest_sel: Option<usize>,
-    /// Tab pressed in a tag's value: the row whose key takes the focus
-    /// next (past the row's buttons; the last row: the new tag's key).
     tab_to: Option<usize>,
-    /// Counts from the data, per data generation: key → values, "" → keys.
     counts: Option<(u64, FxHashMap<String, Vec<(String, usize)>>)>,
-    /// Preset ids starred by the user, and the ones used lately (newest
-    /// first); kept in settings by the app.
     pub favorites: Vec<String>,
     pub recent: Vec<String>,
-    /// Favorites or recents changed: the app saves them.
     pub prefs_changed: bool,
-    /// What the modules say about the selection, per selection and data
-    /// generation (a route's analysis isn't free).
     inspectors: Option<((Vec<Prim>, u64), Vec<mapache_editor::module::Inspector>)>,
-    /// The inspectors are showing (their map marks apply).
     inspecting: bool,
-    /// A key or tag whose wiki card was asked for (the app shows it).
     pub wiki_request: Option<(String, Option<String>)>,
-    /// Objects of the list item under the pointer (the map highlights
-    /// them), and of one clicked (the map goes to them).
     pub hover: Vec<Prim>,
     pub focus: Option<Vec<Prim>>,
-    /// Objects the map frames, zoomed to fit them (a relation's member
-    /// clicked).
     pub fit: Option<Vec<Prim>>,
-    /// A module's map editing mode is on for this selection.
-    /// The map mode on: for which selection, which inspector, which mode.
     map_mode_for: Option<(Vec<Prim>, usize, usize)>,
-    /// The selection a mode last turned itself on for (once only: after
-    /// Esc it stays off).
     auto_mode_for: Option<Vec<Prim>>,
-    /// While on: the action a map click runs, the hint to show, whether
-    /// a click anywhere counts (previewed under the pointer), and params
-    /// of its own for the action.
     pub click: Option<(String, String, bool, Value)>,
-    /// Pointing a direction field at the map: its key, for that selection.
     aiming: Option<(String, Vec<Prim>)>,
-    /// Editing a relation's members on the map (a click adds or removes
-    /// an object): that relation, while it is the selection.
     members_mode: Option<Prim>,
-    /// It was turned on this frame: a module's map mode goes off.
     members_mode_new: bool,
-    /// Merge into: the object to merge, while it is the selection; a
-    /// click on the map picks the one to merge it into.
     merge_from: Option<Prim>,
-    /// That mode ends after one click.
     pub click_once: bool,
-    /// Street photos along the selected street (set by the app): their
-    /// index and a description; whether a photo layer is on; the one
-    /// clicked (the app opens it).
     pub photos_near: Vec<(usize, String)>,
     pub photo_layers: bool,
     pub open_photo: Option<usize>,
-    /// Keys and values used across OSM (taginfo), outdated tags (wiki).
     pub hints: crate::tag_hints::TagHints,
-    /// Wikidata lookups for the Wikidata fields.
     wikidata: crate::wikidata::Wikidata,
 }
 
-/// A key or value offered while typing: how many use it across OSM (when
-/// taginfo knows) and what it means.
 struct Suggestion {
     text: String,
     count: Option<String>,
     about: Option<String>,
 }
 
-/// How many recently used presets are remembered.
 const RECENT: usize = 12;
 
 impl Props {
-    /// What the modules said is asked again (a setting they read changed).
     pub fn refresh_inspectors(&mut self) {
         self.inspectors = None;
     }
-    /// Open the preset search ("Change type…").
     pub fn open_type_search(&mut self) {
         self.search = Some(String::new());
     }
 
-    /// A preset was applied (from here, the palette, a script…).
     pub fn note_used(&mut self, id: &str) {
         self.recent.retain(|r| r != id);
         self.recent.insert(0, id.to_string());
@@ -202,7 +120,6 @@ impl Props {
     }
 }
 
-/// key -> Some(value) if all selected share it, None if they differ.
 fn common_tags(ds: &DataSet, sel: &[Prim]) -> BTreeMap<String, Option<String>> {
     let mut out: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (i, &p) in sel.iter().enumerate() {
@@ -218,7 +135,6 @@ fn common_tags(ds: &DataSet, sel: &[Prim]) -> BTreeMap<String, Option<String>> {
                 }
             }
         }
-        // Keys missing on this object differ too.
         for (k, slot) in out.iter_mut() {
             if ds.tag(p, k).is_none() {
                 *slot = None;
@@ -235,15 +151,8 @@ fn tags_text(tags: &BTreeMap<String, Option<String>>) -> String {
         .join("\n")
 }
 
-/// Under a tag the wiki marks as outdated: what it says, and a button per
-/// replacement; returns the changes of the one clicked.
-/// Tags shown at most under "Often with".
 const OFTEN: usize = 10;
 
-/// From the offline wiki: for each tag that another one implies with the
-/// same value, that other tag ("oneway" → "highway=motorway"); and the
-/// tags or keys the object's tags are often used with that it lacks (its
-/// first tags' lists first).
 fn wiki_relations(p: &mapache_io::wiki_pack::Pack, tags: &BTreeMap<String, Option<String>>) -> (BTreeMap<String, String>, Vec<String>) {
     let mut implied = BTreeMap::new();
     let mut often: Vec<String> = Vec::new();
@@ -281,8 +190,6 @@ fn outdated_note(ui: &mut egui::Ui, key: &str, value: Option<&str>, o: &mapache_
     ui.horizontal_wrapped(|ui| {
         ui.label(crate::theme::hint(tr("Use instead:")));
         for r in o.replaced_by.iter().take(4) {
-            // "a=b + c=d": all of them. A bare key takes the value when the
-            // whole key is outdated; otherwise it's only a pointer.
             let parts: Vec<(&str, Option<&str>)> = r.split(" + ").map(|t| t.trim()).map(|t| t.split_once('=').map_or((t, None), |(k, v)| (k, Some(v)))).collect();
             let doable = value.is_some() && parts.iter().all(|(_, v)| v.is_some() || o.whole_key);
             if !doable {
@@ -307,12 +214,8 @@ fn set_tags(changes: Map<String, Value>) -> Option<ActionCall> {
 }
 
 impl Props {
-    /// Suggestions for a value of `key` (or for keys when `key` is None):
-    /// what the loaded data uses most, then what all of OSM uses most
-    /// (taginfo), then the presets' options.
     fn suggestions(&mut self, ctx: &egui::Context, editor: &Editor, ds: &DataSet, key: Option<&str>, typed: &str) -> Vec<Suggestion> {
         const MAX: usize = 10;
-        /// At most this many from the open data, so OSM's own show too.
         const LOCAL: usize = 5;
         let generation = ds.generation();
         if self.counts.as_ref().is_none_or(|(g, _)| *g != generation) {
@@ -357,14 +260,12 @@ impl Props {
         out
     }
 
-    /// The suggestion list under a field; returns the picked one.
     fn suggestion_popup(&mut self, ui: &egui::Ui, id: &str, items: &[Suggestion]) -> Option<String> {
         let (sid, rect, field) = self.suggest.clone()?;
         if sid != id || items.is_empty() {
             return None;
         }
         let mut picked = None;
-        // Up and down move through the list, Enter takes the one picked.
         let n = items.len();
         let (down, up, enter) = ui.ctx().input_mut(|i| {
             (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), self.suggest_sel.is_some() && i.key_pressed(egui::Key::Enter))
@@ -379,8 +280,6 @@ impl Props {
         if enter {
             picked = sel.map(|k| items[k].text.clone());
         }
-        // As wide as its longest line needs (at least the field), within
-        // the window.
         let pad = crate::theme::space::S;
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let small = egui::FontId::proportional(crate::theme::size::SMALL);
@@ -420,9 +319,6 @@ impl Props {
                 }
             });
         });
-        // Keep it open while the pointer is over it (the field has just lost
-        // focus to the click); closed by Escape, or once the focus is
-        // anywhere but its field (a click elsewhere, the preset search).
         let elsewhere = ui.ctx().memory(|m| m.focused() != Some(field));
         if picked.is_some() || ui.input(|i| i.key_pressed(egui::Key::Escape)) || (!r.response.hovered() && elsewhere) {
             self.suggest = None;
@@ -431,8 +327,6 @@ impl Props {
         picked
     }
 
-    /// Whether the pointer is over the suggestion list of `id` (a press on
-    /// it takes the focus from its field a frame before the click).
     fn over_suggestions(ctx: &egui::Context, id: &str) -> bool {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(("suggest", id)));
         ctx.pointer_latest_pos().is_some_and(|p| ctx.layer_id_at(p) == Some(layer))
@@ -443,10 +337,6 @@ impl Props {
         const ROW: f32 = crate::theme::ROW;
         let gap = crate::theme::space::S;
         let full = ui.available_width();
-        // key | value | ×, with the × column as wide as a row is tall so
-        // its right edge lines up with the fields above. The key column is
-        // as wide as the longest key needs (within limits): values, often
-        // longer (names, addresses), get the rest.
         let mono = egui::TextStyle::Monospace;
         let char_w = {
             let font = mono.resolve(ui.style());
@@ -455,14 +345,10 @@ impl Props {
         let longest = tags.keys().map(|k| k.chars().count()).max().unwrap_or(0).max(4) as f32;
         let key_w = (longest * char_w + 16.0).clamp(full * 0.26, full * 0.42).floor();
         let val_w = (full - key_w - 2.0 * ROW - 3.0 * gap).max(60.0);
-        // Text longer than its field: the whole of it on hover.
         let fits = |text: &str, w: f32| text.chars().count() as f32 * char_w + 14.0 <= w;
-        // Real text fields (sunken background, border on hover/focus), just
-        // tighter than the default so the table stays compact.
         let margin = egui::Margin::symmetric(6, 0);
         let mut changes = Map::new();
         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-        // Outdated tags: iD's list (with the upgrade) and the OSM wiki.
         let known: BTreeMap<&str, &str> = tags.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_deref()?))).collect();
         let upgrade = mapache_validator::upgrade_tags(&known);
         if let Some(u) = &upgrade {
@@ -481,15 +367,12 @@ impl Props {
         let covered: Vec<&str> = upgrade.iter().flat_map(|u| u.removed.iter()).filter_map(|t| t.split('=').next()).collect();
         let listed: Vec<(String, Option<String>)> = tags.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let wiki = self.hints.outdated(ui.ctx(), &listed);
-        // With the offline wiki: tags another one implies already, and
-        // what the tags are often used with.
         let pack = crate::tag_hints::pack();
         let (implied, often) = pack.as_deref().map(|p| wiki_relations(p, tags)).unwrap_or_default();
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab) && !i.modifiers.any());
         for (i, (k, v)) in tags.iter().enumerate() {
             let shown_v = v.clone().unwrap_or_default();
             let (kb, vb) = self.rows.entry(k.clone()).or_insert_with(|| (k.clone(), shown_v.clone()));
-            // Added or changed in this session: the review's colors.
             let state = edited.get(k.as_str());
             let row = ui.horizontal(|ui| {
                 let (key_color, value_color) = match state {
@@ -520,7 +403,6 @@ impl Props {
                 (kr, vr, del, info)
             });
             let (kr, vr, del, info) = row.inner;
-            // Tab from a value: on to the next tag's key, not its buttons.
             if self.tab_to == Some(i) {
                 kr.request_focus();
                 self.tab_to = None;
@@ -534,6 +416,12 @@ impl Props {
             if let Some(by) = implied.get(k) {
                 ui.label(crate::theme::hint(trf("{by} already implies it, says the wiki", &[("by", by)])));
             }
+            if let (Some(f), Some(v)) = (editor.presets.value_field(k), v.as_deref().filter(|v| !v.trim().is_empty())) {
+                if let Some(kept) = value_line(ui, f, v) {
+                    changes.insert(k.clone(), json!(kept));
+                    continue;
+                }
+            }
             if let Some(o) = wiki[i].as_ref().filter(|_| !covered.contains(&k.as_str())) {
                 if let Some(c) = outdated_note(ui, k, v.as_deref(), o) {
                     changes.extend(c);
@@ -544,7 +432,6 @@ impl Props {
                 changes.insert(k.clone(), Value::Null);
                 continue;
             }
-            // Value suggestions while editing it.
             let sid = format!("v:{k}");
             if vr.gained_focus() || (vr.has_focus() && vr.changed()) {
                 self.suggest = Some((sid.clone(), vr.rect, vr.id));
@@ -568,7 +455,6 @@ impl Props {
             if kr.lost_focus() || vr.lost_focus() {
                 let (nk, nv) = (kb.trim().to_string(), vb.trim().to_string());
                 if nk != *k {
-                    // Renamed key: the value moves to the new key.
                     changes.insert(k.clone(), Value::Null);
                     if !nk.is_empty() && !(v.is_none() && nv.is_empty()) {
                         changes.insert(nk, json!(if nv.is_empty() { shown_v.clone() } else { nv }));
@@ -578,7 +464,6 @@ impl Props {
                 }
             }
         }
-        // New tag row.
         let (nk, nv) = &mut self.new_row;
         let (kr, vr) = ui
             .horizontal(|ui| {
@@ -591,7 +476,6 @@ impl Props {
             kr.request_focus();
             self.tab_to = None;
         }
-        // Suggestions for the new row: keys, then values of that key.
         if kr.gained_focus() || (kr.has_focus() && kr.changed()) {
             self.suggest = Some(("k:new".into(), kr.rect, kr.id));
             self.suggest_sel = None;
@@ -620,7 +504,6 @@ impl Props {
             changes.insert(nk.trim().to_string(), json!(nv.trim()));
             *nk = String::new();
             *nv = String::new();
-            // Keep typing: focus returns to the new row.
             kr.request_focus();
         }
         if !often.is_empty() {
@@ -645,7 +528,6 @@ impl Props {
         out.extend(set_tags(changes));
     }
 
-    /// Tags as `key=value` lines, applied when leaving the field.
     fn tags_text_ui(&mut self, ui: &mut egui::Ui, tags: &BTreeMap<String, Option<String>>, out: &mut Vec<ActionCall>) {
         let r = ui.add(
             egui::TextEdit::multiline(&mut self.text)
@@ -690,17 +572,12 @@ impl Props {
         }
     }
 
-    /// One form row for a preset field.
-    /// `label_w`: width of the label column, the same for every row.
     #[allow(clippy::too_many_arguments)]
     fn field_row(&mut self, ui: &mut egui::Ui, editor: &Editor, ds: &DataSet, f: &mapache_presets::Field, tags: &BTreeMap<String, Option<String>>, label_w: f32, out: &mut Vec<ActionCall>) {
         ui.horizontal_top(|ui| {
-            // The label sits on the first line of the field, cut to the
-            // column; the field takes the rest of the width.
             let tip = if f.keys.is_empty() { f.key.clone() } else { f.keys.join(", ") };
             ui.allocate_ui_with_layout(egui::vec2(label_w, crate::theme::ROW), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_size(egui::vec2(label_w, crate::theme::ROW));
-                // Click: the key's (or the tag's, with a value) wiki card.
                 let label = ui.add(egui::Label::new(&f.label).truncate().selectable(false).sense(egui::Sense::click())).on_hover_text(format!("{}\n{tip}\n{}", f.label, tr("Click: what the OSM wiki says")));
                 if label.clicked() && !f.key.is_empty() {
                     let value = tags.get(&f.key).cloned().flatten();
@@ -744,7 +621,6 @@ impl Props {
                     }
                 });
             }
-            // Bridge / Tunnel / …: one of the keys yes, the others gone.
             FieldKind::Structure => {
                 let on = |k: &str| current(k).flatten().is_some_and(|v| v != "no");
                 let any_mixed = f.keys.iter().any(|k| matches!(current(k), Some(None)));
@@ -762,7 +638,6 @@ impl Props {
                             for other in f.keys.iter().filter(|o| *o != k && current(o).is_some()) {
                                 m.insert(other.clone(), Value::Null);
                             }
-                            // Clicking the one on takes it away.
                             m.insert(k.clone(), if sel { Value::Null } else { json!("yes") });
                             out.extend(set_tags(m));
                         }
@@ -793,8 +668,6 @@ impl Props {
                             set(out, &f.key, if on { None } else { Some(o) });
                         }
                     }
-                    // Along the way or not, or degrees (a sign beside the
-                    // road): where it faces now, a compass and the map.
                     if facing {
                         let way = match editor.selection() {
                             [Prim::Node(n)] => mapache_core::facing::way_bearing(ds, *n),
@@ -807,9 +680,6 @@ impl Props {
                     }
                 });
             }
-            // Who may go: everyone, then each mode, one value each. A mode
-            // without one shows in grey what everyone's says (only shown:
-            // nothing is tagged for it).
             FieldKind::Access => {
                 let everyone = current("access").flatten();
                 egui::Grid::new(("access", &f.key)).num_columns(2).spacing([crate::theme::space::M, crate::theme::space::XS]).show(ui, |ui| {
@@ -861,8 +731,6 @@ impl Props {
             }
             FieldKind::MultiCombo => {
                 let values: Vec<String> = shown.split(';').map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
-                // Without options of its own: what the data and OSM use
-                // (each value of a list on its own), and one's own typed.
                 let used: Vec<String> = if f.options.is_empty() {
                     let mut v: Vec<String> = Vec::new();
                     for s in self.suggestions(ui.ctx(), editor, ds, Some(&f.key), "") {
@@ -876,8 +744,6 @@ impl Props {
                 } else {
                     Vec::new()
                 };
-                // One chip per line, then "+ Add": the row grows with its
-                // values and never spills over the next field.
                 ui.vertical(|ui| {
                     let mut new = values.clone();
                     for v in &values {
@@ -911,8 +777,6 @@ impl Props {
                     }
                 });
             }
-            // Several yes/no keys: the ones on as chips (× takes one off),
-            // the others to add; under a prefix, any other typed too.
             FieldKind::Checks => {
                 let entries = f.check_keys(tags.keys().map(String::as_str));
                 let label = |opt: &str| f.option_label(opt).to_string();
@@ -940,7 +804,6 @@ impl Props {
                                 }
                             }
                         });
-                        // Under a prefix: one of one's own (currency:EUR).
                         if f.keys.is_empty() && !f.key.is_empty() {
                             let buf = self.fields.entry(format!("checks:{}", f.key)).or_default();
                             let r = ui.add(egui::TextEdit::singleline(buf).hint_text(tr("Other…")).desired_width(160.0));
@@ -954,8 +817,6 @@ impl Props {
                     });
                 });
             }
-            // A name, then the same name in other languages (name:fr…):
-            // those it has, and those being added (written once typed).
             FieldKind::Localized => {
                 ui.vertical(|ui| {
                     if let Some(v) = tag_field(&mut self.fields, ui, &f.key, &shown, hint, 1) {
@@ -1011,15 +872,9 @@ impl Props {
                     self.fields.insert(pending_id, pending.join(","));
                 });
             }
-            // A Wikidata item: shown by its label, found by a search (the
-            // object's name by default) or typed as an id. Its Wikipedia
-            // article is offered on its own, not written with it.
-            // (Not on a map of other places than the Earth's, ADR 0027:
-            // there it is a plain text field.)
             FieldKind::Wikidata if self.hints.on && !f.key.is_empty() && editor.on_earth() => {
                 use mapache_io::wikidata::is_item_id;
                 let wp_key = f.keys.iter().find(|k| k.ends_with("wikipedia")).cloned();
-                // What it is the item of: `brand` for brand:wikidata, else the name.
                 let named = f.key.strip_suffix(":wikidata").and_then(|k| current(k).flatten()).or_else(|| current("name").flatten()).unwrap_or_default();
                 ui.vertical(|ui| {
                     if mixed {
@@ -1066,7 +921,6 @@ impl Props {
                             }
                         });
                     }
-                    // Find one: typed text (or the object's name), or an id.
                     let buf_id = format!("wd?:{}", f.key);
                     let buf = self.fields.entry(buf_id.clone()).or_default();
                     let hint = if named.is_empty() { tr("Search Wikidata, or type its id").to_string() } else { trf("Search Wikidata ({name})", &[("name", &named)]) };
@@ -1111,11 +965,9 @@ impl Props {
                     }
                 });
             }
-            // A date, with today's a click away (check_date: seen today).
             FieldKind::Date => {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                    // The user's day, in their time zone.
                     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add_enabled(shown != today, egui::Button::new(tr("Today"))).on_hover_text(today.as_str()).clicked() {
@@ -1130,7 +982,6 @@ impl Props {
                     });
                 });
             }
-            // A colour, with a swatch of each one it names (red;white).
             FieldKind::Colour => {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = crate::theme::space::S;
@@ -1148,29 +999,26 @@ impl Props {
                     }
                 });
             }
-            // An id in an outside service: a link to see it there, a word
-            // when it doesn't look like one, and the id of a pasted address.
             FieldKind::Identifier => {
                 if let Some(v) = tag_field(&mut self.fields, ui, &f.key, &shown, hint, 1) {
                     set(out, &f.key, Some(&v));
                 }
-                if !shown.is_empty() && !mixed {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                        let pasted = f.id_in_url(&shown);
-                        let valid = pasted.is_some() || f.valid(&shown);
-                        if let Some(id) = pasted {
-                            if ui.small_button(trf("Keep only the id: {id}", &[("id", &id)])).on_hover_text(tr("The address names it; the tag takes the id alone")).clicked() {
-                                self.fields.insert(f.key.clone(), id.clone());
-                                set(out, &f.key, Some(&id));
+                if !shown.trim().is_empty() && !mixed {
+                    if let Some(kept) = value_line(ui, f, &shown) {
+                        self.fields.insert(f.key.clone(), kept.clone());
+                        set(out, &f.key, Some(&kept));
+                    }
+                }
+                if f.numbered && !mixed {
+                    for (k, v) in tags.iter().filter(|(k, _)| *k != &f.key && f.has_key(k)) {
+                        let Some(v) = v.as_deref().filter(|v| !v.trim().is_empty()) else { continue };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(crate::theme::hint(k));
+                            if let Some(kept) = value_line(ui, f, v) {
+                                set(out, k, Some(&kept));
                             }
-                        } else if !valid {
-                            ui.label(RichText::new(icons::with("triangle-alert", tr("Doesn't look like a valid one"))).color(crate::theme::warning(ui)).size(crate::theme::size::SMALL));
-                        }
-                        if let Some(url) = f.link(&shown).filter(|_| valid) {
-                            ui.hyperlink_to(RichText::new(tr("Open ↗")).size(crate::theme::size::SMALL), url);
-                        }
-                    });
+                        });
+                    }
                 }
             }
             FieldKind::Textarea => {
@@ -1178,14 +1026,7 @@ impl Props {
                     set(out, &f.key, Some(&v));
                 }
             }
-            // A direction in degrees: typed, set on a compass, or pointed at
-            // a place on the map.
             FieldKind::Number if facing_field(f, editor) => {
-                // The compass and the button first, from the right, the
-                // field in what is left: never wider than the panel (it
-                // would widen it, frame after frame).
-                // (A band one row high: centred in the panel's whole height
-                // otherwise.)
                 ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let typed = self.fields.get(&f.key).cloned().unwrap_or_else(|| shown.clone());
                     let now = mapache_core::facing::parse(&typed, None).first().map(|f| f.from);
@@ -1200,8 +1041,6 @@ impl Props {
                     }
                 });
             }
-            // Text, Number, Url, Tel, Email, and combos without options
-            // (those with what the data and OSM use, as the tag table).
             _ => {
                 let buf = self.fields.entry(f.key.clone()).or_insert_with(|| shown.clone());
                 let r = ui.add(egui::TextEdit::singleline(buf).hint_text(hint).desired_width(f32::INFINITY));
@@ -1232,8 +1071,6 @@ impl Props {
         }
     }
 
-    /// A direction's compass (where it faces now: `now`) and the button to
-    /// point it at the map. The degrees the compass was set to, if it was.
     fn direction_tools(&mut self, ui: &mut egui::Ui, editor: &Editor, key: &str, now: Option<f64>) -> Option<String> {
         let side = crate::theme::ROW;
         let aim = |ui: &mut egui::Ui, me: &mut Self| {
@@ -1243,7 +1080,6 @@ impl Props {
                 me.aiming = if on { None } else { Some((key.to_string(), editor.selection().to_vec())) };
             }
         };
-        // Laid right to left (beside a field): the button outermost.
         let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
         if rtl {
             aim(ui, self);
@@ -1258,7 +1094,6 @@ impl Props {
         set
     }
 
-    /// Leave a module's map editing mode; false if it wasn't on.
     pub fn stop_map_mode(&mut self) -> bool {
         self.click = None;
         let aimed = self.aiming.take().is_some();
@@ -1267,20 +1102,15 @@ impl Props {
         self.map_mode_for.take().is_some() || aimed || members || merging
     }
 
-    /// Merge into: pick on the map the object to merge `from` into (one
-    /// map mode at a time: any other goes off).
     pub fn start_merge_into(&mut self, from: Prim) {
         self.stop_map_mode();
         self.merge_from = Some(from);
     }
 
-    /// Is a map editing mode on (a module's, or the members')?
     pub fn map_mode_on(&self) -> bool {
         self.map_mode_for.is_some() || self.aiming.is_some() || self.members_mode.is_some() || self.merge_from.is_some()
     }
 
-    /// What the shown inspectors draw on the map, and the button the
-    /// pointer is on.
     pub fn marks(&self) -> Vec<mapache_editor::module::Mark> {
         let mut marks = match &self.inspectors {
             Some((_, list)) if self.inspecting => list.iter().flat_map(|i| i.marks.iter().cloned()).chain(self.button_marks.iter().cloned()).collect(),
@@ -1290,17 +1120,12 @@ impl Props {
         marks
     }
 
-    /// Focus mode (only some objects on the map, to work with them):
-    /// how many, and buttons to select them all or show everything again.
-    /// Above the panel's scrolling part, so it stays in sight.
     pub fn isolated(&self, ui: &mut egui::Ui, editor: &Editor) -> Vec<ActionCall> {
         let mut out = Vec::new();
         let only = &editor.view.filters.only;
         if only.is_empty() {
             return out;
         }
-        // As wide as the cards under it, which leave room for a scroll bar
-        // when there is one.
         if self.scrolls {
             ui.set_max_width(ui.available_width() - ui.spacing().scroll.allocated_width());
         }
@@ -1310,7 +1135,6 @@ impl Props {
                 ui.label(crate::theme::strong(tr("Focus mode"), crate::theme::size::SECTION));
             });
             ui.label(crate::theme::hint(trn("{n} object in focus", "{n} objects in focus", only.len())));
-            // One: which.
             if let [id] = only.as_slice() {
                 let name = editor.layer().and_then(|l| l.ds.find(*id).map(|p| l.ds.label(p))).unwrap_or_else(|| id.to_string());
                 ui.label(crate::theme::hint(name));
@@ -1359,18 +1183,14 @@ impl Props {
         };
         let ds = &l.ds;
         let sel = &l.selection;
-        // Pointing a direction field at the map: a click there sets it
-        // (once), for the selection it was asked for.
         if self.aiming.as_ref().is_some_and(|a| a.1 != *sel) {
             self.aiming = None;
         }
-        // Merge into: for the object it was asked for, while selected.
         if self.merge_from.is_some_and(|p| sel[..] != [p]) {
             self.merge_from = None;
         }
         if let Some(from) = self.merge_from {
             let hint = trf("Click the object to merge {name} into · Esc cancels", &[("name", &ds.label(from))]);
-            // "ask": the app checks it first (merge_guard).
             self.click = Some(("edit.merge_into".into(), hint, false, json!({ "ids": [ds.osm_id(from).to_string()], "ask": true })));
             self.click_once = true;
         }
@@ -1381,13 +1201,9 @@ impl Props {
         }
         if sel.is_empty() {
             self.shown = None;
-            // In focus mode the focus block above says it all.
             if !editor.view.filters.only.is_empty() {
                 return out;
             }
-            // How to start, in boxes: each gesture drawn (keys as keys, the
-            // mouse button pressed), what it does beside it. The map and
-            // selecting first, then adding to the map.
             crate::theme::block_frame(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 gesture_hints(ui, self.drag_pans, self.pad_pans);
@@ -1400,8 +1216,6 @@ impl Props {
             return out;
         }
 
-        // Worked out again only when the data or the selection changes
-        // (a big selection costs every frame otherwise).
         let key = SelKey::of(ds.generation(), sel);
         if self.shown.as_ref().is_none_or(|s| s.key != key) {
             let tags = common_tags(ds, sel);
@@ -1412,14 +1226,11 @@ impl Props {
         }
         let (tags, measured) = self.shown.as_ref().map(|s| (s.tags.clone(), s.measured.clone())).unwrap_or_default();
 
-        // ---- header: preset or kind
         let preset: Option<PresetRef> = {
             let first = editor.presets.match_prim(ds, sel[0]);
-            // Checking a few hundred is enough to tell a uniform selection.
             first.filter(|&r| sel.iter().take(300).all(|&p| editor.presets.match_prim(ds, p) == Some(r)))
         };
         let geom = geometry_of(ds, sel[0]);
-        // The types it can take (a closed way: areas too).
         let geoms = geometries_for(ds, sel[0]);
         let title = match preset {
             Some(r) => editor.presets.get(r).name.clone(),
@@ -1428,15 +1239,10 @@ impl Props {
             None if geoms.len() > 1 => tr("Untyped (area or line)").to_string(),
             None => trf("Untyped ({geometry})", &[("geometry", &tr(geom.label()))]),
         };
-        // ---- header card: what it is, and (one object) id, version,
-        // state, last editor, history
         let mut toggle_search = false;
         let mut history = false;
         let mut isolate = false;
         let mut search_button = egui::Rect::NOTHING;
-        // Focus on the selection: only it on the map, to work with it
-        // (unless it has the focus already: the block above offers all
-        // again).
         let solo = sel.len() == editor.view.filters.only.len() && {
             let mut a: Vec<_> = sel.iter().map(|&p| ds.osm_id(p)).collect();
             let mut b = editor.view.filters.only.clone();
@@ -1457,10 +1263,8 @@ impl Props {
                 search_button = r.rect;
                 toggle_search = r.clicked();
             });
-            // What it measures on the ground (a point: where it is).
             let measured = measured.clone();
             if sel.len() > 1 {
-                // How many, right under what they are, whatever they are.
                 ui.label(crate::theme::hint(trn("{n} object selected", "{n} objects selected", sel.len())));
                 if let Some(line) = measured {
                     ui.label(crate::theme::hint(line));
@@ -1505,21 +1309,14 @@ impl Props {
         if toggle_search {
             self.search = if self.search.is_some() { None } else { Some(String::new()) };
             search_opened = self.search.is_some();
-            // One list open at a time: the tag suggestions go.
             self.suggest = None;
         }
         let search_top = ui.cursor().top();
         if let Some(q) = &mut self.search {
             let r = ui.add(egui::TextEdit::singleline(q).hint_text(tr("Search presets: building, bus stop, street…")).desired_width(f32::INFINITY));
-            // Focused when opened (and while typing in it): a click
-            // elsewhere is free to take the focus, and closes it (below).
             if search_opened {
                 r.request_focus();
             }
-            // Nothing typed: favorites, the presets usual on this vertex's
-            // ways (a power line's towers), then recently used (those that
-            // fit this geometry). Typed: the matches, the usual ones first,
-            // then favorites.
             let fits = |r: &mapache_presets::PresetRef| editor.presets.get(*r).geometry.iter().any(|g| geoms.contains(g));
             let by_id = |ids: &[String]| -> Vec<mapache_presets::PresetRef> { ids.iter().filter_map(|id| editor.presets.find(id)).filter(|r| fits(r)).collect() };
             let (usual, usual_on) = match sel[..] {
@@ -1534,7 +1331,6 @@ impl Props {
             if q.trim().is_empty() {
                 let favs = by_id(&self.favorites);
                 let recent = by_id(&self.recent);
-                // Those used lately first (as lately), the rest as listed.
                 let mut here: Vec<_> = usual.iter().copied().filter(|r| !favs.contains(r)).collect();
                 here.sort_by_key(|r| recent.iter().position(|x| x == r).unwrap_or(usize::MAX));
                 let recent: Vec<_> = recent.into_iter().filter(|r| !favs.contains(r) && !here.contains(r)).collect();
@@ -1548,14 +1344,10 @@ impl Props {
                 hits.truncate(30);
                 groups.push((None, hits));
             }
-            // Typed: what matches but only as another geometry (Building
-            // for a point), apart and greyed, not to pick: why it isn't
-            // above.
             let others: Vec<PresetRef> = if q.trim().is_empty() { Vec::new() } else { editor.presets.search(q, None).into_iter().filter(|r| !fits(r)).take(5).collect() };
             let first = groups.iter().flat_map(|(_, v)| v.first()).next().copied();
             let mut chosen = None;
             let mut star = None;
-            // No scroll of its own: the panel scrolls.
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
                 for (title, list) in &groups {
@@ -1606,27 +1398,22 @@ impl Props {
                 out.push(ActionCall::new("preset.apply", json!({ "preset": id })));
                 self.search = None;
             }
-            // A click outside it (the field and its list) or Escape: closed.
             let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), search_top..=ui.cursor().top());
             let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !search_button.contains(p)));
             if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.search = None;
             }
         }
-        // ---- what modules say (a route's stops, gaps, order…)
         let key = (sel.clone(), ds.generation());
         if self.inspectors.as_ref().map(|c| &c.0) != Some(&key) {
             self.inspectors = Some((key, editor.inspectors()));
         }
-        // Out while the sections are drawn (they need `self`), back after.
         let cache = self.inspectors.take();
         let list: &[mapache_editor::module::Inspector] = cache.as_ref().map_or(&[], |c| &c.1);
         let replaces_members = list.iter().any(|i| i.replaces_members);
-        // Packs on: the sidewalks panel says what they expect.
         let onto = editor.modules().any(|(m, on)| m.id == "ontology" && on);
         let (mut hover, mut focus) = (Vec::new(), None);
         let mut mode_on: Option<(usize, usize)> = self.map_mode_for.as_ref().filter(|m| m.0 == *sel).map(|m| (m.1, m.2));
-        // A mode that starts by itself (a new route to trace).
         if mode_on.is_none() && self.auto_mode_for.as_ref() != Some(sel) {
             mode_on = list.iter().enumerate().find_map(|(k, ins)| ins.map_modes.iter().position(|m| m.start).map(|i| (k, i)));
             if mode_on.is_some() {
@@ -1634,10 +1421,6 @@ impl Props {
             }
         }
 
-        // ---- the sections, in the user's order (each moved by the grip
-        // in its header): the modules' panels, then the preset's fields,
-        // the tags, the relations it belongs to and a relation's members.
-        // Each is collapsible, remembered across selections.
         #[derive(Clone, Copy)]
         enum Section {
             Module(usize),
@@ -1674,7 +1457,6 @@ impl Props {
             match shown[i] {
                 Section::Module(k) => {
                     let ins = &list[k];
-                    // This inspector's mode on, if one is.
                     let mut mine = mode_on.filter(|m| m.0 == k).map(|m| m.1);
                     inspector(ui, &id, ins, ds, &mut out, &mut hover, &mut focus, &mut mine, &mut self.preview_call, &mut self.button_marks, onto);
                     match mine {
@@ -1682,8 +1464,6 @@ impl Props {
                         None if mode_on.is_some_and(|m| m.0 == k) => mode_on = None,
                         None => {}
                     }
-                    // A street's profile: the street photos along it, to check
-                    // (only when a photo layer has some).
                     if ins.profile.is_some() && self.photo_layers && !self.photos_near.is_empty() {
                         ui.add_space(crate::theme::space::S);
                         ui.horizontal_wrapped(|ui| {
@@ -1700,21 +1480,10 @@ impl Props {
                         self.click_once = m.once;
                     }
                 }
-                // ---- preset form: main fields, then "More fields" (those
-                // with a value are shown with the main ones).
                 Section::Fields => {
                     if let Some(r) = preset.filter(|_| crate::theme::collapsible(ui, "props.fields", tr("Fields"), None, |ui| crate::panel_order::grip(ui, "fields"))) {
-                        let has_value = |f: &&mapache_presets::Field| f.in_use(tags.keys().map(String::as_str));
                         let label_w = (ui.available_width() * 0.36).clamp(88.0, 132.0).floor();
-                        // Fields that need a tag the object lacks (a tunnel's name on a
-                        // street with no tunnel) stay out; a mixed value counts as there.
-                        let tag = |k: &str| tags.get(k).map(|v| v.as_deref().unwrap_or("*"));
-                        let mut main = editor.presets.fields(r);
-                        main.retain(|f| f.applies(tag));
-                        let mut more = editor.presets.more_fields(r);
-                        more.retain(|f| f.applies(tag));
-                        let (used, unused): (Vec<_>, Vec<_>) = more.into_iter().partition(has_value);
-                        main.extend(used);
+                        let (main, unused) = preset_fields(&editor.presets, r, &tags);
                         if !main.is_empty() {
                             for f in &main {
                                 self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
@@ -1745,6 +1514,19 @@ impl Props {
                         if g.clicked() {
                             self.text_mode = false;
                         }
+                        let paste = crate::keymap::with_key(tr("Paste tags onto the selection"), "app.paste_tags");
+                        let none_copied = match crate::keymap::display("app.copy_tags") {
+                            Some(k) => trf("No tags copied. Copy an object's tags ({key}), or key=value lines in another program", &[("key", &crate::icons::shortcut(&k))]),
+                            None => tr("No tags copied. Copy an object's tags, or key=value lines in another program").to_string(),
+                        };
+                        if ui.add_enabled(self.tags_copied, egui::Button::new(crate::icons::icon("clipboard-paste")).frame(false)).on_hover_text(paste).on_disabled_hover_text(none_copied).clicked() {
+                            out.push(ActionCall::new("app.paste_tags", Value::Null));
+                        }
+                        let copy = crate::keymap::with_key(tr("Copy tags"), "app.copy_tags");
+                        let none = if tags.is_empty() { tr("No tags to copy") } else { tr("The selected objects share no tags") };
+                        if ui.add_enabled(tags.values().any(Option::is_some), egui::Button::new(crate::icons::icon("clipboard-copy")).frame(false)).on_hover_text(copy).on_disabled_hover_text(none).clicked() {
+                            out.push(ActionCall::new("app.copy_tags", Value::Null));
+                        }
                     });
                     if tags_open {
                         if self.text_mode {
@@ -1760,8 +1542,6 @@ impl Props {
             spans.push((id, egui::Rangef::new(top, ui.cursor().top())));
         }
         crate::panel_order::drop(ui, &ids, &spans);
-        // One map mode at a time: the members' just turned on puts a
-        // module's off, and one of a module's turned on puts it off.
         if std::mem::take(&mut self.members_mode_new) {
             mode_on = None;
             self.aiming = None;
@@ -1769,7 +1549,6 @@ impl Props {
             self.members_mode = None;
         }
         self.map_mode_for = mode_on.map(|(k, i)| (sel.clone(), k, i));
-        // What a module's panel points at; the members list sets its own.
         if !hover.is_empty() {
             self.hover = hover;
         }
@@ -1778,8 +1557,6 @@ impl Props {
         }
         self.inspecting = !list.is_empty();
         self.inspectors = cache;
-        // A panel's "Add this key": into the tag table's new row, to type
-        // its value there.
         if let Some(i) = out.iter().position(|c| c.action == "app.add_key") {
             let c = out.remove(i);
             if let Some(k) = c.params.get("key").and_then(Value::as_str) {
@@ -1789,9 +1566,6 @@ impl Props {
         out
     }
 
-    /// Member of: the relations the selection belongs to (with several
-    /// objects, how many of them are in each, issue #47), to remove them
-    /// from one, add the others, or add them to another.
     fn member_of_ui(&mut self, ui: &mut egui::Ui, editor: &Editor, l: &mapache_editor::Layer, out: &mut Vec<ActionCall>) {
         let ds = &l.ds;
         let sel = &l.selection;
@@ -1814,18 +1588,14 @@ impl Props {
         if parents {
             out.push(ActionCall::new("osm.download_referrers", json!({ "ids": [ds.osm_id(sel[0]).to_string()] })));
         }
-        // The selected objects not in relation `r`.
         let missing = |r: mapache_core::RelIdx| {
             let there: rustc_hash::FxHashSet<Prim> = ds.relation(r).members.iter().map(|m| m.prim).collect();
             sel.iter().copied().filter(|p| !there.contains(p)).collect::<Vec<Prim>>()
         };
-        // A selection of thousands can be in hundreds of relations.
         const MAX_ROWS: usize = 100;
         for row in rows.iter().filter(|_| open).take(MAX_ROWS) {
             let (r, rp) = (row.rel, Prim::Relation(row.rel));
             let rid = ds.osm_id(rp).to_string();
-            // ✕ (and +) at the right first; the relation, role and count
-            // share the rest, cut with "…".
             let w = ui.available_width();
             ui.allocate_ui_with_layout(egui::vec2(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let hint = if many { trn("Remove the {n} selected object from this relation", "Remove the {n} selected objects from this relation", row.count) } else { tr("Remove from this relation").to_string() };
@@ -1837,7 +1607,6 @@ impl Props {
                 }
                 let others = sel.len() - row.count;
                 if many && others > 0 {
-                    // Without a role: the user gives it (no role guessed).
                     let hint = trn("Add the other {n} selected object", "Add the other {n} selected objects", others);
                     if crate::theme::icon_button(ui, "plus").on_hover_text(hint).clicked() {
                         let ids = ds.id_strings(missing(r));
@@ -1859,8 +1628,6 @@ impl Props {
                     let name = relation_label(editor, ds, r);
                     ui.label(RichText::new(icons::icon(icons::relation(ds, rp))).weak());
                     let link = egui::Label::new(RichText::new(&name).color(ui.visuals().hyperlink_color)).truncate().selectable(false).sense(egui::Sense::click());
-                    // A link: a click selects it (a cut name shows whole on
-                    // hover).
                     if ui.add(link).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         out.push(crate::map::select(ds, &[rp]));
                     }
@@ -1876,7 +1643,6 @@ impl Props {
         }
         if open {
             let (_, q, role) = &mut self.add_rel;
-            // Always there, under the relations it is in.
             ui.add_space(crate::theme::space::M);
             ui.label(crate::theme::strong(tr("Add to relation"), crate::theme::size::BODY));
             egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -1885,7 +1651,6 @@ impl Props {
                     ui.add(egui::TextEdit::singleline(role).hint_text(tr("role")).desired_width(80.0));
                 });
                 let ql = crate::i18n::Search::new(q);
-                // Relations nearby first: those of the selection's neighbours.
                 let mut near: Vec<mapache_core::RelIdx> = Vec::new();
                 for &sp in sel.iter().take(50) {
                     let ns: Vec<_> = match sp {
@@ -1903,17 +1668,14 @@ impl Props {
                 near.dedup();
                 let mut list: Vec<mapache_core::RelIdx> = near;
                 if !ql.is_empty() {
-                    // Every relation that matches (the nearby ones among them).
                     list = relations_found(&mut self.rel_found, editor, l, q).to_vec();
                 }
                 list.retain(|r| !sel.contains(&Prim::Relation(*r)));
-                // How many of the selection each one has already.
                 let already: FxHashMap<mapache_core::RelIdx, usize> = rows.iter().map(|w| (w.rel, w.count)).collect();
                 ui.scope(|ui| {
                     if list.is_empty() {
                         ui.label(RichText::new(if ql.is_empty() { tr("Type to search all relations") } else { tr("No relation matches") }).weak());
                     } else if ql.is_empty() {
-                        // Before a search: those of the objects around it.
                         ui.add_space(crate::theme::space::XS);
                         ui.label(crate::theme::hint(tr("Nearby relations")));
                     }
@@ -1930,8 +1692,6 @@ impl Props {
                             b = b.on_hover_text(trn("Already in it, so it goes in a second time", "All already in it, so they go in a second time", sel.len()));
                         }
                         if b.clicked() {
-                            // Only those not in it yet; all of them again
-                            // (a way on an out-and-back route) when they all are.
                             let new = missing(r);
                             let ids = ds.id_strings(if new.is_empty() { sel.clone() } else { new });
                             out.push(ActionCall::new(
@@ -1947,25 +1707,16 @@ impl Props {
     }
 }
 
-/// A relation the selection belongs to, as Member of shows it.
 struct MemberOfRow {
     rel: mapache_core::RelIdx,
-    /// Where the selected objects are in it (each time).
     indices: Vec<usize>,
-    /// How many of the selected objects are in it.
     count: usize,
-    /// The role they have there (`None`: not all the same).
     role: Option<mapache_core::Sym>,
-    /// The relation's first row (one object in it twice has two).
     first: bool,
 }
 
-/// What `member_of_rows` found: for (layer, data and selection).
 type MemberOf = ((u64, SelKey), Vec<MemberOfRow>);
 
-/// The relations the selection belongs to, in the order they come up:
-/// one row per relation, or with one object selected, one per time it is
-/// in it (each with its own role, removed alone).
 fn member_of_rows(ds: &DataSet, sel: &[Prim]) -> Vec<MemberOfRow> {
     let picked: rustc_hash::FxHashSet<Prim> = sel.iter().copied().collect();
     let mut seen = rustc_hash::FxHashSet::default();
@@ -1986,8 +1737,6 @@ fn member_of_rows(ds: &DataSet, sel: &[Prim]) -> Vec<MemberOfRow> {
     out
 }
 
-/// The layer's relations whose label has `q` in it, kept in `found` until
-/// the text, the data or the language changes.
 fn relations_found<'a>(found: &'a mut Option<RelFound>, editor: &Editor, l: &mapache_editor::Layer, q: &str) -> &'a [mapache_core::RelIdx] {
     let ds = &l.ds;
     let key = (l.uid, ds.generation(), crate::i18n::current(), q.to_string());
@@ -1999,12 +1748,8 @@ fn relations_found<'a>(found: &'a mut Option<RelFound>, editor: &Editor, l: &map
     found.as_ref().map_or(&[], |c| &c.1)
 }
 
-/// What `relations_found` found: for (layer, data, language, text).
 type RelFound = ((u64, u64, &'static str, String), Vec<mapache_core::RelIdx>);
 
-/// "Bus 42 · route" style label for a relation.
-/// What kind of relation it is, for people: its preset, else its type,
-/// else "Relation".
 pub(crate) fn relation_kind(editor: &Editor, ds: &DataSet, p: Prim) -> String {
     editor.presets.match_prim(ds, p).map(|x| editor.presets.get(x).name.clone()).or_else(|| ds.tag(p, "type").map(str::to_string)).unwrap_or_else(|| tr("Relation").to_string())
 }
@@ -2015,16 +1760,68 @@ fn relation_label(editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx) -> Str
     let id = ds.osm_id(rp);
     match ds.name_or_ref(rp) {
         Some(n) => format!("{n} · {kind}"),
-        // Without name or ref: a new one's id (r-9) means nothing to
-        // anyone; one on the server's can be looked up.
         None if id.id < 0 => trf("{kind} · new, no name", &[("kind", &kind)]),
         None => trf("{kind} · no name ({id})", &[("kind", &kind), ("id", &id)]),
     }
 }
 
 impl Props {
-    /// A relation's members: role, order, remove; a click shows one on the
-    /// map, a double click (or its right-click menu) selects it.
+    fn member_drop(&mut self, ui: &mut egui::Ui, ds: &DataSet, r: mapache_core::RelIdx, rid: &str, top: f32, out: &mut Vec<ActionCall>) {
+        let rp = Prim::Relation(r);
+        let Some((_, rows, carried, _)) = self.member_drag.clone().filter(|(p, _, _, g)| *p == rp && *g == ds.generation()) else {
+            self.member_drag = None;
+            return;
+        };
+        let n = ds.relation(r).members.len();
+        let gap = ui.spacing().item_spacing.y;
+        let step = crate::theme::ROW + gap;
+        let list = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), top..=(top + n as f32 * step));
+        let at = ui.ctx().pointer_latest_pos().filter(|p| list.expand2(egui::vec2(0.0, step)).contains(*p)).map(|p| (((p.y - top) / step).round().max(0.0) as usize).min(n));
+        let cancel = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if cancel || !ui.input(|i| i.pointer.primary_down()) {
+            self.member_drag = None;
+            let Some(at) = at.filter(|_| !cancel) else { return };
+            let to = at - rows.iter().filter(|&&r| r < at).count();
+            let order = mapache_tools::members::moved_to(n, &rows, to);
+            if order.iter().enumerate().all(|(k, &i)| k == i) {
+                return;
+            }
+            let went = mapache_tools::members::positions(&order);
+            if let Some(p) = &mut self.picked {
+                p.expect(crate::members_list::sent_by_order(&order));
+            }
+            self.moved = Some((rp, went[rows[0]], rows[0], std::time::Instant::now()));
+            out.push(ActionCall::new("relation.move_members", json!({ "relation": rid, "indices": rows, "to": to })));
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        ui.ctx().request_repaint();
+        let accent = ui.visuals().selection.bg_fill;
+        let accent = if ui.visuals().dark_mode { accent.lerp_to_gamma(egui::Color32::WHITE, 0.6) } else { accent };
+        if let Some(at) = at {
+            let y = top + at as f32 * step - gap / 2.0;
+            ui.painter().hline(list.x_range(), y, egui::Stroke::new(2.0, accent));
+            ui.painter().circle_filled(egui::pos2(list.left() + 4.0, y), 4.0, accent);
+        }
+        if let Some(p) = ui.ctx().pointer_latest_pos() {
+            egui::Area::new(egui::Id::unique("member-drag-carried")).order(egui::Order::Tooltip).fixed_pos(p + egui::vec2(14.0, 6.0)).interactable(false).show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(220.0);
+                    ui.add(egui::Label::new(RichText::new(&carried).strong()).truncate());
+                });
+            });
+        }
+        let clip = ui.clip_rect();
+        if let Some(y) = ui.ctx().pointer_latest_pos().map(|p| p.y) {
+            let edge = 2.0 * step;
+            if y < clip.top() + edge {
+                ui.scroll_with_delta(egui::vec2(0.0, step / 2.0));
+            } else if y > clip.bottom() - edge {
+                ui.scroll_with_delta(egui::vec2(0.0, -step / 2.0));
+            }
+        }
+    }
+
     fn members_ui(&mut self, ui: &mut egui::Ui, editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx, open: bool, out: &mut Vec<ActionCall>) {
         use crate::members_list::{sent_by_order, sent_by_removing, Picked};
         use mapache_tools::members as order_of;
@@ -2032,26 +1829,15 @@ impl Props {
         let rid = ds.osm_id(rp).to_string();
         let members = &ds.relation(r).members;
         let n = members.len();
-        // The rows picked in the list, kept up with the data.
         self.picked.get_or_insert_with(|| Picked::new(rp, ds.generation())).sync(rp, ds.generation(), n);
-        // Folded when a module shows the members its own way (a route's
-        // stops and ways); its own id, so folding one doesn't fold the other.
         let id = if open { "props.members" } else { "props.members.raw" };
-        // Members not loaded yet (a route master's: also those of its
-        // routes): offered in the section's header, so it shows even when
-        // the list is folded (e.g. under a route editor).
         let missing = ds.members_to_download(r).0.len();
-        // Sort them (points, ways end to end, relations) and reverse them:
-        // always in view for a relation selected alone, greyed out when
-        // that changes nothing (hidden, it looked missing: issue #45).
         let alone = editor.selection() == [rp];
         let show_sort = alone && n >= 2;
         let can_sort = show_sort && editor.check("tool.sort_members").is_ok();
         let all_reversed = order_of::reversed(ds, members, &[]);
         let can_reverse = show_sort && changes(&all_reversed);
         let (mut sort, mut reverse, mut download) = (false, false, false);
-        // Edit on the map: for the relation selected alone, unless a module
-        // edits it its own way (a route's, the transport module's).
         if self.members_mode.is_some_and(|m| m != rp) || !alone || !open {
             self.members_mode = None;
         }
@@ -2088,9 +1874,6 @@ impl Props {
             _ => {}
         }
         if self.members_mode.is_some() {
-            // A new member goes after the row picked (and the pick moves
-            // onto it, to go on from there); else where it joins, else at
-            // the end.
             let after = self.picked.as_mut().filter(|p| p.rows.len() == 1).map(|p| {
                 let at = p.indices()[0] + 1;
                 p.expect_insert(at);
@@ -2117,14 +1900,9 @@ impl Props {
             out.push(ActionCall::new("relation.download_members", json!({ "ids": [rid] })));
         }
         if !shown {
+            self.member_drag = None;
             return;
         }
-        // How the ways follow each other (JOSM's continuity column), in
-        // relations whose ways make a path or rings; in the others (a
-        // route master, a stop area, a turn restriction…) order means none.
-        // A relation with no type yet (just made with Create relation) is
-        // read as a path: it is most often a route being put together.
-        // Worked out once per state of the data (thousands of members).
         let chained = matches!(ds.tag(rp, "type").unwrap_or(""), "" | "route" | "superroute" | "waterway" | "multipolygon" | "boundary" | "multilinestring");
         let rings = matches!(ds.tag(rp, "type"), Some("multipolygon" | "boundary"));
         let key = (rp, ds.generation());
@@ -2137,7 +1915,6 @@ impl Props {
             },
         };
         let wide = crate::continuity::wide(&links);
-        // The row the list scrolls to (a warning's mark, the arrow keys).
         let mut go: Option<usize> = None;
         if chained && !rings {
             use crate::continuity::Break;
@@ -2145,9 +1922,6 @@ impl Props {
             let branches = links.iter().filter(|l| l.branch_out.is_some()).count();
             let forks = links.iter().filter(|l| matches!(l.brk, Break::Fork { .. })).count();
             let midways = links.iter().filter(|l| matches!(l.brk, Break::Midway { .. })).count();
-            // A click on a warning goes to its next mark (a long route's
-            // marks can be far down the list): the list scrolls to it, its
-            // row flashes, the map goes to it.
             let last = self.went.filter(|(p, _)| *p == rp).map(|(_, i)| i);
             let warn = |ui: &mut egui::Ui, text: String, kind: &dyn Fn(&crate::continuity::Link) -> bool| {
                 let rows: Vec<usize> = links.iter().enumerate().filter(|(_, l)| kind(l)).map(|(i, _)| i).collect();
@@ -2176,28 +1950,22 @@ impl Props {
                 self.moved = Some((rp, i, i, std::time::Instant::now()));
             }
         }
-        // The list takes the keyboard once a row is clicked: the arrows,
-        // Delete and Enter are its own then, not the map's.
         let list_id = egui::Id::unique(("members-list", rp));
         self.members_list = Some(list_id);
         if ui.memory(|m| m.has_focus(list_id)) {
             ui.memory_mut(|m| m.set_focus_lock_filter(list_id, egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true }));
             if let Some(i) = self.member_keys(ui, ds, r, &rid, list_id, out) {
                 go = Some(i);
-                // Keys don't move the map: the member lights up on it.
                 self.hover = vec![members[i].prim];
             }
         }
         self.members_bar(ui, editor, ds, r, &rid, out);
-        // A route's gaps can be closed by routing (the transport module):
-        // the member after each gap → its number among the route's gaps.
         let fillable: Vec<usize> = if editor.selection() == [rp] && editor.check("tool.pt_fill_gaps").is_ok() {
             let a = mapache_mod_transit::route::analyze(ds, r);
             mapache_mod_transit::edit::gaps(&a).iter().map(|g| g.after.0).collect()
         } else {
             Vec::new()
         };
-        // The flash of a member just moved fades in under a second.
         const FLASH: f32 = 0.9;
         let flash = self.moved.filter(|(p, ..)| *p == rp).map(|(_, to, from, at)| (to, from, at.elapsed().as_secs_f32())).filter(|(.., t)| *t < FLASH);
         if flash.is_some() {
@@ -2216,27 +1984,28 @@ impl Props {
             ui.label(crate::theme::hint(text));
         }
         let picked: Vec<usize> = self.picked.as_ref().map(|p| p.indices()).unwrap_or_default();
-        // The picked members on the map, apart from the one under the pointer.
         let mut seen = rustc_hash::FxHashSet::default();
         self.picked_prims = picked.iter().map(|&i| members[i].prim).filter(|&p| ds.is_live(p) && seen.insert(p)).collect();
-        // A click on a row (or its name): (row, right click).
         let mut clicked: Option<(usize, bool)> = None;
         let top = ui.cursor().top();
-        // All members, in the panel's own scroll (only the rows on screen
-        // are drawn, so long routes stay fast).
         crate::theme::virtual_rows_to(ui, crate::theme::ROW, n, go, |ui, i| {
                 let m = members[i];
                 let is_picked = picked.binary_search(&i).is_ok();
                 let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), crate::theme::ROW));
-                // The row picks the member (its name too, below); its right
-                // click offers what can be done with the picked ones. Taken
-                // before the row's widgets, which keep their own clicks.
-                let row_resp = ui.interact(row, ui.scope_id().with(("member-row", i)), egui::Sense::click());
+                let row_resp = ui.interact(row, ui.scope_id().with(("member-row", i)), egui::Sense::click_and_drag());
+                if row_resp.drag_started() {
+                    let rows = if is_picked { picked.clone() } else { vec![i] };
+                    let carried = match rows.len() {
+                        1 => format!("{}  {}", icons::icon(icons::prim(ds, m.prim)), member_label(editor, ds, m.prim)),
+                        k => crate::i18n::trn("{n} member", "{n} members", k),
+                    };
+                    self.member_drag = Some((rp, rows, carried, ds.generation()));
+                }
+                let dragged = self.member_drag.as_ref().is_some_and(|(p, rows, ..)| *p == rp && rows.contains(&i));
                 if row_resp.secondary_clicked() {
                     clicked = Some((i, true));
                 }
                 let them: &[usize] = if is_picked { &picked } else { std::slice::from_ref(&i) };
-                // The menu is drawn every frame; what it did, the pick follows.
                 if let (Some(sent), Some(p)) = (member_menu(&row_resp, ds, r, i, them, out), &mut self.picked) {
                     p.expect(sent);
                 }
@@ -2248,8 +2017,6 @@ impl Props {
                 if is_picked {
                     ui.painter().rect_filled(row, crate::theme::ROW_RADIUS, accent.gamma_multiply(0.35));
                 }
-                // The member under the pointer lights up on the map (a mark
-                // in the continuity column, below, shows its own place).
                 let hovered = ui.rect_contains_pointer(row);
                 if hovered && ds.is_live(m.prim) {
                     ui.painter().rect_filled(row, crate::theme::ROW_RADIUS, ui.visuals().widgets.hovered.weak_bg_fill);
@@ -2288,7 +2055,6 @@ impl Props {
                             out.push(ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": ix })));
                         }
                         Some(crate::continuity::Fix::Split { way, at }) => {
-                            // Split it, and back to the relation.
                             out.push(crate::map::select(ds, &[Prim::Node(at), members[way].prim]));
                             out.push(ActionCall::new("tool.split_way", json!({})));
                             out.push(crate::map::select(ds, &[rp]));
@@ -2305,8 +2071,6 @@ impl Props {
                     }
                     let icon = icons::prim(ds, m.prim);
                     ui.label(RichText::new(icons::icon(icon)).weak());
-                    // Role: edited in place, saved on Enter or leaving the
-                    // field (Enter in the list opens it).
                     let role_id = egui::Id::unique(("member-role", rp, i));
                     let editing = matches!(&self.role_edit, Some((p, j, _)) if *p == rp && *j == i);
                     if !editing {
@@ -2324,20 +2088,9 @@ impl Props {
                             self.role_edit = None;
                         }
                     }
-                    let label = if ds.is_live(m.prim) {
-                        let name = ds.tag(m.prim, "name").map(str::to_string);
-                        let kind = editor.presets.match_prim(ds, m.prim).map(|x| editor.presets.get(x).name.clone()).unwrap_or_else(|| ds.osm_id(m.prim).to_string());
-                        name.map(|nm| format!("{nm} · {kind}")).unwrap_or(kind)
-                    } else {
-                        ds.osm_id(m.prim).to_string()
-                    };
+                    let label = member_label(editor, ds, m.prim);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Icons as in the bar above.
                         ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-                        // The row's own buttons, on the row under the
-                        // pointer and the picked one: the name gets the
-                        // room on the others. With several picked, the
-                        // bar above acts on them all and the rows have none.
                         if (hovered || is_picked) && picked.len() < 2 {
                             if crate::theme::row_icon_button_if(ui, true, "x").on_hover_text(tr("Remove member")).clicked() {
                                 if let Some(p) = &mut self.picked {
@@ -2357,8 +2110,6 @@ impl Props {
                                 }
                             }
                         }
-                        // The name gets exactly the room left of the buttons,
-                        // cut with "…" (whole on hover).
                         let w = ui.available_width().max(0.0);
                         let live = ds.is_live(m.prim);
                         let color = if live { ui.visuals().hyperlink_color } else { ui.visuals().weak_text_color() };
@@ -2366,13 +2117,7 @@ impl Props {
                             ui.set_max_width(w);
                             let text = egui::Label::new(RichText::new(&label).color(color)).truncate();
                             if live {
-                                // A click picks it and shows it on the map,
-                                // the relation still selected; a double
-                                // click selects it.
-                                // No hint of its own: cut with "…", the name shows whole
-                                // on hover.
                                 let resp = ui.add(text.selectable(false).sense(egui::Sense::click()));
-                                // The menu is drawn every frame; what it did, the pick follows.
                                 if let (Some(sent), Some(p)) = (member_menu(&resp, ds, r, i, them, out), &mut self.picked) {
                                     p.expect(sent);
                                 }
@@ -2390,9 +2135,11 @@ impl Props {
                         });
                     });
                 });
+                if dragged {
+                    ui.painter().rect_filled(row, crate::theme::ROW_RADIUS, ui.visuals().panel_fill.gamma_multiply(0.7));
+                }
         });
-        // The list holds the keyboard focus (for its keys) once a row is
-        // clicked; it must say so every frame to keep it.
+        self.member_drop(ui, ds, r, &rid, top, out);
         let area = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), top..=ui.cursor().top().max(top));
         ui.interact(area, list_id, egui::Sense::focusable_noninteractive());
         if let Some((i, right)) = clicked {
@@ -2401,25 +2148,19 @@ impl Props {
                 if !right {
                     p.click(i, mods.shift, mods.command);
                 } else if !p.rows.contains(&i) {
-                    // A right click on a row not picked picks it alone:
-                    // the menu acts on it.
                     p.click(i, false, false);
                 }
             }
-            // The map stays: a click on the row's place in the line on the
-            // left (the continuity column) frames it.
             ui.memory_mut(|m| m.request_focus(list_id));
         }
         self.links = Some((key, links));
     }
 
-    /// Relation `rel`'s members edited on the map (a test hook).
     pub fn edit_members_on_map(&mut self, rel: Prim) {
         self.members_mode = Some(rel);
         self.members_mode_new = true;
     }
 
-    /// Rows picked in relation `rel`'s members list (a test hook).
     pub fn pick_members(&mut self, rel: Prim, generation: u64, rows: &[usize]) {
         let mut p = crate::members_list::Picked::new(rel, generation);
         for (k, &i) in rows.iter().enumerate() {
@@ -2428,8 +2169,6 @@ impl Props {
         self.picked = Some(p);
     }
 
-    /// The keys of the members list while it holds the keyboard: the row
-    /// to bring into view, if one.
     fn member_keys(&mut self, ui: &mut egui::Ui, ds: &DataSet, r: mapache_core::RelIdx, rid: &str, list_id: egui::Id, out: &mut Vec<ActionCall>) -> Option<usize> {
         use crate::members_list::{sent_by_order, sent_by_removing};
         use egui::{Key, Modifiers};
@@ -2439,7 +2178,6 @@ impl Props {
         let rp = Prim::Relation(r);
         let p = self.picked.as_mut()?;
         let key = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
-        // The most specific first: extra Shift and Alt match a plain key.
         for (up, k) in [(true, Key::ArrowUp), (false, Key::ArrowDown)] {
             let idx = p.indices();
             if key(Modifiers::ALT | Modifiers::COMMAND, k) {
@@ -2483,7 +2221,6 @@ impl Props {
                 out.push(crate::map::select(ds, &prims));
             }
         } else if key(Modifiers::NONE, Key::Enter) {
-            // Its role, typed in.
             let at = p.cursor;
             ui.memory_mut(|m| m.request_focus(egui::Id::unique(("member-role", rp, at))));
         }
@@ -2498,8 +2235,6 @@ impl Props {
         None
     }
 
-    /// What can be done with the picked members: how many, move, reverse,
-    /// give them a role, remove them, and more under "…".
     fn members_bar(&mut self, ui: &mut egui::Ui, editor: &Editor, ds: &DataSet, r: mapache_core::RelIdx, rid: &str, out: &mut Vec<ActionCall>) {
         use crate::members_list::{sent_by_order, sent_by_removing};
         use mapache_tools::members as order_of;
@@ -2515,18 +2250,14 @@ impl Props {
         let down = order_of::shifted(n, &idx, false);
         let rev = order_of::reversed(ds, members, &idx);
         let prims: Vec<Prim> = idx.iter().map(|&i| members[i].prim).filter(|&x| ds.is_live(x)).collect();
-        // (the action, where it sends the rows)
         let mut act: Option<(ActionCall, Vec<Option<usize>>)> = None;
         let (mut role, mut zoom, mut select) = (false, false, false);
         let shift = |order: &Option<Vec<usize>>, by: i32| order.as_ref().map(|o| (ActionCall::new("relation.shift_members", json!({ "relation": rid, "indices": idx, "by": by })), sent_by_order(o)));
         ui.horizontal(|ui| {
             ui.label(crate::theme::hint(trn("{n} selected", "{n} selected", idx.len())));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Each icon lit under the pointer, apart from the next.
                 ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                 let b = crate::theme::row_icon_button_if;
-                // Right to left: remove at the end; before it the map,
-                // the role, the order.
                 if b(ui, true, "x").on_hover_text(trn("Remove {n} member", "Remove {n} members", idx.len())).clicked() {
                     act = Some((ActionCall::new("relation.remove_members", json!({ "relation": rid, "indices": idx })), sent_by_removing(n, &idx)));
                 }
@@ -2576,8 +2307,6 @@ impl Props {
             ui.memory_mut(|m| m.request_focus(field));
         }
         let Some(text) = &mut self.role_for else { return };
-        // The roles to offer: the preset's for this relation, then those
-        // the relation uses.
         let mut offer: Vec<String> = editor.presets.match_prim(ds, rp).map(|x| editor.presets.get(x).roles.iter().map(|r| r.role.clone()).collect()).unwrap_or_default();
         for m in members {
             let x = ds.str(m.role);
@@ -2627,18 +2356,10 @@ impl Props {
     }
 }
 
-/// Whether putting the members in `order` changes it.
 fn changes(order: &[usize]) -> bool {
     order.iter().enumerate().any(|(k, &i)| k != i)
 }
 
-/// A member row's right-click menu, for the members picked (`them`, this
-/// one when it isn't picked): select them on the map (leaving the
-/// relation); sort from this one down (those above stay as they are, the
-/// ways below go on from the last way above; for a route that crosses
-/// itself, after putting the right way in place by hand); with several,
-/// reverse their order and remove them. Where its action sends the rows,
-/// for the list's pick.
 fn member_menu(resp: &egui::Response, ds: &DataSet, r: mapache_core::RelIdx, i: usize, them: &[usize], out: &mut Vec<ActionCall>) -> Option<Vec<Option<usize>>> {
     let mut sent = None;
     resp.context_menu(|ui| {
@@ -2650,7 +2371,6 @@ fn member_menu(resp: &egui::Response, ds: &DataSet, r: mapache_core::RelIdx, i: 
             out.push(crate::map::select(ds, &prims));
             ui.close();
         }
-        // Worked out only while the menu is open.
         let changed = mapache_tools::SortMembers::sorted(ds, r, i) != *members;
         let b = ui.add_enabled(changed, egui::Button::new(icons::with("arrow-down-wide-narrow", tr("Sort from here"))));
         let b = b.on_hover_text(tr("This member and those below it, going on from the ways above (those above stay as they are)")).on_disabled_hover_text(tr("From here down, sorting leaves them as they are (it chains the ways that meet at their ends)"));
@@ -2675,15 +2395,10 @@ fn member_menu(resp: &egui::Response, ds: &DataSet, r: mapache_core::RelIdx, i: 
     sent
 }
 
-/// A module's text: whole if it has a translation, else phrase by phrase
-/// ("2 ways, 340 m · against a one-way street").
 fn tr_parts(s: &str) -> String {
     if !s.contains(" · ") {
         return tr_msg(s);
     }
-    // Piece by piece ("Levels: 3 · 9 m · Starts above its top": a
-    // template for the first piece would take in the rest), unless a
-    // piece isn't a text of its own and the whole is.
     let pieces: Vec<(String, bool)> = s.split(" · ").map(|p| (tr_msg(p), tr_msg(p) != p || !p.chars().any(char::is_alphabetic) || p.ends_with(" m"))).collect();
     if pieces.iter().all(|(_, ok)| *ok) {
         return pieces.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join(" · ");
@@ -2702,8 +2417,6 @@ fn status_look(ui: &egui::Ui, status: mapache_editor::module::Status, icon: &'st
     }
 }
 
-/// One status row of a module's panel: its icon, its text (a click
-/// selects what it's about) and its detail.
 fn panel_row(ui: &mut egui::Ui, row: &mapache_editor::module::Row, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>) {
     let (icon, color) = status_look(ui, row.status, row.icon);
     ui.horizontal(|ui| {
@@ -2716,7 +2429,6 @@ fn panel_row(ui: &mut egui::Ui, row: &mapache_editor::module::Row, ds: &mapache_
             let r = ui.add(egui::Label::new(text).truncate().selectable(false).sense(egui::Sense::click())).on_hover_text(tr("Select them"));
             if r.hovered() {
                 *hover = row.prims.clone();
-                // Underlined under the pointer, as a link.
                 let y = r.rect.bottom() - 1.0;
                 ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(1.0, ui.visuals().text_color()));
             }
@@ -2730,16 +2442,9 @@ fn panel_row(ui: &mut egui::Ui, row: &mapache_editor::module::Row, ds: &mapache_
     }
 }
 
-/// A module's panel: status rows (click: select what they're about),
-/// buttons, and lists whose items show on the map on hover and click
-/// (double-click selects them).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn inspector(ui: &mut egui::Ui, section: &str, ins: &mapache_editor::module::Inspector, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, mode_on: &mut Option<usize>, preview: &mut Option<ActionCall>, marks: &mut Vec<mapache_editor::module::Mark>, onto: bool) {
-    // The title like any other section's; once open, its panel and its
-    // lists framed as one block.
-    // Open or folded by its title (English): each module's panel its own,
-    // whichever others show beside it.
     let open = crate::theme::collapsible(ui, &format!("props.inspector.{}", ins.title), tr_msg(&ins.title), None, |ui| {
         crate::panel_order::grip(ui, section);
         if let Some(b) = &ins.corner {
@@ -2749,7 +2454,6 @@ fn inspector(ui: &mut egui::Ui, section: &str, ins: &mapache_editor::module::Ins
         }
     });
     if !open {
-        // Folded: its map mode can't be seen, so it isn't on.
         *mode_on = None;
         return;
     }
@@ -2769,7 +2473,6 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
         ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
         for (i, row) in ins.rows.iter().enumerate() {
             if row.indent {
-                // A little in, under the row it belongs to.
                 ui.spacing_mut().indent = crate::theme::space::L;
                 ui.indent(("row_indent", i), |ui| panel_row(ui, row, ds, out, hover));
             } else {
@@ -2779,8 +2482,6 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
     });
     if !ins.buttons.is_empty() || !ins.map_modes.is_empty() {
         ui.add_space(crate::theme::space::S);
-        // Map modes (one on at a time; again turns it off) first, then
-        // the buttons, in rows: a row starts at a button that asks for one.
         enum Item {
             Mode(usize),
             Button(usize),
@@ -2792,10 +2493,8 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
             }
             rows.last_mut().unwrap().push(Item::Button(k));
         }
-        // Test hook: the button running this action pointed at.
         let pointed = std::env::var("MAPACHE_BUTTON_HOVER").ok();
         let mut item = |ui: &mut egui::Ui, it: &Item, width: Option<f32>| {
-            // Across a row: as wide as its share, framed even when off.
             let fit = |b: egui::Button<'static>| match width {
                 Some(w) => b.min_size(egui::Vec2::new(w, 0.0)).frame_when_inactive(true),
                 None => b,
@@ -2813,7 +2512,6 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
                     let r = ui.add_enabled(b.enabled, fit(egui::Button::new(crate::icons::with(b.icon, &tr_msg(&b.label)))));
                     if r.hovered() || pointed.as_deref() == Some(b.action.as_str()) {
                         marks.extend(b.marks.iter().cloned());
-                        // What its tool would do, on the map.
                         if b.preview && b.enabled && b.action.starts_with("tool.") {
                             *preview = Some(ActionCall::new(&b.action, b.params.clone()));
                         }
@@ -2826,8 +2524,6 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
             }
         };
         if ins.buttons.iter().any(|b| b.new_row) {
-            // Rows given: each across the panel, its items sharing it
-            // (short labels: less padding, so they keep to one line).
             ui.spacing_mut().item_spacing.x = crate::theme::space::S;
             ui.spacing_mut().button_padding.x = crate::theme::space::S;
             for row in rows.iter().filter(|r| !r.is_empty()) {
@@ -2902,10 +2598,6 @@ fn inspector_body(ui: &mut egui::Ui, ins: &mapache_editor::module::Inspector, ds
     }
 }
 
-/// One list entry: badge, icon, text with its detail below, and icon
-/// buttons at the right.
-/// `opens`: a click selects the item (else it shows it on the map, and a
-/// double-click selects it).
 fn list_item(ui: &mut egui::Ui, item: &mapache_editor::module::Item, ds: &mapache_core::DataSet, out: &mut Vec<ActionCall>, hover: &mut Vec<Prim>, focus: &mut Option<Vec<Prim>>, opens: bool) {
     let (icon, color) = status_look(ui, item.status, item.icon);
     let h = crate::theme::ROW * 1.6;
@@ -2935,7 +2627,6 @@ fn list_item(ui: &mut egui::Ui, item: &mapache_editor::module::Item, ds: &mapach
     });
     text.label(RichText::new(crate::icons::icon(icon)).color(color).size(crate::theme::size::ROW_ICON));
     let tw = text.available_width().max(0.0);
-    // One line (centred like the buttons), or the text over its detail.
     let layout = if item.detail.is_empty() { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::top_down(egui::Align::Min) };
     text.allocate_ui_with_layout(egui::vec2(tw, h), layout, |ui| {
         ui.set_max_width(tw);
@@ -2967,8 +2658,6 @@ fn list_item(ui: &mut egui::Ui, item: &mapache_editor::module::Item, ds: &mapach
 
 use mapache_core::measure::{format_area as fmt_area, format_length as fmt_length};
 
-/// The selection's length, area and perimeter on the ground (one point:
-/// its coordinates), for the header card.
 fn measure_line(ds: &DataSet, sel: &[Prim]) -> Option<String> {
     if let [Prim::Node(n)] = sel {
         let c = ds.coord(*n);
@@ -2985,33 +2674,23 @@ fn measure_line(ds: &DataSet, sel: &[Prim]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// A piece of a gesture as drawn in the hints.
 #[derive(Clone)]
 enum Gesture {
     Key(&'static str),
-    /// A command's key as the keymap has it now (as shown: ⌘⇧U).
     Shortcut(String),
     Left,
     Right,
     Plus,
     Drag,
     Twice,
-    /// Two fingers moving on a trackpad.
     Fingers,
-    /// Something typed (in the search), shown as a word.
     Typed(&'static str),
 }
 
-/// A key as a keycap: its name in a rounded box with a shadow below.
-/// A field for where points face (a direction key, not a roundabout's
-/// clockwise), with points selected: it gets a compass and the map.
 fn facing_field(f: &mapache_presets::Field, editor: &Editor) -> bool {
     mapache_core::facing::KEYS.contains(&f.key.as_str()) && !f.options.iter().any(|o| o.contains("clockwise")) && editor.selection().iter().any(|p| p.node().is_some())
 }
 
-/// A compass to set a direction: an arrow where it faces now (`now`,
-/// degrees from north), a click or a drag sets it (whole degrees; with
-/// Shift, to the nearest 45°). The degrees once set, on letting go.
 fn compass(ui: &mut egui::Ui, id: &str, now: Option<f64>) -> Option<i64> {
     let side = crate::theme::ROW;
     let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
@@ -3027,7 +2706,6 @@ fn compass(ui: &mut egui::Ui, id: &str, now: Option<f64>) -> Option<i64> {
         let snap = ui.input(|i| i.modifiers.shift);
         Some(if snap { (d / 45.0).round() * 45.0 } else { d.round() } as i64 % 360)
     };
-    // While dragged: the arrow follows the pointer.
     let dragging = (r.dragged() || r.is_pointer_button_down_on()).then(|| pointed(ui)).flatten();
     if let Some(d) = dragging {
         ui.data_mut(|m| m.insert_temp(key, d));
@@ -3041,7 +2719,6 @@ fn compass(ui: &mut egui::Ui, id: &str, now: Option<f64>) -> Option<i64> {
     let radius = side / 2.0 - 2.0;
     let p = ui.painter();
     p.circle_stroke(c, radius, egui::Stroke::new(1.0, if r.hovered() { ink } else { rim }));
-    // North, a tick at the top.
     p.line_segment([c + egui::vec2(0.0, -radius), c + egui::vec2(0.0, -radius + 3.0)], egui::Stroke::new(1.5, weak));
     if let Some(d) = dragging.map(|d| d as f64).or(now) {
         let a = (d as f32).to_radians();
@@ -3065,9 +2742,6 @@ fn keycap(ui: &mut egui::Ui, text: &str) {
     p.galley(rect.center() - galley.size() / 2.0, galley, ink);
 }
 
-/// A mouse with its left (or right) button pressed: that button filled
-/// with the outline's ink (the highlight is black in both themes, unseen
-/// on a dark panel).
 fn mouse(ui: &mut egui::Ui, left: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 20.0), egui::Sense::hover());
     let body = egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 18.0));
@@ -3075,7 +2749,6 @@ fn mouse(ui: &mut egui::Ui, left: bool) -> egui::Response {
     let ink = ui.visuals().text_color().gamma_multiply(0.8);
     let stroke = egui::Stroke::new(1.3, ink);
     let r = egui::CornerRadius::same(6);
-    // The pressed button: the top left or right quarter, filled.
     let split = body.top() + body.height() * 0.42;
     let half = if left {
         egui::Rect::from_min_max(body.left_top(), egui::pos2(body.center().x, split))
@@ -3090,8 +2763,6 @@ fn mouse(ui: &mut egui::Ui, left: bool) -> egui::Response {
     resp
 }
 
-/// A trackpad with two fingers on it: a rounded pad, two dots side by
-/// side, in the mouse's ink.
 fn fingers(ui: &mut egui::Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 16.0), egui::Sense::hover());
     let pad = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 14.0));
@@ -3104,10 +2775,6 @@ fn fingers(ui: &mut egui::Ui) -> egui::Response {
     resp
 }
 
-/// The ways to start with nothing selected, drawn; a drag on empty map
-/// as the setting has it (`drag_pans`: it moves the map, Shift + drag
-/// selects), and two fingers on a trackpad (`pad_pans`: they move it,
-/// Cmd/Ctrl + two fingers zoom; else they zoom).
 fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool, pad_pans: bool) {
     use Gesture::*;
     let mac = cfg!(target_os = "macos");
@@ -3118,7 +2785,6 @@ fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool, pad_pans: bool) {
         [Key(shift), Plus, Left],
         [Key(shift), Plus, Left, Plus, Drag],
     );
-    // Search first, then what the left button does, then the right.
     let mut rows: Vec<(&[Gesture], &str)> = vec![(&search, "Command Palette"), (&place, "Search a location"), (&[Left], "Select"), (&add, "Add to the selection")];
     if drag_pans {
         rows.push((&[Left, Plus, Drag], "Move the map"));
@@ -3143,8 +2809,6 @@ fn gesture_hints(ui: &mut egui::Ui, drag_pans: bool, pad_pans: bool) {
     gesture_rows(ui, "gesture_hints", &rows);
 }
 
-/// How to add to the map: draw, a building, a note, copy and paste. The keys as
-/// the keymap has them now (a command without one is left out).
 fn adding_hints(ui: &mut egui::Ui) {
     use Gesture::*;
     let cmd = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
@@ -3158,9 +2822,6 @@ fn adding_hints(ui: &mut egui::Ui) {
     gesture_rows(ui, "adding_hints", &rows);
 }
 
-/// Rows of a drawn gesture and what it does, in two columns; the
-/// gestures' column as wide in every box of them (the widest gesture
-/// yet), so the boxes' texts line up.
 fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
     use Gesture::*;
     let weak = ui.visuals().weak_text_color();
@@ -3173,7 +2834,6 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
                 ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                 for g in parts.iter() {
                     match g {
-                        // Named keys ("Space") read in the interface's language.
                         Key(k) => keycap(ui, tr(k)),
                         Shortcut(k) => keycap(ui, k),
                         Left => {
@@ -3213,6 +2873,53 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
     }
 }
 
+fn preset_fields<'a>(presets: &'a mapache_presets::PresetIndex, r: PresetRef, tags: &BTreeMap<String, Option<String>>) -> (Vec<&'a mapache_presets::Field>, Vec<&'a mapache_presets::Field>) {
+    let tag = |k: &str| tags.get(k).map(|v| v.as_deref().unwrap_or("*"));
+    let mut main = presets.fields(r);
+    main.retain(|f| f.applies(tag));
+    let mut more = presets.more_fields(r);
+    more.retain(|f| f.applies(tag));
+    let (used, unused): (Vec<_>, Vec<_>) = more.into_iter().partition(|f| f.in_use(tags.keys().map(String::as_str)));
+    main.extend(used);
+    (main, unused)
+}
+
+fn value_line(ui: &mut egui::Ui, f: &mapache_presets::Field, value: &str) -> Option<String> {
+    let values = f.values(value);
+    let several = values.len() > 1;
+    let pasted: Vec<(&str, String)> = values.iter().filter_map(|v| Some((*v, f.id_in_url(v)?))).collect();
+    if pasted.is_empty() && f.url_format.is_none() && values.iter().all(|v| f.valid(v)) {
+        return None;
+    }
+    let mut kept = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = crate::theme::space::S;
+        if !pasted.is_empty() {
+            let label = match pasted.as_slice() {
+                [(_, id)] => trf("Keep only the id: {id}", &[("id", id)]),
+                _ => tr("Keep only the ids").to_string(),
+            };
+            if ui.small_button(label).on_hover_text(tr("The address names it; the tag takes the id alone")).clicked() {
+                kept = Some(pasted.iter().fold(value.to_string(), |acc, (v, id)| acc.replacen(v, id, 1)));
+            }
+        }
+        for (i, v) in values.iter().enumerate() {
+            if pasted.iter().any(|(p, _)| p == v) {
+                continue;
+            }
+            let n = (i + 1).to_string();
+            if !f.valid(v) {
+                let what = if several { trf("{n}: doesn't look like a valid one", &[("n", &n)]) } else { tr("Doesn't look like a valid one").to_string() };
+                ui.label(RichText::new(icons::with("triangle-alert", &what)).color(crate::theme::warning(ui)).size(crate::theme::size::SMALL)).on_hover_text(*v);
+            } else if let Some(url) = f.link(v) {
+                let text = if several { trf("Open {n} ↗", &[("n", &n)]) } else { tr("Open ↗").to_string() };
+                ui.hyperlink_to(RichText::new(text).size(crate::theme::size::SMALL), url).on_hover_text(*v);
+            }
+        }
+    });
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3236,14 +2943,12 @@ mod tests {
         let mut b = mapache_core::testkit::Builder::new();
         let n: Vec<NodeIdx> = (0..4).map(|i| b.node(0.0, i as f64 * 0.001, &[])).collect();
         let ways: Vec<Prim> = (0..3).map(|i| Prim::Way(b.way(&[n[i], n[i + 1]], &[]))).collect();
-        // The first way twice (out and back), with another role the second time.
         let route = b.rel(&[(ways[0], ""), (ways[1], ""), (ways[0], "backward")], &[("type", "route")]);
         let area = b.rel(&[(ways[2], "outer")], &[("type", "multipolygon")]);
         let ds = b.done();
         let rows = member_of_rows(&ds, &ways);
         let got: Vec<_> = rows.iter().map(|w| (w.rel, w.indices.clone(), w.count, w.role.map(|x| ds.str(x)), w.first)).collect();
         assert_eq!(got, [(route, vec![0, 1, 2], 2, None, true), (area, vec![0], 1, Some("outer"), true)]);
-        // One object: one row each time it is in it.
         let rows = member_of_rows(&ds, &ways[..1]);
         let got: Vec<_> = rows.iter().map(|w| (w.indices.clone(), w.role.map(|x| ds.str(x)), w.first)).collect();
         assert_eq!(got, [(vec![0], Some(""), true), (vec![2], Some("backward"), false)]);
@@ -3253,7 +2958,6 @@ mod tests {
     fn a_selection_is_told_apart_without_copying_it() {
         let sel: Vec<Prim> = (0..500).map(|i| Prim::Node(NodeIdx(i))).collect();
         assert_eq!(SelKey::of(7, &sel), SelKey::of(7, &sel.clone()));
-        // Other data, another object, another order, one more: another key.
         assert_ne!(SelKey::of(7, &sel), SelKey::of(8, &sel));
         let mut other = sel.clone();
         other[10] = Prim::Way(WayIdx(10));
@@ -3264,8 +2968,6 @@ mod tests {
         assert_ne!(SelKey::of(7, &sel), SelKey::of(7, &sel[..499]));
     }
 
-    /// The search of "add to relation": what matches, worked out again
-    /// only when the text or the data changes.
     #[test]
     fn relations_are_found_once_per_text_and_data() {
         use mapache_core::{Edit, LatLon, Member, Meta, Tags};
@@ -3295,10 +2997,6 @@ mod tests {
     }
 }
 
-/// A field of the panel left changed (Enter, Tab, a click elsewhere):
-/// Escape undoes the typing instead.
-/// A tag's text field, what is typed kept in `fields` by key until left:
-/// Some(text) when left changed (Escape puts the value back).
 fn tag_field(fields: &mut FxHashMap<String, String>, ui: &mut egui::Ui, key: &str, shown: &str, hint: impl Into<egui::WidgetText>, rows: usize) -> Option<String> {
     let buf = fields.entry(key.to_string()).or_insert_with(|| shown.to_string());
     let edit = if rows > 1 { egui::TextEdit::multiline(buf).desired_rows(rows) } else { egui::TextEdit::singleline(buf) };
@@ -3317,17 +3015,22 @@ fn left_changed(ui: &egui::Ui, r: &egui::Response, buf: &mut String, shown: &str
     buf.trim() != shown
 }
 
-/// How a tag of the selection was edited in this session.
 enum Edited {
     Added,
-    /// Changed: what it was.
     Changed(String),
 }
 
-/// The tags the selection's objects got or changed in this session, by
-/// key: all of a new object's, and against what an object had before the
-/// first step still in the history that retagged it. Only for a few
-/// objects (it reads the history).
+fn member_label(editor: &Editor, ds: &DataSet, p: Prim) -> String {
+    if !ds.is_live(p) {
+        return ds.osm_id(p).to_string();
+    }
+    let kind = editor.presets.match_prim(ds, p).map(|x| editor.presets.get(x).name.clone()).unwrap_or_else(|| ds.osm_id(p).to_string());
+    match ds.tag(p, "name") {
+        Some(name) => format!("{name} · {kind}"),
+        None => kind,
+    }
+}
+
 fn edited_tags(editor: &Editor, ds: &DataSet) -> FxHashMap<String, Edited> {
     let mut out: FxHashMap<String, Edited> = FxHashMap::default();
     let (Some(l), sel) = (editor.layer(), editor.selection()) else { return out };

@@ -1,15 +1,3 @@
-//! Uniform grid spatial index over fixed-point lat/lon.
-//!
-//! Simple and update-friendly: moving a node touches one or two cells.
-//! A way is registered in every cell its bounding box overlaps, except
-//! ways whose box covers very many cells (a long boundary, a way with a
-//! stray node far away, one across the antimeridian): those go to one
-//! list of their own instead of thousands of cells.
-//!
-//! Costs follow the data, not the area: removing from a cell is O(1)
-//! (cells that see removals keep a map of positions), and a query box
-//! bigger than the data visits only the cells that exist.
-
 use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
@@ -17,19 +5,12 @@ use rustc_hash::FxHashMap;
 use crate::dataset::{NodeIdx, WayIdx};
 use crate::geo::{BBox, LatLon};
 
-/// ~0.04° (≈4.4 km). Few cells keep per-cell overhead low on country-sized
-/// data; queries filter by exact bbox, so bigger cells cost little.
 const CELL: i32 = 400_000;
 
-/// Ways whose box covers more cells than this go to `big_ways`.
 const BIG_WAY_CELLS: u64 = 256;
 
-/// Lists up to this long are scanned to remove from; longer ones get a
-/// map of positions the first time something is removed.
 const SCAN: usize = 32;
 
-/// A set of indices as a vector (fast to iterate), with positions kept
-/// in a map once removals happen in a long one: removal is a swap_remove.
 #[derive(Clone)]
 struct Slots<T> {
     items: Vec<T>,
@@ -86,18 +67,13 @@ struct Cell {
     ways: Slots<WayIdx>,
 }
 
-/// Cells (min lat, min lon, max lat, max lon), inclusive.
 type CellRange = (i32, i32, i32, i32);
 
 #[derive(Clone, Default)]
 pub struct SpatialIndex {
     cells: FxHashMap<(i32, i32), Cell>,
-    /// Range of every cell ever made (until `clear`): queries are
-    /// clipped to it.
     extent: Option<CellRange>,
-    /// Ways too big for cells (see `BIG_WAY_CELLS`).
     big_ways: Slots<WayIdx>,
-    /// Indexed bbox per way (`None` if not indexed).
     way_bbox: Vec<Option<BBox>>,
 }
 
@@ -165,7 +141,6 @@ impl SpatialIndex {
         self.way_bbox.get(w.0 as usize).copied().flatten()
     }
 
-    /// Set (or clear with `None`) the bbox a way is indexed under.
     pub fn set_way(&mut self, w: WayIdx, bbox: Option<BBox>) {
         let i = w.0 as usize;
         if self.way_bbox.len() <= i {
@@ -199,8 +174,6 @@ impl SpatialIndex {
         self.way_bbox[i] = bbox;
     }
 
-    /// Call `f` with every existing cell overlapping `b`; returns how many
-    /// cells were looked up (the cost: never more than the cells there are).
     fn for_cells<'a>(&'a self, b: &BBox, mut f: impl FnMut(&'a Cell)) -> usize {
         let Some(e) = self.extent.filter(|_| !b.is_empty()) else { return 0 };
         let q = range_of(b);
@@ -209,8 +182,6 @@ impl SpatialIndex {
             return 0;
         }
         if range_cells(r) > self.cells.len() as u64 {
-            // A box bigger than the data (the world zoomed out): go
-            // through the cells there are instead.
             for (&(a, o), cell) in &self.cells {
                 if a >= r.0 && a <= r.2 && o >= r.1 && o <= r.3 {
                     f(cell);
@@ -227,20 +198,16 @@ impl SpatialIndex {
         }
     }
 
-    /// Nodes whose cell overlaps `b` (callers filter exact containment).
     pub fn nodes_near(&self, b: &BBox, out: &mut Vec<NodeIdx>) {
         self.for_cells(b, |cell| out.extend_from_slice(&cell.nodes.items));
     }
 
-    /// How many nodes sit in the cells overlapping `b`: never fewer than
-    /// inside it, and nothing copied.
     pub fn nodes_near_count(&self, b: &BBox) -> usize {
         let mut n = 0;
         self.for_cells(b, |cell| n += cell.nodes.items.len());
         n
     }
 
-    /// Ways whose bbox intersects `b`, deduplicated.
     pub fn ways_in(&self, b: &BBox, out: &mut Vec<WayIdx>) {
         let start = out.len();
         let hits = |w: &WayIdx| self.way_bbox(*w).is_some_and(|wb| wb.intersects(b));
@@ -265,7 +232,6 @@ mod tests {
 
     #[test]
     fn bulk_removal_from_one_cell_uses_positions() {
-        // 20 000 points in one city cell, all removed one by one.
         let mut ix = SpatialIndex::default();
         let p = |i: u32| ll(40.41 + (i % 100) as f64 * 1e-4, -3.70 + (i / 100) as f64 * 1e-4);
         let n = 20_000u32;
@@ -282,7 +248,6 @@ mod tests {
         ix.nodes_near(&BBox::from_degrees(40.0, -4.0, 41.0, -3.0), &mut left);
         left.sort_unstable();
         assert_eq!(left, (1..n).step_by(2).map(NodeIdx).collect::<Vec<_>>());
-        // The same for ways (buildings deleted in a city).
         for i in 0..n {
             ix.set_way(WayIdx(i), Some(BBox::point(p(i))));
         }
@@ -297,7 +262,6 @@ mod tests {
     #[test]
     fn queries_cost_what_the_data_has() {
         let mut ix = SpatialIndex::default();
-        // A city, and one stray node at (0, 0) (a placeholder's place).
         for i in 0..100 {
             ix.insert_node(NodeIdx(i), ll(40.41 + i as f64 * 0.01, -3.7));
         }
@@ -308,16 +272,11 @@ mod tests {
         let probes = ix.for_cells(&world, |c| out.extend_from_slice(&c.nodes.items));
         assert!(probes <= cells, "{probes} lookups for {cells} cells");
         assert_eq!(out.len(), 101);
-        // Between the stray node and the city: clipped, still cheap.
         let probes = ix.for_cells(&BBox::from_degrees(-1.0, -4.0, 41.5, 1.0), |_| {});
         assert!(probes <= cells, "{probes}");
-        // A small box costs its few cells.
         let probes = ix.for_cells(&BBox::from_degrees(40.40, -3.71, 40.42, -3.69), |_| {});
         assert!(probes <= 4, "{probes}");
-        // Outside the data: nothing.
         assert_eq!(ix.for_cells(&BBox::from_degrees(60.0, 60.0, 61.0, 61.0), |_| {}), 0);
-        // Counted without a list: all of them, those around a box (at
-        // least those inside it), none away from the data.
         assert_eq!(ix.nodes_near_count(&world), 101);
         let around = ix.nodes_near_count(&BBox::from_degrees(40.40, -3.71, 40.42, -3.69));
         assert!((2..=10).contains(&around), "{around}");
@@ -327,7 +286,6 @@ mod tests {
     #[test]
     fn huge_ways_are_kept_apart() {
         let mut ix = SpatialIndex::default();
-        // A way with a stray node at (0, 0) and one across the world.
         let stray = BBox { min: ll(0.0, -3.7), max: ll(40.5, 0.0) };
         let across = BBox { min: ll(-16.5, -179.9), max: ll(-16.0, 179.9) };
         ix.set_way(WayIdx(0), Some(stray));
@@ -342,7 +300,6 @@ mod tests {
         assert_eq!(found(&ix, BBox::from_degrees(40.41, -3.70, 40.411, -3.699)), [WayIdx(0), WayIdx(2)]);
         assert_eq!(found(&ix, BBox::from_degrees(-16.2, 100.0, -16.1, 100.1)), [WayIdx(1)]);
         assert!(found(&ix, BBox::from_degrees(60.0, 60.0, 61.0, 61.0)).is_empty());
-        // Moved back to normal size, and removed.
         ix.set_way(WayIdx(0), Some(BBox::from_degrees(40.40, -3.71, 40.42, -3.69)));
         ix.set_way(WayIdx(1), None);
         assert!(ix.big_ways.items.is_empty());
@@ -351,7 +308,6 @@ mod tests {
 
     #[test]
     fn matches_a_plain_scan_through_edits() {
-        // Random inserts, moves and removals against a list.
         let mut ix = SpatialIndex::default();
         let mut seed = 12345u64;
         let mut rnd = move |m: u64| {

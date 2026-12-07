@@ -1,10 +1,3 @@
-//! Languages for names in other languages (`name:fr`): the ones offered
-//! first, with their own names (so the list needs no translation), and
-//! what counts as a language code after a name key (`name:zh-Hans` yes,
-//! `name:etymology` or `name:left` no).
-
-/// Code and the language's own name; the most used in OSM names first,
-/// then the rest by code.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("es", "Español"),
@@ -99,23 +92,17 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("zu", "isiZulu"),
 ];
 
-/// The language's own name, if it is in the list (`zh-Hans` as `zh`).
 pub fn language_name(code: &str) -> Option<&'static str> {
     let base = code.split('-').next().unwrap_or(code);
     LANGUAGES.iter().find(|(c, _)| *c == code || *c == base).map(|(_, n)| *n)
 }
 
-/// Whether what follows a name key is a language code: two or three
-/// lower-case letters, then optional subtags (`zh-Hans`, `sr-Latn`,
-/// `de-CH`, `ja-Latn`).
 pub fn is_language_code(s: &str) -> bool {
     let mut parts = s.split('-');
     let first = parts.next().unwrap_or("");
     (2..=3).contains(&first.len()) && first.chars().all(|c| c.is_ascii_lowercase()) && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// The languages a name key has on an object: (language, key) for each
-/// `{key}:{language}` among `present`.
 pub fn translations<'a>(key: &str, present: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
     let prefix = format!("{key}:");
     let mut out: Vec<(String, String)> = present.filter_map(|k| k.strip_prefix(prefix.as_str()).filter(|l| is_language_code(l)).map(|l| (l.to_string(), k.to_string()))).collect();

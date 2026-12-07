@@ -1,5 +1,3 @@
-//! Topology tools: split, combine and merge.
-
 use mapache_core::{Command, DataSet, Edit, Member, NodeIdx, Prim, RelIdx, WayIdx};
 use rustc_hash::FxHashSet;
 use serde_json::Value;
@@ -7,12 +5,10 @@ use serde_json::Value;
 use crate::util::{nodes, remove_nodes_from_way, ways};
 use crate::{Category, Output, Tool, ToolInfo};
 
-/// Union of tags; error listing the keys whose values disagree.
 pub(crate) fn merge_tags(ds: &DataSet, prims: &[Prim]) -> Result<Vec<(String, String)>, String> {
     merge_tag_lists(prims.iter().map(|&p| ds.tag_vec(p)))
 }
 
-/// Union of tag lists; error listing the keys whose values disagree.
 fn merge_tag_lists(lists: impl IntoIterator<Item = Vec<(String, String)>>) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut conflicts = Vec::new();
@@ -34,7 +30,6 @@ fn merge_tag_lists(lists: impl IntoIterator<Item = Vec<(String, String)>>) -> Re
     }
 }
 
-/// Oldest primitive (smallest positive id), else the first.
 fn oldest(ds: &DataSet, prims: &[Prim]) -> Prim {
     prims
         .iter()
@@ -44,12 +39,6 @@ fn oldest(ds: &DataSet, prims: &[Prim]) -> Prim {
         .unwrap_or(prims[0])
 }
 
-/// The member lists of every relation holding a removed object, all
-/// replacements in one edit per relation: each removed object becomes its
-/// replacement (`Some`), dropped when that is already a member or was
-/// already put in, or just dropped (`None`). One edit per relation
-/// matters: edits in a command are built against the data before it, so
-/// two lists for the same relation would undo each other.
 fn replace_members(ds: &DataSet, removed: &[(Prim, Option<Prim>)]) -> Vec<Edit> {
     let mut rels: Vec<RelIdx> = removed.iter().flat_map(|(p, _)| ds.relations_of(*p).iter().copied()).collect();
     rels.sort_unstable();
@@ -74,12 +63,8 @@ fn replace_members(ds: &DataSet, removed: &[(Prim, Option<Prim>)]) -> Vec<Edit> 
         .collect()
 }
 
-// ----------------------------------------------------------------- Split
-
 pub struct Split;
 
-/// Indices where `way` would be cut by `at`, with the node list to cut
-/// (closed ways are rotated to start at the first cut).
 fn split_plan(ds: &DataSet, w: WayIdx, at: &FxHashSet<NodeIdx>) -> Option<(Vec<NodeIdx>, Vec<usize>)> {
     let way = ds.way(w);
     if way.is_closed() {
@@ -133,8 +118,6 @@ impl Tool for Split {
 
         let mut cmd = Command::new("Split way");
         let mut result = Vec::new();
-        // Open ways: pieces into relations (restrictions keep the piece at
-        // their via), every relation written once.
         let mut splitter = crate::split::Splitter::new();
         for w in targets {
             let Some((seq, cuts)) = split_plan(ds, w, &at) else { continue };
@@ -156,8 +139,6 @@ impl Tool for Split {
                 new_ways.push(nw);
                 result.push(Prim::Way(nw));
             }
-            // The pieces join every relation the original was in, in its
-            // place (restrictions keep the piece at their via).
             let placed: Vec<(WayIdx, Vec<NodeIdx>)> = std::iter::once(w).chain(new_ways.iter().copied()).zip(pieces.iter().cloned()).collect();
             for &r in ds.relations_of(Prim::Way(w)).to_vec().iter() {
                 splitter.place(ds, r, w, &placed);
@@ -169,12 +150,8 @@ impl Tool for Split {
     }
 }
 
-// --------------------------------------------------------------- Combine
-
 pub struct Combine;
 
-/// Chain ways end to end, reversing as needed: the node list, and the ways
-/// that run against it. The list goes the way most of them go (as JOSM).
 fn chain(ds: &DataSet, ws: &[WayIdx]) -> Result<(Vec<NodeIdx>, Vec<WayIdx>), String> {
     let mut seq = ds.way(ws[0]).nodes.clone();
     let mut rest: Vec<WayIdx> = ws[1..].to_vec();
@@ -213,9 +190,6 @@ fn chain(ds: &DataSet, ws: &[WayIdx]) -> Result<(Vec<NodeIdx>, Vec<WayIdx>), Str
     Ok((seq, reversed))
 }
 
-/// A way's tags as they read once it is reversed: direction words swapped
-/// (as the Reverse tool) and `oneway` turned around, so that ways going
-/// opposite ways show as a conflict instead of combining silently.
 fn reversed_tags(ds: &DataSet, w: WayIdx) -> Vec<(String, String)> {
     use crate::geometry::{reverse_key, reverse_value};
     ds.tag_pairs(Prim::Way(w))
@@ -255,7 +229,6 @@ impl Tool for Combine {
         self.check(ds, sel)?;
         let (seq, reversed) = chain(ds, &ws)?;
         let prims: Vec<Prim> = ws.iter().map(|&w| Prim::Way(w)).collect();
-        // Ways turned around to fit the chain bring their tags turned too.
         let tags = merge_tag_lists(ws.iter().map(|&w| {
             if reversed.contains(&w) { reversed_tags(ds, w) } else { ds.tag_vec(Prim::Way(w)) }
         }))?;
@@ -266,7 +239,6 @@ impl Tool for Combine {
         cmd.push(Edit::Tags { prim: keep, tags });
         let removed: Vec<(Prim, Option<Prim>)> = prims.iter().filter(|&&p| p != keep).map(|&p| (p, Some(keep))).collect();
         cmd.edits.extend(replace_members(ds, &removed));
-        // Delete the others before giving their nodes to the kept way.
         for &p in &prims {
             if p != keep {
                 cmd.push(ds.delete_edit(p));
@@ -276,8 +248,6 @@ impl Tool for Combine {
         Ok(Output { command: cmd, select: Some(vec![keep]) })
     }
 }
-
-// ----------------------------------------------------------------- Merge
 
 pub struct Merge;
 
@@ -328,8 +298,6 @@ impl Tool for Merge {
                 None => delete.push(Prim::Way(w)),
             }
         }
-        // Ways left with one node go from their relations; the merged
-        // nodes become the kept one.
         let mut removed: Vec<(Prim, Option<Prim>)> = delete.iter().map(|&p| (p, None)).collect();
         for &n in &others {
             removed.push((Prim::Node(n), Some(keep)));
@@ -377,7 +345,6 @@ mod tests {
         let out = Split.run(&mut ds, &[n(ns[1])], &Value::Null).unwrap();
         ds.apply_all(out.command.edits);
         let Prim::Way(a2) = out.select.unwrap()[1] else { panic!() };
-        // The restriction keeps the piece at its via; the route gets both.
         let from: Vec<Prim> = ds.relation(turn).members.iter().map(|m| m.prim).collect();
         assert_eq!(from, vec![w(a2), n(ns[3]), w(c)]);
         assert_eq!(ds.relation(bus).members.len(), 3);
@@ -385,7 +352,6 @@ mod tests {
 
     #[test]
     fn split_follows_the_route_s_direction() {
-        // A route from c (east) to a (west): it runs `a` backwards.
         let mut b = B::new();
         let ns: Vec<NodeIdx> = (0..5).map(|i| b.point(0.0, i as f64 * 0.001)).collect();
         let a = b.way(&ns[..4], &[("highway", "residential")]);
@@ -398,10 +364,8 @@ mod tests {
         ds.apply_all(out.command.edits);
         let Prim::Way(a2) = out.select.unwrap()[1] else { panic!() };
         let members = |r| ds.relation(r).members.iter().map(|m| m.prim).collect::<Vec<_>>();
-        // In travel order: the piece at c first.
         assert_eq!(members(back), vec![w(c), w(a2), w(a)]);
         assert_eq!(members(fwd), vec![w(a), w(a2), w(c)]);
-        // Connectivity keeps the piece at its via, as a restriction.
         assert_eq!(members(lanes), vec![w(a2), n(ns[3]), w(c)]);
     }
 
@@ -428,10 +392,8 @@ mod tests {
     fn combine_turns_the_tags_of_reversed_ways() {
         let mut b = B::new();
         let ns: Vec<NodeIdx> = (0..5).map(|i| b.point(0.0, i as f64 * 0.001)).collect();
-        // Two one-way streets meeting head on: they can't become one.
         let a = b.way(&ns[..3], &[("highway", "residential"), ("oneway", "yes")]);
         let c = b.way(&[ns[4], ns[3], ns[2]], &[("highway", "residential"), ("oneway", "yes")]);
-        // Drawn against the street, but saying so: fine.
         let d = b.way(&[ns[4], ns[3], ns[2]], &[("highway", "residential"), ("oneway", "-1"), ("sidewalk", "left"), ("cycleway:right", "lane")]);
         let mut ds = b.done();
         let err = Combine.run(&mut ds, &[w(a), w(c)], &Value::Null).err().unwrap();
@@ -459,7 +421,6 @@ mod tests {
         ds.apply_all(out.command.edits);
         let members = |ds: &DataSet, r| ds.relation(r).members.iter().map(|m| (m.prim, ds.str(m.role).to_string())).collect::<Vec<_>>();
         assert_eq!(members(&ds, route), vec![(w(w1), String::new())]);
-        // Without the kept way: it comes in once, in the first one's place.
         assert_eq!(members(&ds, other), vec![(w(w1), "a".to_string())]);
     }
 
@@ -467,8 +428,6 @@ mod tests {
     fn merge_three_nodes_of_one_relation() {
         let mut b = B::new();
         let (a, c, d, e) = (b.point(0.0, 0.0), b.point(0.0, 0.001), b.point(0.0, 0.002), b.point(0.0, 0.003));
-        // A way of two of them: left with one node, it goes, and from its
-        // relation too.
         let short = b.way(&[c, d], &[]);
         let r = b.rel(&[(n(c), "stop"), (n(d), "stop"), (n(e), "stop"), (w(short), "")], &[("type", "route")]);
         let mut ds = b.done();

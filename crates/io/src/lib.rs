@@ -1,15 +1,21 @@
-//! File formats: OSM XML (read/write, JOSM-compatible) and PBF (read).
-//!
-//! Also everything that talks to servers and reads other files: the OSM
-//! API (`api`), OAuth 2 sign-in (`osm_auth`), upload and its conflicts
-//! (`upload`, `conflicts`, `osmchange`, `changesets`), Overpass
-//! (`overpass`), corridors and polygons as boxes to download (`cover`),
-//! notes, object history, Nominatim, taginfo, the wiki and Wikidata,
-//! imagery offsets (`offsets`), reference layers (`vector`: GeoJSON, KML,
-//! Shapefile with `proj`, GPX), saved sessions (`session`) and map style
-//! catalogs (`styles`).
-
 pub mod atomic;
+
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if let Some(d) = std::env::var_os("MAPACHE_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Mapache"))
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Mapache"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|c| c.join("mapache"))
+    }
+}
 pub mod api;
 pub mod changesets;
 pub mod cover;
@@ -46,19 +52,15 @@ pub use osm_xml::{write_file, ReadStats};
 
 pub use progress::{Phase, Progress};
 
-/// Read any supported file, by extension: `.osm.pbf`/`.pbf`, `.osm`,
-/// `.osm.bz2`, and `.osc` (osmChange, as pending edits).
 pub fn read_file(path: &Path) -> Result<(DataSet, ReadStats), String> {
     read_file_with(path, &Progress::new(0))
 }
 
-/// Like `read_file`, reporting progress and honoring cancellation.
 pub fn read_file_with(path: &Path, progress: &std::sync::Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     let name = path.to_string_lossy().to_ascii_lowercase();
     let r = if name.ends_with(".pbf") {
         pbf::read_file_with(path, progress)
     } else if name.ends_with(".osc") {
-        // osmChange: opened as pending edits, ready to review and upload.
         std::fs::read_to_string(path)
             .map_err(|e| format!("{}: {e}", path.display()))
             .and_then(|s| osmchange::read_as_edits(&s))
@@ -73,26 +75,18 @@ pub fn read_file_with(path: &Path, progress: &std::sync::Arc<Progress>) -> Resul
     r
 }
 
-/// Whether `path` is plain OSM XML (`.osm`, any case): the only kind
-/// saving writes over (a `.pbf` or `.bz2` source is never overwritten
-/// with XML).
 pub fn is_osm_xml(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osm"))
 }
 
-/// A data file's name without its OSM extensions, any case
-/// (`x.osm.pbf` → `x`): to offer `x.osm` or `x.osc` when saving.
 pub fn base_name(name: &str) -> &str {
     let mut n = name;
     for ext in [".pbf", ".bz2", ".osm"] {
-        // (A name that is the extension alone stays.)
         n = url::strip_suffix_ci(n, ext).filter(|s| !s.is_empty()).unwrap_or(n);
     }
     n
 }
 
-/// All of `r` as UTF-8 text, refusing more than `limit` bytes: an entry
-/// of a zip can unpack to far more than the zip itself.
 pub(crate) fn read_capped(r: impl std::io::Read, limit: u64, what: &str) -> Result<String, String> {
     use std::io::Read;
     let mut v = Vec::new();

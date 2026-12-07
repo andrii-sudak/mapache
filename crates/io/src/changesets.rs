@@ -1,8 +1,3 @@
-//! Changesets of the signed-in mapper (JOSM's Changeset manager): list
-//! them, read one with its discussion, close an open one, comment on it
-//! (that needs the write_changeset_comments permission).
-
-
 use mapache_core::{BBox, LatLon};
 use serde_json::Value;
 
@@ -14,15 +9,12 @@ pub struct Changeset {
     pub id: u64,
     pub open: bool,
     pub user: String,
-    /// The user's id (0: not known).
     pub uid: u64,
-    /// "2026-11-20 14:05" (UTC).
     pub created_at: String,
     pub closed_at: Option<String>,
     pub changes: u64,
     pub comments: u64,
     pub tags: Vec<(String, String)>,
-    /// Where its edits are; none for an empty one.
     pub bbox: Option<BBox>,
 }
 
@@ -31,16 +23,12 @@ impl Changeset {
         self.tags.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.as_str())
     }
 
-    /// As the editor's changeset actions answer: `{id, open, user, uid,
-    /// created_at, closed_at, changes, comments, tags, bbox}` (`bbox`
-    /// `[min_lat, min_lon, max_lat, max_lon]` or null).
     pub fn to_json(&self) -> Value {
         let tags: serde_json::Map<String, Value> = self.tags.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect();
         let bbox = self.bbox.map(|b| serde_json::json!(b.swne()));
         serde_json::json!({ "id": self.id, "open": self.open, "user": self.user, "uid": self.uid, "created_at": self.created_at, "closed_at": self.closed_at, "changes": self.changes, "comments": self.comments, "tags": tags, "bbox": bbox })
     }
 
-    /// Back from [`Changeset::to_json`].
     pub fn from_json(v: &Value) -> Option<Changeset> {
         let mut tags = mapache_core::json::string_pairs(Some(&v["tags"]).filter(|t| t.is_object())?);
         tags.sort();
@@ -77,7 +65,6 @@ pub struct Comment {
     pub text: String,
 }
 
-/// "2026-11-20T14:05:31Z" → "2026-11-20 14:05" (anything else as it is).
 fn when(v: &Value) -> Option<String> {
     v.as_str().map(|s| mapache_core::timestamp::parse(s).map_or_else(|| s.to_string(), mapache_core::timestamp::minutes))
 }
@@ -123,7 +110,6 @@ pub fn parse_one(json: &str) -> Result<(Changeset, Vec<Comment>), String> {
     Ok((cs, comments))
 }
 
-/// The body of an answer of 200, else a refusal in `known`'s words.
 fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, known: &[(u16, &str)]) -> Result<String, String> {
     crate::http::ok_body(r, 10 << 20, "changesets", known)
 }
@@ -131,28 +117,22 @@ fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, known: &[(u1
 const SIGN_IN: (u16, &str) = (401, "the server refused, so sign in again");
 const NO_CHANGESET: (u16, &str) = (404, "no such changeset on this server");
 
-/// A mapper's latest changesets (open ones too), newest first. Blocks.
-/// By the user's id when known (`uid` not 0: a renamed account still
-/// finds its own), else by display name.
 pub fn mine(server: &Server, uid: u64, user: &str, limit: usize) -> Result<Vec<Changeset>, String> {
     let who = if uid != 0 { format!("user={uid}") } else { format!("display_name={}", encode(user)) };
     let url = format!("{}/changesets.json?{who}&limit={}", server.api(), limit.clamp(1, 100));
     parse_list(&answer(crate::http::status_agent().get(&url).call(), &[(404, "no such user on this server")])?)
 }
 
-/// One changeset with its discussion. Blocks.
 pub fn discussion(server: &Server, id: u64) -> Result<(Changeset, Vec<Comment>), String> {
     let url = format!("{}/changeset/{id}.json?include_discussion=true", server.api());
     parse_one(&answer(crate::http::status_agent().get(&url).call(), &[NO_CHANGESET])?)
 }
 
-/// Close an open changeset of the token's owner. Blocks.
 pub fn close(server: &Server, token: &str, id: u64) -> Result<(), String> {
     let r = crate::http::status_agent().put(&format!("{}/changeset/{id}/close", server.api())).header("Authorization", &format!("Bearer {token}")).send_empty();
     answer(r, &[SIGN_IN, (403, "the server refused, so sign in again"), NO_CHANGESET, (409, "only an open changeset of yours can be closed")]).map(|_| ())
 }
 
-/// Add a comment to a changeset's discussion. Blocks.
 pub fn comment(server: &Server, token: &str, id: u64, text: &str) -> Result<(), String> {
     let r = crate::http::status_agent()
         .post(&format!("{}/changeset/{id}/comment", server.api()))
@@ -163,7 +143,6 @@ pub fn comment(server: &Server, token: &str, id: u64, text: &str) -> Result<(), 
     answer(r, &[(401, permission), (403, permission), NO_CHANGESET]).map(|_| ())
 }
 
-/// Where a changeset's edits are, to frame them.
 pub fn center(c: &Changeset) -> Option<LatLon> {
     c.bbox.map(|b| b.center())
 }
@@ -198,8 +177,6 @@ mod tests {
         assert_eq!(comments, [Comment { date: "2026-11-19 12:00".into(), user: "bo".into(), text: "Is this right?".into() }]);
     }
 
-    /// The development server answers for a mapper's changesets without
-    /// signing in.
     #[test]
     #[ignore]
     fn live_changesets_of_a_mapper() {

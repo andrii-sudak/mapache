@@ -1,7 +1,3 @@
-//! Point the selected points at a place: their direction (or another
-//! direction key) set to the bearing toward it, as a click on the map
-//! sets it.
-
 use mapache_core::{Command, DataSet, Edit, Prim};
 use serde_json::Value;
 
@@ -17,7 +13,6 @@ impl Tool for AimDirection {
             icon: "crosshair",
             name: "Point it at",
             description: "Set where the selected points face toward a place (params: at: [lat, lon]; key: direction (default) or another direction key such as camera:direction; shift: true rounds to the nearest 45°), in whole degrees from north",
-            // Run from the direction field's button, with a click's place.
             category: Category::Panel,
             shortcut: None,
             params: vec![],
@@ -71,11 +66,9 @@ mod tests {
         let sign = b.point(0.0, 0.0);
         let camera = b.point(0.0, 0.001);
         let mut ds = b.done();
-        // East of the sign: 90°.
         let out = AimDirection.run(&mut ds, &[n(sign)], &serde_json::json!({ "at": [0.0, 0.001] })).unwrap();
         ds.apply_all(out.command.edits);
         assert_eq!(ds.tag(Prim::Node(sign), "direction"), Some("90"));
-        // A bit east of south from the camera, snapped: 180.
         let out = AimDirection.run(&mut ds, &[n(camera)], &serde_json::json!({ "at": [-0.001, 0.00105], "key": "camera:direction", "shift": true })).unwrap();
         ds.apply_all(out.command.edits);
         assert_eq!(ds.tag(Prim::Node(camera), "camera:direction"), Some("180"));

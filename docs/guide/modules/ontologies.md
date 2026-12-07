@@ -6,21 +6,25 @@ English · [Español](../es/modules/ontologies.md)
 > **Early development.** This module works, but much is still missing and
 > it may change. Check what it does before you upload.
 
-An **ontology pack** describes kinds of things (classes, such as Sidewalk ⊂
+A pack can describe kinds of things (classes, such as Sidewalk ⊂
 Footway) and what each should carry; Mapache checks objects against the
-packs you turn on. Turn it on in Settings → Modules → Ontologies, where its
-packs are managed too (each starts off).
+packs you turn on, in Settings > Packs (see
+[Packs](../checking-and-uploading.md#packs)). This module, turned on in
+Settings > Modules, adds what goes beyond checking: it converts
+ontologies written in OWL + SHACL or JSON Schema into packs, shows an
+object's classes, exports packs, rates accessibility, and makes packs
+from the OSM wiki or the presets.
 
-- **Get packs** from the catalog (Mapping basics, OpenSidewalkMap's pathway
+- **Get ontologies** from the catalog in Settings > Packs (OpenSidewalkMap's pathway
   ontology, the
   [OpenSidewalks Schema](https://github.com/OpenSidewalks/OpenSidewalks-Schema)…),
-  from an address or a file, or make one from the OSM wiki or the presets.
+  from an address or a file, or make a pack from the OSM wiki or the presets.
   A pack whose licence isn't open is installed only once you accept it.
 - **Build on a pack** for a project of your own: a pack can extend
   another (add classes, ask more or less of a class) without copying it,
   and keeps getting its updates. Settings shows what each pack extends;
   with both on, the base is checked inside the extension. How to write
-  one: [`ontologies/README.md`](../../../ontologies/README.md). A pack
+  one: [`packs/README.md`](../../../packs/README.md). A pack
   added from a file is installed again each time you save that file, so
   you see each change while you write it.
 - **Check an object**: the **Ontologies** panel shows its classes per pack
@@ -43,4 +47,4 @@ packs are managed too (each starts off).
 
 A pack is a target schema: "doesn't fit" isn't "wrong", and no rating is
 no proof that a way is fine. To write a pack, see
-[`ontologies/README.md`](../../../ontologies/README.md).
+[`packs/README.md`](../../../packs/README.md).

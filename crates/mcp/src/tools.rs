@@ -1,8 +1,3 @@
-//! The tools: a dozen for common tasks, with typed inputs, each mapped
-//! onto editor actions, and three that reach every action (`list_actions`,
-//! `describe_action`, `run_action`). `tests::task_tools_map_onto_actions`
-//! keeps the mapping in step with the actions.
-
 use serde_json::{json, Value};
 
 use crate::Backend;
@@ -11,7 +6,6 @@ struct Tool {
     name: &'static str,
     title: &'static str,
     description: &'static str,
-    /// Only reads (MCP's readOnlyHint).
     read_only: bool,
     input: fn() -> Value,
 }
@@ -245,13 +239,10 @@ pub fn list() -> Vec<Value> {
         .collect()
 }
 
-/// The tools' names.
 pub fn names() -> Vec<&'static str> {
     TOOLS.iter().map(|t| t.name).collect()
 }
 
-/// The actions a task tool runs (for the test that keeps them in step
-/// with the editor's: `cli/tests/mcp.rs`).
 pub fn actions_of(name: &str) -> &'static [&'static str] {
     match name {
         "get_view" => &["app.view"],
@@ -286,7 +277,6 @@ fn need<'a>(args: &'a Value, key: &str) -> Result<&'a Value, String> {
     get(args, key).ok_or_else(|| format!("missing \"{key}\""))
 }
 
-/// Copy the listed keys that are present.
 fn pick(args: &Value, keys: &[&str]) -> Value {
     let mut o = serde_json::Map::new();
     for k in keys {
@@ -297,7 +287,6 @@ fn pick(args: &Value, keys: &[&str]) -> Value {
     Value::Object(o)
 }
 
-/// Run a task tool.
 fn run(name: &str, a: &Value, b: &mut dyn Backend) -> Result<Value, String> {
     match name {
         "get_view" => b.run("app.view", json!({})),
@@ -337,7 +326,6 @@ fn run(name: &str, a: &Value, b: &mut dyn Backend) -> Result<Value, String> {
                     let bbox = first["bbox"].clone();
                     match first.get("area").filter(|v| !v.is_null()) {
                         Some(area) => {
-                            // The layer named after the place ("Doctores", not its whole address).
                             let name = first["name"].as_str().and_then(|n| n.split(',').next()).unwrap_or(place).trim().to_string();
                             (bbox, "inside its boundary", b.run("osm.download_polygon", json!({ "polygon": area, "new_layer": new_layer, "name": name }))?)
                         }
@@ -346,7 +334,6 @@ fn run(name: &str, a: &Value, b: &mut dyn Backend) -> Result<Value, String> {
                 }
                 _ => return Err("give bbox, or place".into()),
             };
-            // The map there, when there is one (a session of its own has none).
             let _ = b.run("view.go_to", json!({ "bbox": bbox }));
             Ok(json!({ "downloaded": how, "bbox": bbox, "result": done }))
         }
@@ -401,7 +388,6 @@ fn run(name: &str, a: &Value, b: &mut dyn Backend) -> Result<Value, String> {
             let id = need(a, "action")?.as_str().ok_or("\"action\" is an action's id")?;
             let all = b.run("app.actions", json!({}))?;
             let mut spec = all.as_array().into_iter().flatten().find(|s| s["id"] == id).cloned().ok_or_else(|| format!("no action \"{id}\" (list_actions lists them)"))?;
-            // Its params as one JSON Schema, as run_action's `params`.
             let mut props = serde_json::Map::new();
             let mut required = Vec::new();
             for p in spec["params"].as_array().into_iter().flatten().filter(|p| p["name"] != "…") {
@@ -426,8 +412,6 @@ fn run(name: &str, a: &Value, b: &mut dyn Backend) -> Result<Value, String> {
     }
 }
 
-/// A tool's result for MCP: the action's answer as text and structured
-/// content, or its error for the agent to read (`isError`).
 pub fn call(name: &str, args: Value, b: &mut dyn Backend) -> Value {
     match run(name, &args, b) {
         Ok(v) => {

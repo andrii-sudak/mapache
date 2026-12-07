@@ -1,155 +1,23 @@
-//! A pack made ready for checking: inheritance flattened (each class
-//! with its parents' conditions and constraints), classes indexed by a
-//! key every object of them has, rules by class.
-
 use std::collections::BTreeMap;
 
 use mapache_core::{DataSet, Prim};
 use rustc_hash::FxHashMap;
 
 use crate::pack::{Constraint, Element, Geometry, Need, Pack, PropertyRef, Severity, Text};
+use crate::template::{Filled, Texts};
 use crate::value::ValueRule;
 
-/// One condition of a class's `match` (or an assessment rule's `when`).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Condition {
-    /// `k=v` or `k=v1|v2`.
-    Is(String, Vec<String>),
-    /// `k`: present, any value.
-    Has(String),
-    /// `-k`: absent.
-    Lacks(String),
-    /// `k>n`, `k>=n`, `k<n`, `k<=n`, the number with a unit (`8%`,
-    /// `0.03 m`) that the value is read in; `|k|>n` compares its absolute
-    /// value (a slope either way). A value that isn't a number fails.
-    Compare { key: String, abs: bool, op: Op, value: f64, unit: Option<crate::value::Unit> },
-}
+pub use mapache_core::query::{Op, Term as Condition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    Gt,
-    Ge,
-    Lt,
-    Le,
-}
-
-impl Condition {
-    pub fn parse(s: &str) -> Result<Condition, String> {
-        let s = s.trim();
-        if let Some(i) = s.find(['>', '<']) {
-            let (k, rest) = s.split_at(i);
-            let (op, n) = match rest {
-                r if r.starts_with(">=") => (Op::Ge, &r[2..]),
-                r if r.starts_with("<=") => (Op::Le, &r[2..]),
-                r if r.starts_with('>') => (Op::Gt, &r[1..]),
-                r => (Op::Lt, &r[1..]),
-            };
-            let k = k.trim();
-            let (key, abs) = match k.strip_prefix('|').and_then(|x| x.strip_suffix('|')) {
-                Some(inner) => (inner.trim(), true),
-                None => (k, false),
-            };
-            if key.is_empty() {
-                return Err(format!("empty key in condition {s:?}"));
-            }
-            let (value, unit) = crate::value::threshold(n).ok_or_else(|| format!("not a number in condition {s:?}"))?;
-            return Ok(Condition::Compare { key: key.into(), abs, op, value, unit });
-        }
-        if let Some(k) = s.strip_prefix('-') {
-            let k = k.trim();
-            return if k.is_empty() || k.contains('=') { Err(format!("bad condition {s:?}")) } else { Ok(Condition::Lacks(k.into())) };
-        }
-        match s.split_once('=') {
-            Some((k, _)) if k.trim().is_empty() => Err(format!("empty key in condition {s:?}")),
-            Some((k, v)) => {
-                let vs: Vec<String> = v.split('|').map(|x| x.trim().to_string()).collect();
-                if vs.iter().any(String::is_empty) { Err(format!("empty value in condition {s:?}")) } else { Ok(Condition::Is(k.trim().into(), vs)) }
-            }
-            None if s.is_empty() => Err("empty condition".into()),
-            None => Ok(Condition::Has(s.into())),
-        }
-    }
-
-    pub fn key(&self) -> &str {
-        match self {
-            Condition::Is(k, _) | Condition::Has(k) | Condition::Lacks(k) | Condition::Compare { key: k, .. } => k,
-        }
-    }
-
-    pub fn holds(&self, ds: &DataSet, p: Prim) -> bool {
-        match self {
-            Condition::Is(k, vs) => ds.tag(p, k).is_some_and(|v| vs.iter().any(|x| x == v)),
-            Condition::Has(k) => ds.tag(p, k).is_some(),
-            Condition::Lacks(k) => ds.tag(p, k).is_none(),
-            Condition::Compare { key, abs, op, value, unit } => {
-                let Some(n) = ds.tag(p, key).and_then(|v| crate::value::number(v, *unit)) else { return false };
-                let n = if *abs { n.abs() } else { n };
-                match op {
-                    Op::Gt => n > *value,
-                    Op::Ge => n >= *value,
-                    Op::Lt => n < *value,
-                    Op::Le => n <= *value,
-                }
-            }
-        }
-    }
-}
-
-/// As a pack writes it (`footway=sidewalk`, `-crossing`, `incline>8%`).
-impl std::fmt::Display for Condition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::value::Unit;
-        match self {
-            Condition::Is(k, vs) => write!(f, "{k}={}", vs.join("|")),
-            Condition::Has(k) => write!(f, "{k}"),
-            Condition::Lacks(k) => write!(f, "-{k}"),
-            Condition::Compare { key, abs, op, value, unit } => {
-                let key = if *abs { format!("|{key}|") } else { key.clone() };
-                let op = match op {
-                    Op::Gt => ">",
-                    Op::Ge => ">=",
-                    Op::Lt => "<",
-                    Op::Le => "<=",
-                };
-                // Rounded: 0.08 is 8%, not 8.000000000000002%.
-                let n = |x: f64| {
-                    let s = format!("{x:.4}");
-                    let s = s.trim_end_matches('0').trim_end_matches('.');
-                    if s.is_empty() || s == "-" { "0".to_string() } else { s.to_string() }
-                };
-                let value = match unit {
-                    None => n(*value),
-                    Some(Unit::Ratio) => format!("{}%", n(value * 100.0)),
-                    Some(Unit::Metre) => format!("{} m", n(*value)),
-                    Some(Unit::Kmh) => format!("{} km/h", n(*value)),
-                    Some(Unit::Tonne) => format!("{} t", n(*value)),
-                    Some(Unit::Degree) => format!("{}°", n(*value)),
-                };
-                write!(f, "{key}{op}{value}")
-            }
-        }
-    }
-}
-
-/// A class an object nearly belongs to: some of its conditions hold
-/// (one at least that asks for a tag), and these don't.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Near {
     pub class: usize,
-    /// Indices in the class's `conditions`.
     pub failing: Vec<usize>,
 }
 
-/// Conditions a class may miss and still be near: more is another kind
-/// of thing.
 const NEAR_FAILING: usize = 2;
-/// Near classes said per pack.
 const NEAR_SHOWN: usize = 3;
 
-/// A pack key's value on an object. A key can name alternatives
-/// (`addr:street|addr:place`: the first present counts), and each can be
-/// a prefix (`sidewalk:*`: any key starting `sidewalk:`), so
-/// `sidewalk|sidewalk:*` takes `sidewalk=both` or `sidewalk:left=no`.
 pub fn key_value<'a>(ds: &'a DataSet, p: Prim, key: &str) -> Option<&'a str> {
     key.split('|').map(str::trim).find_map(|alt| match alt.strip_suffix('*') {
         Some(prefix) => ds.tags(p).iter().find(|(k, _)| ds.str(*k).starts_with(prefix)).map(|(_, v)| ds.str(*v)),
@@ -157,8 +25,6 @@ pub fn key_value<'a>(ds: &'a DataSet, p: Prim, key: &str) -> Option<&'a str> {
     })
 }
 
-/// Whether a key of the data is one a pack key names (itself, one of its
-/// alternatives, or under one's prefix).
 pub fn key_names(pack_key: &str, key: &str) -> bool {
     pack_key.split('|').map(str::trim).any(|alt| match alt.strip_suffix('*') {
         Some(prefix) => key.starts_with(prefix),
@@ -166,7 +32,6 @@ pub fn key_names(pack_key: &str, key: &str) -> bool {
     })
 }
 
-/// A key's constraint, flattened and compiled.
 #[derive(Clone, Debug)]
 pub struct Prop {
     pub need: Need,
@@ -177,7 +42,6 @@ pub struct Prop {
     pub severity: Option<Severity>,
     pub element: Option<Element>,
     pub same_as: Option<String>,
-    /// The values listed, for the inspector to offer.
     pub values: Vec<String>,
 }
 
@@ -203,21 +67,15 @@ pub struct CClass {
     pub label: Text,
     pub description: Text,
     pub is_abstract: bool,
-    /// Its own and its parents' conditions.
     pub conditions: Vec<Condition>,
-    /// Bits of `Geometry`; 0: any.
     pub geometry: u8,
     pub props: BTreeMap<String, Prop>,
     pub closed: bool,
-    /// The check its geometry finding duplicates (its own, else its
-    /// nearest parent's).
     pub same_as: Option<String>,
-    /// Parent first, up to the root.
     pub ancestors: Vec<usize>,
 }
 
 impl CClass {
-    /// Its name in a language, else its id.
     pub fn name(&self, lang: &str) -> String {
         self.label.get(lang).map(str::to_string).unwrap_or_else(|| self.id.clone())
     }
@@ -237,6 +95,7 @@ impl CClass {
 
 #[derive(Clone, Debug)]
 pub struct CRule {
+    pub id: String,
     pub kind: CRuleKind,
     pub reason: Option<Text>,
     pub severity: Option<Severity>,
@@ -249,21 +108,32 @@ pub enum CRuleKind {
     Disjoint(usize, usize),
     Implies(usize, Vec<(String, String)>),
     OlderThan(usize, f64),
-    /// A way of the class has at least `min` nodes of the other class (at
-    /// its ends only, or anywhere on it).
     NodesOf { class: usize, node_class: usize, min: u32, ends: bool },
-    /// A node of the class lies on a way of the other.
     On { class: usize, way_class: usize },
-    /// A way of the class shares a node with a way of one of the others.
     Connected { class: usize, to: Vec<usize> },
-    /// An object of the class lies inside an area of the other.
     Inside { class: usize, area_class: usize },
-    /// An object of the class lies within `within` metres of one of the
-    /// other.
     Near { class: usize, of: usize, within: f64 },
+    When { query: mapache_core::query::Query, say: Texts, fix: Option<CFix> },
 }
 
-/// A pack's assessments, compiled.
+#[derive(Clone, Debug)]
+pub struct CFix {
+    pub label: Texts,
+    pub action: String,
+    pub params: Filled,
+}
+
+impl CFix {
+    fn new(f: &crate::pack::RuleFix) -> Option<CFix> {
+        let (action, params) = match (&f.tags, &f.action) {
+            (Some(tags), None) => ("edit.set_tags".to_string(), serde_json::json!({ "tags": tags })),
+            (None, Some(a)) if crate::pack::fix_action_allowed(a) => (a.clone(), f.params.clone()),
+            _ => return None,
+        };
+        Some(CFix { label: Texts::parse(&f.label).ok()?, action, params: Filled::parse(&params).ok()? })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CAssessment {
     pub levels: Vec<crate::pack::Level>,
@@ -281,18 +151,15 @@ pub struct CAssessRule {
     pub class: Option<usize>,
     pub conditions: Vec<Condition>,
     pub node_when: Vec<Condition>,
-    /// Per profile (index in `profiles`).
     pub effects: Vec<(usize, crate::pack::Effect)>,
 }
 
 impl CAssessment {
-    /// A level's name and colour (`#rrggbb`).
     pub fn level(&self, level: u8) -> Option<&crate::pack::Level> {
         self.levels.iter().find(|l| l.level == level)
     }
 }
 
-/// Levels when a pack doesn't name its own.
 pub fn default_levels() -> Vec<crate::pack::Level> {
     let t = |en: &str, es: &str| Text(BTreeMap::from([("en".to_string(), en.to_string()), ("es".to_string(), es.to_string())]));
     [
@@ -307,27 +174,23 @@ pub fn default_levels() -> Vec<crate::pack::Level> {
     .collect()
 }
 
-/// A pack ready to check with.
 #[derive(Debug)]
 pub struct Compiled {
     pub pack: Pack,
     pub classes: Vec<CClass>,
     pub rules: Vec<CRule>,
-    /// Key → classes whose conditions need it present.
     by_key: FxHashMap<String, Vec<usize>>,
-    /// Classes with only `-k` conditions: tried on everything.
     always: Vec<usize>,
+    when_by_key: FxHashMap<String, Vec<usize>>,
+    when_always: Vec<usize>,
     pub assessment: Option<CAssessment>,
+    pub mapcss: std::sync::OnceLock<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-/// What a pack makes of one object.
 #[derive(Clone, Debug, Default)]
 pub struct Classes {
-    /// Every class whose conditions and geometry hold, and their parents.
     pub all: Vec<usize>,
-    /// The most specific of them: their constraints apply.
     pub best: Vec<usize>,
-    /// Classes whose tags hold on a geometry they don't allow.
     pub wrong_geometry: Vec<usize>,
 }
 
@@ -336,7 +199,6 @@ impl Compiled {
         let index: FxHashMap<&str, usize> = pack.classes.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
         let mut classes = Vec::with_capacity(pack.classes.len());
         for c in &pack.classes {
-            // Root first, down to the class.
             let mut chain = vec![c];
             while let Some(p) = chain.last().and_then(|x| x.parent.as_ref()).and_then(|p| index.get(p.as_str())) {
                 let parent = &pack.classes[*p];
@@ -391,15 +253,17 @@ impl Compiled {
             if c.is_abstract || c.conditions.is_empty() {
                 continue;
             }
-            match c.conditions.iter().find(|x| !matches!(x, Condition::Lacks(_))) {
-                Some(x) => by_key.entry(x.key().to_string()).or_default().push(i),
+            match c.conditions.iter().find_map(|x| x.required_key()) {
+                Some(k) => by_key.entry(k.to_string()).or_default().push(i),
                 None => always.push(i),
             }
         }
         let rules = pack
             .rules
             .iter()
-            .filter_map(|r| {
+            .enumerate()
+            .filter(|(_, r)| !r.off)
+            .filter_map(|(n, r)| {
                 let kind = if let Some([a, b]) = &r.disjoint {
                     CRuleKind::Disjoint(*index.get(a.as_str())?, *index.get(b.as_str())?)
                 } else if let Some(i) = &r.implies {
@@ -416,12 +280,33 @@ impl Compiled {
                     CRuleKind::Inside { class: *index.get(i.class.as_str())?, area_class: *index.get(i.area_class.as_str())? }
                 } else if let Some(n) = &r.near {
                     CRuleKind::Near { class: *index.get(n.class.as_str())?, of: *index.get(n.of.as_str())?, within: n.within }
+                } else if let Some(w) = &r.when {
+                    let fix = match &r.fix {
+                        Some(f) => Some(CFix::new(f)?),
+                        None => None,
+                    };
+                    CRuleKind::When { query: mapache_core::query::Query::parse(w).ok()?, say: Texts::parse(r.say.as_ref()?).ok()?, fix }
                 } else {
                     return None;
                 };
-                Some(CRule { kind, reason: r.reason.clone(), severity: r.severity, element: r.element, same_as: r.same_as.clone() })
+                Some(CRule { id: r.id.clone().unwrap_or_else(|| format!("rule-{}", n + 1)), kind, reason: r.reason.clone(), severity: r.severity, element: r.element, same_as: r.same_as.clone() })
             })
-            .collect();
+            .collect::<Vec<CRule>>();
+        let (mut when_by_key, mut when_always) = (FxHashMap::<String, Vec<usize>>::default(), Vec::new());
+        for (i, r) in rules.iter().enumerate() {
+            let CRuleKind::When { query, .. } = &r.kind else { continue };
+            let keys: Option<Vec<&str>> = query.groups().iter().map(|g| g.iter().find_map(|t| t.required_key())).collect();
+            match keys {
+                Some(mut keys) => {
+                    keys.sort_unstable();
+                    keys.dedup();
+                    for k in keys {
+                        when_by_key.entry(k.to_string()).or_default().push(i);
+                    }
+                }
+                None => when_always.push(i),
+            }
+        }
         let assessment = pack.assessments.as_ref().map(|a| CAssessment {
             levels: if a.levels.is_empty() { default_levels() } else { a.levels.clone() },
             profiles: a.profiles.clone(),
@@ -441,7 +326,7 @@ impl Compiled {
                 })
                 .collect(),
         });
-        Compiled { pack, classes, rules, by_key, always, assessment }
+        Compiled { pack, classes, rules, by_key, always, when_by_key, when_always, assessment, mapcss: std::sync::OnceLock::new() }
     }
 
     pub fn id(&self) -> &str {
@@ -452,7 +337,13 @@ impl Compiled {
         self.pack.name.get(lang).map(str::to_string).unwrap_or_else(|| self.pack.id.clone())
     }
 
-    /// Which classes an object belongs to.
+    pub fn plain_rules(&self, ds: &DataSet, p: Prim) -> Vec<usize> {
+        let mut v: Vec<usize> = ds.tags(p).iter().filter_map(|(k, _)| self.when_by_key.get(ds.str(*k))).flatten().chain(&self.when_always).copied().collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub fn classify(&self, ds: &DataSet, p: Prim) -> Classes {
         let tags = ds.tags(p);
         if tags.is_empty() && self.always.is_empty() {
@@ -473,7 +364,6 @@ impl Compiled {
                 wrong.push(i);
             }
         }
-        // Most conditions, then deepest; ties all kept.
         let rank = |i: usize| (self.classes[i].conditions.len(), self.classes[i].ancestors.len());
         let top = hits.iter().map(|&i| rank(i)).max();
         let mut best: Vec<usize> = hits.iter().copied().filter(|&i| Some(rank(i)) == top).collect();
@@ -484,11 +374,6 @@ impl Compiled {
         }
         all.sort_unstable();
         all.dedup();
-        // A class that fits as specifically speaks for the object (a
-        // pedestrian area, not a footway drawn as an area); a vaguer one
-        // doesn't (`natural` fits a line, `natural=tree` doesn't). Of the
-        // rest, the most specific speak (a building drawn as a line once,
-        // not as `building` and again as `building=yes`).
         wrong.retain(|&i| top.is_none_or(|t| rank(i) > t));
         let top = wrong.iter().map(|&i| rank(i)).max();
         wrong.retain(|&i| Some(rank(i)) == top);
@@ -496,20 +381,11 @@ impl Compiled {
         Classes { all, best, wrong_geometry: wrong }
     }
 
-    /// "Curb ramp ⊂ Curb ⊂ Pedestrian node": a class and its parents.
-    /// Classes the object nearly belongs to, and why it doesn't: their
-    /// geometry fits and a condition asking for a tag holds, but one or
-    /// two others don't. Not a class whose missing condition is on a key
-    /// one of its classes has as it is (a crossing is not nearly a
-    /// sidewalk), unless a tag it asks for is one none of them do (a path
-    /// tagged footway=sidewalk is nearly a sidewalk); nor one whose parent
-    /// is nearly it too: the parent says it. Fewest missing first.
     pub fn near(&self, ds: &DataSet, p: Prim, classes: &Classes) -> Vec<Near> {
         if ds.tags(p).is_empty() {
             return Vec::new();
         }
         let g = geometry_of(ds, p);
-        // What the object is something by, on purpose.
         let held: Vec<&Condition> = classes.all.iter().flat_map(|&i| &self.classes[i].conditions).filter(|c| !matches!(c, Condition::Lacks(_)) && c.holds(ds, p)).collect();
         let mut out: Vec<(Near, usize)> = Vec::new();
         for (i, c) in self.classes.iter().enumerate() {
@@ -521,8 +397,6 @@ impl Compiled {
             if failing.is_empty() || failing.len() > NEAR_FAILING || holding.is_empty() {
                 continue;
             }
-            // Unless the object has a tag of its own for it (a path
-            // tagged footway=sidewalk is nearly a sidewalk).
             let own = holding.iter().any(|x| !held.contains(x));
             if !own && failing.iter().any(|&j| held.iter().any(|h| h.key() == c.conditions[j].key())) {
                 continue;
@@ -541,8 +415,6 @@ impl Compiled {
     }
 }
 
-/// The object's geometry as packs speak of it. A multipolygon is an area;
-/// a boundary relation too.
 pub fn geometry_of(ds: &DataSet, p: Prim) -> Geometry {
     use mapache_presets::Geometry as G;
     match mapache_presets::geometry_of(ds, p) {
@@ -555,9 +427,6 @@ pub fn geometry_of(ds: &DataSet, p: Prim) -> Geometry {
     }
 }
 
-/// Whether a class allows this geometry; a multipolygon fits a class of
-/// relations too. (A closed way is an area only with area tags, as in
-/// presets: a closed footway is a line.)
 fn fits(c: &CClass, g: Geometry, p: Prim) -> bool {
     c.fits(g) || (g == Geometry::Area && matches!(p, Prim::Relation(_)) && c.fits(Geometry::Relation))
 }
@@ -565,44 +434,16 @@ fn fits(c: &CClass, g: Geometry, p: Prim) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::pack::tests::EXAMPLE;
-    use mapache_core::NodeIdx;
-
-    pub fn example() -> Compiled {
-        Compiled::new(Pack::parse(EXAMPLE).unwrap())
-    }
-
-    /// The core test builder, with the shapes these tests use: nodes in
-    /// a row north of a place, two-node ways, ways as `Prim`s.
-    pub struct B(pub mapache_core::testkit::Builder);
-    impl B {
-        pub fn new() -> Self {
-            B(mapache_core::testkit::Builder::new())
-        }
-        pub fn node(&mut self, tags: &[(&str, &str)]) -> NodeIdx {
-            let row = self.0.ds.node_indices().count() as f64 + 1.0;
-            self.0.node(40.0 + row * 1e-4, -3.0, tags)
-        }
-        pub fn node_at(&mut self, lat: f64, lon: f64, tags: &[(&str, &str)]) -> NodeIdx {
-            self.0.node(lat, lon, tags)
-        }
-        pub fn way_of(&mut self, nodes: &[NodeIdx], tags: &[(&str, &str)]) -> Prim {
-            Prim::Way(self.0.way(nodes, tags))
-        }
-        pub fn way(&mut self, tags: &[(&str, &str)]) -> Prim {
-            let (a, b) = (self.node(&[]), self.node(&[]));
-            Prim::Way(self.0.way(&[a, b], tags))
-        }
-    }
+    pub use crate::testkit::{example, B};
 
     #[test]
     fn conditions() {
-        assert_eq!(Condition::parse("highway=footway|path").unwrap(), Condition::Is("highway".into(), vec!["footway".into(), "path".into()]));
+        assert_eq!(Condition::parse("highway=footway|path").unwrap(), Condition::Eq("highway".into(), vec!["footway".into(), "path".into()]));
         assert_eq!(Condition::parse(" kerb ").unwrap(), Condition::Has("kerb".into()));
         assert_eq!(Condition::parse("-name").unwrap(), Condition::Lacks("name".into()));
         assert!(Condition::parse("k=").is_err() && Condition::parse("-k=v").is_err() && Condition::parse("").is_err());
         assert_eq!(Condition::parse("|incline|>8%").unwrap(), Condition::Compare { key: "incline".into(), abs: true, op: Op::Gt, value: 0.08, unit: Some(crate::value::Unit::Ratio) });
-        assert_eq!(Condition::parse("width<=1.2 m").unwrap(), Condition::Compare { key: "width".into(), abs: false, op: Op::Le, value: 1.2, unit: Some(crate::value::Unit::Metre) });
+        assert_eq!(Condition::parse("width<=1.2m").unwrap(), Condition::Compare { key: "width".into(), abs: false, op: Op::Le, value: 1.2, unit: Some(crate::value::Unit::Metre) });
         assert_eq!(Condition::parse("lanes>2").unwrap(), Condition::Compare { key: "lanes".into(), abs: false, op: Op::Gt, value: 2.0, unit: None });
         assert!(Condition::parse("incline>steep").is_err());
         let mut b = B::new();
@@ -615,7 +456,7 @@ pub(crate) mod tests {
 
     #[test]
     fn conditions_read_as_written() {
-        for s in ["highway=footway|path", "kerb", "-name", "|incline|>8%", "width<=1.2 m", "lanes>2", "maxspeed<30 km/h", "incline>=0"] {
+        for s in ["highway=footway|path", "kerb", "-name", "|incline|>8%", "width<=1.2m", "lanes>2", "maxspeed<30km/h", "incline>=0"] {
             assert_eq!(Condition::parse(s).unwrap().to_string(), s);
         }
     }
@@ -626,24 +467,18 @@ pub(crate) mod tests {
         let id = |x: &str| c.classes.iter().position(|k| k.id == x).unwrap();
         let near = |b: &B, p: Prim| c.near(&b.0.ds, p, &c.classify(&b.0.ds, p));
         let mut b = B::new();
-        // A footway that says nothing more: nearly a sidewalk, nearly a
-        // crossing, each for its footway tag.
         let plain = b.way(&[("highway", "footway")]);
         let got = near(&b, plain);
         assert_eq!(got.iter().map(|n| n.class).collect::<Vec<_>>(), [id("sidewalk"), id("crossing")]);
         assert_eq!(c.classes[got[0].class].conditions[got[0].failing[0]].to_string(), "footway=sidewalk");
-        // A crossing isn't nearly a sidewalk: its footway tag says what it is.
         let crossing = b.way(&[("highway", "footway"), ("footway", "crossing")]);
         assert!(near(&b, crossing).is_empty());
-        // Unless it says so itself: a path tagged as a sidewalk.
         let pack = r#"{"format":"mapache-ontology/1","id":"t","name":"t","classes":[
           {"id":"path","match":["highway=path"]},
           {"id":"sidewalk","match":["highway=footway","footway=sidewalk"]}]}"#;
         let t = Compiled::new(Pack::parse(pack).unwrap());
         let path = b.way(&[("highway", "path"), ("footway", "sidewalk")]);
         assert_eq!(t.near(&b.0.ds, path, &t.classify(&b.0.ds, path)), [Near { class: 1, failing: vec![0] }]);
-        // A raised kerb is nearly a curb ramp; as a line it isn't (its
-        // geometry), nor is a node with no tag a curb ramp asks for.
         let kerb = b.node(&[("barrier", "kerb"), ("kerb", "raised")]);
         assert_eq!(near(&b, Prim::Node(kerb)), [Near { class: id("curb_ramp"), failing: vec![1] }]);
         let line = b.way(&[("barrier", "kerb"), ("kerb", "raised")]);

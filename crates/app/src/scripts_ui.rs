@@ -1,23 +1,13 @@
-//! Scripts from the Automation menu: Save Steps as Macro… picks which of
-//! the session's actions go in the file (opening and saving files, and
-//! downloads, left out unless asked: a script to run elsewhere edits what
-//! is open), and Run Macro… shows what a script does and what it reaches
-//! before running it, then how it went.
-
 use eframe::egui::{self, RichText};
 use mapache_editor::ActionCall;
 
 use crate::i18n::{tr, trf, trn};
 use crate::icons;
 
-/// Whether an action goes in a saved script unless the user says
-/// otherwise: edits, tools and selections do; opening, saving, downloads
-/// and the app's own don't.
 fn kept_by_default(id: &str) -> bool {
     !["file.", "session.", "app.", "ui.", "layer.", "reference.", "osm.", "view.", "note.", "changeset."].iter().any(|p| id.starts_with(p))
 }
 
-/// An action's params, short, for a list.
 fn params_brief(p: &serde_json::Value) -> String {
     if p.is_null() || p.as_object().is_some_and(|o| o.is_empty()) {
         return String::new();
@@ -26,12 +16,9 @@ fn params_brief(p: &serde_json::Value) -> String {
     if s.chars().count() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s }
 }
 
-/// Save Steps as Macro…: the session's actions, each with a checkbox.
 #[derive(Default)]
 pub struct SaveWindow {
     pub open: bool,
-    /// Which of the journal's calls go in (as long as the journal when
-    /// opened; new ones join kept by default).
     picks: Vec<bool>,
 }
 
@@ -41,7 +28,6 @@ impl SaveWindow {
         self.picks.clear();
     }
 
-    /// The calls to save, when the user chose Save.
     pub fn ui(&mut self, ctx: &egui::Context, journal: &[ActionCall], label: &dyn Fn(&str) -> String) -> Option<Vec<ActionCall>> {
         if !self.open {
             return None;
@@ -92,22 +78,16 @@ impl SaveWindow {
     }
 }
 
-/// Run Macro…: what a script does and reaches, Run or Cancel; then how
-/// it went.
 #[derive(Default)]
 pub struct RunWindow {
     script: Option<Script>,
 }
 
-/// A script shown before running it.
 struct Script {
     name: String,
     calls: Vec<ActionCall>,
-    /// What its actions reach ("files", "network").
     access: Vec<String>,
-    /// How running it went.
     result: Option<String>,
-    /// How many objects it changed at once.
     changed: usize,
 }
 
@@ -120,8 +100,6 @@ impl RunWindow {
         self.script = Some(Script { name, calls, access, result: None, changed: 0 });
     }
 
-    /// How running it went, shown in the window, and how many objects
-    /// it changed at once.
     pub fn ran(&mut self, said: String, changed: usize) {
         if let Some(s) = self.script.as_mut() {
             s.result = Some(said);
@@ -129,7 +107,6 @@ impl RunWindow {
         }
     }
 
-    /// The script to run, when the user chose Run.
     pub fn ui(&mut self, ctx: &egui::Context, label: &dyn Fn(&str) -> String) -> Option<(String, Vec<ActionCall>)> {
         let Script { name, calls, access, result, changed } = self.script.as_ref()?;
         let mut run = false;

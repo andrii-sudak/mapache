@@ -1,7 +1,3 @@
-//! A small RDF graph: the statements of an ontology file, from Turtle
-//! (`oxttl`) or OWL/XML (`owlxml`), with each statement marked when the
-//! translation uses it, so what's left can be reported.
-
 use std::cell::Cell;
 
 use rustc_hash::FxHashMap;
@@ -15,9 +11,7 @@ pub const DCT: &str = "http://purl.org/dc/terms/";
 pub const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub const SKOS: &str = "http://www.w3.org/2004/02/skos/core#";
 pub const FOAF: &str = "http://xmlns.com/foaf/0.1/";
-/// Mapache's own terms (ADR 0011).
 pub const MAPACHE: &str = "https://w3id.org/mapache/ontology#";
-/// Wikidata's "OSM tag or key" (P1282): `Tag:k=v` or `Key:k`.
 pub const P1282: &str = "http://www.wikidata.org/prop/direct/P1282";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -36,7 +30,6 @@ impl N {
         if let N::Lit { value, .. } = self { Some(value) } else { None }
     }
 
-    /// A literal's text or an IRI's local name (`true`, `line`…).
     pub fn text(&self) -> Option<&str> {
         match self {
             N::Lit { value, .. } => Some(value),
@@ -58,12 +51,10 @@ impl N {
     }
 }
 
-/// The part of an IRI after its last `#`, `/` or `:`.
 pub fn local_name(iri: &str) -> &str {
     iri.rsplit(['#', '/', ':']).next().filter(|s| !s.is_empty()).unwrap_or(iri)
 }
 
-/// An IRI shortened with the usual prefixes, for reports.
 pub fn short(iri: &str) -> String {
     for (p, ns) in [("rdf", RDF), ("rdfs", RDFS), ("owl", OWL), ("sh", SH), ("xsd", XSD), ("dcterms", DCT), ("dc", DC), ("skos", SKOS), ("foaf", FOAF), ("mapache", MAPACHE)] {
         if let Some(rest) = iri.strip_prefix(ns) {
@@ -87,7 +78,6 @@ impl Graph {
         self.used.push(Cell::new(false));
     }
 
-    /// The objects of `s p ?`, marked used.
     pub fn objects(&self, s: &N, p: &str) -> Vec<&N> {
         let Some(ix) = self.by_subject.get(s) else { return Vec::new() };
         ix.iter()
@@ -103,7 +93,6 @@ impl Graph {
         self.objects(s, p).into_iter().next()
     }
 
-    /// The subjects of `? p o`, marked used.
     pub fn subjects(&self, p: &str, o: &N) -> Vec<&N> {
         self.triples
             .iter()
@@ -116,7 +105,6 @@ impl Graph {
             .collect()
     }
 
-    /// Every `s p o` with this predicate, marked used.
     pub fn with_predicate(&self, p: &str) -> Vec<(&N, &N)> {
         self.triples
             .iter()
@@ -129,7 +117,6 @@ impl Graph {
             .collect()
     }
 
-    /// An RDF list's items (`rdf:first`/`rdf:rest`).
     pub fn list(&self, head: &N) -> Vec<&N> {
         let mut out = Vec::new();
         let mut at = head.clone();
@@ -147,8 +134,6 @@ impl Graph {
         out
     }
 
-    /// The statements nothing used, counted by predicate (shortened):
-    /// what the translation didn't understand.
     pub fn unused(&self) -> Vec<(String, usize)> {
         let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
         for (i, t) in self.triples.iter().enumerate() {
@@ -161,7 +146,6 @@ impl Graph {
     }
 }
 
-/// A Turtle file as a graph.
 pub fn from_turtle(text: &str, base: &str) -> Result<Graph, String> {
     use oxrdf::{NamedOrBlankNode, Term};
     let mut g = Graph::default();

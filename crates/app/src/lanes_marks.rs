@@ -1,16 +1,8 @@
-//! Road markings painted on the lanes mesh: turn arrows (one per lane,
-//! with a head for each way it turns), words (BUS) and the bike symbol.
-//! Each is drawn in a frame on the road: across it (to the right as one
-//! travels) and along it (the way one travels), in metres, so it grows
-//! and turns with the road like paint.
-
 use mapache_core::plane::{add, mul};
 use mapache_mod_lanes::junction::{self, P};
 use mapache_render::LaneMesh;
 use crate::lanes_mesh::f32p;
 
-/// Where a marking is painted: its middle and the way one travels (unit;
-/// local, y north).
 #[derive(Clone, Copy)]
 pub struct Frame {
     pub at: P,
@@ -18,14 +10,12 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// `x` to the right and `y` ahead of its middle.
     fn to(&self, x: f64, y: f64) -> P {
         let right = [self.up[1], -self.up[0]];
         add(self.at, add(mul(right, x), mul(self.up, y)))
     }
 }
 
-/// A line through `pts` (frame metres), `w` wide.
 fn stroke(m: &mut LaneMesh, f: &Frame, pts: &[P], w: f64, color: [u8; 4]) {
     if pts.len() < 2 {
         return;
@@ -36,22 +26,17 @@ fn stroke(m: &mut LaneMesh, f: &Frame, pts: &[P], w: f64, color: [u8; 4]) {
     m.strip(&a, &b, &vec![0.0; a.len()], color, [0.0; 2], true);
 }
 
-/// A filled convex shape (frame metres).
 fn fill(m: &mut LaneMesh, f: &Frame, pts: &[P], color: [u8; 4]) {
     let world: Vec<[f32; 2]> = pts.iter().map(|p| f32p(f.to(p[0], p[1]))).collect();
     m.fan(&world, color);
 }
 
-/// An arrow's head: its tip at `tip`, pointing `d` (unit, frame).
 fn head(m: &mut LaneMesh, f: &Frame, tip: P, d: P, len: f64, width: f64, color: [u8; 4]) {
     let back = add(tip, mul(d, -len));
     let side = [d[1], -d[0]];
     fill(m, f, &[tip, add(back, mul(side, width / 2.0)), add(back, mul(side, -width / 2.0))], color);
 }
 
-/// A lane's arrow, `len` long (from its tail to its tip ahead), in a lane
-/// `lane` wide: one stem, then a branch and a head for each turn. Unknown
-/// turns (none, empty) draw nothing.
 pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f64, color: [u8; 4]) {
     let width = lane * 0.3;
     let sw = width * 0.22;
@@ -62,7 +47,6 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
     if turns.is_empty() {
         return;
     }
-    // Merges: a slanted arrow, alone.
     if let Some(&t) = turns.iter().find(|t| t.starts_with("merge_to_")) {
         let s = if t.ends_with("left") { -1.0 } else { 1.0 };
         let (from, to) = ([-s * width * 0.35, tail], [s * width * 0.35, len / 2.0]);
@@ -73,8 +57,6 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
         head(m, f, to, d, hl, hw, color);
         return;
     }
-    // Shifts (`slide_*`: the lane moves sideways and goes on): straight,
-    // a jog to that side, straight again; alone, as merges.
     if let Some(&t) = turns.iter().find(|t| t.starts_with("slide_")) {
         let s = if t.ends_with("left") { -1.0 } else { 1.0 };
         let x = s * width * 0.45;
@@ -83,15 +65,11 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
         head(m, f, [x, len / 2.0], [0.0, 1.0], hl, hw, color);
         return;
     }
-    // Where the branches leave the stem.
-    // Where the way ahead leaves the stem, and where turns do.
     let fork = tail + len * 0.45;
     let side_at = tail + len * 0.5;
     let mut stem = fork;
     for t in &turns {
         if *t == "reverse" {
-            // Up, round to the left (right where they drive on the left:
-            // drawn as tagged, left) and back down.
             let r = width * 0.4;
             let up = fork + len * 0.15;
             let mut pts = vec![[0.0, fork], [0.0, up]];
@@ -105,7 +83,6 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
             head(m, f, [end[0], end[1] - hl * 0.8], [0.0, -1.0], hl * 0.8, hw * 0.8, color);
             continue;
         }
-        // A U-turn, merges and shifts are drawn apart.
         let Some(deg) = mapache_mod_lanes::tags::turn_angle(t) else { continue };
         let a = deg.to_radians();
         let d = [a.sin(), a.cos()];
@@ -115,8 +92,6 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
             head(m, f, tip, d, hl, hw, color);
             continue;
         }
-        // Turning: up the stem a little more, a bend, then sideways (no
-        // further than the lane's edge, near enough) to a smaller head.
         let bend = [0.0, side_at + len * 0.15];
         let reach = (len * 0.4).min(lane * 0.42 / a.sin().abs().max(0.5));
         let tip = add(bend, mul(d, reach));
@@ -130,7 +105,6 @@ pub fn turn_arrow(m: &mut LaneMesh, f: &Frame, turns: &[&str], len: f64, lane: f
     stroke(m, f, &[[0.0, tail], [0.0, stem]], sw, color);
 }
 
-/// A double-headed arrow (a lane used both ways), `len` long.
 pub fn both_ways(m: &mut LaneMesh, f: &Frame, len: f64, lane: f64, color: [u8; 4]) {
     let width = lane * 0.3;
     let (hl, sw) = (len * 0.24, width * 0.22);
@@ -141,12 +115,10 @@ pub fn both_ways(m: &mut LaneMesh, f: &Frame, len: f64, lane: f64, color: [u8; 4
 
 use mapache_core::plane::bezier2 as bezier;
 
-/// `a` 1 long (along the road, ahead, for a direction of nothing).
 fn unit(a: P) -> P {
     mapache_core::plane::unit(a).unwrap_or([0.0, 1.0])
 }
 
-/// Block capitals as strokes in a box 0.6 wide, 1 high.
 fn glyph(c: char) -> Vec<Vec<P>> {
     match c {
         'B' => vec![
@@ -159,11 +131,8 @@ fn glyph(c: char) -> Vec<Vec<P>> {
     }
 }
 
-/// A word painted along the road, `height` long (letters stretched along
-/// it, as painted for drivers) across `width`.
 pub fn word(m: &mut LaneMesh, f: &Frame, text: &str, width: f64, height: f64, color: [u8; 4]) {
     let n = text.chars().count().max(1) as f64;
-    // Each letter 0.6 wide with 0.25 between, scaled to the width.
     let k = width / (n * 0.85 - 0.25);
     let sw = k * 0.18;
     for (i, c) in text.chars().enumerate() {
@@ -175,7 +144,6 @@ pub fn word(m: &mut LaneMesh, f: &Frame, text: &str, width: f64, height: f64, co
     }
 }
 
-/// The bike symbol, `size` across: two wheels, the frame and the bars.
 pub fn bike(m: &mut LaneMesh, f: &Frame, size: f64, color: [u8; 4]) {
     let s = size / 2.0;
     let r = s * 0.42;
@@ -207,7 +175,6 @@ mod tests {
         let mut two = LaneMesh::default();
         turn_arrow(&mut two, &f, &["left", "through", "right"], 5.0, 3.0, [255; 4]);
         assert!(two.idx.len() > one.idx.len());
-        // Within the lane: 5 m along, 3 m across.
         for v in &two.verts {
             assert!(v.p[1].abs() <= 2.6 && v.p[0].abs() <= 1.55, "{:?}", v.p);
         }
@@ -226,8 +193,6 @@ mod tests {
             for v in &m.verts {
                 assert!(v.p[1].abs() <= 2.6 && v.p[0].abs() <= 1.55, "{turn}: {:?}", v.p);
             }
-            // The tip (the highest point) is on the shift's side; the frame's
-            // right is +x here.
             let tip = m.verts.iter().max_by(|a, b| a.p[1].total_cmp(&b.p[1])).unwrap();
             assert!(tip.p[0] as f64 * side > 0.0, "{turn}: tip at {:?}", tip.p);
         }
@@ -235,7 +200,6 @@ mod tests {
 
     #[test]
     fn a_frame_turns_with_the_road() {
-        // Travelling east: ahead is east, right is south.
         let f = Frame { at: [10.0, 0.0], up: [1.0, 0.0] };
         assert_eq!(f.to(0.0, 2.0), [12.0, 0.0]);
         assert_eq!(f.to(1.0, 0.0), [10.0, -1.0]);

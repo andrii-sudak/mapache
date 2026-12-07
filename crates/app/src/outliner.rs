@@ -1,8 +1,3 @@
-//! Left panel: a vertical strip of icon tabs and, in the Layers tab, a
-//! list where every layer — data, reference and background imagery — has
-//! the same row: visibility eye, type icon, name (double-click to rename),
-//! delete, and a right-click menu.
-
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use mapache_editor::{ActionCall, Editor};
 use mapache_validator::Severity;
@@ -19,13 +14,10 @@ pub enum Tab {
     Issues,
     History,
     Changes,
-    /// The analysis module's measures, the ontology packs' conformance
-    /// with them (while the module is on).
     Analysis,
 }
 
 impl Tab {
-    /// Its name in a session file.
     pub fn name(self) -> &'static str {
         match self {
             Tab::Layers => "layers",
@@ -38,7 +30,6 @@ impl Tab {
     }
 
     pub fn from_name(s: &str) -> Option<Tab> {
-        // "ontologies": the Conformance tab's, which Analysis took in.
         let s = if s == "ontologies" { "analysis" } else { s };
         [Tab::Layers, Tab::View, Tab::Issues, Tab::History, Tab::Changes, Tab::Analysis].into_iter().find(|t| t.name() == s)
     }
@@ -49,13 +40,10 @@ enum Kind {
     Data,
     Reference,
     Imagery,
-    /// Street photos of a source, and OSM notes: fixed names.
     Photos,
     Notes,
 }
 
-/// The notes listed under their layer, apart: the user's own (open or
-/// resolved), others' open ones, others' resolved ones.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum NoteGroup {
     Mine,
@@ -63,139 +51,83 @@ enum NoteGroup {
     Resolved,
 }
 
-/// Photo and note layers, owned by the app, shown in the layer list.
 pub struct Overlays<'a> {
     pub photos: &'a mut crate::photos::Photos,
     pub notes: &'a mut crate::notes_ui::Notes,
-    /// Map scale (m/pt), to tell when a layer needs a closer zoom.
     pub scale: f64,
-    /// Server the notes come from (its name, translated).
     pub notes_server: String,
-    /// Who is signed in there: the notes they opened are theirs.
     pub me: Option<String>,
 }
 
-/// Quick view filters: (label, icon, query, invert).
 pub(crate) const QUICK_FILTERS: &[(&str, &str, &str, bool)] = &[
     ("Buildings", "building", "building | building:part", false),
     ("Land", "trees", "landuse | natural | leisure", false),
     ("Paths", "footprints", "highway=footway | highway=path | highway=steps | highway=cycleway | highway=bridleway | highway=track", false),
     ("Points", "map-pin", "type:node", false),
     ("Only roads", "route", "highway", true),
-    // What was edited (new, changed, ways whose nodes moved).
     ("Only changes", "file-diff", "modified", true),
-    // What mappers marked as to be fixed (fixme=*, also written FIXME=*).
     ("Only fixme", "wrench", "fixme | FIXME", true),
 ];
 
 pub struct Outliner {
-    /// The levels the data has (layer, bridges, tunnels), for the layer
-    /// and data generation they were found for.
     levels: Option<((u64, u64), Vec<i32>)>,
-    /// The row being drawn is an imagery layer of the user's own source
-    /// (its menu offers to edit it).
     row_editable: bool,
-    /// The row being drawn can move up or down its list (whether each
-    /// way has room): arrows on it.
     row_moves: Option<(bool, bool)>,
     pub tab: Tab,
-    /// Whether the map shades what isn't downloaded (set by the app).
     pub show_bounds: bool,
-    /// Whether selected ways show their direction (set by the app).
     pub show_direction: bool,
     pub show_right_angles: bool,
     pub show_oneway: bool,
-    /// Whether ways not uploaded yet are marked (set by the app).
     pub highlight_new: bool,
-    /// Whether sidewalks are colored by surface (set by the app).
     pub color_sidewalks: bool,
     pub show_lanes: bool,
     pub show_zebras: bool,
-    /// The data is of real places (ADR 0027): imagery of the Earth is
-    /// offered.
     pub earth: bool,
-    /// Roads with their lanes: how opaque (%), and whether it changed.
     pub lanes_opacity: u8,
     pub lanes_opacity_changed: bool,
-    /// The slider let go (or a step without dragging): keep the value.
     pub lanes_opacity_done: bool,
     new_filter: String,
-    /// Imagery layer whose offset controls are open.
     offset_open: Option<usize>,
-    /// Reference layer whose "copy to ways" form is open, and the form:
-    /// property, which ways, meters, overwrite.
     transfer_open: Option<usize>,
     transfer: (String, String, f64, bool),
     new_filter_dim: bool,
     renaming: Option<(Kind, usize, String, bool)>,
     confirm_delete: Option<usize>,
-    /// Data layers (by uid) whose relations are unfolded, and the text
-    /// filtering them.
     rels_open: rustc_hash::FxHashSet<u64>,
     rels_filter: String,
-    /// Each layer's relations as listed, per data generation and language.
     rels_cache: rustc_hash::FxHashMap<u64, RelTree>,
-    /// Relations unfolded in the list (layer uid, relation).
     rels_unfolded: rustc_hash::FxHashSet<(u64, mapache_core::RelIdx)>,
-    /// The relation row under the pointer (the map highlights it).
     pub hover: Vec<mapache_core::Prim>,
-    /// The note row under the pointer, by id (the map lights its pin).
     pub note_hover: Option<i64>,
-    /// Note groups unfolded under the notes layer (see `NoteGroup`).
     notes_open: rustc_hash::FxHashSet<NoteGroup>,
-    /// A layer to frame on the map (the app takes it).
     pub zoom_to: Option<mapache_core::BBox>,
-    /// The changed object whose row the pointer is on (taken each frame).
     pub change_hover: Option<mapache_core::Prim>,
-    /// Point icons: on, groups hidden (set by the app); changed by the
-    /// View tab (the app saves them).
     pub poi_on: bool,
     pub poi_hidden: Vec<String>,
-    /// The map's view (set by the app), for the Analysis tab's area.
     pub view: mapache_core::BBox,
-    /// The ontology pack and profile whose ratings colour the map.
     pub rating: Option<(String, String)>,
     pub analysis: crate::analysis_ui::AnalysisTab,
     pub poi_changed: bool,
-    /// The Changes tab: (layer uid, data generation) it describes, the
-    /// changes as the upload review lists them, the kind shown.
-    /// The changes listed (worked out at most every `throttle::EVERY`:
-    /// while a node is dragged the data changes every frame) and the kind
-    /// shown.
     changes: (crate::throttle::Throttled<(u64, u64), mapache_editor::review::Review>, Option<mapache_editor::review::ChangeKind>),
-    /// How many objects an upload would send (the Changes tab's bubble),
-    /// for (layer, data generation).
-    /// Counted again at most every quarter second (a whole scan of the
-    /// layer, while a drag changes the data every frame).
     change_count: crate::throttle::Throttled<(u64, u64), usize>,
 }
 
-/// A layer's relations as a tree: those not inside another relation at
-/// the top, member relations under their parent.
 struct RelTree {
     generation: u64,
     lang: &'static str,
-    /// How many relations: all a folded list needs, so only that is
-    /// worked out until it unfolds (the rows then).
     count: usize,
     built: bool,
     rows: Vec<RelRow>,
-    /// Per row, its member relations (rows), in member order.
     children: Vec<Vec<usize>>,
-    /// The top rows, sorted by name.
     roots: Vec<usize>,
 }
 
-/// A relation in a layer's list.
 struct RelRow {
     rel: mapache_core::RelIdx,
     icon: &'static str,
-    /// Name (or ref, or id) and kind ("Bus Route").
     name: String,
     kind: String,
-    /// Lowercase name and kind, for sorting and the filter.
     key: String,
-    /// Members not downloaded (a route master's: also its routes').
     missing: usize,
 }
 
@@ -246,22 +178,16 @@ impl Default for Outliner {
     }
 }
 
-/// What a row asks for.
 #[derive(Default)]
 struct RowOut {
     clicked: bool,
     toggle: bool,
     delete: bool,
-    /// Zoom to the layer.
     fit: bool,
     rename: Option<String>,
-    /// Merge this data layer into the active one.
     merge: bool,
-    /// Edit the imagery source behind this row.
     edit: bool,
-    /// Copy this reference layer into the data layer.
     convert: bool,
-    /// Up or down one in the list (its arrows).
     move_up: bool,
     move_down: bool,
 }
@@ -269,18 +195,14 @@ struct RowOut {
 const ROW_H: f32 = crate::theme::ROW;
 
 impl Outliner {
-    /// Let go of what closed layers left: their relations as listed (a
-    /// big layer's are many) and which were unfolded.
     pub fn forget_closed(&mut self, live: &[u64]) {
         self.rels_cache.retain(|uid, _| live.contains(uid));
         self.rels_open.retain(|uid| live.contains(uid));
         self.rels_unfolded.retain(|(uid, _)| live.contains(uid));
     }
 
-    /// The changes the tab lists.
     fn change_count(&mut self, editor: &Editor, ctx: &egui::Context) -> usize {
         let Some(l) = editor.layer() else { return 0 };
-        // As the tab lists them (a way's new nodes go with it).
         let (&n, wait) = self.change_count.get((l.uid, l.ds.generation()), std::time::Instant::now(), crate::throttle::EVERY, || mapache_editor::review::listed_count(&l.ds, &l.ds.changes()));
         if let Some(wait) = wait {
             ctx.request_repaint_after(wait);
@@ -289,32 +211,25 @@ impl Outliner {
     }
 }
 
-/// Filters on in the view (and "show only" counted as one).
 fn active_filters(editor: &Editor) -> usize {
     let f = &editor.view.filters;
     f.filters.iter().filter(|f| f.enabled).count() + usize::from(!f.only.is_empty())
 }
 
 impl Outliner {
-    /// The imagery layers changed order (`Imagery::move_layer`, `cycle`):
-    /// the open offset controls stay with their layer.
     pub fn imagery_reordered(&mut self, order: &[usize]) {
         self.offset_open = self.offset_open.map(|i| imagery::moved(order, i));
     }
 
-    /// Asks before closing data layer `i`, which has unsaved edits; the
-    /// yes closes it.
     pub fn ask_close(&mut self, i: usize) {
         self.confirm_delete = Some(i);
     }
 
-    /// Draws the panel; returns editor actions and app command ids.
     pub fn ui(&mut self, ui: &mut egui::Ui, editor: &Editor, imagery: &mut Imagery, overlays: Overlays) -> (Vec<ActionCall>, Vec<&'static str>) {
         self.hover.clear();
         let mut calls = Vec::new();
         let mut cmds = Vec::new();
         ui.horizontal_top(|ui| {
-            // Tab strip.
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let issues = editor.issues();
@@ -322,12 +237,9 @@ impl Outliner {
                 if !analysis && self.tab == Tab::Analysis {
                     self.tab = Tab::Layers;
                 }
-                // In groups: the data and how it shows; what to check it
-                // against; what was done (the changes to upload, the edits).
                 let tabs = [(Tab::Layers, "layers", tr("Layers")), (Tab::View, "eye", tr("View: filters")), (Tab::Issues, "triangle-alert", tr("Issues")), (Tab::Analysis, "chart-no-axes-combined", tr("Analysis")), (Tab::Changes, "file-diff", tr("Changes to upload")), (Tab::History, "history", tr("History"))];
                 for (tab, icon, tip) in tabs.into_iter().filter(|(t, ..)| *t != Tab::Analysis || analysis) {
                     if matches!(tab, Tab::Issues | Tab::Changes) {
-                        // A short rule, a button wide, between groups.
                         let (r, _) = ui.allocate_exact_size(Vec2::new(28.0, crate::theme::space::M), egui::Sense::hover());
                         let y = r.center().y;
                         ui.painter().line_segment([egui::pos2(r.left() + crate::theme::space::S, y), egui::pos2(r.right() - crate::theme::space::S, y)], ui.visuals().widgets.noninteractive.bg_stroke);
@@ -336,10 +248,7 @@ impl Outliner {
                     let b = egui::Button::new(RichText::new(icons::icon(icon)).size(crate::theme::size::ICON + 1.0))
                         .min_size(Vec2::splat(28.0))
                         .selected(on);
-                    // Filters on: how many, in the View tab's tip and badge.
                     let filters = if tab == Tab::View { active_filters(editor) } else { 0 };
-                    // Objects to upload, on the Changes tab (counted again
-                    // only when the data changes).
                     let changed = if tab == Tab::Changes { self.change_count(editor, ui.ctx()) } else { 0 };
                     let tip = if changed > 0 { format!("{tip} · {}", crate::i18n::trnf("{n} change", "{n} changes", changed, &[("n", &changed)])) } else { tip.to_string() };
                     let tip = if filters > 0 { format!("{tip} · {}", crate::i18n::trnf("{n} filter on", "{n} filters on", filters, &[("n", &filters)])) } else { tip.to_string() };
@@ -347,8 +256,6 @@ impl Outliner {
                     if r.clicked() {
                         self.tab = tab;
                     }
-                    // A count on the corner (issues, filters on): black, white
-                    // figures, all alike.
                     let badge = |n: usize| {
                         let (fill, ink) = (Color32::BLACK, Color32::WHITE);
                         let text = if n > 99 { "99+".to_string() } else { n.to_string() };
@@ -356,8 +263,6 @@ impl Outliner {
                         let galley = ui.painter().layout_no_wrap(text, font, ink);
                         let w = (galley.size().x + 6.0).max(14.0);
                         let rect = egui::Rect::from_center_size(r.rect.right_top() + Vec2::new(-4.0, 4.0), Vec2::new(w, 14.0));
-                        // A ring in the panel's color: apart from the button
-                        // (black on a selected, black, button too).
                         ui.painter().rect(rect, 7.0, fill, egui::Stroke::new(1.5, ui.visuals().panel_fill), egui::StrokeKind::Outside);
                         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
                     };
@@ -393,8 +298,6 @@ impl Outliner {
         (calls, cmds)
     }
 
-    /// What an upload would send, listed as the review does: each changed
-    /// object by kind (created, modified, deleted), a click frames it.
     fn changes_tab(&mut self, ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
         crate::theme::panel_title(ui, tr("Changes to upload"), |ui| {
             let any = self.change_count(editor, ui.ctx()) > 0;
@@ -406,7 +309,6 @@ impl Outliner {
             ui.label(RichText::new(tr("No data layer")).weak());
             return;
         };
-        // Another layer's list is never shown while waiting.
         if self.changes.0.key().is_some_and(|k| k.0 != l.uid) {
             self.changes.0 = Default::default();
         }
@@ -422,8 +324,6 @@ impl Outliner {
         }
         crate::review::kind_filters(ui, review.listed(), filter);
         ui.add_space(crate::theme::space::S);
-        // A list kept while waiting may name objects a preview made and
-        // then forgot: only those still there.
         let there = |p: mapache_core::Prim| match p {
             mapache_core::Prim::Node(n) => (n.0 as usize) < l.ds.node_count(),
             mapache_core::Prim::Way(w) => (w.0 as usize) < l.ds.way_count(),
@@ -437,16 +337,12 @@ impl Outliner {
                 crate::review::Out::Call(c) => calls.push(c),
                 crate::review::Out::App(id) => cmds.push(id),
                 crate::review::Out::Zoom(b) => self.zoom_to = Some(b),
-                crate::review::Out::SignOut(_) => {}
                 crate::review::Out::Hover(p) => self.change_hover = Some(p),
-                // The agent's last steps, undone as the user would.
                 crate::review::Out::UndoAgent(n) => calls.extend((0..n).map(|_| mapache_editor::ActionCall::new("edit.undo", serde_json::json!({})))),
             }
         }
     }
 
-    /// What the map shows: view filters and the not-downloaded shading
-    /// (the map style is in Settings → Map).
     fn view_tab(&mut self, ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
         let view = &editor.view;
         crate::theme::panel_title(ui, tr("View"), |_| {});
@@ -490,7 +386,6 @@ impl Outliner {
         {
             cmds.push("ui.toggle_new_highlight");
         }
-        // Sidewalks module: color them by surface, with the legend.
         if editor.modules().any(|(m, on)| on && m.id == "sidewalks") {
             let mut c = self.color_sidewalks;
             if ui.checkbox(&mut c, tr("Color sidewalks by surface")).on_hover_text(tr("Sidewalks and crossings drawn apart in their surface's color; magenta where it isn't mapped yet")).changed() {
@@ -513,11 +408,9 @@ impl Outliner {
                 });
             }
         }
-        // Ontology module: objects coloured by how a profile rates them.
         if editor.modules().any(|(m, on)| on && m.id == "ontology") {
             crate::ontology_ui::rating_picker(ui, &mut self.rating);
         }
-        // Lanes module: roads drawn with their lanes.
         if editor.modules().any(|(m, on)| on && m.id == "lanes") {
             let mut c = self.show_lanes;
             if ui.checkbox(&mut c, tr("Roads with their lanes")).on_hover_text(tr("Zoomed in, roads drawn as wide as their lanes, with markings, turn arrows, bus and bike lanes")).changed() {
@@ -529,14 +422,12 @@ impl Outliner {
                     if ui.checkbox(&mut z, tr("Zebra crossings")).on_hover_text(tr("Marked pedestrian crossings painted on roads drawn with lanes")).changed() {
                         cmds.push("ui.toggle_zebras");
                     }
-                    // Less opaque: the imagery's markings show through.
                     let r = ui.add(egui::Slider::new(&mut self.lanes_opacity, 20..=100).suffix(" %").text(tr("Opacity"))).on_hover_text(tr("How opaque roads drawn with their lanes are. Lower it to see the imagery's markings under them"));
                     self.lanes_opacity_changed |= r.changed();
                     self.lanes_opacity_done |= r.drag_stopped() || (r.changed() && !r.dragged());
                 });
             }
         }
-        // Point icons, and which kinds of points get them.
         if ui.checkbox(&mut self.poi_on, tr("Icons on points")).on_hover_text(tr("The preset's icon (or yours, Settings → Map) on tagged points when zoomed in")).changed() {
             self.poi_changed = true;
         }
@@ -562,7 +453,6 @@ impl Outliner {
                 calls.push(ActionCall::new("filter.clear", Value::Null));
             }
         });
-        // Levels: shown or hidden, those the data has (when more than one).
         if let Some(l) = editor.layer() {
             let key = (l.uid, l.ds.generation());
             if self.levels.as_ref().is_none_or(|c| c.0 != key) {
@@ -596,7 +486,6 @@ impl Outliner {
                 });
             }
         }
-        // Quick filters: click to add, again to turn off.
         const QUICK: &[(&str, &str, &str, bool)] = QUICK_FILTERS;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(crate::theme::space::S);
@@ -623,13 +512,8 @@ impl Outliner {
                     mapache_core::filter::FilterMode::Hide => ("eye-off", "Hides matches · click to dim instead", "dim"),
                     mapache_core::filter::FilterMode::Dim => ("eye-dashed", "Dims matches · click to hide instead", "hide"),
                 };
-                // Icons at the right edge, the query in what's left (never
-                // wider: the panel would grow every frame).
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    // On: filled with the highlight, its icon in the
-                    // highlight's ink (black and white: plain icons alone
-                    // wouldn't tell on from off).
                     let icon_btn = |ui: &mut egui::Ui, name: &str, on: bool| {
                         let color = if on { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() };
                         ui.add(egui::Button::new(RichText::new(icons::icon(name)).size(crate::theme::size::ROW_ICON).color(color)).frame(on).selected(on).min_size(Vec2::new(20.0, 20.0)))
@@ -656,10 +540,6 @@ impl Outliner {
             });
         }
         ui.add_space(crate::theme::space::S);
-        // The button at the right edge, as wide as its word in the
-        // language in use; the field in what's left (a fixed allowance for
-        // the button made the row wider than the panel in other languages,
-        // and the panel grew every frame: issue #30).
         let w = ui.available_width();
         ui.allocate_ui_with_layout(Vec2::new(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mode = if self.new_filter_dim { "dim" } else { "hide" };
@@ -680,7 +560,6 @@ impl Outliner {
         crate::theme::panel_title(ui, tr("Layers"), |_| {});
 
         crate::theme::scroll(ui, |ui| {
-            // Data layers (active one highlighted, top of the list = last drawn).
             let n = editor.layers().len();
             if section_header(ui, tr("Data"), tr("Add data"), Some(n), |ui| {
                 if ui.button(icons::with("folder-open", tr("Open file…"))).clicked() {
@@ -711,8 +590,6 @@ impl Outliner {
             }) {
                 let active = editor.active_index();
                 for (i, l) in editor.layers().iter().enumerate() {
-                    // Data from a server other than the one uploads go to
-                    // is marked: it can be edited but not uploaded.
                     let foreign = l.server().is_some_and(|s| s != editor.server.web);
                     let icon = if foreign { "globe" } else if l.is_dirty() { "file-pen" } else { "file" };
                     let tip = match (foreign, l.is_dirty()) {
@@ -733,7 +610,6 @@ impl Outliner {
                     if r.merge {
                         calls.push(ActionCall::new("layer.merge", json!({ "from": i })));
                     }
-                    // Unsaved edits: the app asks first (`ask_close`).
                     if r.delete {
                         calls.push(ActionCall::new("layer.close", json!({ "index": i })));
                     }
@@ -773,7 +649,6 @@ impl Outliner {
                     if o.convert {
                         calls.push(ActionCall::new("reference.to_data", json!({ "index": i })));
                     }
-                    // A Tasking Manager task's boundary: which task, and its page.
                     if let Some(t) = &r.task {
                         ui.indent(("tm_task", i), |ui| {
                             ui.horizontal_wrapped(|ui| {
@@ -786,8 +661,6 @@ impl Outliner {
                             });
                         });
                     }
-                    // Points with properties (e.g. surfaces an AI suggests):
-                    // a click opens "copy a property to the ways nearby".
                     let mut props: Vec<&str> = r
                         .data
                         .features
@@ -827,7 +700,6 @@ impl Outliner {
                     }
                 }
             }
-            // Imagery: listed top to bottom like the others (top = drawn last).
             let n = imagery.layers.len();
             let mut delete = None;
             let mut add_custom = None;
@@ -835,8 +707,6 @@ impl Outliner {
             let mut reorder = None;
             let imagery_n = imagery.layers.len();
             if section_header(ui, tr("Imagery"), tr("Add imagery"), Some(imagery_n), |ui| {
-                // Imagery of real places only where the data is of them
-                // (ADR 0027).
                 if !self.earth {
                     ui.label(crate::theme::hint(tr("Imagery of real places isn't offered, because this map's places aren't on Earth.")));
                 }
@@ -846,7 +716,6 @@ impl Outliner {
                         ui.close();
                     }
                 }
-                // The user's own, added by their address.
                 let (mut forget, mut edit) = (None, None);
                 for (i, c) in imagery.custom.iter().enumerate() {
                     ui.horizontal(|ui| {
@@ -892,11 +761,9 @@ impl Outliner {
                         (l.name.clone(), l.visible, l.opacity)
                     };
                     let tip = trf("{name} · click to adjust the offset", &[("name", &imagery.layers[i].source.name)]);
-                    // One of the user's own sources: its menu can edit it.
                     let source_id = imagery.layers[i].source.id.clone();
                     let saved = imagery.custom.iter().position(|c| imagery::Source::custom(c).id == source_id);
                     self.row_editable = saved.is_some();
-                    // Listed top first: up is a higher index.
                     self.row_moves = Some((i + 1 < n, i > 0));
                     let o = self.row(ui, Kind::Imagery, i, "image", &name, visible, false, &tip, Some(&mut opacity));
                     self.row_editable = false;
@@ -957,7 +824,6 @@ impl Outliner {
                 imagery.add(s);
             }
 
-            // Street photos and notes: one layer per source.
             let Overlays { photos, notes, scale, notes_server, me } = overlays;
             let n = photos.layers.len() + notes.added as usize;
             let (mut toggle_photo, mut remove_photo) = (None, None);
@@ -1020,16 +886,11 @@ impl Outliner {
         });
     }
 
-    /// The notes of the area under their layer, as a data layer's
-    /// relations: three foldable groups (the user's own, open, resolved),
-    /// each listing its notes. A click opens one and zooms the map to it;
-    /// pointing at one lights its pin on the map.
     fn notes_tree(&mut self, ui: &mut egui::Ui, notes: &mut crate::notes_ui::Notes, me: Option<&str>) {
         self.note_hover = None;
         if !notes.enabled || notes.notes.is_empty() {
             return;
         }
-        // Theirs: they opened it.
         let mine = |n: &mapache_io::notes::Note| me.is_some_and(|u| n.comments.first().is_some_and(|c| c.action == "opened" && c.user == u));
         let mut groups: [(NoteGroup, &str, String, Vec<usize>); 3] = [
             (NoteGroup::Mine, "user-round", tr("My notes").to_string(), Vec::new()),
@@ -1049,15 +910,12 @@ impl Outliner {
             if rows.is_empty() {
                 continue;
             }
-            // The group's row: unfold to list its notes.
             let open = self.notes_open.contains(&group);
             let (rect, resp) = crate::theme::row(ui, ROW_H, false);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(crate::theme::space::S, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
             child.spacing_mut().item_spacing.x = 6.0;
             child.add_space(crate::theme::space::L);
             plain(&mut child, RichText::new(icons::icon(if open { "chevron-down" } else { "chevron-right" })).weak().size(crate::theme::size::ROW_ICON));
-            // Open and resolved: the status, in the pins' colours, on the
-            // group (its notes don't repeat it).
             let icon = RichText::new(icons::icon(icon));
             plain(&mut child, match group {
                 NoteGroup::Mine => icon.weak(),
@@ -1085,18 +943,13 @@ impl Outliner {
                 if selected {
                     crate::theme::on_accent(&mut child);
                 }
-                // Under the group's icon, then its title (as its row: the
-                // margin, the chevron).
                 child.add_space(crate::theme::space::L + crate::theme::size::ROW_ICON + 6.0);
-                // My notes mix both: each says whether it's open or
-                // resolved, in the colors of the pins on the map.
                 if group == NoteGroup::Mine {
                     let (status, color) = if n.open { ("message-square", open_color) } else { ("message-square-check", resolved_color) };
                     plain(&mut child, RichText::new(icons::icon(status)).color(color));
                 } else {
                     child.add_space(crate::theme::size::ICON + 6.0);
                 }
-                // What it says (its first comment's first line), then its number.
                 let text = n.comments.first().map(|c| c.text.lines().next().unwrap_or("").trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| trf("Note {id}", &[("id", &n.id)]));
                 let mut job = egui::text::LayoutJob::default();
                 let font = egui::TextStyle::Body.resolve(child.style());
@@ -1110,7 +963,6 @@ impl Outliner {
                 if resp.clicked() {
                     notes.open = Some(n.id);
                     notes.new_at = None;
-                    // Close enough to tell the street and the building.
                     let d = 0.0006;
                     self.zoom_to = Some(mapache_core::BBox::from_degrees(n.at.lat() - d, n.at.lon() - d, n.at.lat() + d, n.at.lon() + d));
                 }
@@ -1118,10 +970,7 @@ impl Outliner {
         }
     }
 
-    /// One Outliner row.
     #[allow(clippy::too_many_arguments)]
-    /// A data layer's relations, as a foldable sublayer under it: click
-    /// selects one (activating the layer), double-click also frames it.
     fn relations(&mut self, ui: &mut egui::Ui, editor: &Editor, index: usize, active: bool, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
         let l = &editor.layers()[index];
         let ds = &l.ds;
@@ -1163,7 +1012,6 @@ impl Outliner {
                 }
             }
             let mut roots: Vec<usize> = (0..rows.len()).filter(|&i| !has_parent[i]).collect();
-            // Relations only reachable through a cycle go at the top too.
             let mut seen = vec![false; rows.len()];
             let mut stack = roots.clone();
             while let Some(i) = stack.pop() {
@@ -1180,12 +1028,10 @@ impl Outliner {
         if tree.count == 0 {
             return;
         }
-        // The sublayer row: unfold to list them.
         let (rect, resp) = crate::theme::row(ui, ROW_H, false);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(crate::theme::space::S, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 6.0;
         child.add_space(crate::theme::space::L);
-        // Plain text: selectable labels would take the pointer from the row.
         let plain = |ui: &mut egui::Ui, t: RichText| ui.add(egui::Label::new(t).selectable(false));
         plain(&mut child, RichText::new(icons::icon(if open { "chevron-down" } else { "chevron-right" })).weak().size(crate::theme::size::ROW_ICON));
         plain(&mut child, RichText::new(icons::icon("network")).weak());
@@ -1209,8 +1055,6 @@ impl Outliner {
             });
         }
         let q = crate::i18n::Search::new(&self.rels_filter);
-        // What to show: (row, depth, has children, unfolded). Filtering
-        // lists the matches flat; otherwise the tree, as far as unfolded.
         let mut shown: Vec<(usize, usize, bool, bool)> = Vec::new();
         if !q.is_empty() {
             shown.extend((0..rows.len()).filter(|&i| q.finds(&rows[i].key)).map(|i| (i, 0, false, false)));
@@ -1236,8 +1080,6 @@ impl Outliner {
         }
         let selection = if active { l.selection.as_slice() } else { &[] };
         let only = editor.view.filters.only.clone();
-        // Where the layer's data came from (the right-click menu opens
-        // relations there).
         let web = l.server().map_or_else(|| editor.download_server.web.clone(), |w| w.to_string());
         let mut hover = None;
         let mut fold: Option<mapache_core::RelIdx> = None;
@@ -1252,7 +1094,6 @@ impl Outliner {
             if selected {
                 crate::theme::on_accent(&mut child);
             }
-            // Show only this one (again: everything).
             let id = ds.osm_id(p);
             let solo = only == [id] && active;
             let icon = RichText::new(icons::icon("focus")).size(crate::theme::size::ROW_ICON);
@@ -1264,9 +1105,7 @@ impl Outliner {
                 }
                 calls.push(ActionCall::new("filter.only", if solo { json!({}) } else { json!({ "id": id.to_string() }) }));
             }
-            // Not whole: how many members are missing, a click fetches them.
             if row.missing > 0 {
-                // On the selected row's accent, in its ink.
                 let color = if selected { child.visuals().selection.stroke.color } else { crate::theme::warning(&child) };
                 let text = RichText::new(icons::with("cloud-download", &row.missing.to_string())).size(crate::theme::size::SMALL).color(color);
                 let tip = crate::i18n::trn("{n} member not downloaded. Download it (ways with their nodes; a route master's routes whole)", "{n} members not downloaded. Download them (ways with their nodes; a route master's routes whole)", row.missing);
@@ -1279,7 +1118,6 @@ impl Outliner {
             }
             let mut child = child.new_child(egui::UiBuilder::new().max_rect(child.available_rect_before_wrap()).layout(egui::Layout::left_to_right(egui::Align::Center)));
             child.spacing_mut().item_spacing.x = 6.0;
-            // Indented by depth; a chevron folds the member relations.
             child.add_space(indent - crate::theme::space::L - crate::theme::space::S + depth as f32 * crate::theme::space::L);
             let chevron = RichText::new(icons::icon(if unfolded { "chevron-down" } else { "chevron-right" })).size(crate::theme::size::ROW_ICON).weak();
             if has_kids {
@@ -1292,7 +1130,6 @@ impl Outliner {
                 child.add_space(crate::theme::size::ROW_ICON);
             }
             child.add(egui::Label::new(RichText::new(icons::icon(row.icon)).weak().size(crate::theme::size::ROW_ICON)).selectable(false));
-            // The name, then its kind dimmed (cut first when narrow).
             let mut job = egui::text::LayoutJob::default();
             let font = egui::TextStyle::Body.resolve(child.style());
             job.append(&row.name, 0.0, egui::TextFormat::simple(font.clone(), child.visuals().text_color()));
@@ -1364,19 +1201,15 @@ impl Outliner {
         };
         ui.add(egui::Label::new(RichText::new(icons::icon(icon)).color(dim)).selectable(false));
 
-        // Controls on the right get their space first; the name takes the rest.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let del = ui
                 .add(egui::Button::new(RichText::new(icons::icon("x")).size(crate::theme::size::ROW_ICON)).frame(false))
                 .on_hover_text(tr("Close"));
             out.delete |= del.clicked();
-            // Reference layers: frame them on the map.
             if kind == Kind::Reference {
                 let fit = ui.add(egui::Button::new(RichText::new(icons::icon("scan")).size(crate::theme::size::ROW_ICON)).frame(false)).on_hover_text(tr("Zoom to the layer"));
                 out.fit |= fit.clicked();
             }
-            // Opacity only while the pointer is on the row (or when it's
-            // not 100%), so the name has room the rest of the time.
             let opacity = opacity.filter(|op| **op < 1.0 || ui.rect_contains_pointer(rect));
             if let Some(op) = opacity {
                 let mut pct = (*op * 100.0).round();
@@ -1384,7 +1217,6 @@ impl Outliner {
                     .on_hover_text(tr("Opacity"));
                 *op = pct / 100.0;
             }
-            // Up and down the list, while the pointer is on the row.
             if let Some((up, down)) = self.row_moves.filter(|_| ui.rect_contains_pointer(rect)) {
                 let arrow = |ui: &mut egui::Ui, on: bool, icon: &str, tip: &str| {
                     ui.add_enabled(on, egui::Button::new(RichText::new(icons::icon(icon)).size(crate::theme::size::ROW_ICON)).frame(false)).on_hover_text(tip).clicked()
@@ -1415,7 +1247,6 @@ impl Outliner {
                     }
                 } else {
                     let label = ui.add(egui::Label::new(RichText::new(name).color(dim)).truncate().sense(Sense::click()));
-                    // The whole name first: the row may cut it.
                     let label = label.on_hover_text(if tip.is_empty() { name.to_string() } else { format!("{name}\n{tip}") });
                     let fixed_name = matches!(kind, Kind::Photos | Kind::Notes);
                     if (label.double_clicked() || resp.double_clicked()) && !fixed_name {
@@ -1457,8 +1288,6 @@ impl Outliner {
         out
     }
 
-    /// The dialog [`Self::ask_close`] opened, drawn whether the panel
-    /// shows or not (Cmd+W with it hidden asks too).
     pub fn confirm_dialog(&mut self, ctx: &egui::Context, editor: &Editor, calls: &mut Vec<ActionCall>) {
         let Some(i) = self.confirm_delete else { return };
         let Some(layer) = editor.layers().get(i) else {
@@ -1479,10 +1308,6 @@ impl Outliner {
     }
 }
 
-/// A group of layers: a section bar as the selected object's panel has
-/// (theme::collapsible_with: chevron, title, how many, folding kept in
-/// the settings) with a + menu at the right of what can be added to it.
-/// Whether it's open: the caller draws the layers.
 fn section_header(ui: &mut egui::Ui, title: &str, add_tip: &str, count: Option<usize>, add: impl FnOnce(&mut egui::Ui)) -> bool {
     crate::theme::collapsible_with(ui, &format!("layers.{title}"), title, count, true, |ui| {
         let button = egui::Button::new(RichText::new(icons::icon("plus")).size(crate::theme::size::ROW_ICON)).frame(false);
@@ -1490,33 +1315,16 @@ fn section_header(ui: &mut egui::Ui, title: &str, add_tip: &str, count: Option<u
     })
 }
 
-
-/// The title of a check (built-in or a module's) as Settings > Validation
-/// lists it; None for rule files' rules.
-fn check_title(code: &str) -> Option<&'static str> {
-    mapache_validator::BUILTIN.iter().chain(mapache_validator::module_catalog().iter()).find(|(c, _)| *c == code).map(|(_, t)| *t)
-}
-
-/// Problems in what was created or modified, refreshed while editing.
-/// Click selects and frames the objects; Fix applies the suggestion.
 fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, cmds: &mut Vec<&'static str>) {
-    // Rule files in use, and getting JOSM's.
-    let sets = mapache_validator::rule_sets();
     crate::theme::panel_title(ui, tr("Issues"), |_| {});
-    // Rule sets in use, with the button to get JOSM's on the same line.
-    let n: usize = sets.iter().map(|s| s.len()).sum();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(crate::theme::hint(if sets.is_empty() { tr("Built-in checks").to_string() } else { crate::i18n::trnf("Built-in + {n} rule from {files}", "Built-in + {n} rules from {files}", n, &[("files", &crate::i18n::trn("{n} rule file", "{n} rule files", sets.len()))]) }));
-        if sets.is_empty() && ui.small_button(icons::with("download", tr("JOSM rules"))).on_hover_text(tr("Download JOSM's tag-checker rules (about 500 checks; GPL, from the JOSM project)")).clicked() {
-            cmds.push("app.josm_rules");
-        }
-    });
+    let packs = mapache_packs::manage::enabled();
+    let n: usize = packs.iter().map(|c| c.pack.rules.len() + c.pack.mapcss.iter().map(|m| m.rules.len()).sum::<usize>()).sum();
+    ui.label(crate::theme::hint(if n == 0 { tr("Built-in checks").to_string() } else { crate::i18n::trn("Built-in + {n} rule of the packs", "Built-in + {n} rules of the packs", n) }));
     let Some(l) = editor.layer() else {
         ui.label(RichText::new(tr("No data")).weak());
         return;
     };
     let issues = editor.issues();
-    // Warnings and notes set aside: how many, and bring them back.
     let ignored_line = |ui: &mut egui::Ui, calls: &mut Vec<ActionCall>| {
         if editor.ignored.is_empty() {
             return;
@@ -1548,10 +1356,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
     ignored_line(ui, calls);
     ui.add_space(crate::theme::space::S);
     let selected = &l.selection;
-    // Issues of one kind (same check and title) in a folding group, the
-    // kind's name once, then each one's objects; a kind found once stays
-    // a plain row. Ontology packs' issues ("Pack: …") in a group per pack,
-    // after the rest. Each keeps its index for Fix and Ignore.
     enum Group {
         Kind,
         Pack(String),
@@ -1562,7 +1366,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
         Loose(usize),
     }
     let pack_of = |i: &mapache_validator::Issue| -> Option<String> { i.code.starts_with("onto_").then(|| i.message.split_once(": ").map(|(p, _)| p.to_string())).flatten() };
-    // Where a kind comes from, when not built in: its module, or a rule file.
     let modules = editor.module_checks();
     let source_of = |code: &str| -> Option<String> {
         if code == "rule" {
@@ -1604,7 +1407,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                 Entry::Head { id, title, source, idxs, group: g } => {
                     let packed = matches!(g, Group::Pack(_));
                     open = crate::theme::collapsible_with(ui, &id, title, Some(idxs.len()), packed, |ui| {
-                        // Select them all, to look at them together.
                         if crate::theme::icon_button(ui, "scan").on_hover_text(tr("Select them all")).clicked() {
                             let prims: Vec<mapache_core::Prim> = idxs.iter().flat_map(|&i| issues[i].prims.iter().copied()).collect();
                             calls.push(ActionCall::new("selection.set", json!({ "ids": l.ds.id_strings(prims) })));
@@ -1631,9 +1433,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
             let issue = &issues[idx];
             let on = !issue.prims.is_empty() && issue.prims.iter().all(|p| selected.contains(p));
             let ids: Vec<String> = l.ds.id_strings(issue.prims.iter().copied());
-            // The Fix button as wide as its word needs (in any language),
-            // and before it the ignore button (not for errors).
-            // A choice to make says so on the button ("Choose a type…").
             let fix_text = match &issue.fix {
                 Some(f) if f.action == mapache_validator::CHOOSE_TYPE => tr(&f.label).to_string(),
                 _ => tr("Fix").to_string(),
@@ -1644,10 +1443,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
             };
             let can_ignore = issue.severity != Severity::Error;
             let ignore_w = if can_ignore { crate::theme::ROW } else { 0.0 };
-            // Beside the text when that leaves it room; else (a long
-            // button, a narrow panel) the row grows: the message with the
-            // ignore button, then the objects with the Fix button (or the
-            // button alone, with no room for them: they show on pointing).
             let room = ui.available_width() - 28.0 - 4.0;
             let beside = issue.fix.is_none() || room - fix_w - ignore_w >= 100.0;
             let (rect, resp) = crate::theme::row_sized(ui, Vec2::new(ui.available_width(), if beside { 38.0 } else { 48.0 }), on, true);
@@ -1669,8 +1464,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                 job.wrap = egui::text::TextWrapping::truncate_at_width(width);
                 ui.fonts_mut(|f| f.layout_job(job))
             };
-            // Under its pack's head, without the pack's name again; under
-            // its kind's, its objects and then what is particular to it.
             let message = crate::i18n::tr_msg(&issue.message);
             let detail = crate::i18n::tr_msg(&issue.detail);
             let (message, what) = match &group {
@@ -1683,7 +1476,6 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
             painter.galley(egui::pos2(text_x, first_y), msg, text_color);
             let what = what.unwrap_or_else(|| if issue.detail.is_empty() { ids.join(", ") } else { format!("{} · {detail}", ids.join(", ")) });
             let what = line(what, egui::FontId::proportional(crate::theme::size::SMALL), ui.visuals().weak_text_color(), what_w);
-            // Under the message; in a grown row, level with the Fix button.
             let fix_mid = if beside { rect.center().y } else { rect.bottom() - 14.0 };
             let what_y = if beside { first_y + 1.0 + msg_h } else { fix_mid - what.size().y / 2.0 };
             if what_w >= 40.0 {
@@ -1723,13 +1515,23 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
                         calls.push(ActionCall::new("issue.ignore", json!({ "index": idx, "all": true })));
                         ui.close();
                     }
-                    // The whole check, as in Settings > Validation (not for
-                    // rule files' rules: those are turned off there, one by one).
-                    if let Some(title) = check_title(issue.code) {
-                        ui.separator();
-                        if ui.button(icons::with("circle-off", &trf("Turn off the check “{check}”", &[("check", &tr(title))]))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
-                            calls.push(ActionCall::new("validator.set_enabled", json!({ "id": issue.code, "enabled": false })));
-                            ui.close();
+                    match &issue.source {
+                        Some(src) if mapache_packs::manage::pack_rules(&src.pack).iter().any(|r| r.id == src.rule) => {
+                            ui.separator();
+                            if ui.button(icons::with("circle-off", tr("Turn off this rule"))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
+                                calls.push(ActionCall::new("validator.set_enabled", json!({ "pack": src.pack, "rule": src.rule, "enabled": false })));
+                                ui.close();
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            if let Some(title) = mapache_validator::check_title(issue.code).filter(|_| !mapache_validator::INTEGRITY.contains(&issue.code)) {
+                                ui.separator();
+                                if ui.button(icons::with("circle-off", &trf("Turn off the check “{check}”", &[("check", &tr(title))]))).on_hover_text(tr("For every object, until you turn it on again in Settings > Validation")).clicked() {
+                                    calls.push(ActionCall::new("validator.set_enabled", json!({ "id": issue.code, "enabled": false })));
+                                    ui.close();
+                                }
+                            }
                         }
                     }
                 });
@@ -1742,12 +1544,10 @@ fn issues_tab(ui: &mut egui::Ui, editor: &Editor, calls: &mut Vec<ActionCall>, c
     });
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A closed layer's relations, as listed and unfolded, go with it.
     #[test]
     fn a_closed_layers_relations_are_let_go() {
         let mut o = Outliner::default();

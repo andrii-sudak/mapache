@@ -1,14 +1,7 @@
-//! Which side traffic drives on: the left where country-coder's borders
-//! say so (`mapache_core::borders`), the right elsewhere — unless the
-//! user says one side for everywhere (settings `driving_side`); a road's
-//! own `driving_side` tag wins.
-
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// 0: by place, 1: right everywhere, 2: left everywhere.
 static FORCED: AtomicU8 = AtomicU8::new(0);
 
-/// The user's choice: "left", "right", or anything else (by place).
 pub fn set_driving_side(side: &str) {
     FORCED.store(
         match side {
@@ -22,14 +15,10 @@ pub fn set_driving_side(side: &str) {
 
 use mapache_core::{DataSet, Prim, WayIdx};
 
-/// Traffic drives on the left at this place.
 pub fn left_hand_at(lat: f64, lon: f64) -> bool {
     mapache_core::borders::Borders::builtin().left_hand_at(lon, lat)
 }
 
-/// Traffic drives on the left on this road: its `driving_side`, else the
-/// user's choice, else where its middle is. On a map that isn't of the
-/// Earth (ADR 0027) no real country says: the right.
 pub fn left_hand(ds: &DataSet, w: WayIdx) -> bool {
     match ds.tag(Prim::Way(w), "driving_side") {
         Some("left") => true,
@@ -55,8 +44,6 @@ mod tests {
         use mapache_core::{LatLon, Meta};
         let fic = mapache_io::osm_auth::ServerInfo { on_earth: false, ..mapache_io::osm_auth::ServerInfo::new("fic-side", "Fictionland", "https://fic-side.example.org", "fic-side") };
         mapache_io::osm_auth::set_servers("test-side", vec![fic]);
-        // A road in London: the left there, the right on the other map
-        // (its own tag still wins).
         let road = |server: Option<&str>, tags: &[(&str, &str)]| {
             let mut ds = DataSet::new();
             ds.server = server.map(str::to_string);

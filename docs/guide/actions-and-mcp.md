@@ -187,11 +187,15 @@ besides the open data.
 | Download parent ways and relations | `osm.download_referrers` | [`ids`] | network |
 | Ignore an issue | `issue.ignore` | `index` [`all`] |  |
 | Show ignored issues again | `issue.unignore` | [`key`] |  |
-| Validator checks and rules | `validator.catalog` | [`set`] |  |
-| Turn a check or rule on or off | `validator.set_enabled` | `id` `enabled` |  |
+| Validator checks and rules | `validator.catalog` | [`pack`] |  |
+| Turn a check or rule on or off | `validator.set_enabled` | [`id`] [`pack`] [`rule`] `enabled` | files |
+| Set a check's or rule's severity | `validator.set_severity` | [`id`] [`pack`] [`rule`] `severity` | files |
+| Discard my changes to a pack | `validator.discard_changes` | `pack` | files |
 | Try a rule on the data | `validator.test_rule` | [`rule`] [`mapcss`] |  |
-| Validator rule files | `validator.rules` |  |  |
-| Add a validator rule file | `validator.load_rules` | `path` | files |
+| My rules | `validator.my_rules` |  |  |
+| Set my rules | `validator.set_my_rules` | `rules` | files |
+| My MapCSS | `validator.my_mapcss` |  |  |
+| Set my MapCSS | `validator.set_my_mapcss` | `mapcss` | files |
 | Get JOSM's validator rules | `validator.get_josm_rules` |  | network, files |
 | Object history | `osm.history` | `id` | network |
 | Inspect the selection | `data.inspect` |  |  |
@@ -208,13 +212,24 @@ besides the open data.
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
-| Add a preset pack | `preset.add_pack` | [`path`] [`url`] | files, network |
 | Preset packs | `preset.packs` |  |  |
-| Turn a preset pack on or off | `preset.set_pack_enabled` | `id` `enabled` | files |
-| Remove a preset pack | `preset.remove_pack` | `id` | files |
 | Find presets | `preset.search` | `query` [`geometry`] [`limit`] |  |
 | Preset | `preset.get` | `id` |  |
 | Apply preset | `preset.apply` | `preset` [`ids`] |  |
+
+### Packs
+
+| Action | id | Params | Reaches |
+| --- | --- | --- | --- |
+| Packs | `pack.list` |  |  |
+| Pack | `pack.get` | `id` [`merged`] |  |
+| Pack catalog | `pack.catalog` | [`refresh`] | network |
+| Install a pack | `pack.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] [`enable`] | files, network |
+| Remove a pack | `pack.remove` | `id` [`force`] | files |
+| Restore a pack | `pack.restore` | `id` | files, network |
+| Duplicate a pack | `pack.duplicate` | `id` [`new_id`] [`name`] | files |
+| Extend a pack | `pack.extend` | `id` [`new_id`] [`name`] | files |
+| Turn a pack on or off | `pack.enable` | `id` `on` | files |
 
 ### App
 
@@ -256,16 +271,10 @@ besides the open data.
 
 | Action | id | Params | Reaches |
 | --- | --- | --- | --- |
-| Ontology pack | `ontology.get` | `id` [`merged`] |  |
-| Ontology packs | `ontology.list` |  |  |
-| Ontology catalog | `ontology.catalog` | [`refresh`] | network |
-| Install an ontology pack | `ontology.install` | [`id`] [`url`] [`path`] [`format`] [`mapping`] [`accept_licence`] | files, network |
-| Export an ontology pack | `ontology.export` | `id` [`path`] [`merged`] | files |
-| Remove an ontology pack | `ontology.remove` | `id` [`force`] | files |
-| Turn an ontology pack on or off | `ontology.enable` | `id` `on` | files |
-| Make an ontology pack | `ontology.generate` | `source` | files |
-| Classify with ontologies | `ontology.classify` | [`ids`] [`pack`] |  |
-| Check against ontologies | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
+| Export a pack as OWL | `ontology.export` | `id` [`path`] [`merged`] | files |
+| Make a pack of classes | `ontology.generate` | `source` | files |
+| Classify with packs | `ontology.classify` | [`ids`] [`pack`] |  |
+| Check against packs | `ontology.check` | [`scope`] [`ids`] [`packs`] [`limit`] |  |
 
 ### Transform
 

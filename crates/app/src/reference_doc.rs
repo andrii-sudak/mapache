@@ -1,10 +1,3 @@
-//! The guide's page of actions and MCP tools (`docs/guide/actions-and-mcp.md`
-//! and its Spanish twin): the list of actions is written from the actions
-//! themselves, with their names in each language, between two markers;
-//! the rest of the page is written by hand. A test keeps the list as the
-//! actions are (`MAPACHE_UPDATE_DOCS=1` rewrites it) and checks that the
-//! page names every MCP tool.
-
 use std::path::{Path, PathBuf};
 
 use crate::i18n::tr;
@@ -16,8 +9,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every action (the modules' too), grouped by category in the order
-/// they come, as tables in the current language.
 fn actions_markdown() -> String {
     let mut ed = mapache_editor::Editor::new();
     mapache_modules::register(&mut ed, &Default::default(), |_| true);
@@ -63,7 +54,6 @@ fn the_actions_page_is_current() {
         } else {
             assert!(text == want, "{page} lists the actions as they were: run MAPACHE_UPDATE_DOCS=1 cargo test -p mapache-app actions_page");
         }
-        // Every MCP tool is on the page, in code.
         for t in mapache_mcp::tool_names() {
             assert!(text.contains(&format!("`{t}`")), "{page} doesn't name the MCP tool {t}");
         }

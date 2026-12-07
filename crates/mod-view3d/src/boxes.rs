@@ -1,7 +1,3 @@
-//! Buildings as plain boxes: the buildings layer when the buildings
-//! module (roofs, parts, colours) is off. Each outline rises from
-//! `min_height` to `height`, else to its levels × 3 m, else one level.
-
 use mapache_core::{DataSet, Prim};
 use mapache_editor::module::{Edge3d, Face3d, Mesh3d, Tri3d};
 
@@ -16,8 +12,6 @@ pub fn wanted(ds: &DataSet, p: Prim) -> bool {
     !matches!(p, Prim::Node(_)) && mapache_core::building::is_building(ds, p)
 }
 
-/// Bottom and top of a building, in metres.
-/// (Levels and roof as the buildings module reads them: `core::building`.)
 pub fn heights(ds: &DataSet, p: Prim) -> (f64, f64) {
     let base = building::base(ds, p);
     let top = building::height(ds, p).unwrap_or(LEVEL);
@@ -28,12 +22,9 @@ pub fn boxes(ds: &DataSet, s: &Scope) -> Mesh3d {
     let mut m = Mesh3d { layer: "buildings", rigid: true, ..Default::default() };
     for p in s.areas(ds, |p| wanted(ds, p)) {
         let polys = geom::polygons(ds, p, &s.frame);
-        // In this tile: its first point.
         if !polys.first().is_some_and(|(o, _)| o.first().is_some_and(|&q| s.holds(q))) {
             continue;
         }
-        // Below the ground (a car park): only when that is shown, its
-        // top a little under it.
         let under = building::underground(ds, p);
         if under && !s.below {
             continue;
@@ -48,13 +39,9 @@ pub fn boxes(ds: &DataSet, s: &Scope) -> Mesh3d {
     m
 }
 
-/// Walls round every ring (facing out), a flat roof, outlines at the
-/// foot and the top and the corners.
 #[allow(clippy::too_many_arguments)]
 fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, top: f32, guessed: bool, under: bool) {
     let mut rings: Vec<Vec<V2>> = Vec::new();
-    // Outline counter-clockwise, holes clockwise: walls go round each
-    // with the outside on the right.
     let mut o = outer.to_vec();
     if geom::signed_area(&o) < 0.0 {
         o.reverse();
@@ -81,8 +68,6 @@ fn solid(m: &mut Mesh3d, p: Prim, outer: &[V2], holes: &[Vec<V2>], base: f32, to
     }
     for t in geom::triangulate(outer, holes) {
         m.tris.push(Tri3d { p: t.map(|q| v(q, top)), color: ROOF, prim: p, face: Face3d::Roof, under, guessed });
-        // Its underside, facing down (clockwise from above), when it
-        // starts above the ground: else it is open below.
         if base > 0.05 {
             let [a, mut b, mut c] = t;
             if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0 {
@@ -112,8 +97,6 @@ mod tests {
         assert_eq!(heights(&ds, raised), (4.0, 6.0));
     }
 
-    /// A building below the ground (a car park): not standing on it;
-    /// shown under it with what is below ground.
     #[test]
     fn an_underground_building_only_below_the_ground() {
         let mut ds = DataSet::new();
@@ -132,7 +115,6 @@ mod tests {
         assert_eq!((low(park), low(cellar)), (-6.0, -3.0));
     }
 
-    /// Up high (a roof on pillars), a box is closed below, facing down.
     #[test]
     fn a_raised_box_has_an_underside() {
         let mut ds = DataSet::new();
@@ -154,7 +136,6 @@ mod tests {
     #[test]
     fn a_box_with_walls_facing_out_and_a_roof() {
         let mut ds = DataSet::new();
-        // Clockwise outline, about 11 m a side.
         let a = node(&mut ds, 0.0, 0.0, &[]);
         let b = node(&mut ds, 0.0001, 0.0, &[]);
         let c = node(&mut ds, 0.0001, 0.0001, &[]);
@@ -166,7 +147,6 @@ mod tests {
         assert_eq!(m.tris.iter().filter(|t| t.face == Face3d::Wall).count(), 8);
         assert_eq!(m.tris.iter().filter(|t| t.face == Face3d::Roof).count(), 2);
         assert!(m.tris.iter().all(|t| t.prim == bldg));
-        // Walls face away from the middle.
         let mid = geom::local(&scope(false).frame, mapache_core::LatLon::from_degrees(0.00005, 0.00005));
         for t in m.tris.iter().filter(|t| t.face == Face3d::Wall) {
             let (p, q, r) = (t.p[0], t.p[1], t.p[2]);

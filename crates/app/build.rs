@@ -5,7 +5,6 @@ fn main() {
     embed_locales();
 }
 
-/// `locales/*.po` built into the app: `LOCALES`, (language code, PO text).
 fn embed_locales() {
     let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
     println!("cargo:rerun-if-changed=locales");

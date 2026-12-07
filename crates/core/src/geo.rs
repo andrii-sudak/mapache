@@ -1,7 +1,3 @@
-//! Coordinates, bounding boxes and the Web Mercator projection.
-
-/// Fixed-point coordinate: degrees × 10⁷, the precision OSM itself stores.
-/// Two `i32` are half the size of two `f64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LatLon {
     pub lat: i32,
@@ -11,8 +7,6 @@ pub struct LatLon {
 pub const E7: f64 = 1e7;
 
 impl LatLon {
-    /// A place from outside (a script, a web page, a file): None unless
-    /// lat is within ±90 and lon within ±180 (NaN and infinities never).
     pub fn checked(lat: f64, lon: f64) -> Option<Self> {
         ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then(|| Self::from_degrees(lat, lon))
     }
@@ -38,7 +32,6 @@ impl LatLon {
     }
 }
 
-/// Inclusive bounding box in fixed-point degrees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BBox {
     pub min: LatLon,
@@ -66,13 +59,10 @@ impl BBox {
         }
     }
 
-    /// Its sides as `[south, west, north, east]` in degrees: the order of
-    /// [`BBox::from_degrees`], of actions' `bbox` and of Overpass.
     pub fn swne(&self) -> [f64; 4] {
         [self.min.lat(), self.min.lon(), self.max.lat(), self.max.lon()]
     }
 
-    /// As Overpass QL writes a box: `s,w,n,e`, to 7 decimals (about 1 cm).
     pub fn overpass(&self) -> String {
         format!("{:.7},{:.7},{:.7},{:.7}", self.min.lat(), self.min.lon(), self.max.lat(), self.max.lon())
     }
@@ -84,14 +74,12 @@ impl BBox {
         self.max.lon = self.max.lon.max(p.lon);
     }
 
-    /// The box around these points (EMPTY for none).
     pub fn around(points: impl IntoIterator<Item = LatLon>) -> Self {
         let mut b = BBox::EMPTY;
         points.into_iter().for_each(|p| b.extend(p));
         b
     }
 
-    /// Its middle (in degrees: halfway between its sides).
     pub fn center(&self) -> LatLon {
         LatLon::from_degrees((self.min.lat() + self.max.lat()) / 2.0, (self.min.lon() + self.max.lon()) / 2.0)
     }
@@ -117,16 +105,12 @@ impl BBox {
     }
 }
 
-/// Whether `p` is inside the polygon `ring` (closed or not), by the
-/// even–odd rule on plain degrees: right for the small shapes drawn on a
-/// map (a lasso), not for continent-sized ones.
 pub fn ring_contains(ring: &[LatLon], p: LatLon) -> bool {
     let mut inside = false;
     let n = ring.len();
     for i in 0..n {
         let (a, b) = (ring[i], ring[(i + n - 1) % n]);
         if (a.lat > p.lat) != (b.lat > p.lat) {
-            // Differences in f64: across the antimeridian they overflow i32.
             let x = a.lon as f64 + (p.lat as f64 - a.lat as f64) * (b.lon as f64 - a.lon as f64) / (b.lat as f64 - a.lat as f64);
             if (p.lon as f64) < x {
                 inside = !inside;
@@ -136,7 +120,6 @@ pub fn ring_contains(ring: &[LatLon], p: LatLon) -> bool {
     inside
 }
 
-/// Projected coordinates in meters (EPSG:3857). x grows east, y grows north.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EastNorth {
     pub x: f64,
@@ -147,13 +130,11 @@ impl EastNorth {
     pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
-    /// As a `plane::P`.
     pub fn xy(self) -> [f64; 2] {
         [self.x, self.y]
     }
 }
 
-/// The mean of points, in degrees; None for none.
 pub fn mean(pts: impl IntoIterator<Item = LatLon>) -> Option<LatLon> {
     let (n, lat, lon) = pts.into_iter().fold((0usize, 0.0, 0.0), |(n, a, b), q| (n + 1, a + q.lat(), b + q.lon()));
     (n > 0).then(|| LatLon::from_degrees(lat / n as f64, lon / n as f64))
@@ -170,61 +151,43 @@ pub fn project(lat: f64, lon: f64) -> EastNorth {
     }
 }
 
-/// Web Mercator's world from west to east (and south to north), in its
-/// metres.
 pub const WORLD: f64 = 2.0 * std::f64::consts::PI * EARTH_RADIUS;
 
-/// The web map zoom whose 256-pixel tiles show `metres_per_pixel`
-/// (fractional: callers round or floor it as they need).
 pub fn zoom_at(metres_per_pixel: f64) -> f64 {
     (WORLD / 256.0 / metres_per_pixel.max(1e-9)).log2()
 }
 
-/// A Web Mercator point's web map tile coordinates at zoom `z`
-/// (fractional: x east from the antimeridian, y south from the top;
-/// outside the world past it).
 pub fn tile_xy(e: EastNorth, z: u8) -> [f64; 2] {
     let n = f64::from(1u32 << z);
     [(e.x + WORLD / 2.0) / WORLD * n, (WORLD / 2.0 - e.y) / WORLD * n]
 }
 
-/// The Web Mercator point at tile coordinates (`x`, `y`, fractional) at
-/// zoom `z`: a tile's corner (x, y) is its north-west one.
 pub fn tile_en(x: f64, y: f64, z: u8) -> EastNorth {
     let m = WORLD / f64::from(1u32 << z);
     EastNorth::new(x * m - WORLD / 2.0, WORLD / 2.0 - y * m)
 }
 
-/// The web map tile (x, y) holding a point at zoom `z`.
 pub fn tile_of(p: LatLon, z: u8) -> (u32, u32) {
     let n = f64::from(1u32 << z);
     let [x, y] = tile_xy(p.project(), z).map(|v| v.floor().clamp(0.0, n - 1.0));
     (x as u32, y as u32)
 }
 
-/// The point at tile coordinates (`x`, `y`, fractional) at zoom `z`.
 pub fn tile_point(x: f64, y: f64, z: u8) -> LatLon {
     LatLon::from_en(tile_en(x, y, z))
 }
 
-/// A web map tile's box.
 pub fn tile_bbox(z: u8, x: u32, y: u32) -> BBox {
     let (nw, se) = (tile_point(f64::from(x), f64::from(y), z), tile_point(f64::from(x + 1), f64::from(y + 1), z));
     BBox::from_degrees(se.lat(), nw.lon(), nw.lat(), se.lon())
 }
 
-/// Returns (lat, lon) in degrees.
 pub fn unproject(en: EastNorth) -> (f64, f64) {
     let lon = (en.x / EARTH_RADIUS).to_degrees();
     let lat = (2.0 * (en.y / EARTH_RADIUS).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees();
     (lat, lon)
 }
 
-/// Mercator stretches distances by about 1/cos(lat): projected meters
-/// times this are about ground meters at `lat`. One factor for both
-/// directions, off by up to 0.67 % north–south on the ellipsoid: for
-/// tolerances and drawing only; building and measuring go through
-/// [`crate::geodesy`] (ADR 0020).
 pub fn ground_scale(lat_deg: f64) -> f64 {
     lat_deg.to_radians().cos()
 }
@@ -233,7 +196,6 @@ pub fn ground_scale(lat_deg: f64) -> f64 {
 mod tests {
     #[test]
     fn web_map_tiles() {
-        // Madrid's Puerta del Sol at zoom 16: tile 32093/24711.
         let sol = LatLon::from_degrees(40.4168, -3.7038);
         let (x, y) = tile_of(sol, 16);
         assert_eq!((x, y), (32093, 24711));
@@ -261,8 +223,6 @@ mod tests {
 
     #[test]
     fn ring_contains_with_edges_across_the_world() {
-        // A band from -179° to 179° of longitude: edges longer than an
-        // i32 of E7 degrees.
         let ring = [
             LatLon::from_degrees(-1.0, -179.0),
             LatLon::from_degrees(-1.0, 179.0),
@@ -271,7 +231,6 @@ mod tests {
         ];
         assert!(ring_contains(&ring, LatLon::from_degrees(0.0, 0.0)));
         assert!(!ring_contains(&ring, LatLon::from_degrees(2.0, 0.0)));
-        // A slanted edge across the world.
         let tri = [LatLon::from_degrees(-80.0, -179.0), LatLon::from_degrees(80.0, 179.0), LatLon::from_degrees(80.0, -179.0)];
         assert!(ring_contains(&tri, LatLon::from_degrees(40.0, -100.0)));
         assert!(!ring_contains(&tri, LatLon::from_degrees(-40.0, 100.0)));

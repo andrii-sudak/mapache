@@ -1,7 +1,3 @@
-//! The conformance report: how much of some data fits the packs, per
-//! class (objects, how many fit, the keys at fault) and per ISO 19157
-//! element, with the objects behind each number so they can be selected.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,20 +9,14 @@ use crate::checks::{evaluate, Finding};
 use crate::compile::Compiled;
 use crate::pack::Element;
 
-/// One class of a pack: its objects (as the most specific class), those
-/// with something above information about it, and per key the objects
-/// at fault.
 #[derive(Clone, Debug)]
 pub struct ClassRow {
     pub pack: String,
     pub pack_name: String,
     pub class: String,
-    /// The class with its parents ("Sidewalk ⊂ Path").
     pub label: String,
     pub objects: Vec<Prim>,
-    /// Those that don't fit: a warning or an error about the class.
     pub unfit: Vec<Prim>,
-    /// Most objects first.
     pub keys: Vec<(String, Vec<Prim>)>,
 }
 
@@ -37,9 +27,6 @@ pub struct ElementRow {
     pub objects: Vec<Prim>,
 }
 
-/// How a profile of a pack rates the objects: per level the objects at
-/// it (level 0: rules matched, none said more), and those that can't be
-/// passed.
 #[derive(Clone, Debug)]
 pub struct RatingRow {
     pub pack: String,
@@ -52,22 +39,17 @@ pub struct RatingRow {
 
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    /// Objects looked at.
     pub objects: usize,
     pub classes: Vec<ClassRow>,
     pub elements: Vec<ElementRow>,
-    /// Every finding: the pack's id, the object, what.
     pub findings: Vec<(String, Prim, Finding)>,
     pub ratings: Vec<RatingRow>,
 }
 
-/// The objects worth looking at: tagged and live.
 pub fn tagged(ds: &DataSet, prims: impl Iterator<Item = Prim>) -> Vec<Prim> {
     prims.filter(|&p| ds.is_live(p) && !ds.tags(p).is_empty()).collect()
 }
 
-/// A class's objects, those that don't fit, and per key the objects at
-/// fault.
 type PerClass = (Vec<Prim>, Vec<Prim>, BTreeMap<String, Vec<Prim>>);
 
 pub fn report(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], lang: &str) -> Report {
@@ -85,13 +67,13 @@ pub fn report(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], lang: &st
         for (q, best, found) in results {
             for &i in &best {
                 per[i].0.push(q);
-                if found.iter().any(|f| f.severity != Severity::Info && f.class == i) {
+                if found.iter().any(|f| f.severity != Severity::Info && f.class == Some(i)) {
                     per[i].1.push(q);
                 }
             }
             for f in found {
-                if let Some(k) = &f.key {
-                    let v = per[f.class].2.entry(k.clone()).or_default();
+                if let (Some(k), Some(i)) = (&f.key, f.class) {
+                    let v = per[i].2.entry(k.clone()).or_default();
                     if v.last() != Some(&q) {
                         v.push(q);
                     }
@@ -142,7 +124,7 @@ pub fn report(ds: &DataSet, objects: &[Prim], packs: &[Arc<Compiled>], lang: &st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile::tests::{example, B};
+    use mapache_packs::testkit::{example, B};
 
     #[test]
     fn counts_per_class_key_and_element() {

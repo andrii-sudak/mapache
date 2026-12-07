@@ -1,8 +1,4 @@
-//! Settings window: sections on the left,
-//! their options on the right. Changes apply at once and are saved.
-
 use eframe::egui::{self, Color32, Event, Key, RichText, Sense, Vec2};
-use mapache_editor::config::MyRule;
 use mapache_editor::{ActionCall, Editor};
 use serde_json::json;
 
@@ -12,24 +8,15 @@ use crate::i18n::{tr, trf, trn};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    /// How the app looks and starts: theme, colors, language, at start.
     General,
-    /// How the map is drawn: its style, style layers, point icons, the
-    /// background at start.
     Map,
-    /// The controls: mouse and trackpad, and the shortcuts.
     Keyboard,
-    /// Presets, and the help taginfo and the OSM wiki give when tagging.
     Tagging,
     Modules,
-    /// A module's options, a page of its own under Modules while it is
-    /// on (one of `MODULE_PAGES`).
     Module(&'static str),
     Validation,
-    /// The servers and keys Mapache uses: OSM accounts, Overpass, imagery
-    /// keys, street photos.
+    Packs,
     Services,
-    /// What else works with Mapache: remote control, AI agents.
     Automation,
 }
 
@@ -38,244 +25,148 @@ pub struct SettingsWindow {
     pub open: bool,
     section: Option<Section>,
     search: String,
-    /// Command waiting for a key press.
     capturing: Option<String>,
     note: Option<String>,
-    /// The client id fields while edited (development, openstreetmap.org).
     mapillary: Option<String>,
-    /// The address typed to add a preset pack from.
-    preset_url: String,
-    /// "Other…" picked for Overpass: the address field shown; and what
-    /// was typed there isn't an address.
     overpass_other: bool,
     overpass_bad: bool,
-    /// Instances being tried (endpoint, and its answer once in: how long
-    /// it took and when its data is from, or why not).
     overpass_probes: Vec<(String, crate::loader::Pending<mapache_io::overpass::Probe>, Option<mapache_io::overpass::Probe>)>,
-    /// A choice that moves to a real map (openstreetmap.org, another a
-    /// module adds), waiting for confirmation: the server's position in
-    /// the list and the account picked there (None: none, downloads only).
-    confirm_real: Option<(usize, Option<String>)>,
-    /// A rule of the user's being made or edited (its position when edited).
-    rule_form: Option<(Option<usize>, MyRule)>,
-    /// What trying the rule on the data gave: count and ids, or why not.
+    confirm_real: Option<(usize, String)>,
+    add_server: String,
+    add_user: String,
+    pub add_error: Option<String>,
+    pub sign_in_mismatch: Option<(String, String, String)>,
+    rule_form: Option<RuleForm>,
     pub rule_test: Option<Result<(usize, Vec<String>), String>>,
-    /// The rule file whose rules are listed, its rules (cached) and filter.
-    open_set: Option<(String, Vec<mapache_validator::mapcss::RuleInfo>)>,
+    open_pack: Option<String>,
+    pack_rows: Option<Vec<RuleRow>>,
     rule_filter: String,
-    /// Hand-written MapCSS being edited.
     custom: Option<String>,
-    url: String,
-    /// An icon rule being made: which points, icon, picker search.
     icon_form: Option<(String, String, String)>,
-    /// Imagery keys being typed, by provider.
     imagery_keys: Option<std::collections::BTreeMap<String, String>>,
-    /// The ontology catalog entry whose licence is being confirmed, the
-    /// address typed to install from, and whether its licence is accepted.
-    onto_confirm: Option<String>,
-    onto_url: String,
-    onto_accept_url: bool,
-    /// A module to scroll to in the list (`settings:modules:<id>` of one
-    /// without options of its own), once.
+    pack_confirm: Option<String>,
+    pack_url: String,
+    pack_licence: Option<(String, String, String)>,
     focus_module: Option<String>,
 }
 
-/// The modules with options of their own: each a page under Modules
-/// while it is on.
-const MODULE_PAGES: [&str; 3] = ["lanes", "ontology", "sidewalks"];
+const MODULE_PAGES: [&str; 2] = ["lanes", "sidewalks"];
 
-/// The modules, alphabetical in the interface's language, those in early
-/// development last.
 fn modules_sorted(st: &State) -> Vec<(mapache_editor::module::ModuleInfo, bool)> {
     let mut all: Vec<_> = st.editor.modules().collect();
     all.sort_by_cached_key(|(m, _)| (m.early, mapache_core::text::fold(tr(m.name))));
     all
 }
 
-/// What the window asks the app to do.
 pub enum Out {
-    /// A change to what AI agents may do (Automation), as their window
-    /// makes it.
     Agents(crate::agents_ui::Out),
     Call(ActionCall),
     App(&'static str),
-    /// The keymap changed: rebind keys and menus, save.
     KeymapChanged,
-    /// Whose default shortcuts: "mapache" or "josm".
     SetKeymapPreset(&'static str),
-    /// Settings > Keyboard and mouse > Mouse and trackpad: a left drag on empty map
-    /// moves it.
     SetDragPans(bool),
-    /// Settings > Keyboard and mouse > Mouse and trackpad: two fingers move the map.
     SetPadPans(bool),
-    /// The interface theme: "dark", "light" or "system".
+    SetScrollReversed(bool),
     SetTheme(&'static str),
-    /// The accent color (None: the default).
     SetAccent(Option<Color32>),
-    /// Links' color (None: the theme's).
     SetLink(Option<Color32>),
-    /// The server downloads come from and uploads go to, by its key
-    /// ("dev", "live"…).
     SetServer(String),
-    /// Answer "Edit in JOSM" links (remote control) or not.
     SetRemote(bool),
-    /// Interface language ("en", "es").
     SetLanguage(&'static str),
-    /// Ask taginfo and the OSM wiki while tagging.
     SetTagHints(bool),
     SetModeHelp(bool),
-    /// Ask GitHub whether a newer version is out (start window).
     SetCheckUpdates(bool),
-    /// The Overpass instance asked first (its endpoint; empty: the
-    /// default).
     SetOverpass(String),
-    /// Follow a busy Overpass instance with the other public ones.
     SetOverpassFallback(bool),
-    /// Turn a module on or off.
     SetModule(String, bool),
-    /// Sidewalks module: road widths by kind (only the changed ones).
     SetRoadWidths(std::collections::BTreeMap<String, f64>),
-    /// Lanes module: "", "right" or "left".
     SetDrivingSide(String),
     SetLanes(LanesOptions),
-    /// Turn a check, rule file or rule on or off (validator id).
-    SetCheck(String, bool),
-    /// The user's rules changed.
-    SetMyRules(Vec<MyRule>),
-    /// Try a rule on the data (the answer goes to rule_test).
-    TestRule(MyRule),
-    /// Download a rule file from this address.
-    RulesFromUrl(String),
-    RemoveRuleFile(String),
-    /// The hand-written MapCSS rules.
-    SaveCustomRules(String),
-    /// The style layers changed (on/off, order, removed).
+    Validator(ActionCall),
+    SetMyRules(Vec<mapache_packs::pack::Rule>),
+    TestRule(Box<mapache_packs::pack::Rule>),
     SetStyleLayers(Vec<mapache_editor::config::StyleLayer>),
-    /// The options of the map style read from this file.
     SetStyleOptions(String, std::collections::BTreeMap<String, bool>),
-    /// The user's point icon rules changed.
     SetIconRules(Vec<mapache_editor::config::IconRule>),
-    /// Sign in to a server (its key): an account more.
-    SignIn(String),
-    /// Sign out of an account (its display name) on a server (its key).
+    SignIn(String, String),
     SignOut(String, String),
-    /// Make an account (its display name) its server's (its key) default.
+    AddAccount(String, String),
+    RemoveAccount(String, String),
     MakeDefault(String, String),
     SetMapillaryToken(String),
-    /// Imagery to show when the app opens (a built-in source id), or none.
     SetStartImagery(Option<String>),
-    /// An empty data layer when the app opens with nothing else.
     SetStartLayer(bool),
-    /// The start window when the app opens.
     SetStartWindow(bool),
-    /// A provider's imagery key ("" forgets it).
     SetImageryKey(String, String),
-    /// Save an ontology pack as Turtle (asks where).
     ExportOntology(String),
-    /// Install an ontology (`ontology.install` params) in the background.
-    InstallOntology(serde_json::Value),
+    InstallPack(serde_json::Value),
+    OpenFolder(std::path::PathBuf),
 }
 
-/// A server's account, as Settings → Services shows it.
-pub struct ServerAccount {
-    /// The server's key in the table ("dev", "live"…).
+pub struct ServerChoice {
     pub key: String,
-    /// Its name as shown, and its icon.
     pub name: String,
     pub icon: &'static str,
     pub live: bool,
-    /// A map people use: switching to it asks first.
     pub real: bool,
-    /// Whose data it holds: switching to another world is a change of
-    /// mode, which the app asks about (and starts a new session).
     pub world: String,
-    /// What to say before switching to it, beside the usual (its rules).
     pub warning: Option<String>,
-    /// The server's site, for the user's profile link.
     pub web: String,
-    /// Who is signed in there, in the order added.
-    pub users: Vec<String>,
-    /// Which of them is the default.
-    pub default: usize,
-    /// This build has an app registration there to sign in with.
     pub can_sign_in: bool,
 }
 
-/// The lanes module's drawing settings (see the `lanes_*` settings).
+pub struct AccountRow {
+    pub server: String,
+    pub user: String,
+    pub signed_in: bool,
+    pub default: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LanesOptions {
-    /// "closer", "farther", or empty: as usual.
     pub zoom: String,
     pub repeat_arrows: bool,
-    /// How often they repeat (m).
     pub arrow_every: u16,
     pub sign_lines: bool,
-    /// None: the usual colour.
     pub bus: Option<[u8; 3]>,
     pub bike: Option<[u8; 3]>,
 }
 
-/// What the window shows about the app.
 pub struct State<'a> {
     pub editor: &'a Editor,
-    /// The user's rules (from the settings).
-    pub my_rules: &'a [MyRule],
     pub icon_rules: &'a [mapache_editor::config::IconRule],
     pub style_layers: &'a [mapache_editor::config::StyleLayer],
-    /// Rules drawn and skipped per installed style.
     pub style_stats: &'a rustc_hash::FxHashMap<String, (usize, usize)>,
-    /// The options each installed style offers.
     pub style_options: &'a rustc_hash::FxHashMap<String, Vec<mapache_render::mapcss::StyleSetting>>,
-    /// The user's options for map styles from files, by path.
     pub main_style_options: &'a std::collections::BTreeMap<String, std::collections::BTreeMap<String, bool>>,
-    /// The interface theme chosen: "dark", "light" or "system".
     pub ui_theme: &'a str,
-    /// Colors chosen in the settings (None: the defaults).
     pub accent: Option<Color32>,
     pub link: Option<Color32>,
-    /// The account on each server: development, then openstreetmap.org.
-    pub accounts: Vec<ServerAccount>,
+    pub servers: Vec<ServerChoice>,
+    pub accounts: Vec<AccountRow>,
     pub mapillary_token: &'a str,
-    /// Whose default shortcuts ("josm", else Mapache's).
     pub keymap_preset: &'a str,
-    /// A left drag on empty map moves it (else it selects with a box).
     pub drag_pans: bool,
-    /// Two fingers on a trackpad move the map (else they zoom).
     pub pad_pans: bool,
-    /// The Overpass endpoint chosen (empty: the default), and whether the
-    /// others follow it when it is busy.
+    pub scroll_reversed: bool,
     pub overpass: &'a str,
     pub overpass_fallback: bool,
     pub start_imagery: Option<String>,
-    /// The imagery offered on the map in use, to start with.
     pub imagery_offered: Vec<std::sync::Arc<crate::imagery::Source>>,
-    /// An empty data layer at start.
     pub start_layer: bool,
-    /// The start window when the app opens.
     pub start_window: bool,
-    /// The user's imagery keys by provider.
     pub imagery_keys: &'a std::collections::BTreeMap<String, String>,
-    /// The key of the server downloads and uploads use, its world (the
-    /// mode, ADR 0027) and whether it is of real places.
     pub server_key: String,
     pub server_world: String,
     pub server_earth: bool,
-    /// Remote control: wanted, and why it isn't listening (port taken).
     pub remote_on: bool,
     pub remote_error: Option<&'a str>,
-    /// Suggestions from taginfo and outdated tags from the wiki.
     pub tag_hints: bool,
-    /// What to do in a map mode, over the map.
     pub mode_help: bool,
-    /// Ask GitHub whether a newer version is out.
     pub check_updates: bool,
-    /// Sidewalks module: the user's road widths by kind.
     pub road_widths: &'a std::collections::BTreeMap<String, f64>,
     pub driving_side: &'a str,
-    /// Lanes module: how roads with their lanes are drawn.
     pub lanes: LanesOptions,
-    /// AI agents (Automation): what they may do, who is connected, what
-    /// they did lately.
     pub agents: crate::agents_ui::State,
 }
 
@@ -285,14 +176,14 @@ impl SettingsWindow {
         self.capturing = None;
     }
 
-    /// Open at a section by name ("general", "map", "keyboard", "tagging",
-    /// "modules", "validation", "services", "automation"; the names before
-    /// 2026.12.2 too: "interface", "keymap", "presets", "account").
+    pub fn ask_licence(&mut self, url: String, id: String, licence: String) {
+        self.pack_licence = Some((url, id, licence));
+        self.show_section("packs");
+    }
+
     pub fn show_section(&mut self, name: &str) {
         self.show();
         let (name, module) = name.split_once(':').map_or((name, None), |(s, m)| (s, Some(m)));
-        // A module with options opens at its page ("modules:ontology", or
-        // just "ontology"); another is scrolled to in the list.
         if let Some(page) = MODULE_PAGES.iter().find(|p| Some(**p) == module.or(Some(name))) {
             self.focus_module = None;
             self.section = Some(Section::Module(page));
@@ -305,20 +196,17 @@ impl SettingsWindow {
             "tagging" | "presets" => Section::Tagging,
             "modules" => Section::Modules,
             "validation" => Section::Validation,
+            "packs" | "ontology" => Section::Packs,
             "services" | "account" => Section::Services,
             "automation" => Section::Automation,
             _ => Section::General,
         });
     }
 
-    /// While recording a shortcut, keys must not run commands.
     pub fn capturing(&self) -> bool {
         self.open && self.capturing.is_some()
     }
 
-    /// A native menu shortcut fired while recording (macOS delivers Cmd
-    /// combinations to the menu, not the window): record that combination.
-    // Only the macOS native menu sends shortcuts here.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn captured_from_menu(&mut self, keys: &mut Keymap, menu_id: &str) -> bool {
         let Some(id) = self.capturing.clone() else { return false };
@@ -340,7 +228,6 @@ impl SettingsWindow {
         if !self.open {
             return out;
         }
-        // Record a key press before anything else sees it.
         if let Some(id) = self.capturing.clone() {
             let pressed = ctx.input_mut(|i| {
                 let found = i.events.iter().find_map(|e| match e {
@@ -366,15 +253,13 @@ impl SettingsWindow {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size([760.0, 540.0])
+            .default_size([840.0, 540.0])
             .min_size([600.0, 360.0])
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        // Wide enough for the longest name ("Keyboard and mouse").
                         ui.set_width(185.0);
                         ui.spacing_mut().item_spacing.y = crate::theme::space::XS;
-                        // Modules apart, after a line: they add to the rest.
                         for (s, icon, label) in [
                             (Section::General, "panels-top-left", tr("General")),
                             (Section::Keyboard, "keyboard", tr("Keyboard and mouse")),
@@ -382,6 +267,7 @@ impl SettingsWindow {
                             (Section::Map, "map", tr("Map")),
                             (Section::Tagging, "tag", tr("Tagging")),
                             (Section::Validation, "list-checks", tr("Validation")),
+                            (Section::Packs, "package", tr("Packs")),
                             (Section::Automation, "bot", tr("Automation")),
                             (Section::Modules, "puzzle", tr("Modules")),
                         ] {
@@ -394,8 +280,6 @@ impl SettingsWindow {
                                 self.capturing = None;
                             }
                         }
-                        // Under Modules, set in: those on with options of
-                        // their own.
                         ui.spacing_mut().indent = crate::theme::space::L;
                         ui.indent("module_pages", |ui| {
                             for (info, _) in modules_sorted(st).into_iter().filter(|(m, on)| *on && MODULE_PAGES.contains(&m.id)) {
@@ -419,7 +303,6 @@ impl SettingsWindow {
                                 self.icon_rules(ui, st, &mut out);
                             });
                         }
-                        // The shortcuts' list scrolls by itself, under the mouse.
                         Section::Keyboard => {
                             mouse(ui, st, &mut out);
                             crate::theme::group_gap(ui);
@@ -430,11 +313,11 @@ impl SettingsWindow {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| modules(ui, st, &mut out, &mut self.focus_module, &mut self.section));
                         }
                         Section::Module(id) => {
-                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| module_page(ui, id, st, &mut out, &mut self.onto_confirm, &mut self.onto_url, &mut self.onto_accept_url));
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| module_page(ui, id, st, &mut out));
                         }
                         Section::Tagging => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                self.presets(ui, st, &mut out);
+                                self.presets(ui, st);
                                 crate::theme::group_gap(ui);
                                 tagging_help(ui, st, &mut out);
                             });
@@ -442,12 +325,12 @@ impl SettingsWindow {
                         Section::Validation => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.validation(ui, st, &mut out));
                         }
-                        // What Mapache connects to, and the keys it needs there.
+                        Section::Packs => {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| packs(ui, st, &mut out, &mut self.pack_confirm, &mut self.pack_url, &mut self.pack_licence));
+                        }
                         Section::Services => {
                             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                                 self.account(ui, st, &mut out);
-                                // Services of real places: not on a map
-                                // that isn't (ADR 0027).
                                 if st.server_earth {
                                     crate::theme::group_gap(ui);
                                     self.imagery_keys(ui, st, &mut out);
@@ -476,8 +359,6 @@ impl SettingsWindow {
         out
     }
 
-    /// Keys for imagery that needs one of the user's (Mapbox, Bing…).
-    /// Mapillary's client token, for the street photos layer.
     fn street_photos(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         crate::theme::group_title(ui, tr("Street photos"), Some(tr("Mapillary, paste a client token (mapillary.com → Developers → register an app).")));
         let token = self.mapillary.get_or_insert_with(|| st.mapillary_token.to_string());
@@ -506,7 +387,6 @@ impl SettingsWindow {
         });
     }
 
-    /// The user's point icons: which points (search syntax) get which icon.
     fn icon_rules(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         crate::theme::group_title(ui, tr("Point icons"), Some(tr("Points show their preset's icon. Give some points another icon (or none). The first rule that matches wins.")));
         let atlas = crate::poi::atlas(ui.ctx());
@@ -602,54 +482,56 @@ impl SettingsWindow {
         }
     }
 
-    /// Checks, rule files and the user's own rules.
     fn validation(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-        let toggle = |ui: &mut egui::Ui, id: &str, label: &str, out: &mut Vec<Out>| {
-            let mut on = mapache_validator::is_enabled(id);
-            if ui.checkbox(&mut on, label).changed() {
-                out.push(Out::SetCheck(id.to_string(), on));
-            }
+        let settings = mapache_validator::check_settings();
+        let changes = mapache_packs::manage::check_changes();
+        let row = |ui: &mut egui::Ui, code: &str, title: &str, out: &mut Vec<Out>| {
+            ui.horizontal(|ui| {
+                let integrity = mapache_validator::INTEGRITY.contains(&code);
+                let mut on = mapache_validator::is_enabled(code);
+                if integrity {
+                    ui.add_enabled(false, egui::Checkbox::new(&mut on, title)).on_disabled_hover_text(tr("Checks that the data holds together: always on"));
+                } else if ui.checkbox(&mut on, title).changed() {
+                    out.push(Out::Validator(ActionCall::new("validator.set_enabled", json!({ "id": code, "enabled": on }))));
+                }
+                if changes.contains_key(code) {
+                    ui.label(crate::theme::hint(icons::icon("pencil"))).on_hover_text(tr("Changed by you"));
+                }
+                if !integrity {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let set = settings.get(code).and_then(|s| s.severity);
+                        if let Some(new) = severity_combo(ui, ("check_sev", code), set) {
+                            out.push(Out::Validator(ActionCall::new("validator.set_severity", json!({ "id": code, "severity": severity_name(new) }))));
+                        }
+                    });
+                }
+            });
         };
-        // ---- built-in checks and those of modules
-        crate::theme::group_title(ui, tr("Checks"), Some(tr("Turn off what doesn't apply to your mapping. Changes apply at once.")));
-        // Two columns (the list is long), the modules' in the same ones,
-        // under each module's name.
-        let modules = st.editor.module_checks();
-        egui::Grid::new("checks").num_columns(2).spacing([crate::theme::space::L, crate::theme::space::XS]).show(ui, |ui| {
-            let mut rows = |ui: &mut egui::Ui, list: &[(&str, &str)]| {
-                for pair in list.chunks(2) {
-                    for (code, title) in pair {
-                        toggle(ui, code, tr(title), out);
-                    }
-                    ui.end_row();
-                }
-            };
-            rows(ui, mapache_validator::BUILTIN);
-            if !modules.is_empty() {
-                ui.vertical(|ui| {
-                    ui.add_space(crate::theme::space::S);
-                    ui.horizontal(|ui| {
-                        ui.label(crate::theme::strong(tr("Module checks"), crate::theme::size::SECTION));
-                        crate::theme::info(ui, tr("Checks added by the modules you turned on."));
-                    });
-                });
-                ui.end_row();
-                for (name, list) in &modules {
-                    ui.vertical(|ui| {
-                        ui.add_space(crate::theme::space::XS);
-                        ui.label(crate::theme::hint(tr(name)));
-                    });
-                    ui.end_row();
-                    rows(ui, list);
-                }
+        crate::theme::group_title(ui, tr("Checks"), Some(tr("Turn off what doesn't apply to your mapping, or give a check another severity. Changes apply at once and are kept apart from Mapache's pack, so they stay when it is updated.")));
+        for (code, title) in mapache_validator::BUILTIN {
+            row(ui, code, tr(title), out);
+        }
+        for (name, list) in &st.editor.module_checks() {
+            ui.add_space(crate::theme::space::S);
+            ui.horizontal(|ui| {
+                ui.label(crate::theme::strong(tr(name), crate::theme::size::SECTION));
+                crate::theme::info(ui, tr("Checks added by a module you turned on."));
+            });
+            for (code, title) in list {
+                row(ui, code, tr(title), out);
             }
-        });
-        // ---- ignored issues, each to bring back
+        }
+        if !changes.is_empty() {
+            ui.add_space(crate::theme::space::S);
+            if ui.button(icons::with("rotate-ccw", tr("Back to the packs' settings"))).on_hover_text(tr("Forget your changes to the checks")).clicked() {
+                out.push(Out::Validator(ActionCall::new("validator.discard_changes", json!({ "pack": mapache_packs::manage::CHECKS_PACK }))));
+            }
+        }
         if !st.editor.ignored.is_empty() {
             crate::theme::group_gap(ui);
             crate::theme::group_title(ui, trf("Ignored ({n})", &[("n", &st.editor.ignored.len())]), Some(tr("Warnings and notes you set aside in the Issues tab, every one of a kind or one on its objects. Their checks still run.")));
             for key in &st.editor.ignored {
-                let (title, ids) = ignored_parts(key);
+                let (title, ids) = mapache_editor::ignored_parts(key);
                 ui.horizontal(|ui| {
                     if ui.small_button(icons::with("eye", tr("Show again"))).clicked() {
                         out.push(Out::Call(ActionCall::new("issue.unignore", json!({ "key": key }))));
@@ -662,85 +544,112 @@ impl SettingsWindow {
                 });
             }
         }
-        // ---- rule files
         crate::theme::group_gap(ui);
-        crate::theme::group_title(ui, tr("Rule files"), Some(tr("More checks, written in MapCSS as JOSM's validator rules are. Each rule picks objects by their tags and says what is wrong with them. Get JOSM's own or add any rule file.")));
-        let sets = mapache_validator::rule_sets();
-        for set in &sets {
-            let name = set.name.clone();
-            let label = match name.as_str() {
-                mapache_editor::config::MY_RULES => tr("My rules").to_string(),
-                mapache_editor::config::MY_MAPCSS => tr("My MapCSS").to_string(),
-                n => n.strip_prefix("josm-").map(|s| format!("JOSM: {s}")).unwrap_or_else(|| n.to_string()),
-            };
+        crate::theme::group_title(ui, tr("Packs' rules"), Some(tr("The rules of the packs turned on in Settings → Packs. Turn off one that doesn't apply to your mapping, or give it another severity: your changes are kept apart from the pack, so they stay when it is updated. Rule files and JOSM's rules are added in Settings → Packs.")));
+        let listed = mapache_packs::manage::listed();
+        let lang = mapache_packs::manage::language();
+        let mut any = false;
+        for c in mapache_packs::manage::enabled().iter().filter(|c| c.id() != mapache_packs::manage::LOCAL) {
+            let id = c.id().to_string();
+            let mine: Vec<&mapache_packs::manage::Listed> = listed.iter().filter(|l| l.changes > 0 && (l.id == id || l.inside.as_deref() == Some(id.as_str()))).collect();
+            let n = c.pack.rules.len() + c.pack.mapcss.iter().map(|m| m.rules.len()).sum::<usize>();
+            let changed: usize = mine.iter().map(|l| l.changes).sum();
+            if n == 0 && changed == 0 {
+                continue;
+            }
+            any = true;
+            let open = self.open_pack.as_deref() == Some(id.as_str());
             ui.horizontal(|ui| {
-                toggle(ui, &format!("set:{name}"), &label, out);
-                let counts = if set.skipped > 0 { crate::i18n::trnf("{n} rule ({m} not supported)", "{n} rules ({m} not supported)", set.len(), &[("m", &set.skipped)]) } else { crate::i18n::trn("{n} rule", "{n} rules", set.len()) };
-                ui.label(crate::theme::hint(counts));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let managed = name == mapache_editor::config::MY_RULES;
-                    if !managed && crate::theme::icon_button(ui, "trash-2").on_hover_text(tr("Delete this rule file")).clicked() {
-                        out.push(Out::RemoveRuleFile(name.clone()));
-                    }
-                    let open = self.open_set.as_ref().is_some_and(|(n, _)| *n == name);
-                    if ui.add(egui::Button::new(icons::icon(if open { "chevron-down" } else { "chevron-right" })).frame(false)).on_hover_text(tr("Its rules")).clicked() {
-                        self.open_set = if open { None } else { Some((name.clone(), set.rules())) };
-                        self.rule_filter.clear();
-                    }
-                });
-            });
-            if let Some((_, rules)) = self.open_set.as_ref().filter(|(n, _)| *n == name) {
-                ui.indent(("rules", &name), |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text(icons::with("search", tr("Filter rules"))).desired_width(f32::INFINITY));
-                    let q = crate::i18n::Search::new(&self.rule_filter);
-                    let shown: Vec<&mapache_validator::mapcss::RuleInfo> = rules.iter().filter(|r| q.finds(&r.message) || q.finds(&r.selector) || r.group.as_deref().is_some_and(|g| q.finds(g))).collect();
-                    egui::ScrollArea::vertical().id_salt(("rules_list", &name)).max_height(260.0).show_rows(ui, crate::theme::ROW, shown.len(), |ui, range| {
-                        for r in &shown[range] {
-                            ui.horizontal(|ui| {
-                                toggle(ui, &format!("rule:{name}:{}", r.id), "", out);
-                                let text = if r.message.is_empty() { r.selector.clone() } else { r.message.clone() };
-                                ui.add(egui::Label::new(text).truncate()).on_hover_text(format!("{}\n{}", r.selector, r.group.clone().unwrap_or_default()));
-                            });
+                if ui.add(egui::Button::new(icons::icon(if open { "chevron-down" } else { "chevron-right" })).frame(false)).on_hover_text(tr("Its rules")).clicked() {
+                    self.open_pack = if open { None } else { Some(id.clone()) };
+                    self.pack_rows = None;
+                    self.rule_filter.clear();
+                }
+                ui.label(c.pack.name.get(&lang).unwrap_or(&id));
+                ui.label(crate::theme::hint(crate::i18n::trn("{n} rule", "{n} rules", n)));
+                if changed > 0 {
+                    ui.label(crate::theme::hint(crate::i18n::trn("{n} changed by you", "{n} changed by you", changed)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(icons::with("rotate-ccw", tr("Discard my changes"))).clicked() {
+                            for l in &mine {
+                                out.push(Out::Validator(ActionCall::new("validator.discard_changes", json!({ "pack": l.id }))));
+                            }
+                            self.pack_rows = None;
                         }
                     });
-                });
+                }
+            });
+            if !open {
+                continue;
+            }
+            let rows = self.pack_rows.get_or_insert_with(|| {
+                let said = mapache_validator::packs::mapcss_messages(c);
+                mapache_packs::manage::pack_rules(&id)
+                    .into_iter()
+                    .map(|r| {
+                        let message = if r.file.is_some() { said.get(&r.id).cloned().unwrap_or_default() } else { r.say.clone() };
+                        RuleRow { message: if message.is_empty() { r.id.clone() } else { message }, row: r }
+                    })
+                    .collect()
+            });
+            let mut stale = false;
+            ui.indent(("pack_rules", &id), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text(icons::with("search", tr("Filter rules"))).desired_width(f32::INFINITY));
+                let q = crate::i18n::Search::new(&self.rule_filter);
+                let shown: Vec<&RuleRow> = rows.iter().filter(|r| q.finds(&r.message) || q.finds(&r.row.id)).collect();
+                let w = ui.available_width();
+                for r in &shown {
+                    let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, crate::theme::ROW));
+                    if !ui.is_rect_visible(row) {
+                        ui.allocate_exact_size(row.size(), egui::Sense::hover());
+                        continue;
+                    }
+                    ui.allocate_ui_with_layout(row.size(), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut on = !r.row.off;
+                        if ui.checkbox(&mut on, "").changed() {
+                            out.push(Out::Validator(ActionCall::new("validator.set_enabled", json!({ "pack": id, "rule": r.row.id, "enabled": on }))));
+                            stale = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(new) = severity_combo(ui, ("rule_sev", &id, &r.row.id), r.row.set) {
+                                out.push(Out::Validator(ActionCall::new("validator.set_severity", json!({ "pack": id, "rule": r.row.id, "severity": severity_name(new) }))));
+                                stale = true;
+                            }
+                            if r.row.off || r.row.set.is_some() {
+                                ui.label(crate::theme::hint(icons::icon("pencil"))).on_hover_text(tr("Changed by you"));
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                let tip = match &r.row.file {
+                                    Some(f) => format!("{}\n{f}", r.row.id),
+                                    None => r.row.id.clone(),
+                                };
+                                ui.add(egui::Label::new(r.message.as_str()).truncate()).on_hover_text(tip);
+                            });
+                        });
+                    });
+                }
+            });
+            if stale {
+                self.pack_rows = None;
             }
         }
-        if sets.is_empty() {
-            ui.label(crate::theme::hint(tr("No rule files yet.")));
+        if !any {
+            ui.label(crate::theme::hint(tr("No pack turned on has rules.")));
         }
-        ui.add_space(crate::theme::space::S);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(icons::with("cloud-download", tr("Get JOSM's rules"))).clicked() {
-                out.push(Out::App("app.josm_rules"));
-            }
-            if ui.button(icons::with("file-plus", tr("Add a rule file…"))).clicked() {
-                out.push(Out::App("app.load_rule_file"));
-            }
-        });
-        // A step between a row of buttons and a field (a row's spacing
-        // alone sets them touching).
-        ui.add_space(crate::theme::space::M);
-        // The button as wide as its word in the language in use, the field
-        // in what's left (a fixed allowance overflows in longer languages).
-        let w = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(w, crate::theme::ROW), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(self.url.trim().starts_with("http"), egui::Button::new(icons::with("cloud-download", tr("Add")))).clicked() {
-                out.push(Out::RulesFromUrl(self.url.trim().to_string()));
-                self.url.clear();
-            }
-            ui.add(egui::TextEdit::singleline(&mut self.url).hint_text(tr("…or its web address (https://…/rules.validator.mapcss)")).desired_width(ui.available_width()));
-        });
-        // ---- the user's own rules
         crate::theme::group_gap(ui);
-        crate::theme::group_title(ui, tr("My rules"), Some(tr("Rules of your own, without writing MapCSS, saying which objects and what they must (or must not) have. They are saved as a rule file JOSM can use too.")));
-        let mut rules = st.my_rules.to_vec();
+        crate::theme::group_title(ui, tr("My rules"), Some(tr("Rules of your own: which objects (a search, as in the search box), and what to say of them. They are a pack, My rules, in Settings → Packs.")));
+        let lang = mapache_packs::manage::language();
+        let mut rules = mapache_packs::manage::local_rules().to_vec();
         let mut changed = false;
         let mut edit = None;
         let mut remove = None;
         for (i, r) in rules.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut r.enabled, "").changed();
+                let mut on = !r.off;
+                if ui.checkbox(&mut on, "").changed() {
+                    r.off = !on;
+                    changed = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::theme::icon_button(ui, "x").on_hover_text(tr("Delete")).clicked() {
                         remove = Some(i);
@@ -749,7 +658,8 @@ impl SettingsWindow {
                         edit = Some(i);
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(r.summary()).truncate());
+                        let say = r.say.as_ref().and_then(|t| t.get(&lang)).unwrap_or_default();
+                        ui.add(egui::Label::new(format!("{} → {say}", r.when.as_deref().unwrap_or_default())).truncate());
                     });
                 });
             });
@@ -759,77 +669,41 @@ impl SettingsWindow {
             changed = true;
         }
         if let Some(i) = edit {
-            self.rule_form = Some((Some(i), rules[i].clone()));
+            self.rule_form = Some(RuleForm::of(Some(i), &rules[i], &lang));
             self.rule_test = None;
         }
         if self.rule_form.is_none() && ui.button(icons::with("plus", tr("New rule"))).clicked() {
-            self.rule_form = Some((None, MyRule::new()));
+            self.rule_form = Some(RuleForm::of(None, &mapache_packs::pack::Rule::default(), &lang));
             self.rule_test = None;
         }
-        if let Some((at, rule)) = &mut self.rule_form {
+        if let Some(form) = &mut self.rule_form {
             let mut done = None;
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::Grid::new("rule_form").num_columns(2).spacing([crate::theme::space::M, crate::theme::space::S]).show(ui, |ui| {
                     ui.label(tr("Objects"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut rule.when).hint_text("highway").desired_width(200.0)).on_hover_text(tr("Search syntax: key, key=value, -key, key~text, a | b"));
-                        egui::ComboBox::from_id_salt("rule_on").selected_text(on_label(&rule.on)).show_ui(ui, |ui| {
-                            for o in ["", "node", "way", "area", "relation"] {
-                                ui.selectable_value(&mut rule.on, o.to_string(), on_label(o));
-                            }
-                        });
-                    });
-                    ui.end_row();
-                    ui.label(tr("Must"));
-                    egui::ComboBox::from_id_salt("rule_must").selected_text(must_label(&rule.must)).show_ui(ui, |ui| {
-                        for m in ["have", "not_have", "one_of", "match", "not_with"] {
-                            ui.selectable_value(&mut rule.must, m.to_string(), must_label(m));
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(tr("Key"));
-                    ui.add(egui::TextEdit::singleline(&mut rule.key).hint_text("surface").desired_width(200.0));
-                    ui.end_row();
-                    let arg = match rule.must.as_str() {
-                        "one_of" => Some((tr("Values"), "paved; unpaved; asphalt")),
-                        "match" => Some((tr("Pattern"), "^[0-9]+$")),
-                        "not_with" => Some((tr("Other key"), "area")),
-                        _ => None,
-                    };
-                    if let Some((label, hint)) = arg {
-                        ui.label(label);
-                        ui.add(egui::TextEdit::singleline(&mut rule.arg).hint_text(hint).desired_width(200.0));
-                        ui.end_row();
-                    }
-                    ui.label(tr("Severity"));
-                    egui::ComboBox::from_id_salt("rule_sev").selected_text(sev_label(&rule.severity)).show_ui(ui, |ui| {
-                        for s in ["warning", "error", "info"] {
-                            ui.selectable_value(&mut rule.severity, s.to_string(), sev_label(s));
-                        }
-                    });
+                    ui.add(egui::TextEdit::singleline(&mut form.when).hint_text("highway=residential -surface").desired_width(300.0)).on_hover_text(tr("Search syntax: key, key=value, -key, key!=a|b, key~text, key!~/pattern/, type:way, a | b"));
                     ui.end_row();
                     ui.label(tr("Message"));
-                    let made_up = rule.default_message();
-                    ui.add(egui::TextEdit::singleline(&mut rule.message).hint_text(made_up).desired_width(260.0));
+                    ui.add(egui::TextEdit::singleline(&mut form.message).hint_text(tr("{0.tag} without surface")).desired_width(300.0)).on_hover_text(tr("{0.key}, {0.value} and {0.tag} are those of the search's first term on the object, {1.…} the second's"));
                     ui.end_row();
-                    if rule.must == "have" {
-                        ui.label(tr("Fix"));
-                        ui.add(egui::TextEdit::singleline(&mut rule.fix).hint_text(tr("key=value to add (optional)")).desired_width(200.0));
-                        ui.end_row();
-                    }
+                    ui.label(tr("Severity"));
+                    egui::ComboBox::from_id_salt("rule_sev").selected_text(sev_label(&form.severity)).show_ui(ui, |ui| {
+                        for s in ["warning", "error", "info"] {
+                            ui.selectable_value(&mut form.severity, s.to_string(), sev_label(s));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Fix"));
+                    let hint = if form.keeps_action() { tr("keeps its fix (an action)") } else { tr("surface=asphalt -fixme (optional)") };
+                    ui.add(egui::TextEdit::singleline(&mut form.fix).hint_text(hint).desired_width(300.0)).on_hover_text(tr("Tags to set (key=value) or remove (-key) when the fix is clicked"));
+                    ui.end_row();
                 });
-                let mapcss = rule.to_mapcss();
-                match &mapcss {
-                    Ok(m) => {
-                        egui::CollapsingHeader::new(tr("As MapCSS")).id_salt("rule_mapcss").show(ui, |ui| {
-                            ui.label(crate::theme::hint(m).monospace());
-                        });
-                    }
-                    Err(e) if !rule.when.trim().is_empty() || !rule.key.trim().is_empty() => {
-                        ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::tr_msg(e))).color(crate::theme::warning(ui)));
-                    }
-                    Err(_) => {}
+                let rule = form.rule(&lang).and_then(|r| mapache_packs::manage::rule_pack(r.clone()).map(|_| r));
+                if let Err(e) = &rule
+                    && !form.when.trim().is_empty()
+                {
+                    ui.label(RichText::new(icons::with("triangle-alert", &crate::i18n::tr_msg(e))).color(crate::theme::warning(ui)));
                 }
                 match &self.rule_test {
                     Some(Ok((n, ids))) => {
@@ -846,57 +720,56 @@ impl SettingsWindow {
                     None => {}
                 }
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(mapcss.is_ok() && st.editor.layer().is_some(), egui::Button::new(icons::with("flask-conical", tr("Try on the data")))).clicked() {
-                        out.push(Out::TestRule(rule.clone()));
+                    if ui.add_enabled(rule.is_ok() && st.editor.layer().is_some(), egui::Button::new(icons::with("flask-conical", tr("Try on the data")))).clicked()
+                        && let Ok(r) = &rule
+                    {
+                        out.push(Out::TestRule(Box::new(r.clone())));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(mapcss.is_ok(), egui::Button::new(tr("Save"))).clicked() {
-                            done = Some(true);
+                        if ui.add_enabled(rule.is_ok(), egui::Button::new(tr("Save"))).clicked() {
+                            done = rule.as_ref().ok().cloned().map(Some);
                         }
                         if ui.button(tr("Cancel")).clicked() {
-                            done = Some(false);
+                            done = Some(None);
                         }
                     });
                 });
             });
             match done {
-                Some(true) => {
-                    match *at {
-                        Some(i) if i < rules.len() => rules[i] = rule.clone(),
-                        _ => rules.push(rule.clone()),
+                Some(Some(r)) => {
+                    match form.at {
+                        Some(i) if i < rules.len() => rules[i] = r,
+                        _ => rules.push(r),
                     }
                     changed = true;
                     self.rule_form = None;
                 }
-                Some(false) => self.rule_form = None,
+                Some(None) => self.rule_form = None,
                 None => {}
             }
         }
         if changed {
             out.push(Out::SetMyRules(rules));
         }
-        // ---- hand-written MapCSS
         ui.add_space(crate::theme::space::M);
         egui::CollapsingHeader::new(tr("My MapCSS")).id_salt("custom_mapcss").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(crate::theme::hint(tr("JOSM tag checker MapCSS")));
                 crate::theme::info(ui, tr("Rules written by hand, in JOSM's tag checker MapCSS (throwWarning, fixAdd…)."));
             });
-            let text = self.custom.get_or_insert_with(|| mapache_editor::config::read_rule_file(mapache_editor::config::MY_MAPCSS));
+            let text = self.custom.get_or_insert_with(mapache_packs::manage::local_mapcss);
             ui.add(egui::TextEdit::multiline(text).font(egui::TextStyle::Monospace).desired_rows(8).desired_width(f32::INFINITY).hint_text("way[highway][!surface] {\n  throwWarning: tr(\"highway without surface\");\n}"));
             let parsed = mapache_validator::mapcss::RuleSet::parse("check", text);
             ui.horizontal(|ui| {
                 ui.label(crate::theme::hint(crate::i18n::trnf("{n} rule ({m} not supported)", "{n} rules ({m} not supported)", parsed.len(), &[("m", &parsed.skipped)])));
                 if ui.button(tr("Save")).clicked() {
-                    out.push(Out::SaveCustomRules(text.clone()));
+                    out.push(Out::Validator(ActionCall::new("validator.set_my_mapcss", json!({ "mapcss": text }))));
                 }
             });
         });
     }
 
     fn keymap(&mut self, ui: &mut egui::Ui, keys: &mut Keymap, st: &State, out: &mut Vec<Out>) {
-        // Whose keys to start from: Mapache's or JOSM's (changes below go
-        // over either).
         ui.horizontal(|ui| {
             ui.label(tr("Shortcuts like"));
             let mut josm = st.keymap_preset == "josm";
@@ -988,10 +861,8 @@ impl SettingsWindow {
     }
 
     fn account(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-        // The account in use picks the server too: one choice among every
-        // account of every server. Moving to a real map asks first.
         if let Some((i, pick)) = self.confirm_real.clone()
-            && let Some(a) = st.accounts.get(i)
+            && let Some(a) = st.servers.get(i)
         {
             let answer = if a.live {
                 crate::theme::confirm(ui.ctx(), "live_uploads", "cloud-upload", tr("Upload to the real OpenStreetMap?"), tr("Upload to OpenStreetMap"), false, |ui| {
@@ -1010,22 +881,17 @@ impl SettingsWindow {
             match answer {
                 Some(true) => {
                     out.push(Out::SetServer(a.key.clone()));
-                    if let Some(u) = pick {
-                        out.push(Out::MakeDefault(a.key.clone(), u));
-                    }
+                    out.push(Out::MakeDefault(a.key.clone(), pick));
                     self.confirm_real = None;
                 }
                 Some(false) => self.confirm_real = None,
                 None => {}
             }
         }
-        let mut choose = |i: usize, a: &ServerAccount, user: Option<String>, out: &mut Vec<Out>| {
-            // Another world: the app asks (a change of mode, a new session).
+        let mut choose = |i: usize, a: &ServerChoice, user: String, out: &mut Vec<Out>| {
             if a.world != st.server_world {
                 out.push(Out::SetServer(a.key.clone()));
-                if let Some(u) = user {
-                    out.push(Out::MakeDefault(a.key.clone(), u));
-                }
+                out.push(Out::MakeDefault(a.key.clone(), user));
                 return;
             }
             if a.real && a.key != st.server_key {
@@ -1035,94 +901,134 @@ impl SettingsWindow {
             if a.key != st.server_key {
                 out.push(Out::SetServer(a.key.clone()));
             }
-            if let Some(u) = user {
-                out.push(Out::MakeDefault(a.key.clone(), u));
-            }
+            out.push(Out::MakeDefault(a.key.clone(), user));
         };
 
-        // ---- each server's accounts, kept apart
-        crate::theme::group_title(ui, tr("Accounts"), Some(tr("To add another account, sign out of the site in your browser first, or it signs in the same account again.")));
-        for (at, a) in st.accounts.iter().enumerate() {
-            if at > 0 {
-                ui.add_space(crate::theme::space::M);
-            }
-            // Each server in a box of its own.
-            crate::theme::block_frame(ui).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(crate::theme::strong(icons::with(a.icon, &a.name), crate::theme::size::SECTION));
-                    if a.key == st.server_key {
-                        // TRANSLATORS: the server Mapache downloads from and uploads to.
-                        ui.label(RichText::new(tr("in use")).weak());
-                    }
-                });
-                ui.add_space(crate::theme::space::M);
-                let in_use = a.key == st.server_key;
-                let line = || egui::Separator::default().spacing(0.0).horizontal();
-                let row_h = crate::theme::ROW + crate::theme::space::M * 2.0;
-                if a.users.is_empty() {
-                    // The server without an account: it can still be the
-                    // one downloads come from.
-                    ui.add(line());
-                    let w = ui.available_width();
-                    ui.allocate_ui_with_layout(egui::vec2(w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_min_size(egui::vec2(w, row_h));
-                        if ui.radio(in_use, RichText::new(tr("Not signed in")).weak()).clicked() && !in_use {
-                            choose(at, a, None, out);
-                        }
-                    });
-                    ui.add(line());
-                    ui.add_space(crate::theme::space::L);
-                }
-                // One account a row, as a table: lines between them and
-                // around; the radio picks the account in use, and with it
-                // the server.
-                for (i, u) in a.users.iter().enumerate() {
-                    if i == 0 {
-                        ui.add(line());
-                    }
-                    let active = in_use && i == a.default;
-                    let w = ui.available_width();
-                    ui.allocate_ui_with_layout(egui::vec2(w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_min_size(egui::vec2(w, row_h));
+        crate::theme::group_title(ui, tr("Accounts"), Some(tr("Each account signs in through your browser, as whoever is signed in to the site there. To sign in as another account, sign out of the site first. The account picked is the one in use, and its server the one downloads come from and uploads go to.")));
+        if st.accounts.is_empty() {
+            ui.label(RichText::new(tr("No accounts yet. Add yours below, then sign in.")).weak());
+        } else {
+            use crate::theme::Col;
+            let rows: Vec<(&AccountRow, usize, &ServerChoice)> = st.accounts.iter().filter_map(|row| st.servers.iter().enumerate().find(|(_, s)| s.key == row.server).map(|(at, s)| (row, at, s))).collect();
+            let (sign_in, sign_out) = (icons::with("log-in", tr("Sign in…")).to_string(), tr("Sign out").to_string());
+            let state = crate::theme::col_width(ui, &[tr("Signed in"), tr("Not signed in"), tr("State")], false);
+            let action = crate::theme::col_width(ui, &[&sign_in, &sign_out], true);
+            let pill = |t: &str| crate::theme::col_width(ui, &[t], true) + crate::theme::space::M;
+            let need = |texts: Vec<String>, extra: f32| crate::theme::col_width(ui, &texts.iter().map(String::as_str).collect::<Vec<_>>(), false) + extra;
+            let active_pill = pill(crate::i18n::trc("account", "Active"));
+            let users = need(rows.iter().map(|(r, _, _)| r.user.clone()).collect(), active_pill);
+            let test = if rows.iter().any(|(_, _, s)| !s.real) { pill(tr("Test")) } else { 0.0 };
+            let servers = need(rows.iter().map(|(_, _, s)| icons::with(s.icon, &s.name).to_string()).collect(), test);
+            let cols = [Col::Fixed(crate::theme::ROW - crate::theme::space::S), Col::Share(users), Col::Share(servers), Col::Fixed(state), Col::Fixed(action), Col::Fixed(crate::theme::ROW)];
+            // TRANSLATORS: column titles of the list of accounts.
+            let header = [String::new(), tr("Account").to_string(), tr("Server").to_string(), tr("State").to_string()];
+            let mut chosen = None;
+            crate::theme::table(ui, "accounts", &cols, &header, rows.len(), |ui, r, c| {
+                let (row, at, s) = rows[r];
+                let active = row.default && row.server == st.server_key;
+                match c {
+                    0 => {
                         if ui.radio(active, "").on_hover_text(tr("Use this account (and its server)")).clicked() && !active {
-                            choose(at, a, Some(u.clone()), out);
+                            chosen = Some((at, s, row.user.clone()));
                         }
-                        crate::theme::user_link(ui, &a.web, u);
+                    }
+                    1 => {
+                        let room = ui.available_width() - if active { active_pill } else { 0.0 };
+                        ui.scope(|ui| {
+                            ui.set_max_width(room.max(0.0));
+                            crate::theme::user_link(ui, &s.web, &row.user);
+                        });
                         if active {
                             // TRANSLATORS: the account uploads and notes go as unless another is picked.
                             crate::theme::pill(ui, crate::i18n::trc("account", "Active")).on_hover_text(tr("Uploads and notes go as this account unless you pick another when uploading or writing a note"));
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button(tr("Sign out")).on_hover_text(trf("Sign out of {user}", &[("user", u)])).clicked() {
-                                out.push(Out::SignOut(a.key.clone(), u.clone()));
-                            }
+                    }
+                    2 => {
+                        let room = ui.available_width() - if s.real { 0.0 } else { test };
+                        ui.scope(|ui| {
+                            ui.set_max_width(room.max(0.0));
+                            ui.add(egui::Label::new(icons::with(s.icon, &s.name)).truncate());
                         });
-                    });
-                    ui.add(line());
-                }
-                if !a.users.is_empty() {
-                    ui.add_space(crate::theme::space::L);
-                }
-                let label = if a.users.is_empty() { tr("Sign in…") } else { tr("Add an account…") };
-                if !a.can_sign_in {
-                    ui.label(crate::theme::hint(tr("This build can't sign in to this server, as it was built without an app registration there.")));
-                    return;
-                }
-                if ui.button(icons::with("log-in", label)).on_hover_text(tr("Opens the server's sign-in page in your browser")).clicked() {
-                    out.push(Out::SignIn(a.key.clone()));
+                        if !s.real {
+                            // TRANSLATORS: a server for trying things out, not a map people use.
+                            crate::theme::warning_pill(ui, tr("Test")).on_hover_text(tr("A server for trying things out. What you upload there isn't on the map people use"));
+                        }
+                    }
+                    3 if row.signed_in => {
+                        ui.label(tr("Signed in"));
+                    }
+                    3 => {
+                        ui.label(RichText::new(tr("Not signed in")).weak());
+                    }
+                    4 if row.signed_in => {
+                        if ui.small_button(sign_out.as_str()).on_hover_text(trf("Sign out of {user}; it stays in the list", &[("user", &row.user)])).clicked() {
+                            out.push(Out::SignOut(row.server.clone(), row.user.clone()));
+                        }
+                    }
+                    4 => {
+                        let b = ui.add_enabled(s.can_sign_in, egui::Button::new(sign_in.as_str()).small());
+                        let b = b.on_hover_text(trf("Opens {server}'s sign-in page in your browser. Sign in there as {user}", &[("server", &s.name), ("user", &row.user)]));
+                        let b = b.on_disabled_hover_text(tr("This build can't sign in to this server, as it was built without an app registration there."));
+                        if b.clicked() {
+                            self.sign_in_mismatch = None;
+                            out.push(Out::SignIn(row.server.clone(), row.user.clone()));
+                        }
+                    }
+                    _ => {
+                        if ui.small_button(icons::icon("x")).on_hover_text(trf("Take {user} out of the list", &[("user", &row.user)])).clicked() {
+                            out.push(Out::RemoveAccount(row.server.clone(), row.user.clone()));
+                        }
+                    }
                 }
             });
+            if let Some((at, s, user)) = chosen {
+                choose(at, s, user, out);
+            }
+            if let Some((key, user, got)) = &self.sign_in_mismatch
+                && let Some(s) = st.servers.iter().find(|s| s.key == *key)
+                && st.accounts.iter().any(|r| r.server == *key && r.user == *user && !r.signed_in)
+            {
+                ui.add_space(crate::theme::space::S);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(icons::with("triangle-alert", &trf("The browser signed in as {got}, not {user}. Sign out of the site, then sign in again.", &[("got", got), ("user", user)]))).color(crate::theme::warning(ui)));
+                    ui.hyperlink_to(tr("Sign out of the site ↗"), format!("{}/logout", s.web.trim_end_matches('/')));
+                });
+            }
         }
-        // OpenStreetMap's instances, for its servers only.
+        ui.add_space(crate::theme::space::L);
+        if self.add_server.is_empty() || !st.servers.iter().any(|s| s.key == self.add_server) {
+            self.add_server = st.server_key.clone();
+        }
+        let mut add = false;
+        ui.horizontal(|ui| {
+            let shown = st.servers.iter().find(|s| s.key == self.add_server).map(|s| s.name.clone()).unwrap_or_default();
+            egui::ComboBox::from_id_salt("add_account_server").selected_text(shown).show_ui(ui, |ui| {
+                for s in &st.servers {
+                    ui.selectable_value(&mut self.add_server, s.key.clone(), icons::with(s.icon, &s.name));
+                }
+            });
+            let field = ui.add(egui::TextEdit::singleline(&mut self.add_user).hint_text(tr("User name")).desired_width(180.0));
+            if field.changed() {
+                self.add_error = None;
+            }
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let typed = !self.add_user.trim().is_empty();
+            if ui.add_enabled(typed, egui::Button::new(icons::with("plus", tr("Add account")))).on_hover_text(tr("Adds it to the list; then sign in with it")).clicked() || (enter && typed) {
+                add = true;
+            }
+        });
+        if add {
+            out.push(Out::AddAccount(self.add_server.clone(), self.add_user.trim().to_string()));
+            self.add_user.clear();
+        }
+        if let Some(e) = &self.add_error {
+            ui.label(RichText::new(crate::i18n::tr_msg(e)).color(crate::theme::error(ui)));
+        }
         if st.server_world == mapache_io::osm_auth::OSM_WORLD {
             self.overpass(ui, st, out);
         }
     }
 
-    /// Which Overpass instance openstreetmap.org's data comes from for
-    /// queries, large areas, polygons and lines: a public one, or another
-    /// address (one's own).
     fn overpass(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         use crate::theme::space;
         let public = mapache_io::overpass::PUBLIC;
@@ -1141,7 +1047,6 @@ impl SettingsWindow {
                 if ui.selectable_label(on, *name).on_hover_text(*endpoint).clicked() {
                     self.overpass_other = false;
                     if !on {
-                        // The default stays empty in the settings: it follows Mapache's.
                         out.push(Out::SetOverpass(if i == 0 { String::new() } else { endpoint.to_string() }));
                     }
                 }
@@ -1176,8 +1081,6 @@ impl SettingsWindow {
         self.overpass_probes(ui, &current, out);
     }
 
-    /// Try every instance (the public ones and the chosen one): how long
-    /// each takes and how fresh its data is, with Use next to each.
     fn overpass_probes(&mut self, ui: &mut egui::Ui, current: &str, out: &mut Vec<Out>) {
         use crate::theme::space;
         let public = mapache_io::overpass::PUBLIC;
@@ -1251,14 +1154,9 @@ impl SettingsWindow {
     }
 }
 
-/// Accent and link colors: a picker, a few ready ones, and back to the
-/// default.
-/// Whether the highlight's color can be chosen (hidden for now: black).
 const SHOW_ACCENT: bool = false;
 
 fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-    // Ready accents: the logo's yellow, mustard, teal, orange, blue,
-    // grey.
     const READY: [[u8; 3]; 6] = [[0xff, 0xdc, 0x00], [0xc9, 0x9a, 0x2e], [0x2a, 0x9d, 0x8f], [0xe0, 0x7a, 0x2f], [0x47, 0x72, 0xb3], [0x8a, 0x8a, 0x90]];
     let swatch = |ui: &mut egui::Ui, c: Color32, on: bool| -> bool {
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(crate::theme::ROW - 4.0), egui::Sense::click());
@@ -1271,7 +1169,6 @@ fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let accent = st.accent.unwrap_or(crate::theme::ACCENT);
     let link = st.link.unwrap_or_else(|| crate::theme::default_link(!ui.visuals().dark_mode));
     egui::Grid::new("ui_colors").num_columns(2).spacing([crate::theme::space::L, crate::theme::space::S]).show(ui, |ui| {
-        // The highlight is black for now: its choice hidden.
         if SHOW_ACCENT {
         ui.label(tr("Highlight"));
         ui.horizontal(|ui| {
@@ -1311,15 +1208,11 @@ fn colors(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-/// Where translators start: the public repository's contributing guide.
 const TRANSLATING_URL: &str = "https://github.com/oxcar/mapache/blob/main/CONTRIBUTING.md#translations";
 
-/// General: the theme with its colors, the language, and what Mapache
-/// opens with.
 fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Theme"), Some(tr("The map has its own style (Map section).")));
     ui.horizontal(|ui| {
-        // System: as the computer is set, changing when it does.
         for (id, icon, label) in [("dark", "moon", tr("Dark")), ("light", "sun", tr("Light")), ("system", "sun-moon", tr("System"))] {
             let on = crate::theme::theme_preference(st.ui_theme) == crate::theme::theme_preference(id);
             let b = ui.add(egui::Button::selectable(on, icons::with(icon, label)));
@@ -1334,8 +1227,6 @@ fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_gap(ui);
     crate::theme::group_title(ui, tr("Language"), Some(tr("Menus, panels, tools, presets and messages. Rules downloaded from JOSM keep their own wording.")));
     ui.horizontal_wrapped(|ui| {
-        // Each language by its own name, so it can be found in any; the
-        // ones still being translated say how far along they are.
         for (i, l) in crate::i18n::languages().into_iter().enumerate() {
             if i > 0 {
                 ui.add(egui::Separator::default().vertical().spacing(crate::theme::space::S));
@@ -1371,8 +1262,6 @@ fn general(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     at_start(ui, st, out);
 }
 
-/// Suggestions from taginfo and outdated tags from the OSM wiki, and the
-/// wiki kept for offline use.
 fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Tagging help"), None);
     let mut on = st.tag_hints;
@@ -1383,7 +1272,6 @@ fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         crate::theme::info(ui, tr("Only the keys and values you type are sent; names, addresses and other free text never are. Without it, suggestions come from the open data and the presets."));
     });
     ui.add_space(crate::theme::space::M);
-    // The wiki on this computer.
     let off = crate::tag_hints::offline_status();
     ui.horizontal_wrapped(|ui| {
         match (&off.working, &off.data_until) {
@@ -1418,7 +1306,6 @@ fn tagging_help(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-/// "Edit in JOSM" links from the browser, on port 8111.
 fn remote_control(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Remote control"), None);
     let mut on = st.remote_on;
@@ -1434,48 +1321,23 @@ fn remote_control(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
 }
 
 impl SettingsWindow {
-    /// The preset packs: iD's built in, and JOSM preset files or Mapache
-    /// packs added (on, off, removed); add one from a file or an address.
-    fn presets(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-        crate::theme::group_title(ui, tr("Presets"), Some(tr("The feature types offered when tagging. Add JOSM preset files (.xml, like those on the JOSM wiki) or Mapache packs (.json); they're kept in the settings folder.")));
-        for (pack, on) in st.editor.presets.packs() {
+    fn presets(&mut self, ui: &mut egui::Ui, st: &State) {
+        crate::theme::group_title(ui, tr("Presets"), Some(tr("The feature types offered when tagging, from the packs turned on in Settings → Packs. A JOSM presets file (.xml, like those on the JOSM wiki) is added there, as a pack.")));
+        if !st.editor.presets.packs().any(|(p, on)| on && !p.presets.is_empty()) {
+            ui.label(RichText::new(icons::with("triangle-alert", tr("No presets are on. Turn on iD's presets in Settings → Packs (without them, the checks that read presets say nothing)."))).color(crate::theme::warning(ui)));
+        }
+        for (pack, _) in st.editor.presets.packs().filter(|(_, on)| *on) {
             ui.horizontal(|ui| {
-                let mut enabled = on;
-                let builtin = pack.is_built_in();
-                let name = if builtin { tr("iD tagging schema (built in)").to_string() } else { pack.name.clone() };
-                if ui.checkbox(&mut enabled, crate::theme::strong(name, crate::theme::size::BODY)).changed() {
-                    out.push(Out::Call(ActionCall::new("preset.set_pack_enabled", json!({ "id": pack.id, "enabled": enabled }))));
-                }
+                ui.label(crate::theme::strong(pack.name.clone(), crate::theme::size::BODY));
                 ui.label(crate::theme::hint(crate::i18n::trn("{n} preset", "{n} presets", pack.presets.len())));
-                if !builtin {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::theme::icon_button(ui, "trash-2").on_hover_text(tr("Remove this pack")).clicked() {
-                            out.push(Out::Call(ActionCall::new("preset.remove_pack", json!({ "id": pack.id }))));
-                        }
-                    });
-                }
             });
         }
-        ui.add_space(crate::theme::space::M);
-        if ui.button(icons::with("file-plus", tr("Add a preset file…"))).clicked() {
-            out.push(Out::App("app.add_preset_pack"));
-        }
-        ui.add_space(crate::theme::space::M);
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.preset_url).hint_text(tr("…or its address (https://…)")).desired_width(340.0));
-            let ok = self.preset_url.trim().starts_with("http");
-            if ui.add_enabled(ok, egui::Button::new(icons::with("cloud-download", tr("Add")))).clicked() {
-                out.push(Out::Call(ActionCall::new("preset.add_pack", json!({ "url": self.preset_url.trim() }))));
-                self.preset_url.clear();
-            }
-        });
     }
 }
 
 fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, focus: &mut Option<String>, section: &mut Option<Section>) {
     let all = modules_sorted(st);
     let on = all.iter().filter(|(_, e)| *e).count();
-    // How many are on in view, what they are in the (i).
     ui.horizontal(|ui| {
         ui.label(crate::theme::strong(tr("Modules"), crate::theme::size::TITLE));
         ui.label(crate::theme::hint(crate::i18n::trnf("{on} of {n} on", "{on} of {n} on", all.len(), &[("on", &on)])));
@@ -1483,13 +1345,10 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, focus: &mut Option
     });
     ui.add_space(crate::theme::space::M);
     for (info, enabled) in all {
-        // Shown on request: scrolled to.
         if focus.as_deref() == Some(info.id) {
             ui.scroll_to_cursor(Some(egui::Align::TOP));
             *focus = None;
         }
-        // Each module a card of its own, one line: its options are on
-        // a page of their own.
         crate::theme::toggle_card(ui, enabled).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1498,7 +1357,6 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, focus: &mut Option
                 if ui.checkbox(&mut on, if enabled { name } else { name.weak() }).changed() {
                     out.push(Out::SetModule(info.id.to_string(), on));
                 }
-                // What it does, in the (i): the cards stay short.
                 crate::theme::info(ui, tr(info.description));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if enabled && MODULE_PAGES.contains(&info.id) && ui.button(format!("{} {}", tr("Options"), icons::icon("chevron-right"))).clicked() {
@@ -1512,8 +1370,6 @@ fn modules(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, focus: &mut Option
     }
 }
 
-/// A module's state, right to left: on, not on this map, in early
-/// development.
 fn module_pills(ui: &mut egui::Ui, st: &State, info: &mapache_editor::module::ModuleInfo, enabled: bool) {
     if enabled {
         crate::theme::pill(ui, tr("On"));
@@ -1526,8 +1382,7 @@ fn module_pills(ui: &mut egui::Ui, st: &State, info: &mapache_editor::module::Mo
     }
 }
 
-/// A module's page under Modules: its name and state, then its options.
-fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, accept_url: &mut bool) {
+fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>) {
     let Some((info, enabled)) = st.editor.modules().find(|(m, _)| m.id == id) else { return };
     ui.horizontal(|ui| {
         ui.label(crate::theme::strong(tr(info.name), crate::theme::size::TITLE));
@@ -1535,7 +1390,6 @@ fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>, conf
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| module_pills(ui, st, &info, enabled));
     });
     ui.add_space(crate::theme::space::M);
-    // Turned off from the list while its page was open.
     if !enabled {
         ui.label(crate::theme::hint(tr("It's off. Turn it on in Modules to change its options.")));
         return;
@@ -1549,21 +1403,99 @@ fn module_page(ui: &mut egui::Ui, id: &str, st: &State, out: &mut Vec<Out>, conf
             driving_side(ui, st, out);
             lanes_drawing(ui, st, out);
         }
-        "ontology" => ontologies(ui, out, confirm, url, accept_url),
         _ => {}
     }
 }
 
-/// The ontology module's packs: each on or off, removed or updated, with
-/// what its conversion didn't understand; the catalog to install from
-/// (a licence that isn't open is accepted first); a file, an address, or
-/// a pack made from the offline wiki or the presets.
-fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, accept_url: &mut bool) {
-    let packs = mapache_mod_ontology::listed();
-    let (cat, origin) = mapache_mod_ontology::catalog::current();
-    let lang = mapache_mod_ontology::language();
-    let busy = mapache_mod_ontology::installing();
+const SHOW_PACK_FOLDERS: bool = false;
+
+fn packs(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>, confirm: &mut Option<String>, url: &mut String, asked: &mut Option<(String, String, String)>) {
+    use mapache_packs::{catalog, manage};
+    let listed = manage::listed();
+    let mut packs: Vec<&manage::Listed> = listed.iter().collect();
+    packs.sort_by_key(|p| !p.default);
+    let (cat, origin) = catalog::current();
+    let lang = manage::language();
+    let busy = manage::installing();
+    let onto = st.editor.modules().any(|(m, on)| m.id == "ontology" && on);
+    let convert = manage::can_convert();
+    ui.horizontal(|ui| {
+        ui.label(crate::theme::strong(tr("Packs"), crate::theme::size::TITLE));
+        let on = packs.iter().filter(|p| p.enabled).count();
+        ui.label(crate::theme::hint(crate::i18n::trnf("{on} of {n} on", "{on} of {n} on", packs.len(), &[("on", &on)])));
+        crate::theme::info(ui, tr("Checks that come in packs: rules on tags and kinds of things, each pack turned on or off. They are folders in Mapache's settings folder, which you can edit."));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if SHOW_PACK_FOLDERS
+                && ui.button(icons::with("folder-open", tr("Open the packs folder"))).clicked()
+                && let Ok(dir) = manage::folder_of(None)
+            {
+                out.push(Out::OpenFolder(dir));
+            }
+        });
+    });
+    ui.add_space(crate::theme::space::M);
+    egui::Frame::group(ui.style()).inner_margin(crate::theme::space::L).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(crate::theme::strong(tr("Other packs"), crate::theme::size::SECTION));
+            crate::theme::info(
+                ui,
+                if convert {
+                    tr("Mapache packs (.json), OWL + SHACL (Turtle .ttl, OWL/XML .owl), OpenSidewalks-style JSON Schema, JOSM's validator rules (MapCSS .mapcss) or JOSM presets (.xml); they're converted on this computer.")
+                } else {
+                    tr("Mapache packs (.json), JOSM's validator rules (MapCSS .mapcss) or JOSM presets (.xml). With the Ontologies module on, also OWL + SHACL and JSON Schema, converted on this computer.")
+                },
+            );
+        });
+        ui.add_space(crate::theme::space::M);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(url).hint_text(tr("An address (https://…)")).desired_width(300.0));
+            let ok = url.trim().starts_with("http") && busy.is_none();
+            if ui.add_enabled(ok, egui::Button::new(icons::with("cloud-download", tr("Install")))).clicked() {
+                out.push(Out::InstallPack(json!({ "url": url.trim() })));
+                url.clear();
+                *asked = None;
+            }
+        });
+        if let Some((at, id, licence)) = asked.clone() {
+            ui.add_space(crate::theme::space::S);
+            let said = if licence.is_empty() {
+                trf("{id} doesn't state a licence. Mapache can download it for your own use; it isn't shared.", &[("id", &id)])
+            } else {
+                trf("{id} is under {licence}, which isn't open. Mapache can download it for your own use; it isn't shared.", &[("id", &id), ("licence", &licence)])
+            };
+            ui.label(said);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(busy.is_none(), egui::Button::new(tr("Accept and install"))).clicked() {
+                    out.push(Out::InstallPack(json!({ "url": at, "accept_licence": true })));
+                    *asked = None;
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    *asked = None;
+                }
+            });
+        }
+        ui.add_space(crate::theme::space::M);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(icons::with("file-plus", tr("Add a file…"))).on_hover_text(tr("A pack, a file of JOSM's validator rules (.mapcss) or a JOSM presets file (.xml); rule and preset files become packs, turned on")).clicked() {
+                out.push(Out::App("app.add_pack"));
+            }
+            if ui.button(icons::with("cloud-download", tr("Get JOSM's rules"))).clicked() {
+                out.push(Out::App("app.josm_rules"));
+            }
+            if onto {
+                if ui.button(icons::with("book-open", tr("Make from the OSM wiki"))).on_hover_text(tr("Uses the wiki downloaded for offline use")).clicked() {
+                    out.push(Out::Call(ActionCall::new("ontology.generate", json!({ "source": "wiki" }))));
+                }
+                if ui.button(icons::with("shapes", tr("Make from the presets"))).clicked() {
+                    out.push(Out::Call(ActionCall::new("ontology.generate", json!({ "source": "presets" }))));
+                }
+            }
+        });
+    });
     ui.add_space(crate::theme::space::S);
+    crate::theme::section_title(ui, tr("Installed packs"), None, |_| {});
+    ui.add_space(crate::theme::space::XS);
     if let Some(what) = &busy {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -1571,47 +1503,90 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
         });
     }
     if packs.is_empty() {
-        ui.label(crate::theme::hint(tr("No ontology packs yet. Install one from the catalog below, add a file, or make one from the OSM wiki or the presets.")));
+        ui.label(crate::theme::hint(tr("No packs yet. Install one from the catalog below, or add a file.")));
     }
     let name_of = |id: &str| packs.iter().find(|x| x.id == id).map_or_else(|| id.to_string(), |x| x.name.clone());
     for p in packs.iter() {
-        let newer = p.catalog.as_ref().and_then(|c| cat.entry(c)).filter(|e| e.version != p.version);
-        // An installed pack that extends this one.
+        let newer = p.catalog.as_ref().filter(|_| !p.default).and_then(|c| cat.entry(c)).filter(|e| e.version != p.version);
         let extension = packs.iter().find(|x| x.extends.as_deref() == Some(p.id.as_str()));
         ui.horizontal(|ui| {
             let mut on = p.enabled;
-            if ui.checkbox(&mut on, crate::theme::strong(&p.name, crate::theme::size::BODY)).changed() {
-                out.push(Out::Call(ActionCall::new("ontology.enable", json!({ "id": p.id, "on": on }))));
+            if ui.add_enabled(!p.broken || p.enabled || p.backup, egui::Checkbox::new(&mut on, crate::theme::strong(&p.name, crate::theme::size::BODY))).changed() {
+                out.push(Out::Call(ActionCall::new("pack.enable", json!({ "id": p.id, "on": on }))));
             }
-            let mut about = trn("{n} class", "{n} classes", p.classes);
+            let mut about = Vec::new();
+            if p.default {
+                about.push(tr("default pack").to_string());
+            }
+            if p.rules > 0 {
+                about.push(trn("{n} rule", "{n} rules", p.rules));
+            }
+            if p.classes > 0 {
+                about.push(trn("{n} class", "{n} classes", p.classes));
+            }
             if !p.licence.is_empty() {
-                about = format!("{about} · {}", p.licence);
+                about.push(p.licence.clone());
             }
             if let Some(b) = &p.extends {
-                about = format!("{about} · {}", trf("extends {pack}", &[("pack", &name_of(b))]));
+                about.push(trf("extends {pack}", &[("pack", &name_of(b))]));
             }
-            ui.label(crate::theme::hint(about));
+            ui.label(crate::theme::hint(about.join(" · ")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::theme::icon_button(ui, "trash-2").on_hover_text(tr("Remove this pack")).clicked() {
+                let mine = p.id == manage::LOCAL;
+                if !p.default && !mine && crate::theme::icon_button(ui, "trash-2").on_hover_text(tr("Remove this pack")).clicked() {
                     if extension.is_some() {
                         *confirm = Some(format!("remove:{}", p.id));
                     } else {
-                        out.push(Out::Call(ActionCall::new("ontology.remove", json!({ "id": p.id }))));
+                        out.push(Out::Call(ActionCall::new("pack.remove", json!({ "id": p.id }))));
                     }
                 }
-                if !mapache_mod_ontology::export::no_derivatives(&p.licence)
-                    && crate::theme::icon_button(ui, "file-output").on_hover_text(tr("Export as OWL + SHACL (Turtle)…")).clicked()
+                if SHOW_PACK_FOLDERS
+                    && !p.backup
+                    && crate::theme::icon_button(ui, "folder-open").on_hover_text(tr("Open its folder")).clicked()
+                    && let Ok(dir) = manage::folder_of(Some(&p.id))
+                {
+                    out.push(Out::OpenFolder(dir));
+                }
+                if !p.broken && !mine {
+                    if crate::theme::icon_button(ui, "git-branch-plus").on_hover_text(tr("Extend: a new pack of your own changes to this one, which its updates still reach")).clicked() {
+                        out.push(Out::Call(ActionCall::new("pack.extend", json!({ "id": p.id, "name": trf("{name} (mine)", &[("name", &p.name)]) }))));
+                    }
+                    if crate::theme::icon_button(ui, "copy-plus").on_hover_text(tr("Duplicate: a copy to change freely, which updates never reach; it takes this one's place")).clicked() {
+                        out.push(Out::Call(ActionCall::new("pack.duplicate", json!({ "id": p.id, "name": trf("{name} (copy)", &[("name", &p.name)]) }))));
+                    }
+                }
+                let restorable = p.default || p.catalog.is_some() || p.source.starts_with("https://") || p.source.starts_with("http://") || mapache_packs::store::is_local(&p.source);
+                if restorable
+                    && !p.backup
+                    && (p.modified || p.broken)
+                    && ui.add_enabled(busy.is_none(), egui::Button::new(icons::with("rotate-ccw", tr("Restore"))).small()).on_hover_text(tr("Install it again from where it came from, over the changes in its files")).clicked()
+                {
+                    out.push(Out::InstallPack(json!({ "restore": p.id })));
+                }
+                if onto
+                    && !p.broken
+                    && !mapache_mod_ontology::export::no_derivatives(&p.licence)
+                    && crate::theme::icon_button(ui, "download").on_hover_text(tr("Export as OWL + SHACL (Turtle)…")).clicked()
                 {
                     out.push(Out::ExportOntology(p.id.clone()));
                 }
                 if let Some(e) = newer
                     && ui.add_enabled(busy.is_none(), egui::Button::new(icons::with("refresh-cw", &trf("Update to {version}", &[("version", &e.version)]))).small()).clicked()
                 {
-                    out.push(Out::InstallOntology(json!({ "id": e.id, "accept_licence": true })));
+                    out.push(Out::InstallPack(json!({ "id": e.id, "accept_licence": true })));
+                }
+                if p.modified && !p.broken {
+                    crate::theme::pill(ui, tr("Edited")).on_hover_text(tr("Its files were changed since it was installed"));
+                }
+                if p.backup && !p.broken {
+                    crate::theme::pill(ui, tr("Built in")).on_hover_text(tr("The copy built into Mapache runs until this pack is downloaded"));
                 }
             });
         });
-        ui.indent(("onto_about", &p.id), |ui| {
+        ui.indent(("pack_about", &p.id), |ui| {
+            if p.id == manage::LOCAL {
+                ui.label(crate::theme::hint(tr("Your own rules, written in Settings → Validation")));
+            }
             if !p.attribution.is_empty() {
                 ui.label(crate::theme::hint(&p.attribution));
             }
@@ -1626,9 +1601,21 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
             if let Some(e) = &p.inside {
                 ui.label(crate::theme::hint(trf("Checked inside {pack}, which extends it", &[("pack", &name_of(e))])));
             }
+            if p.changes > 0 {
+                ui.horizontal(|ui| {
+                    ui.label(crate::theme::hint(trn("{n} change of yours, made in Settings → Validation", "{n} changes of yours, made in Settings → Validation", p.changes)));
+                    if ui.small_button(icons::with("rotate-ccw", tr("Discard"))).on_hover_text(tr("Back to the pack's rules and severities")).clicked() {
+                        out.push(Out::Validator(ActionCall::new("validator.discard_changes", json!({ "pack": p.id }))));
+                    }
+                });
+            }
             if let Some(why) = &p.problem {
                 let c = crate::theme::warning(ui);
-                ui.label(egui::RichText::new(trf("Not checked: {why}", &[("why", why)])).color(c));
+                let text = if p.backup && p.enabled { trf("Its files don't read, so the copy built into Mapache runs: {why}", &[("why", why)]) } else { trf("Not checked: {why}", &[("why", why)]) };
+                ui.label(egui::RichText::new(text).color(c));
+            }
+            if let Some(v) = &p.newer {
+                ui.label(crate::theme::hint(trf("Mapache brings version {version}; Restore puts it in place of your changes", &[("version", v)])));
             }
             if let Some(e) = extension
                 && confirm.as_deref() == Some(format!("remove:{}", p.id).as_str())
@@ -1636,7 +1623,7 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
                 ui.label(trf("{pack} extends it, and won't be checked without it.", &[("pack", &e.name)]));
                 ui.horizontal(|ui| {
                     if ui.button(tr("Remove anyway")).clicked() {
-                        out.push(Out::Call(ActionCall::new("ontology.remove", json!({ "id": p.id, "force": true }))));
+                        out.push(Out::Call(ActionCall::new("pack.remove", json!({ "id": p.id, "force": true }))));
                         *confirm = None;
                     }
                     if ui.button(tr("Cancel")).clicked() {
@@ -1645,8 +1632,8 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
                 });
             }
             if !p.report.is_empty() {
-                egui::CollapsingHeader::new(crate::theme::hint(trn("{n} thing its conversion didn't understand", "{n} things its conversion didn't understand", p.report.len())))
-                    .id_salt(("onto_report", &p.id))
+                egui::CollapsingHeader::new(crate::theme::hint(trn("{n} note on its conversion", "{n} notes on its conversion", p.report.len())))
+                    .id_salt(("pack_report", &p.id))
                     .show(ui, |ui| {
                         for line in &p.report {
                             ui.label(crate::theme::hint(line));
@@ -1656,25 +1643,26 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
         });
     }
 
-    // The catalog.
-    crate::theme::section_title(ui, tr("Catalog"), None, |ui| {
-        let state = mapache_mod_ontology::catalog::refresh_state();
-        let running = state == mapache_mod_ontology::catalog::Refresh::Running;
+    crate::theme::section_after_rule(ui, tr("Catalog"), None, |ui| {
+        let state = catalog::refresh_state();
+        let running = state == catalog::Refresh::Running;
         if ui.add_enabled(!running, egui::Button::new(icons::with("refresh-cw", tr("Check for newer"))).small()).on_hover_text(tr("Fetch the newest catalog from Mapache's repository")).clicked() {
             let ctx = ui.ctx().clone();
-            mapache_mod_ontology::catalog::refresh_in_background(move || ctx.request_repaint());
+            catalog::refresh_in_background(move || ctx.request_repaint());
         }
     });
-    let from = match (origin, mapache_mod_ontology::catalog::refresh_state()) {
-        (_, mapache_mod_ontology::catalog::Refresh::Running) => tr("Checking for a newer catalog…").to_string(),
-        (mapache_mod_ontology::catalog::Origin::Remote, _) => tr("The newest catalog, from Mapache's repository").to_string(),
-        (_, mapache_mod_ontology::catalog::Refresh::Failed(e)) => trf("The catalog built into Mapache (the repository couldn't be reached: {e})", &[("e", &e)]),
-        _ => tr("The catalog built into Mapache").to_string(),
+    let from = match (origin, catalog::refresh_state()) {
+        (_, catalog::Refresh::Running) => Some(tr("Checking for a newer catalog…").to_string()),
+        (catalog::Origin::Remote, _) => Some(tr("The newest catalog, from Mapache's repository").to_string()),
+        (_, catalog::Refresh::Failed(e)) => Some(trf("Mapache's repository couldn't be reached: {e}", &[("e", &e)])),
+        _ => None,
     };
-    ui.label(crate::theme::hint(from));
+    if let Some(from) = from {
+        ui.label(crate::theme::hint(from));
+    }
     for e in &cat.entries {
         let installed = packs.iter().any(|p| p.catalog.as_deref() == Some(&e.id) || p.id == e.id);
-        let open = mapache_mod_ontology::catalog::permissive(&e.licence);
+        let open = catalog::permissive(&e.licence);
         ui.add_space(crate::theme::space::XS);
         ui.horizontal(|ui| {
             ui.label(crate::theme::strong(e.name.get(&lang).unwrap_or(&e.id), crate::theme::size::BODY));
@@ -1682,16 +1670,18 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if installed {
                     ui.label(crate::theme::hint(tr("Installed")));
+                } else if manage::needs_converter(&e.format) && !convert {
+                    ui.label(crate::theme::hint(tr("Needs the Ontologies module"))).on_hover_text(tr("It is OWL + SHACL or JSON Schema, which the Ontologies module converts; turn it on in Modules"));
                 } else if ui.add_enabled(busy.is_none(), egui::Button::new(icons::with("download", tr("Install"))).small()).clicked() {
                     if open {
-                        out.push(Out::InstallOntology(json!({ "id": e.id })));
+                        out.push(Out::InstallPack(json!({ "id": e.id })));
                     } else {
                         *confirm = Some(e.id.clone());
                     }
                 }
             });
         });
-        ui.indent(("onto_entry", &e.id), |ui| {
+        ui.indent(("pack_entry", &e.id), |ui| {
             if let Some(d) = e.description.get(&lang) {
                 ui.label(crate::theme::hint(d));
             }
@@ -1699,7 +1689,7 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
                 ui.label(trf("Under {licence}, Mapache downloads it from its source for your own use and converts it on this computer; it isn't shared.", &[("licence", &e.licence)]));
                 ui.horizontal(|ui| {
                     if ui.add_enabled(busy.is_none(), egui::Button::new(tr("Accept and install"))).clicked() {
-                        out.push(Out::InstallOntology(json!({ "id": e.id, "accept_licence": true })));
+                        out.push(Out::InstallPack(json!({ "id": e.id, "accept_licence": true })));
                         *confirm = None;
                     }
                     if ui.button(tr("Cancel")).clicked() {
@@ -1709,37 +1699,8 @@ fn ontologies(ui: &mut egui::Ui, out: &mut Vec<Out>, confirm: &mut Option<String
             }
         });
     }
-
-    // Others.
-    ui.add_space(crate::theme::space::M);
-    ui.horizontal(|ui| {
-        ui.label(crate::theme::strong(tr("Other ontologies"), crate::theme::size::SECTION));
-        crate::theme::info(ui, tr("Mapache packs (.json), OWL + SHACL (Turtle .ttl, OWL/XML .owl) or OpenSidewalks-style JSON Schema; they're converted on this computer."));
-    });
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(url).hint_text(tr("An address (https://…)")).desired_width(300.0));
-        let ok = url.trim().starts_with("http") && busy.is_none();
-        if ui.add_enabled(ok, egui::Button::new(icons::with("cloud-download", tr("Install")))).clicked() {
-            out.push(Out::InstallOntology(json!({ "url": url.trim(), "accept_licence": *accept_url })));
-            url.clear();
-        }
-    });
-    ui.checkbox(accept_url, crate::theme::hint(tr("Accept its licence if it isn't open (for your own use)")));
-    ui.horizontal_wrapped(|ui| {
-        if ui.button(icons::with("file-plus", tr("Add a pack file…"))).clicked() {
-            out.push(Out::App("app.add_ontology_pack"));
-        }
-        if ui.button(icons::with("book-open", tr("Make from the OSM wiki"))).on_hover_text(tr("Uses the wiki downloaded for offline use")).clicked() {
-            out.push(Out::Call(ActionCall::new("ontology.generate", json!({ "source": "wiki" }))));
-        }
-        if ui.button(icons::with("shapes", tr("Make from the presets"))).clicked() {
-            out.push(Out::Call(ActionCall::new("ontology.generate", json!({ "source": "presets" }))));
-        }
-    });
 }
 
-/// The lanes module's side traffic drives on: by place, or one side
-/// everywhere.
 fn driving_side(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     ui.horizontal(|ui| {
         ui.label(tr("Traffic drives on"));
@@ -1751,11 +1712,8 @@ fn driving_side(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     });
 }
 
-/// How often a turning lane's arrow may repeat (m).
 pub const LANES_ARROW_EVERY: std::ops::RangeInclusive<u16> = 20..=200;
 
-/// How roads with their lanes are drawn: from how close, the arrows and
-/// stop lines along them, bus and bike lanes' colours.
 fn lanes_drawing(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let mut o = st.lanes.clone();
     ui.add_space(crate::theme::space::S);
@@ -1802,8 +1760,6 @@ fn lanes_drawing(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-/// The sidewalks module's road widths by kind: where a street says
-/// neither width=* nor lanes=*, its sidewalks are drawn from these.
 fn road_widths(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     let mut widths = st.road_widths.clone();
     let mut changed = false;
@@ -1842,10 +1798,8 @@ fn road_widths(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     }
 }
 
-/// What a drag on empty map and two fingers on a trackpad do.
 fn mouse(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("Mouse and trackpad"), None);
-    // Keys as the app shows them (⌘ ⇧ ⌥ on macOS).
     let (shift, alt, cmd) = (icons::shortcut("Shift"), icons::shortcut("Alt"), icons::shortcut("Cmd"));
     egui::Grid::new("mouse_settings").num_columns(2).spacing([crate::theme::space::L, crate::theme::space::M]).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -1866,6 +1820,15 @@ fn mouse(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             out.push(Out::SetPadPans(pad));
         }
         ui.end_row();
+        ui.horizontal(|ui| {
+            ui.label(tr("Scrolling"));
+            crate::theme::info(ui, tr("Moving or zooming the map by scrolling (two fingers, a mouse wheel) goes the way the system scrolls, as macOS's Natural scrolling has it. Reversed, it goes the other way on the map only. Pinching isn't reversed."));
+        });
+        let mut reversed = st.scroll_reversed;
+        if ui.checkbox(&mut reversed, tr("Reverse the direction on the map")).changed() {
+            out.push(Out::SetScrollReversed(reversed));
+        }
+        ui.end_row();
     });
 }
 
@@ -1884,7 +1847,6 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
             out.push(Out::App("app.open_style"));
         }
     });
-    // A style from a file: its options.
     if let Some(opts) = st.style_options.get(&format!("main:{style}")).filter(|o| !o.is_empty() && !matches!(style, "dark" | "light" | "wireframe")) {
         let mut values = st.main_style_options.get(style).cloned().unwrap_or_default();
         let title = std::path::Path::new(style).file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1893,7 +1855,6 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
         }
     }
     crate::theme::group_gap(ui);
-    // JOSM styles over the map style.
     crate::theme::group_title(ui, tr("Style layers"), Some(tr("JOSM map paint styles drawn over the map style, in this order (the last one on top).")));
     let mut layers = st.style_layers.to_vec();
     let mut changed = false;
@@ -1918,7 +1879,6 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
                 }
             });
         });
-        // The style's own options, by group.
         if let Some(opts) = st.style_options.get(&l.id).filter(|o| !o.is_empty() && l.enabled) {
             changed |= style_options_ui(ui, &format!("style_opts:{}", l.id), &l.title, opts, &mut l.options);
         }
@@ -1951,20 +1911,6 @@ fn map(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     });
 }
 
-/// An ignore key's title and, for one ignored on its objects, their ids:
-/// "code|title" (every one like it) or "code|title|n1,w2" (`issue_key`).
-/// A rule's title may hold "|" itself: the last part is ids only when it
-/// reads as ids.
-fn ignored_parts(key: &str) -> (&str, Option<&str>) {
-    let rest = key.split_once('|').map_or(key, |(_, r)| r);
-    let is_id = |s: &str| s.len() > 1 && matches!(s.as_bytes()[0], b'n' | b'w' | b'r') && s[1..].trim_start_matches('-').parse::<u64>().is_ok();
-    match rest.rsplit_once('|') {
-        Some((title, ids)) if ids.split(',').all(is_id) => (title, Some(ids)),
-        _ => (rest, None),
-    }
-}
-
-/// What Mapache opens with: an empty layer, the start window.
 fn at_start(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     crate::theme::group_title(ui, tr("At start"), None);
     let mut layer = st.start_layer;
@@ -1983,9 +1929,6 @@ fn at_start(ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
     });
 }
 
-/// A style's options (`setting::`) as checkboxes, by group, folded under
-/// "<style>: options". True when one changed (`values` keeps only those
-/// that differ from the default).
 fn style_options_ui(ui: &mut egui::Ui, id: &str, title: &str, opts: &[mapache_render::mapcss::StyleSetting], values: &mut std::collections::BTreeMap<String, bool>) -> bool {
     let mut changed = false;
     if crate::theme::collapsible_with(ui, id, trf("{style}: options", &[("style", &title)]), Some(opts.len()), false, |_| {}) {
@@ -2012,23 +1955,113 @@ fn style_options_ui(ui: &mut egui::Ui, id: &str, title: &str, opts: &[mapache_re
     changed
 }
 
-fn on_label(on: &str) -> &'static str {
-    match on {
-        "node" => tr("points"),
-        "way" => tr("ways"),
-        "area" => tr("areas"),
-        "relation" => tr("relations"),
-        _ => tr("any object"),
+struct RuleForm {
+    at: Option<usize>,
+    was: mapache_packs::pack::Rule,
+    when: String,
+    message: String,
+    severity: String,
+    fix: String,
+}
+
+impl RuleForm {
+    fn of(at: Option<usize>, r: &mapache_packs::pack::Rule, lang: &str) -> RuleForm {
+        use mapache_packs::pack::Severity as S;
+        let fix = r.fix.as_ref().and_then(|f| f.tags.as_ref()).map(|tags| {
+            tags.iter()
+                .map(|(k, v)| match v {
+                    Some(v) => mapache_core::query::Term::Eq(k.clone(), vec![v.clone()]).to_string(),
+                    None => mapache_core::query::Term::Lacks(k.clone()).to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        RuleForm {
+            at,
+            was: r.clone(),
+            when: r.when.clone().unwrap_or_default(),
+            message: r.say.as_ref().and_then(|t| t.get(lang)).unwrap_or_default().to_string(),
+            severity: match r.severity {
+                Some(S::Error) => "error",
+                Some(S::Info) => "info",
+                _ => "warning",
+            }
+            .to_string(),
+            fix: fix.unwrap_or_default(),
+        }
+    }
+
+    fn keeps_action(&self) -> bool {
+        self.was.fix.as_ref().is_some_and(|f| f.action.is_some())
+    }
+
+    fn rule(&self, lang: &str) -> Result<mapache_packs::pack::Rule, String> {
+        use mapache_core::query::{Query, Term};
+        use mapache_packs::pack::Severity as S;
+        let when = self.when.trim();
+        if when.is_empty() {
+            return Err("which objects: a search".into());
+        }
+        Query::parse(when)?;
+        let mut r = self.was.clone();
+        r.when = Some(when.to_string());
+        let message = if self.message.trim().is_empty() { when } else { self.message.trim() };
+        if r.say.as_ref().and_then(|t| t.get(lang)) != Some(message) {
+            r.say = Some(mapache_packs::pack::Text(std::collections::BTreeMap::from([(lang.to_string(), message.to_string())])));
+        }
+        r.severity = match self.severity.as_str() {
+            "error" => Some(S::Error),
+            "info" => Some(S::Info),
+            _ => None,
+        };
+        let fix = self.fix.trim();
+        if fix.is_empty() {
+            if !self.keeps_action() {
+                r.fix = None;
+            }
+        } else {
+            let q = Query::parse(fix)?;
+            let [terms] = q.groups() else { return Err("a fix: tags to set (key=value) or remove (-key)".into()) };
+            let mut tags = std::collections::BTreeMap::new();
+            for t in terms {
+                match t {
+                    Term::Eq(k, vs) if vs.len() == 1 => tags.insert(k.clone(), Some(vs[0].clone())),
+                    Term::Lacks(k) => tags.insert(k.clone(), None),
+                    _ => return Err(format!("a fix sets key=value or removes -key, not {t}")),
+                };
+            }
+            r.fix = Some(mapache_packs::pack::RuleFix { tags: Some(tags), ..Default::default() });
+        }
+        Ok(r)
     }
 }
 
-fn must_label(m: &str) -> &'static str {
-    match m {
-        "not_have" => tr("must not have the key"),
-        "one_of" => tr("value must be one of"),
-        "match" => tr("value must match"),
-        "not_with" => tr("can't go with the key"),
-        _ => tr("must have the key"),
+struct RuleRow {
+    row: mapache_packs::manage::RuleRow,
+    message: String,
+}
+
+fn severity_combo(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, set: Option<mapache_packs::pack::Severity>) -> Option<Option<mapache_packs::pack::Severity>> {
+    use mapache_packs::pack::Severity as S;
+    let label = |s: Option<S>| match s {
+        None => tr("Default"),
+        Some(s) => sev_label(severity_name(Some(s))),
+    };
+    let mut picked = set;
+    egui::ComboBox::from_id_salt(salt).width(90.0).selected_text(label(set)).show_ui(ui, |ui| {
+        for s in [None, Some(S::Error), Some(S::Warning), Some(S::Info)] {
+            ui.selectable_value(&mut picked, s, label(s));
+        }
+    });
+    (picked != set).then_some(picked)
+}
+
+fn severity_name(s: Option<mapache_packs::pack::Severity>) -> &'static str {
+    match s {
+        None => "default",
+        Some(mapache_packs::pack::Severity::Error) => "error",
+        Some(mapache_packs::pack::Severity::Warning) => "warning",
+        Some(mapache_packs::pack::Severity::Info) => "info",
     }
 }
 
@@ -2037,19 +2070,5 @@ fn sev_label(s: &str) -> &'static str {
         "error" => tr("Error"),
         "info" => tr("Info"),
         _ => tr("Warning"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ignore_keys_read_back() {
-        assert_eq!(ignored_parts("crossing_ways|Buildings overlap"), ("Buildings overlap", None));
-        assert_eq!(ignored_parts("fixme|Marked fixme|w-5,n12"), ("Marked fixme", Some("w-5,n12")));
-        // A rule's own "|", with or without objects.
-        assert_eq!(ignored_parts("rule|a|b"), ("a|b", None));
-        assert_eq!(ignored_parts("rule|a|b|w3"), ("a|b", Some("w3")));
     }
 }

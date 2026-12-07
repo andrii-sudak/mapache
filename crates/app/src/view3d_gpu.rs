@@ -1,10 +1,3 @@
-//! The 3D view drawn on the GPU: into a texture of its own with a depth
-//! buffer (every pixel shows what is in front, whatever the order) and 4×
-//! multisampling, shown in the window as an image. What lies flat on the
-//! ground is drawn first without depth, in its order, so it never
-//! flickers against itself. Each tile of the view has buffers of its
-//! own, so a tile made again (or recoloured) uploads only itself.
-
 use bytemuck::{Pod, Zeroable};
 use eframe::egui;
 use egui_wgpu::wgpu;
@@ -13,8 +6,6 @@ use egui_wgpu::wgpu;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Vert {
     pub pos: [f32; 3],
-    /// RGBA as sRGB bytes (what egui expects), read by the shader as 0–1:
-    /// the colours are bytes already, 12 bytes less a vertex than floats.
     pub color: [u8; 4],
 }
 
@@ -46,7 +37,6 @@ struct VO { @builtin(position) p: vec4<f32>, @location(0) c: vec4<f32> };
 @fragment fn fs(i: VO) -> @location(0) vec4<f32> { return i.c; }
 "#;
 
-/// The ground's imagery: textured, drawn over the backdrop without depth.
 const TEX_SHADER: &str = r#"
 struct U { m: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
@@ -63,7 +53,6 @@ struct VT { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
 @fragment fn fs(i: VT) -> @location(0) vec4<f32> { return vec4<f32>(textureSample(tex, samp, i.uv).rgb, 1.0); }
 "#;
 
-/// A vertex of the ground's imagery.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct TexVert {
@@ -72,23 +61,18 @@ pub struct TexVert {
 }
 
 const SAMPLES: u32 = 4;
-// egui draws in gamma space: the texture holds sRGB values as they are.
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// A tile's buffers: what lies flat by drawing order, what stands, lines.
 #[derive(Default)]
 struct TileBufs {
-    /// The ground's own surface (with elevation).
     ground: Option<(wgpu::Buffer, u32)>,
     flat: Vec<(i32, wgpu::Buffer, u32)>,
     tris: Option<(wgpu::Buffer, u32)>,
     lines: Option<(wgpu::Buffer, u32)>,
-    /// What stands and is lit (pointed at, selected), drawn again over it.
     lit: Option<(wgpu::Buffer, u32)>,
 }
 
-/// A tile of the view (its place on the grid).
 pub type TileId = (i32, i32);
 
 struct Targets {
@@ -102,15 +86,9 @@ struct Targets {
 pub struct Gpu {
     tris: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
-    /// The ground and its grid: painted first, as a backdrop (no depth),
-    /// so anything standing on it covers them.
     back_tris: wgpu::RenderPipeline,
     back_lines: wgpu::RenderPipeline,
-    /// What lies flat over uneven ground: tested against the ground's
-    /// depth (a hill hides what is behind it), not writing its own, so
-    /// flat things keep their drawing order among themselves.
     flat_tested: wgpu::RenderPipeline,
-    /// Lit triangles over the rest (`TileBufs::lit`).
     lit_tris: wgpu::RenderPipeline,
     back_tri_buf: Option<(wgpu::Buffer, u32)>,
     back_line_buf: Option<(wgpu::Buffer, u32)>,
@@ -118,9 +96,6 @@ pub struct Gpu {
     bind: wgpu::BindGroup,
     tiles: std::collections::HashMap<TileId, TileBufs>,
     targets: Option<Targets>,
-    /// The ground's imagery: its pipeline, the texture binding's layout and
-    /// sampler, its quads (one buffer, a range per texture) and each
-    /// texture's binding.
     ground: wgpu::RenderPipeline,
     ground_tested: wgpu::RenderPipeline,
     tex_layout: wgpu::BindGroupLayout,
@@ -130,7 +105,6 @@ pub struct Gpu {
     tex_binds: std::collections::HashMap<egui::TextureId, wgpu::BindGroup>,
 }
 
-/// The clear color.
 pub fn rgba(c: eframe::egui::Color32) -> [f32; 4] {
     [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 1.0]
 }
@@ -157,9 +131,6 @@ impl Gpu {
         };
         let pipeline = |topology, cull, entry: &str, depth: bool| pipeline_with(topology, cull, entry, depth, depth, Default::default());
         let flat_tested = pipeline_with(wgpu::PrimitiveTopology::TriangleList, None, "vs", false, true, Default::default());
-        // Lit triangles drawn again, pulled toward the eye (depth grows
-        // nearer: reversed), tested but not written: they win over a
-        // surface in the same place and stay behind what is in front.
         let lit_tris = pipeline_with(wgpu::PrimitiveTopology::TriangleList, Some(wgpu::Face::Back), "vs", false, true, wgpu::DepthBiasState { constant: 8, slope_scale: 2.0, clamp: 0.0 });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view3d_tex"),
@@ -207,23 +178,16 @@ impl Gpu {
         }
     }
 
-    /// The backdrop: the ground's triangles and its grid's lines.
     pub fn set_back(&mut self, device: &wgpu::Device, tris: &[Vert], lines: &[Vert]) {
         self.back_tri_buf = buffer(device, tris);
         self.back_line_buf = buffer(device, lines);
     }
 
-    /// A tile's geometry: the ground's surface (with elevation); what
-    /// lies flat, by drawing order; what stands (outwards
-    /// counter-clockwise); lines.
     pub fn set_tile(&mut self, device: &wgpu::Device, id: TileId, ground: &[Vert], flat: &[(i32, Vec<Vert>)], tris: &[Vert], lines: &[Vert], lit: &[Vert]) {
         let flat = flat.iter().filter_map(|(order, v)| buffer(device, v).map(|(b, n)| (*order, b, n))).collect();
         self.tiles.insert(id, TileBufs { ground: buffer(device, ground), flat, tris: buffer(device, tris), lines: buffer(device, lines), lit: buffer(device, lit) });
     }
 
-    /// The ground's imagery: triangles by texture (egui's, read from its
-    /// renderer). Nothing: none drawn. False when a texture wasn't in the
-    /// renderer yet (its triangles left out: to be set again).
     pub fn set_ground(&mut self, rs: &egui_wgpu::RenderState, quads: &[(egui::TextureId, Vec<TexVert>)]) -> bool {
         let device = &rs.device;
         let renderer = rs.renderer.read();
@@ -250,24 +214,19 @@ impl Gpu {
             verts.extend_from_slice(q);
             self.ground_draws.push((*id, start..verts.len() as u32));
         }
-        // Bindings of textures no longer used go (egui may free them).
         self.tex_binds.retain(|id, _| used.contains(id));
         self.ground_buf = mapache_render::gpu::buffer(device, "view3d_ground", bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         whole
     }
 
-    /// Forget every tile's buffers.
     pub fn tiles_clear(&mut self) {
         self.tiles.clear();
     }
 
-    /// Forget a tile's buffers.
     pub fn drop_tile(&mut self, id: TileId) {
         self.tiles.remove(&id);
     }
 
-    /// Free what the window held (its textures and buffers), when it
-    /// closes; made again when it opens.
     pub fn release(&mut self, rs: &egui_wgpu::RenderState) {
         if let Some(t) = self.targets.take() {
             rs.renderer.write().free_texture(&t.id);
@@ -280,14 +239,8 @@ impl Gpu {
         self.tex_binds.clear();
     }
 
-    /// Draw with this view-projection (column-major) into a texture of
-    /// `size` pixels; returns it for egui.
-    /// Draws the `shown` tiles: what lies flat order by order across all
-    /// of them (a road over the next tile's ground), then what stands.
-    /// `relief`: the ground has elevation (flat things are tested against it).
     pub fn render(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], mvp: [[f32; 4]; 4], clear: [f32; 4], shown: &[TileId], relief: bool) -> egui::TextureId {
         let device = &rs.device;
-        // No larger than the GPU takes (a huge window on a small GPU).
         let max = device.limits().max_texture_dimension_2d.max(1);
         let size = [size[0].clamp(1, max), size[1].clamp(1, max)];
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
@@ -344,13 +297,11 @@ impl Gpu {
                 }
             }
             let tiles: Vec<&TileBufs> = shown.iter().filter_map(|id| self.tiles.get(id)).collect();
-            // The ground's surface, with depth.
             pass.set_pipeline(&self.tris);
             for (b, n) in tiles.iter().filter_map(|t| t.ground.as_ref()) {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..*n, 0..1);
             }
-            // The imagery over it.
             if let Some(b) = &self.ground_buf {
                 pass.set_pipeline(if relief { &self.ground_tested } else { &self.ground });
                 pass.set_bind_group(0, &self.bind, &[]);
@@ -394,7 +345,6 @@ impl Gpu {
     }
 }
 
-/// A vertex buffer (none for nothing).
 fn buffer(device: &wgpu::Device, v: &[Vert]) -> Option<(wgpu::Buffer, u32)> {
     mapache_render::gpu::buffer(device, "view3d_v", bytemuck::cast_slice(v), wgpu::BufferUsages::VERTEX).map(|b| (b, v.len() as u32))
 }

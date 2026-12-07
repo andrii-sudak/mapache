@@ -50,9 +50,11 @@ to the new version shows beside yours.
    downloads it.
 2. **Edit**: select, draw and tag ([Editing](editing.md),
    [Presets and tags](presets-and-tags.md)).
-3. **Check and upload**: sign in from Settings > Services, then review your
-   changes and upload them ([Checking and uploading](checking-and-uploading.md)).
+3. **Check and upload**: add your account and sign in from Settings >
+   Services, then review your changes and upload them
+   ([Checking and uploading](checking-and-uploading.md)).
 
 Mapache starts on the OSM *development server*, a sandbox with only test
 data, so nothing you try reaches OpenStreetMap. To work on your area's real
-data, pick openstreetmap.org in Settings > Services.
+data, add your openstreetmap.org account in Settings > Services and pick
+it.

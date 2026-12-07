@@ -1,9 +1,3 @@
-//! OSM PBF reader (`.osm.pbf`).
-//!
-//! Blobs are decompressed and decoded in parallel (rayon), in batches to
-//! bound memory; elements are then inserted in file order on one thread,
-//! because string interning and id lookups are shared state.
-
 use std::path::Path;
 
 use mapache_core::{flags, BBox, DataSet, LatLon, Member, Meta, Prim, Sym, Tags};
@@ -21,7 +15,6 @@ pub fn read_file(path: &Path) -> Result<(DataSet, ReadStats), String> {
     read_file_with(path, &Progress::new(0))
 }
 
-/// Read with progress (bytes of the file) and cancellation.
 pub fn read_file_with(path: &Path, progress: &Arc<Progress>) -> Result<(DataSet, ReadStats), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress.total.store(file.metadata().map(|m| m.len()).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
@@ -29,10 +22,6 @@ pub fn read_file_with(path: &Path, progress: &Arc<Progress>) -> Result<(DataSet,
     let reader = BlobReader::new(std::io::BufReader::with_capacity(1 << 20, counted));
     let t0 = std::time::Instant::now();
     let mut ds = DataSet::new();
-    // PBF headers carry no counts. Extracts hold ~8-13 bytes per node and
-    // ~5-8 nodes per way. Reserve for the dense end: untouched capacity is
-    // only virtual memory, while growing a 5 GB vector copies it. Where the
-    // system won't give that much at once, less (the rest grows as read).
     let bytes = progress.total.load(std::sync::atomic::Ordering::Relaxed) as usize;
     let mut nodes = bytes / 8;
     while !ds.reserve(nodes, nodes / 4, nodes / 300) && nodes > 1 << 20 {
@@ -69,8 +58,6 @@ pub fn read_file_with(path: &Path, progress: &Arc<Progress>) -> Result<(DataSet,
                     }
                 }
                 BlobDecode::OsmData(block) => {
-                    // Resolve way node refs on all cores first: nodes are
-                    // complete by the time ways arrive, so lookups only read.
                     let ways: Vec<osmpbf::Way<'_>> = block
                         .elements()
                         .filter_map(|e| if let Element::Way(w) = e { Some(w) } else { None })
@@ -184,8 +171,6 @@ fn insert(ds: &mut DataSet, stats: &mut ReadStats, el: Element<'_>) -> Result<()
     Ok(())
 }
 
-/// Insert a way whose refs were resolved (None = node not in the file,
-/// which becomes an incomplete placeholder).
 fn insert_way(ds: &mut DataSet, stats: &mut ReadStats, w: &osmpbf::Way<'_>, refs: Vec<Option<mapache_core::NodeIdx>>) -> Result<(), String> {
     let m = meta(ds, w.id(), Some(w.info()))?;
     let t = tags(ds, w.tags());

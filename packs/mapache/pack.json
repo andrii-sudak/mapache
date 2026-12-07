@@ -1,0 +1,96 @@
+{
+  "format": "mapache-pack/1",
+  "id": "mapache",
+  "name": {
+    "en": "Mapache",
+    "es": "Mapache"
+  },
+  "description": {
+    "en": "Mapache's own checks on tags, on by default. They move here from the code one by one; for now, the values of color keys (colour, building:colour, roof:colour).",
+    "es": "Las comprobaciones de etiquetas propias de Mapache, activadas de entrada. Pasan aquí desde el código una a una; por ahora, los valores de las claves de color (colour, building:colour, roof:colour)."
+  },
+  "version": "2",
+  "licence": "CC0-1.0",
+  "attribution": "Mapache contributors",
+  "rules": [
+    {
+      "id": "colour-without-hash",
+      "when": "colour~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} lacks the # of a hexadecimal color",
+        "es": "A {0.tag} le falta el # de un color en hexadecimal"
+      },
+      "fix": {
+        "tags": {
+          "{0.key}": "#{0.value|trim}"
+        }
+      }
+    },
+    {
+      "id": "colour-value",
+      "when": "colour colour!~/^\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*)(\\s*;\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*))*\\s*$/ colour!~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} isn't a color (#RRGGBB, #RGB or a color's name)",
+        "es": "{0.tag} no es un color (#RRGGBB, #RGB o el nombre de un color)"
+      },
+      "reason": {
+        "en": "Colors are written in hexadecimal, with # and 3 or 6 digits from 0 to 9 and A to F, or by name (white, dark green); several go separated by ;",
+        "es": "Los colores se escriben en hexadecimal, con # y 3 o 6 dígitos del 0 al 9 y de la A a la F, o por su nombre (white, dark green); varios van separados por ;"
+      }
+    },
+    {
+      "id": "building-colour-without-hash",
+      "when": "building:colour~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} lacks the # of a hexadecimal color",
+        "es": "A {0.tag} le falta el # de un color en hexadecimal"
+      },
+      "fix": {
+        "tags": {
+          "{0.key}": "#{0.value|trim}"
+        }
+      },
+      "same_as": "bld_colour"
+    },
+    {
+      "id": "building-colour-value",
+      "when": "building:colour building:colour!~/^\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*)(\\s*;\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*))*\\s*$/ building:colour!~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} isn't a color (#RRGGBB, #RGB or a color's name)",
+        "es": "{0.tag} no es un color (#RRGGBB, #RGB o el nombre de un color)"
+      },
+      "reason": {
+        "en": "Colors are written in hexadecimal, with # and 3 or 6 digits from 0 to 9 and A to F, or by name (white, dark green); several go separated by ;",
+        "es": "Los colores se escriben en hexadecimal, con # y 3 o 6 dígitos del 0 al 9 y de la A a la F, o por su nombre (white, dark green); varios van separados por ;"
+      },
+      "same_as": "bld_colour"
+    },
+    {
+      "id": "roof-colour-without-hash",
+      "when": "roof:colour~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} lacks the # of a hexadecimal color",
+        "es": "A {0.tag} le falta el # de un color en hexadecimal"
+      },
+      "fix": {
+        "tags": {
+          "{0.key}": "#{0.value|trim}"
+        }
+      },
+      "same_as": "bld_colour"
+    },
+    {
+      "id": "roof-colour-value",
+      "when": "roof:colour roof:colour!~/^\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*)(\\s*;\\s*(#([0-9A-Fa-f]{3}){1,2}|[A-Za-z][A-Za-z_\\s-]*))*\\s*$/ roof:colour!~/^\\s*[0-9A-Fa-f]{6}\\s*$/",
+      "say": {
+        "en": "{0.tag} isn't a color (#RRGGBB, #RGB or a color's name)",
+        "es": "{0.tag} no es un color (#RRGGBB, #RGB o el nombre de un color)"
+      },
+      "reason": {
+        "en": "Colors are written in hexadecimal, with # and 3 or 6 digits from 0 to 9 and A to F, or by name (white, dark green); several go separated by ;",
+        "es": "Los colores se escriben en hexadecimal, con # y 3 o 6 dígitos del 0 al 9 y de la A a la F, o por su nombre (white, dark green); varios van separados por ;"
+      },
+      "same_as": "bld_colour"
+    }
+  ]
+}
