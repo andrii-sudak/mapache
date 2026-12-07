@@ -1,7 +1,8 @@
 # Mapache's page (GitHub Pages, oxcar.github.io/mapache): site/index.html
-# with the latest release filled in (its version, and its tag in the
-# download links), and the round logo. Runs on each release, when the page
-# or the logo change, and by hand. Only in the public repository.
+# as site/build.sh makes it, with the latest release (its version, and its
+# tag in the download links) and the contributors. Runs on each release,
+# when the page, its images or the contributors change, and by hand. Only
+# in the public repository.
 #
 # Set once in the repository's settings: Pages > Source: GitHub Actions;
 # Environments > github-pages > deployment branches and tags: add the tag
@@ -13,7 +14,7 @@ on:
     types: [published]
   push:
     branches: [main]
-    paths: [site/**, logo/mapache_logo_round.png, .github/workflows/site.yml]
+    paths: [site/**, logo/mapache_logo_round.png, docs/images/madrid.webp, .all-contributorsrc, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -40,9 +41,7 @@ jobs:
         run: |
           tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
           [ -n "$tag" ] || { echo "no release yet"; exit 1; }
-          mkdir _site
-          sed -e "s/@TAG@/$tag/g" -e "s/@VERSION@/${tag#v}/g" site/index.html > _site/index.html
-          cp logo/mapache_logo_round.png _site/mapache.png
+          site/build.sh "$tag" _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
