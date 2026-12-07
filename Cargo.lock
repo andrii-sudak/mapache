@@ -2516,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-app"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-cli"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-core"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "earcutr",
  "geographiclib-rs",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-editor"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-io",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-io"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "bzip2",
  "getrandom 0.3.4",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mapcss"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "regex",
@@ -2642,14 +2642,14 @@ dependencies = [
 
 [[package]]
 name = "mapache-mcp"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "mapache-mod-analysis"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-brands"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-buildings"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-geofiction"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-editor",
  "mapache-io",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-hours"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2711,7 +2711,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-lanes"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-ontology"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-shapes"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-sidewalks"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-transit"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2782,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-turns"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-editor",
@@ -2794,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-mod-view3d"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "image",
  "mapache-core",
@@ -2809,7 +2809,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-modules"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-editor",
  "mapache-mod-analysis",
@@ -2828,7 +2828,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-packs"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-io",
@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-presets"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "quick-xml 0.42.0",
@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-render"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2866,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-tools"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "rustc-hash 2.1.3",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "mapache-validator"
-version = "2026.12.2"
+version = "2026.12.7"
 dependencies = [
  "mapache-core",
  "mapache-io",

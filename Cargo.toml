@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "2026.12.2"
+version = "2026.12.7"
 edition = "2024"
 license = "GPL-3.0-or-later"
 # Not on crates.io: Mapache is an application (and cargo-about leaves its

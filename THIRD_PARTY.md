@@ -22,9 +22,9 @@ licenses; on macOS, in the Mapache menu).
 | Map point icons: Font Awesome Free | `crates/app/assets/poi/` | CC BY 4.0 — © Fonticons, Inc., https://fontawesome.com/license/free |
 | Map point icons: Röntgen | `crates/app/assets/poi/` | CC BY 4.0 — © Sergey Vartanov, https://github.com/enzet/Roentgen |
 | country-coder's borders (countries and regions by place) | `crates/core/data/` | ISC (`country-coder-LICENSE.md`) |
-| iD tagging schema (presets, fields, translations, deprecated tags) | `crates/presets/data/`, `crates/validator/data/` | ISC (`id-tagging-schema/LICENSE.md`) |
-| Ontologies of `ontologies/` (catalog, example) | compiled into the ontology module | each one's own (its `catalog.json` entry and README); only licences that allow redistribution |
-| OpenSidewalkMap's pathway ontology (`pathways_oswm.owl`) | `ontologies/oswm/`, compiled into the ontology module | MIT — © 2023 Kauê de Moraes Vestena (`ontologies/oswm/LICENSE`) |
+| iD tagging schema (presets, fields, translations, deprecated tags) | `crates/presets/data/`, `crates/validator/data/`, `packs/id-tagging-schema/` | ISC (`id-tagging-schema/LICENSE.md`) |
+| Packs of `packs/` (catalog, default packs, examples) | compiled into the app | each one's own (its `catalog.json` entry and README); only licences that allow redistribution |
+| OpenSidewalkMap's pathway ontology (`pathways_oswm.owl`) | `packs/oswm/`, compiled into the app | MIT — © 2023 Kauê de Moraes Vestena (`packs/oswm/LICENSE`) |
 | Rust crates (egui, wgpu, resvg, …) | linked into the binaries | their own licenses, all permissive (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode…); each one's text in `THIRD-PARTY-LICENSES.txt` |
 
 The point icon atlas is built by `scripts/make-poi-icons.sh` and lists its
