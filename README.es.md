@@ -17,7 +17,7 @@
 Un editor de OpenStreetMap para escritorio que facilita la edición de OSM,
 con especial cuidado en la calidad de los datos y en la experiencia de uso.
 
-**[Descarga Mapache para macOS, Windows y Linux](https://github.com/oxcar/mapache/releases)** · [Guía de usuario](docs/guide/es/README.md) · [Sitio web](https://oxcar.github.io/mapache/)
+**[Descarga Mapache para macOS, Windows y Linux](https://github.com/oxcar/mapache/releases)** · [Guía de usuario](https://oxcar.github.io/mapache/guide/es/) · [Sitio web](https://oxcar.github.io/mapache/)
 
 > [!WARNING]
 > **Mapache está en beta.** Ya funciona, pero todavía tiene
@@ -79,7 +79,7 @@ comunidad.
 - **Compatible con el control remoto de JOSM.** Los botones «Editar en
   JOSM» de openstreetmap.org, Osmose, MapRoulette, el Tasking Manager y
   otras herramientas se abren en Mapache. [Cómo
-  funciona](docs/guide/es/remote-control.md).
+  funciona](https://oxcar.github.io/mapache/guide/es/remote-control).
 - **Automatiza lo aburrido.** Cada operación es una acción que puedes
   lanzar desde la línea de comandos (mapache-cli) o desde tus propias macros.
 - **Mapea codo con codo con un agente de IA.** Mapache tiene un servidor MCP.
@@ -88,7 +88,7 @@ comunidad.
   seleccionada tiene huecos, qué falla en este cruce o qué tiendas de la
   pantalla no tienen horario, para revisarlas en tu próximo paseo. Si
   edita algo, nunca lo sube. Tú lo revisas todo y decides. [Cómo
-  conectar uno](docs/guide/es/automation.md#agentes-de-ia-mcp).
+  conectar uno](https://oxcar.github.io/mapache/guide/es/automation#agentes-de-ia-mcp).
 
 > [!IMPORTANT]
 > **Con la automatización es fácil hacer cambios grandes, y OpenStreetMap
@@ -118,11 +118,11 @@ comunidad.
 
 Descarga Mapache para macOS, Windows o Linux desde la página de
 [versiones (Releases)](https://github.com/oxcar/mapache/releases). En [Cómo
-empezar](docs/guide/es/getting-started.md) encontrarás los primeros pasos.
+empezar](https://oxcar.github.io/mapache/guide/es/getting-started) encontrarás los primeros pasos.
 
 ## Documentación
 
-- La [guía de usuario](docs/guide/es/README.md) explica cómo empezar,
+- La [guía de usuario](https://oxcar.github.io/mapache/guide/es/) explica cómo empezar,
   editar, los preajustes, el mapa, cómo revisar y subir cambios, los módulos
   y la automatización, e incluye una referencia de todas las acciones y
   herramientas MCP.

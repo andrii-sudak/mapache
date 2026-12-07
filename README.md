@@ -17,7 +17,7 @@
 A desktop OpenStreetMap editor that makes editing OSM more accessible,
 with a focus on data quality and the user experience.
 
-**[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](docs/guide/README.md) · [Website](https://oxcar.github.io/mapache/)
+**[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](https://oxcar.github.io/mapache/guide/) · [Website](https://oxcar.github.io/mapache/)
 
 > [!WARNING]
 > **Mapache is in beta.** It works, but has some rough edges.
@@ -73,7 +73,7 @@ make good data that follows the community's practices.
   openstreetmap.org until you switch.
 - **JOSM Remote Control compatible.** The "Edit in JOSM" buttons of
   openstreetmap.org, Osmose, MapRoulette, the Tasking Manager and other
-  tools open in Mapache. [How it works](docs/guide/remote-control.md).
+  tools open in Mapache. [How it works](https://oxcar.github.io/mapache/guide/remote-control).
 - **Automate the boring stuff.** Every operation is an action you can run
   from a CLI (mapache-cli) or your own macros.
 - **Map side by side with an AI agent.** Mapache has an MCP server. Once
@@ -82,7 +82,7 @@ make good data that follows the community's practices.
   with this junction, or which shops on screen have no opening hours, to
   check on your next walk. If it edits, it never uploads. You
   review everything and decide. [How to connect
-  one](docs/guide/automation.md#ai-agents-mcp).
+  one](https://oxcar.github.io/mapache/guide/automation#ai-agents-mcp).
 
 > [!IMPORTANT]
 > **Automation makes big changes easy, and OpenStreetMap has rules for
@@ -109,11 +109,11 @@ make good data that follows the community's practices.
 
 Mapache for macOS, Windows and Linux is on the
 [Releases](https://github.com/oxcar/mapache/releases) page; [Getting
-started](docs/guide/getting-started.md) has the first steps.
+started](https://oxcar.github.io/mapache/guide/getting-started) has the first steps.
 
 ## Documentation
 
-- [User guide](docs/guide/README.md): getting started, editing, presets,
+- [User guide](https://oxcar.github.io/mapache/guide/): getting started, editing, presets,
   the map, checking and uploading, modules, automation, and a reference of
   every action and MCP tool.
 
