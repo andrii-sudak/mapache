@@ -1,0 +1,6 @@
+# The packages, VitePress's cache and output, and the link to docs/guide
+# the config makes.
+node_modules/
+.vitepress/cache/
+.vitepress/dist/
+/src

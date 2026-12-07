@@ -1,8 +1,9 @@
-# Mapache's page (GitHub Pages, oxcar.github.io/mapache): site/index.html
-# as site/build.sh makes it, with the latest release (its version, and its
-# tag in the download links) and the contributors. Runs on each release,
-# when the page, its images or the contributors change, and by hand. Only
-# in the public repository.
+# Mapache's website (GitHub Pages, oxcar.github.io/mapache) as
+# site/build.sh makes it: the page, with the latest release (its version,
+# and its tag in the download links) and the contributors, and the user
+# guide (guide/). Runs on each release, when the site, the guide, the
+# images or the contributors change, and by hand. Only in the public
+# repository.
 #
 # Set once in the repository's settings: Pages > Source: GitHub Actions;
 # Environments > github-pages > deployment branches and tags: add the tag
@@ -14,7 +15,7 @@ on:
     types: [published]
   push:
     branches: [main]
-    paths: [site/**, logo/mapache_logo_round.png, docs/images/madrid.webp, .all-contributorsrc, .github/workflows/site.yml]
+    paths: [site/**, docs/guide/**, logo/**, docs/images/madrid.webp, .all-contributorsrc, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +40,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/guide/package-lock.json
       - name: Fill in the latest release
         env:
           GH_TOKEN: ${{ github.token }}

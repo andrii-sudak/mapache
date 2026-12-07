@@ -1,12 +1,14 @@
 #!/bin/sh
-# The page as published: site/index.html with a release's version and tag
-# filled in, the contributors from .all-contributorsrc, and its images
-# (the round logo, a screenshot of the README's), into a folder.
+# The website as published, into a folder: site/index.html with a
+# release's version and tag filled in, the contributors from
+# .all-contributorsrc, and its images (the round logo, a screenshot of the
+# README's); and the user guide in guide/ (VitePress, site/guide).
 #
 #   site/build.sh v2026.12.7c _site
 #
 # The Site workflow runs it with the latest release; run it here to look
-# at the page (needs jq).
+# at the site (needs jq and Node). It is made for /mapache/: serve the
+# folder's parent with the folder named mapache.
 set -eu
 [ $# = 2 ] || { echo "usage: site/build.sh <tag> <folder>" >&2; exit 2; }
 tag=$1
@@ -28,3 +30,7 @@ PEOPLE=$people awk -v tag="$tag" -v version="${tag#v}" '
 ' site/index.html > "$out/index.html"
 cp logo/mapache_logo_round.png "$out/mapache.png"
 cp docs/images/madrid.webp "$out/madrid.webp"
+# The guide (its packages installed the first time).
+cd site/guide
+[ -d node_modules ] || npm ci --no-audit --no-fund
+npx vitepress build --outDir "$out/guide"
