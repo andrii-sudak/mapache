@@ -17,7 +17,7 @@
 A desktop OpenStreetMap editor that makes editing OSM more accessible,
 with a focus on data quality and the user experience.
 
-**[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](docs/guide/README.md)
+**[Download for macOS, Windows and Linux](https://github.com/oxcar/mapache/releases)** · [User guide](docs/guide/README.md) · [Website](https://oxcar.github.io/mapache/)
 
 > [!WARNING]
 > **Mapache is in beta.** It works, but has some rough edges.
