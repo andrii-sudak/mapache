@@ -5,6 +5,7 @@ pub mod extend;
 pub mod folder;
 pub mod import_id;
 pub mod import_josm;
+pub mod import_tag2link;
 pub mod manage;
 pub mod pack;
 pub mod presets;

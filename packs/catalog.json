@@ -8,8 +8,8 @@
         "es": "Mapache"
       },
       "description": {
-        "en": "Mapache's own checks on tags. A default pack: Mapache keeps it installed and up to date.",
-        "es": "Las comprobaciones de etiquetas propias de Mapache. Un pack por defecto: Mapache lo mantiene instalado y al día."
+        "en": "Mapache's own checks on tags, and links for url and contact:email. A default pack: Mapache keeps it installed and up to date.",
+        "es": "Las comprobaciones de etiquetas propias de Mapache, y enlaces para url y contact:email. Un pack por defecto: Mapache lo mantiene instalado y al día."
       },
       "licence": "CC0-1.0",
       "attribution": "Mapache contributors",
@@ -18,7 +18,7 @@
       "files": [
         "pack.json"
       ],
-      "version": "2",
+      "version": "3",
       "default": true
     },
     {
@@ -38,7 +38,7 @@
       "files": [
         "pack.json"
       ],
-      "version": "7.3.0+1",
+      "version": "7.3.0+2",
       "homepage": "https://github.com/openstreetmap/id-tagging-schema",
       "default": true
     },
@@ -60,6 +60,27 @@
         "pack.json"
       ],
       "version": "1",
+      "default": true
+    },
+    {
+      "id": "tag2link",
+      "name": {
+        "en": "Tag links (tag2link)",
+        "es": "Enlaces de etiquetas (tag2link)"
+      },
+      "description": {
+        "en": "Where a tag's value is seen on another site (a website, a Wikipedia article, an id in an outside service): the link under its value in the Tags table, as osm.org and JOSM make it. A default pack: Mapache keeps it installed and up to date.",
+        "es": "Dónde se ve el valor de una etiqueta en otro sitio (una web, un artículo de Wikipedia, un id en un servicio externo): el enlace bajo su valor en la tabla de etiquetas, como lo hacen osm.org y JOSM. Un pack por defecto: Mapache lo mantiene instalado y al día."
+      },
+      "licence": "ISC",
+      "attribution": "tag2link contributors (Simon Legner), from the OSM wiki and Wikidata",
+      "format": "native",
+      "url": "tag2link/",
+      "files": [
+        "pack.json"
+      ],
+      "version": "2026.11.21+1",
+      "homepage": "https://github.com/JOSM/tag2link",
       "default": true
     },
     {

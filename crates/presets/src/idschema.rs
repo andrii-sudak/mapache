@@ -12,6 +12,25 @@ fn strs(v: &Value) -> Vec<String> {
     }
 }
 
+fn geometries(v: &Value) -> Vec<Geometry> {
+    strs(v)
+        .iter()
+        .filter_map(|g| match g.as_str() {
+            "point" => Some(Geometry::Point),
+            "vertex" => Some(Geometry::Vertex),
+            "line" => Some(Geometry::Line),
+            "area" => Some(Geometry::Area),
+            "relation" => Some(Geometry::Relation),
+            _ => None,
+        })
+        .collect()
+}
+
+fn locations(v: &Value) -> Option<crate::LocationSet> {
+    let set = crate::LocationSet::parse(v);
+    (v.is_object() && !(set.worldwide() && set.exclude.is_empty())).then_some(set)
+}
+
 fn tags(v: &Value) -> BTreeMap<String, String> {
     mapache_core::json::string_pairs(v).into_iter().collect()
 }
@@ -147,7 +166,8 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
                 placeholder: t["placeholder"].as_str().unwrap_or("").to_string(),
                 universal: f["universal"].as_bool().unwrap_or(false),
                 requires,
-                regional: f["locationSet"].is_object() && !strs(&f["locationSet"]["include"]).iter().any(|c| c == "Planet" || c == "001"),
+                geometry: geometries(&f["geometry"]),
+                locations: locations(&f["locationSet"]),
                 url_format: f["urlFormat"].as_str().map(str::to_string),
                 pattern: f["pattern"].as_str().map(str::to_string),
                 separator: None,
@@ -187,17 +207,10 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
 
     let mut out = Vec::new();
     for (id, p) in presets {
-        let geometry: Vec<Geometry> = strs(&p["geometry"])
-            .iter()
-            .filter_map(|g| match g.as_str() {
-                "point" => Some(Geometry::Point),
-                "vertex" => Some(Geometry::Vertex),
-                "line" => Some(Geometry::Line),
-                "area" => Some(Geometry::Area),
-                "relation" => Some(Geometry::Relation),
-                _ => None,
-            })
-            .collect();
+        if id.starts_with('@') {
+            continue;
+        }
+        let geometry = geometries(&p["geometry"]);
         let t = &preset_tr(id);
         let known = |list: Vec<String>| list.into_iter().filter(|f| out_fields.contains_key(f)).collect::<Vec<_>>();
         out.push(Preset {
@@ -216,6 +229,7 @@ pub fn import_localized(presets_json: &str, fields_json: &str, en_json: &str, lo
             roles: Vec::new(),
             icon: p["icon"].as_str().map(str::to_string),
             expected_vertices: strs(&p["related"]["expectedVertices"]),
+            locations: locations(&p["locationSet"]),
         });
     }
     Ok(Pack {

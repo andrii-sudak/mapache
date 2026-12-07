@@ -830,7 +830,10 @@ impl Imagery {
         for r in found {
             match r {
                 Ok(src) => self.add(Arc::new(src)),
-                Err(e) => self.last_error = Some(e),
+                Err(e) => {
+                    crate::log::write(&format!("imagery: {e}"));
+                    self.last_error = Some(e);
+                }
             }
         }
         while self.lru.len() > MAX_TEXTURES {
@@ -1161,7 +1164,10 @@ fn fetch(agent: &ureq::Agent, url: &str, headers: &[(String, String)], cache: Op
         let mut resp = match req.call() {
             Ok(r) => r,
             Err(ureq::Error::StatusCode(404)) => return Err(NO_TILE.into()),
-            Err(e) => return Err(explain_fetch(e)),
+            Err(e) => {
+                crate::log::write(&format!("imagery: {}: {e}", mapache_io::http::host(url)));
+                return Err(explain_fetch(e));
+            }
         };
         if resp.status().as_u16() == 204 {
             return Err(NO_TILE.into());

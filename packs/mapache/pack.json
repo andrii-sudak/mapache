@@ -6,10 +6,10 @@
     "es": "Mapache"
   },
   "description": {
-    "en": "Mapache's own checks on tags, on by default. They move here from the code one by one; for now, the values of color keys (colour, building:colour, roof:colour).",
-    "es": "Las comprobaciones de etiquetas propias de Mapache, activadas de entrada. Pasan aquí desde el código una a una; por ahora, los valores de las claves de color (colour, building:colour, roof:colour)."
+    "en": "Mapache's own checks on tags, on by default. They move here from the code one by one; for now, the values of color keys (colour, building:colour, roof:colour). And keys holding an address no other pack links (url, contact:email), each with its link.",
+    "es": "Las comprobaciones de etiquetas propias de Mapache, activadas de entrada. Pasan aquí desde el código una a una; por ahora, los valores de las claves de color (colour, building:colour, roof:colour). Y claves que guardan una dirección que ningún otro pack enlaza (url, contact:email), cada una con su enlace."
   },
-  "version": "2",
+  "version": "3",
   "licence": "CC0-1.0",
   "attribution": "Mapache contributors",
   "rules": [
@@ -92,5 +92,9 @@
       },
       "same_as": "bld_colour"
     }
+  ],
+  "fields": [
+    { "id": "url", "key": "url", "type": "url", "label": { "en": "URL", "es": "URL" } },
+    { "id": "contact/email", "key": "contact:email", "type": "email", "label": { "en": "Email", "es": "Correo electrónico" } }
   ]
 }

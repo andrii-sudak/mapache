@@ -224,6 +224,8 @@ pub struct MapView {
     pub picking_area: bool,
     pub zooming_area: bool,
     pub show_bounds: bool,
+    pub veil_osm_maps: bool,
+    pub veil_strength: f32,
     pub show_direction: bool,
     pub show_right_angles: bool,
     pub show_oneway: bool,
@@ -317,6 +319,8 @@ impl Default for MapView {
             picking_area: false,
             zooming_area: false,
             show_bounds: true,
+            veil_osm_maps: true,
+            veil_strength: f32::from(mapache_editor::config::OSM_MAP_VEIL) / 100.0,
             show_direction: true,
             show_right_angles: true,
             show_oneway: true,
@@ -783,9 +787,9 @@ impl MapView {
         painter.rect_filled(self.rect, 0.0, c32(self.look.style.palette.background));
         let ppp = ui.ctx().pixels_per_point();
         let veil = std::cell::OnceCell::new();
-        let veil_color = c32(self.look.style.palette.background).gamma_multiply(0.6);
+        let veil_color = c32(self.look.style.palette.background).gamma_multiply(self.veil_strength);
         imagery.paint_all(&painter, self.rect, self.scale, ppp, |p| self.to_world(p), |e| self.to_screen(e), |painter, source| {
-            if source.category == "osmbasedmap" {
+            if self.veil_osm_maps && source.category == "osmbasedmap" {
                 let veil = veil.get_or_init(|| editor.layer().filter(|l| l.visible).map(|l| self.area_cells(&l.ds, true)).unwrap_or_default());
                 for r in veil {
                     painter.rect_filled(*r, 0.0, veil_color);

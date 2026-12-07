@@ -58,3 +58,13 @@ Mapache starts on the OSM *development server*, a sandbox with only test
 data, so nothing you try reaches OpenStreetMap. To work on your area's real
 data, add your openstreetmap.org account in Settings > Services and pick
 it.
+
+## When something goes wrong
+
+Problems show in the status bar, at the bottom of the window, until the next
+message replaces them. Mapache also writes them in its log, with their times
+and, for a server that didn't answer, the address it asked and the error as
+it came. The icon at the far left of the status bar opens the log in a
+window, the newest last, with **Copy** and **Show in folder** (it is
+`mapache.log`, in Mapache's settings folder). Keys and tokens in addresses
+are left out, so you can paste it in a problem report.

@@ -1673,7 +1673,7 @@ impl Editor {
                     Some(g) => Some(serde_json::from_value::<mapache_presets::Geometry>(json!(g)).map_err(|_| format!("unknown geometry \"{g}\" (point, vertex, line, area, relation)"))?),
                 };
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-                let found: Vec<Value> = self.presets.search(q, geometry).into_iter().take(limit).map(|r| {
+                let found: Vec<Value> = self.presets.search(q, geometry, None).into_iter().take(limit).map(|r| {
                     let pr = self.presets.get(r);
                     json!({ "id": pr.id, "name": pr.name, "tags": pr.tags, "geometry": pr.geometry })
                 }).collect();

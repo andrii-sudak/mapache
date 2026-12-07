@@ -26,7 +26,11 @@ y notas → +.
   por qué calles camina la gente.
 - **Fotos de Panoramax** y **Fotos de Mapillary** (esta necesita un token
   de cliente, que se pone en Ajustes > Servicios) muestran puntos en el mapa. Haz clic en uno para ver
-  su foto.
+  su foto. Si las fotos de una fuente no cargan, el motivo aparece debajo
+  de su capa hasta que carguen. Las fotos de Panoramax vienen de
+  api.panoramax.xyz, el catálogo de todos los servidores de Panoramax; si
+  tu red lo bloquea, indica otro servidor (como explore.panoramax.fr) en
+  Ajustes > Servicios > Fotos a pie de calle.
 - **Tus fotos…** muestra los JPEG de una carpeta, cada uno en su posición
   GPS y orientado en la dirección en que se tomó.
 

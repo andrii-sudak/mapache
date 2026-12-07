@@ -68,7 +68,7 @@ fn post(endpoint: &str, query: &str, progress: &Arc<Progress>) -> Result<(Answer
     let alone = NO_FALLBACK.load(std::sync::atomic::Ordering::Relaxed);
     for ep in endpoints {
         progress.check()?;
-        let name = host(&ep).to_string();
+        let name = crate::http::host(&ep).to_string();
         let wait = wait_left(&ep);
         if !wait.is_zero() {
             last = format!("{name} asked to wait; try again in {} s", wait.as_secs() + 1);
@@ -198,10 +198,6 @@ pub fn probe(endpoint: &str) -> Probe {
         return Err("not an Overpass answer".into());
     }
     Ok((took, base))
-}
-
-fn host(endpoint: &str) -> &str {
-    endpoint.split("://").nth(1).unwrap_or(endpoint).split('/').next().unwrap_or(endpoint)
 }
 
 fn rejected(page: &str) -> String {
@@ -437,7 +433,7 @@ mod tests {
         assert_eq!(endpoint(), PUBLIC[0].1, "not an address: the default");
         set_endpoint(" https://overpass.example.org/api/interpreter ");
         assert_eq!(endpoint(), "https://overpass.example.org/api/interpreter");
-        assert_eq!(host(&endpoint()), "overpass.example.org");
+        assert_eq!(crate::http::host(&endpoint()), "overpass.example.org");
         set_endpoint("");
         assert_eq!(endpoint(), PUBLIC[0].1);
     }

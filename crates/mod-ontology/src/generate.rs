@@ -74,7 +74,7 @@ pub fn from_presets(idx: &PresetIndex) -> Pack {
             }
             let r = mapache_presets::PresetRef { pack: pi, preset: i };
             let mut props = BTreeMap::new();
-            for f in idx.fields(r) {
+            for f in idx.fields(r, &p.geometry, None) {
                 if !f.keys.is_empty() || f.key.is_empty() {
                     continue;
                 }

@@ -33,6 +33,7 @@ pub const APP_COMMANDS: &[AppCommand] = &[
     AppCommand { id: "ui.toggle_left", name: "Show/hide the left panel", shortcut: Some("Cmd+B"), icon: "panel-left" },
     AppCommand { id: "ui.toggle_right", name: "Show/hide the right panel", shortcut: Some("Cmd+Alt+B"), icon: "panel-right" },
     AppCommand { id: "ui.toggle_download_bounds", name: "Show/hide shading where data isn't downloaded", shortcut: None, icon: "square-dashed" },
+    AppCommand { id: "ui.toggle_osm_map_veil", name: "Dim OSM maps under the data: on/off", shortcut: None, icon: "contrast" },
     AppCommand { id: "ui.toggle_way_direction", name: "Direction of selected ways: show/hide", shortcut: None, icon: "move-right" },
     AppCommand { id: "ui.toggle_right_angles", name: "Right angles of the selected way: show/hide", shortcut: None, icon: "square-dashed-bottom" },
     AppCommand { id: "ui.toggle_oneway_arrows", name: "Show/hide one-way arrows", shortcut: None, icon: "triangle" },
@@ -268,7 +269,8 @@ impl Palette {
         }
         if !q.is_empty() {
             let has_sel = !editor.selection().is_empty();
-            for r in editor.presets.search(q, None).into_iter().take(8) {
+            let here = editor.layer().zip(editor.selection().first()).and_then(|(l, &p)| mapache_presets::Here::of_prim(&l.ds, p));
+            for r in editor.presets.search(q, None, here.as_ref()).into_iter().take(8) {
                 let p = editor.presets.get(r);
                 items.push(Item {
                     icon: "shapes".into(),

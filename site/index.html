@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<!--
+  Mapache's page (GitHub Pages of the public repository). The Site
+  workflow (.github/workflows/site.yml) publishes it with the latest
+  release filled in where the at-signs mark it: VERSION (2026.12.7c) and
+  TAG (v2026.12.7c), so the downloads are that release's files. English and Spanish in one page:
+  the browser's language, or the one chosen, hides the other.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapache</title>
+<meta name="description" content="A desktop OpenStreetMap editor for macOS, Windows and Linux.">
+<link rel="icon" href="mapache.png">
+<script>
+  // Before the page shows: the language chosen before, else the browser's.
+  (function () {
+    var l = localStorage.getItem("lang");
+    if (l !== "en" && l !== "es") {
+      l = (navigator.languages || [navigator.language]).some(function (x) { return /^es\b/i.test(x); }) ? "es" : "en";
+    }
+    document.documentElement.lang = l;
+  })();
+  function setLang(l) {
+    localStorage.setItem("lang", l);
+    document.documentElement.lang = l;
+  }
+</script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --line: #d2d2d7;
+    --bg: #fff;
+    --button: #f2f2f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --bg: #161617; --button: #2a2a2c; }
+  }
+  html[lang=en] .es, html[lang=es] .en { display: none; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    text-align: center;
+  }
+  main { max-width: 34rem; padding: 3rem 1.5rem; }
+  img { width: 128px; height: 128px; }
+  h1 { margin: 1rem 0 0; font-size: 2.25rem; font-weight: 650; letter-spacing: -0.02em; }
+  .version { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.95rem; }
+  .about { margin: 1.25rem 0 2rem; }
+  .downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .downloads a {
+    display: block;
+    padding: 0.7rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--button);
+    color: var(--fg);
+    text-decoration: none;
+    font-weight: 550;
+  }
+  .downloads a:hover { border-color: var(--muted); }
+  .downloads small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+  .other { margin: 0.9rem 0 0; color: var(--muted); font-size: 0.85rem; }
+  .links { margin: 2rem 0 0; }
+  a { color: inherit; }
+  .other a, .links a { text-underline-offset: 3px; }
+  .lang { margin: 2.5rem 0 0; color: var(--muted); font-size: 0.9rem; }
+  .lang button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  html[lang=en] .lang .to-en, html[lang=es] .lang .to-es { text-decoration: none; color: var(--fg); cursor: default; }
+  @media (max-width: 420px) { .downloads { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <img src="mapache.png" alt="" width="128" height="128">
+  <h1>Mapache</h1>
+  <p class="version">@VERSION@ · beta</p>
+  <p class="about">
+    <span class="en">A desktop OpenStreetMap editor that makes editing OSM more accessible, with a focus on data quality and the user experience.</span>
+    <span class="es">Un editor de OpenStreetMap para escritorio que facilita la edición de OSM, con especial cuidado en la calidad de los datos y en la experiencia de uso.</span>
+  </p>
+  <nav class="downloads">
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/Mapache-macos-arm64.zip">macOS<small>Apple silicon</small></a>
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/Mapache-macos-x86_64.zip">macOS<small>Intel</small></a>
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/mapache-windows-x86_64.zip">Windows<small>x86_64</small></a>
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/mapache-linux-x86_64.tar.gz">Linux<small>x86_64</small></a>
+  </nav>
+  <p class="other">
+    ARM:
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/mapache-windows-arm64.zip">Windows</a> ·
+    <a href="https://github.com/oxcar/mapache/releases/download/@TAG@/mapache-linux-arm64.tar.gz">Linux</a>
+  </p>
+  <p class="links">
+    <a href="https://github.com/oxcar/mapache">GitHub</a> ·
+    <a class="en" href="https://github.com/oxcar/mapache/blob/main/docs/guide/README.md">User guide</a><a class="es" href="https://github.com/oxcar/mapache/blob/main/docs/guide/es/README.md">Guía de usuario</a>
+  </p>
+  <p class="lang">
+    <button class="to-en" onclick="setLang('en')" lang="en">English</button> ·
+    <button class="to-es" onclick="setLang('es')" lang="es">Español</button>
+  </p>
+</main>
+</body>
+</html>

@@ -19,6 +19,8 @@ pub struct Settings {
     pub link_color: String,
     #[serde(default)]
     pub mapillary_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub panoramax_server: String,
     #[serde(default)]
     pub keymap: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -64,6 +66,10 @@ pub struct Settings {
     #[serde(default)]
     pub hide_download_bounds: bool,
     #[serde(default)]
+    pub hide_osm_map_veil: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub osm_map_veil: Option<u8>,
+    #[serde(default)]
     pub hide_way_direction: bool,
     #[serde(default)]
     pub hide_right_angles: bool,
@@ -77,8 +83,8 @@ pub struct Settings {
     pub accessibility_layer: Option<String>,
     #[serde(default)]
     pub hide_lanes: bool,
-    #[serde(default = "full")]
-    pub lanes_opacity: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes_opacity: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heatmap_opacity: Option<u8>,
     #[serde(default)]
@@ -179,11 +185,18 @@ fn yes() -> bool {
     true
 }
 
-fn full() -> u8 {
-    100
-}
+pub const LANES_OPACITY: u8 = 100;
+pub const OSM_MAP_VEIL: u8 = 60;
 
 impl Settings {
+    pub fn lanes_opacity(&self) -> u8 {
+        self.lanes_opacity.filter(|v| (20..=100).contains(v)).unwrap_or(LANES_OPACITY)
+    }
+
+    pub fn osm_map_veil(&self) -> u8 {
+        self.osm_map_veil.filter(|v| (10..=90).contains(v)).unwrap_or(OSM_MAP_VEIL)
+    }
+
     pub fn apply_view(&self, view: &mut crate::View) {
         use mapache_core::filter::{Filter, FilterMode};
         if !self.map_style.is_empty() {
@@ -651,6 +664,25 @@ mod file_tests {
             remember_download(&mut list, d(&i.to_string(), i));
         }
         assert_eq!(list.len(), RECENT_DOWNLOADS);
+    }
+
+    #[test]
+    fn slider_values_until_set() {
+        let d = temp("sliders");
+        let path = d.join("settings.json");
+        let s = load_settings(&path);
+        assert_eq!((s.lanes_opacity(), s.osm_map_veil()), (LANES_OPACITY, OSM_MAP_VEIL));
+        std::fs::write(&path, "{}").unwrap();
+        let s = load_settings(&path);
+        assert_eq!((s.lanes_opacity(), s.osm_map_veil()), (LANES_OPACITY, OSM_MAP_VEIL));
+        std::fs::write(&path, r#"{"lanes_opacity": 0, "osm_map_veil": 95}"#).unwrap();
+        let s = load_settings(&path);
+        assert_eq!((s.lanes_opacity(), s.osm_map_veil()), (LANES_OPACITY, OSM_MAP_VEIL));
+        let s = Settings { lanes_opacity: Some(40), osm_map_veil: Some(30), ..s };
+        std::fs::write(&path, serde_json::to_string(&s).unwrap()).unwrap();
+        let back = load_settings(&path);
+        assert_eq!((back.lanes_opacity(), back.osm_map_veil()), (40, 30));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -19,6 +19,15 @@ wall. These come first when you type too, so `t` on a power line finds the
 tower first. Where the node joins several ways, what more of them list comes
 first.
 
+Some presets and fields are made for some countries only, as iD has them: a
+Blue Plaque in Britain and Ireland, the CAI hiking scale in Italy, the way
+Germany tags crossing markings. Mapache offers them where the object is, from
+the country borders it comes with. On a map of another world (OpenGeofiction)
+there are no countries, so all of them may show, and where a key has a field
+for everywhere and one for some countries, the one for everywhere. Fields
+also follow the object's geometry: Elevation on a peak, not on a hiking
+route.
+
 ![Searching with Ctrl+K / ⌘K: the bakery preset among the results, the selected shop's fields on the right](images/presets-search.jpg)
 
 The fields help with common cases: yes/no lists (payment types, fuels…) as
@@ -30,6 +39,15 @@ one. A key that holds several values gets a link for each (`panoramax=a;b`:
 **Open 1**, **Open 2**), and `panoramax:1`, `panoramax:2`… show under the
 field with theirs. A key no field shows gets its line under its row in the
 Tags table.
+
+A website, an email or a phone has its **Open** too: the website in your
+browser (`example.com` opens as `https://example.com`), the email in your
+mail program, the phone in the program your system uses for calls. Two in one
+tag (`phone=+34 600 000 000;+34 911 000 000`) get one link each. Many other
+keys link under their row in the Tags table to where their value is seen
+(`wikipedia` to its article, `mapillary` to its picture), as osm.org and JOSM
+link them: those links come from tag2link, a default pack in Settings >
+Packs, which you can turn off. Only web addresses, emails and phones open.
 
 The panel's sections (Fields, Tags, Member of, Members and the modules'
 panels) fold with a click on their title. To change their order, drag

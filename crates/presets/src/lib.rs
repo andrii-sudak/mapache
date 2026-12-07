@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+pub use mapache_core::borders::{Here, LocationSet};
 use mapache_core::{DataSet, Prim};
 use serde::{Deserialize, Serialize};
 
@@ -72,8 +73,10 @@ pub struct Field {
     pub universal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requires>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub regional: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<Geometry>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "location_set")]
+    pub locations: Option<LocationSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,12 +104,25 @@ pub fn numbered_base(key: &str) -> Option<&str> {
     (!base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
-fn once_per_key(fields: Vec<&Field>) -> Vec<&Field> {
+pub mod location_set {
+    use super::LocationSet;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<LocationSet>, s: S) -> Result<S::Ok, S::Error> {
+        v.as_ref().map(LocationSet::to_json).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LocationSet>, D::Error> {
+        Ok(Option::<serde_json::Value>::deserialize(d)?.map(|v| LocationSet::parse(&v)))
+    }
+}
+
+fn once_per_key(fields: Vec<&Field>, here: bool) -> Vec<&Field> {
     let same = |a: &Field, b: &Field| a.key == b.key && a.keys == b.keys;
     let mut out: Vec<&Field> = Vec::with_capacity(fields.len());
     for f in fields {
         match out.iter().position(|g| same(g, f)) {
-            Some(i) if out[i].regional && !f.regional => out[i] = f,
+            Some(i) if out[i].regional() != f.regional() && f.regional() == here => out[i] = f,
             Some(_) => {}
             None => out.push(f),
         }
@@ -114,21 +130,92 @@ fn once_per_key(fields: Vec<&Field>) -> Vec<&Field> {
     out
 }
 
+fn phone_extension(part: &str) -> Option<&str> {
+    let part = part.trim();
+    part.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("ext=")).then(|| &part[4..])
+}
+
 impl Field {
+    pub fn regional(&self) -> bool {
+        self.locations.as_ref().is_some_and(|l| !l.worldwide())
+    }
+
+    pub fn fits(&self, geometries: &[Geometry], here: Option<&Here>) -> bool {
+        (self.geometry.is_empty() || geometries.is_empty() || geometries.iter().any(|g| self.geometry.contains(g))) && fits_place(&self.locations, here)
+    }
+
     pub fn link(&self, value: &str) -> Option<String> {
-        let v: String = value
-            .trim()
-            .bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-_.~:@/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-            .collect();
-        Some(self.url_format.as_ref()?.replace("{value}", &v))
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        let url = match (&self.url_format, self.kind) {
+            (Some(f), _) => {
+                let v: String = value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~:@/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+                f.replace("{value}", &v)
+            }
+            (None, FieldKind::Url) => {
+                let lower = value.to_ascii_lowercase();
+                let after = ["http://", "https://"].iter().find(|s| lower.starts_with(**s)).map(|s| &value[s.len()..]);
+                let host = after.unwrap_or(value).split(['/', '?', '#']).next().unwrap_or_default();
+                if host.is_empty() || (after.is_none() && (!host.contains('.') || host.contains(':'))) {
+                    return None;
+                }
+                if after.is_some() { value.to_string() } else { format!("https://{value}") }
+            }
+            (None, FieldKind::Email) => {
+                let address = if value.to_ascii_lowercase().starts_with("mailto:") { &value[7..] } else { value };
+                let (user, domain) = address.split_once('@')?;
+                if user.is_empty() || domain.is_empty() {
+                    return None;
+                }
+                format!("mailto:{address}")
+            }
+            (None, FieldKind::Tel) => {
+                let (number, ext) = match value.split_once(';') {
+                    Some((n, e)) => (n, phone_extension(e)),
+                    None => (value, None),
+                };
+                let number = number.trim();
+                let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+                if digits.is_empty() {
+                    return None;
+                }
+                let plus = if number.starts_with('+') { "+" } else { "" };
+                let ext: String = ext.unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
+                if ext.is_empty() { format!("tel:{plus}{digits}") } else { format!("tel:{plus}{digits};ext={ext}") }
+            }
+            _ => return None,
+        };
+        let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
+        (["http", "https", "mailto", "tel"].contains(&scheme.as_str()) && !url.chars().any(char::is_whitespace)).then_some(url)
+    }
+
+    pub fn linked(&self) -> bool {
+        self.url_format.is_some() || matches!(self.kind, FieldKind::Url | FieldKind::Email | FieldKind::Tel)
     }
 
     pub fn values<'a>(&self, value: &'a str) -> Vec<&'a str> {
-        match self.separator.as_deref().filter(|s| !s.is_empty()) {
-            Some(sep) => value.split(sep).map(str::trim).filter(|v| !v.is_empty()).collect(),
-            None => vec![value.trim()],
+        let address = self.url_format.is_none() && self.linked();
+        let Some(sep) = self.separator.as_deref().filter(|s| !s.is_empty()).or(address.then_some(";")) else {
+            return vec![value.trim()];
+        };
+        let mut out: Vec<&'a str> = Vec::new();
+        let mut start = None;
+        let mut at = 0;
+        for part in value.split(sep) {
+            let ext = self.kind == FieldKind::Tel && phone_extension(part).is_some();
+            if !ext && let Some(s) = start.take() {
+                out.push(value[s..at - sep.len()].trim());
+            }
+            start.get_or_insert(at);
+            at += part.len() + sep.len();
         }
+        if let Some(s) = start {
+            out.push(value[s..].trim());
+        }
+        out.retain(|v| !v.is_empty());
+        out
     }
 
     pub fn valid(&self, value: &str) -> bool {
@@ -243,6 +330,25 @@ pub struct Preset {
     pub icon: Option<String>,
     #[serde(default)]
     pub expected_vertices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "location_set")]
+    pub locations: Option<LocationSet>,
+}
+
+impl Preset {
+    pub fn regional(&self) -> bool {
+        self.locations.as_ref().is_some_and(|l| !l.worldwide())
+    }
+
+    pub fn is_for(&self, here: Option<&Here>) -> bool {
+        fits_place(&self.locations, here)
+    }
+}
+
+fn fits_place(locations: &Option<LocationSet>, here: Option<&Here>) -> bool {
+    match (locations, here) {
+        (Some(l), Some(h)) => h.within(l),
+        _ => true,
+    }
 }
 
 fn yes() -> bool {
@@ -386,20 +492,19 @@ impl PresetIndex {
             }
         }
         self.by_key = by_key;
-        let mut value_fields: std::collections::HashMap<String, (usize, String, bool)> = Default::default();
+        type Rank = (bool, bool, bool, bool);
+        let mut value_fields: std::collections::HashMap<String, (usize, String, Rank)> = Default::default();
         for (pi, (p, enabled)) in self.packs.iter().enumerate() {
             if !*enabled {
                 continue;
             }
             for (id, f) in &p.fields {
-                if f.key.is_empty() || (f.pattern.is_none() && f.url_format.is_none()) {
+                if f.key.is_empty() || (f.pattern.is_none() && !f.linked()) {
                     continue;
                 }
-                match value_fields.get(&f.key) {
-                    Some((_, _, regional)) if !(*regional && !f.regional) => {}
-                    _ => {
-                        value_fields.insert(f.key.clone(), (pi, id.clone(), f.regional));
-                    }
+                let rank = (!f.regional(), f.pattern.is_some(), f.url_format.is_some(), !p.presets.is_empty());
+                if value_fields.get(&f.key).is_none_or(|(_, _, r)| rank > *r) {
+                    value_fields.insert(f.key.clone(), (pi, id.clone(), rank));
                 }
             }
         }
@@ -510,12 +615,16 @@ impl PresetIndex {
         (found.into_iter().map(|e| e.0).collect(), on)
     }
 
-    pub fn fields(&self, r: PresetRef) -> Vec<&Field> {
-        let pack = self.pack_of(r);
-        once_per_key(self.get(r).fields.iter().filter_map(|f| pack.fields.get(f)).collect())
+    pub fn fields(&self, r: PresetRef, geometries: &[Geometry], here: Option<&Here>) -> Vec<&Field> {
+        once_per_key(self.own_fields(r, geometries, here), here.is_some())
     }
 
-    pub fn more_fields(&self, r: PresetRef) -> Vec<&Field> {
+    fn own_fields(&self, r: PresetRef, geometries: &[Geometry], here: Option<&Here>) -> Vec<&Field> {
+        let pack = self.pack_of(r);
+        self.get(r).fields.iter().filter_map(|f| pack.fields.get(f)).filter(|f| f.fits(geometries, here)).collect()
+    }
+
+    pub fn more_fields(&self, r: PresetRef, geometries: &[Geometry], here: Option<&Here>) -> Vec<&Field> {
         let pack = self.pack_of(r);
         let p = self.get(r);
         let mut out: Vec<&Field> = p.more_fields.iter().filter_map(|f| pack.fields.get(f)).collect();
@@ -524,8 +633,10 @@ impl PresetIndex {
                 out.push(f);
             }
         }
-        out.retain(|f| !p.fields.iter().filter_map(|id| pack.fields.get(id)).any(|g| g.key == f.key && g.keys == f.keys));
-        once_per_key(out)
+        out.retain(|f| f.fits(geometries, here));
+        let main = self.own_fields(r, geometries, here);
+        out.retain(|f| !main.iter().any(|g| g.key == f.key && g.keys == f.keys));
+        once_per_key(out, here.is_some())
     }
 
     pub fn len(&self) -> usize {
@@ -551,6 +662,7 @@ impl PresetIndex {
     fn best_match(&self, ds: &DataSet, p: Prim, same_geometry: bool) -> Option<(f32, PresetRef)> {
         let geom = geometry_of(ds, p);
         let mut best: Option<(f32, PresetRef)> = None;
+        let mut here: Option<Option<Here>> = None;
         let candidates = ds.tag_pairs(p).filter_map(|(k, _)| self.by_key.get(k)).flatten().copied();
         for r in candidates {
             let preset = self.get(r);
@@ -569,11 +681,12 @@ impl PresetIndex {
                     }
                 }
             }
-            if !ok {
+            if !ok || (preset.locations.is_some() && !preset.is_for(here.get_or_insert_with(|| Here::of_prim(ds, p)).as_ref())) {
                 continue;
             }
             score *= preset.match_score;
-            if best.is_none_or(|(s, _)| score > s) {
+            let known = matches!(here, Some(Some(_)));
+            if best.is_none_or(|(s, b)| score > s || (score == s && self.get(b).regional() != preset.regional() && preset.regional() == known)) {
                 best = Some((score, r));
             }
         }
@@ -609,12 +722,12 @@ impl PresetIndex {
         }
     }
 
-    pub fn search(&self, query: &str, geometry: Option<Geometry>) -> Vec<PresetRef> {
+    pub fn search(&self, query: &str, geometry: Option<Geometry>, here: Option<&Here>) -> Vec<PresetRef> {
         let q = fold(query.trim());
         let mut hits: Vec<(u8, PresetRef)> = Vec::new();
         for r in self.all() {
             let p = self.get(r);
-            if !p.searchable || geometry.is_some_and(|g| !p.geometry.contains(&g)) {
+            if !p.searchable || geometry.is_some_and(|g| !p.geometry.contains(&g)) || !p.is_for(here) {
                 continue;
             }
             let name = fold(&p.name);
@@ -748,7 +861,7 @@ mod tests {
         assert_eq!((wd.kind, wd.key.as_str()), (FieldKind::Wikidata, "wikidata"));
         assert_eq!(wd.keys, ["wikidata", "wikipedia"]);
         let toilets = idx.find("amenity/toilets").unwrap();
-        assert!(idx.fields(toilets).iter().chain(idx.more_fields(toilets).iter()).any(|f| f.keys.contains(&"unisex".to_string())));
+        assert!(idx.fields(toilets, &[], None).iter().chain(idx.more_fields(toilets, &[], None).iter()).any(|f| f.keys.contains(&"unisex".to_string())));
     }
 
     #[test]
@@ -760,7 +873,7 @@ mod tests {
         let name = &idx.pack_of(r).fields["name"];
         assert_eq!(name.label, "Nombre");
         for q in ["edificio", "building"] {
-            assert!(idx.search(q, None).iter().any(|&h| idx.get(h).id == "building"), "{q}");
+            assert!(idx.search(q, None, None).iter().any(|&h| idx.get(h).id == "building"), "{q}");
         }
     }
 
@@ -812,9 +925,9 @@ mod tests {
     #[test]
     fn search_folds_accents() {
         let idx = PresetIndex::builtin();
-        let r = idx.search("building", Some(Geometry::Area));
+        let r = idx.search("building", Some(Geometry::Area), None);
         assert!(!r.is_empty());
-        let r2 = idx.search("bus stop", None);
+        let r2 = idx.search("bus stop", None, None);
         assert!(r2.iter().any(|&x| idx.get(x).id == "public_transport/platform/bus_point"));
         assert_eq!(fold("Vía Pública"), "via publica");
         assert_eq!(fold("São Paulo, Łódź, Straße, Œuvre"), "sao paulo, lodz, strasse, oeuvre");
@@ -823,7 +936,7 @@ mod tests {
     #[test]
     fn fields_that_need_a_tag_and_structure() {
         let idx = PresetIndex::builtin();
-        let fields = idx.fields(idx.find("highway/residential").unwrap());
+        let fields = idx.fields(idx.find("highway/residential").unwrap(), &[], None);
         let tunnel_name = fields.iter().find(|f| f.key == "tunnel:name").unwrap();
         let tags = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(pk, _)| *pk == k).map(|(_, v)| *v);
         assert!(!tunnel_name.applies(tags(&[("highway", "residential")])), "no tunnel, no tunnel name");
@@ -847,15 +960,15 @@ mod tests {
         let idx = PresetIndex::builtin();
         assert!(idx.len() > 1500, "{} presets", idx.len());
         let bench = idx.find("amenity/bench").unwrap();
-        let labels: Vec<&str> = idx.fields(bench).iter().map(|f| f.label.as_str()).collect();
+        let labels: Vec<&str> = idx.fields(bench, &[], None).iter().map(|f| f.label.as_str()).collect();
         assert!(labels.contains(&"Backrest"), "{labels:?}");
-        let surface = idx.fields(idx.find("highway/residential").unwrap()).into_iter().find(|f| f.key == "surface").unwrap();
+        let surface = idx.fields(idx.find("highway/residential").unwrap(), &[], None).into_iter().find(|f| f.key == "surface").unwrap();
         assert!(surface.options.contains(&"asphalt".to_string()));
         assert_eq!(surface.option_label("paving_stones"), "Paving Stones");
-        let more = idx.more_fields(bench);
+        let more = idx.more_fields(bench, &[], None);
         assert!(more.iter().any(|f| f.key == "website" || f.key == "wheelchair"));
         let house = idx.find("building/house").unwrap();
-        let addr = idx.fields(house).into_iter().find(|f| f.kind == FieldKind::Address).unwrap();
+        let addr = idx.fields(house, &[], None).into_iter().find(|f| f.kind == FieldKind::Address).unwrap();
         assert!(addr.keys.contains(&"addr:street".to_string()) && addr.keys.contains(&"addr:housenumber".to_string()));
     }
 
@@ -864,18 +977,80 @@ mod tests {
         let idx = PresetIndex::builtin();
         for id in ["highway/crossing/marked", "highway/crossing/zebra"] {
             let r = idx.find(id).unwrap();
-            let fields = idx.fields(r);
+            let fields = idx.fields(r, &[], None);
             let markings: Vec<_> = fields.iter().filter(|f| f.key == "crossing:markings").collect();
             assert_eq!(markings.len(), 1, "{id}");
-            assert!(!markings[0].regional);
+            assert!(!markings[0].regional());
             assert!(markings[0].options.iter().any(|o| o == "ladder"));
-            let more = idx.more_fields(r);
+            let more = idx.more_fields(r, &[], None);
             let mut keys: Vec<&str> = fields.iter().chain(&more).map(|f| f.key.as_str()).filter(|k| !k.is_empty()).collect();
             let n = keys.len();
             keys.sort();
             keys.dedup();
             assert_eq!(keys.len(), n, "{id}: a key shown twice");
+            let markings = |at: LatLon| idx.fields(r, &[], Some(&Here::of(at))).into_iter().filter(|f| f.key == "crossing:markings").map(|f| f.regional()).collect::<Vec<_>>();
+            assert_eq!(markings(LatLon::from_degrees(52.52, 13.40)), [true], "{id}");
+            assert_eq!(markings(LatLon::from_degrees(40.42, -3.70)), [false], "{id}");
         }
+    }
+
+    #[test]
+    fn fields_for_the_object_s_geometry_and_place() {
+        let idx = PresetIndex::builtin();
+        let has = |r: PresetRef, g: Geometry, here: Option<&Here>, key: &str| idx.fields(r, &[g], here).iter().chain(&idx.more_fields(r, &[g], here)).any(|f| f.key == key);
+        let hiking = idx.find("type/route/hiking").unwrap();
+        assert!(!has(hiking, Geometry::Relation, None, "ele"));
+        assert!(has(idx.find("natural/peak").unwrap(), Geometry::Point, None, "ele"));
+        let madrid = Here::of(LatLon::from_degrees(40.42, -3.70));
+        let wellington = Here::of(LatLon::from_degrees(-41.29, 174.78));
+        let rome = Here::of(LatLon::from_degrees(41.90, 12.50));
+        let bench = idx.find("amenity/bench").unwrap();
+        assert!(!has(bench, Geometry::Point, Some(&madrid), "ref:linz:place_id"));
+        assert!(has(bench, Geometry::Point, Some(&wellington), "ref:linz:place_id"));
+        assert!(has(hiking, Geometry::Relation, Some(&rome), "cai_scale"));
+        assert!(!has(hiking, Geometry::Relation, Some(&madrid), "cai_scale"));
+        assert!(has(hiking, Geometry::Relation, None, "cai_scale"));
+    }
+
+    #[test]
+    fn presets_for_the_object_s_place() {
+        mapache_core::borders::set_real_places(|server| server != Some("elsewhere"));
+        let idx = PresetIndex::builtin();
+        let link_at = |lat: f64, lon: f64, server: Option<&str>| {
+            let mut ds = DataSet::new();
+            let m = |id| Meta { id, ..Default::default() };
+            let a = ds.load_node(m(1), Tags::default(), LatLon::from_degrees(lat, lon));
+            let b = ds.load_node(m(2), Tags::default(), LatLon::from_degrees(lat, lon + 0.001));
+            let t = ds.make_tags([("highway", "motorway_link")]);
+            let w = ds.load_way(m(10), t, vec![a, b]);
+            ds.finish_load();
+            ds.server = server.map(str::to_string);
+            idx.get(idx.match_prim(&ds, Prim::Way(w)).unwrap()).id.clone()
+        };
+        assert_eq!(link_at(39.0, -98.0, None), "highway/motorway_link-US-CA");
+        assert_eq!(link_at(40.42, -3.70, None), "highway/motorway_link");
+        assert_eq!(link_at(39.0, -98.0, Some("elsewhere")), "highway/motorway_link");
+        for order in [["thing", "thing-IT"], ["thing-IT", "thing"]] {
+            let preset = |id: &str| format!(r#"{{"id":"{id}","name":"{id}","geometry":["point"],"tags":{{"amenity":"thing"}}{}}}"#, if id.ends_with("IT") { r#","locations":{"include":["it"]}"# } else { "" });
+            let pack = Pack::from_json(&format!(r#"{{"id":"p","name":"P","version":"1","presets":[{},{}]}}"#, preset(order[0]), preset(order[1]))).unwrap();
+            let idx = PresetIndex::new(vec![pack]);
+            let thing_at = |lat: f64, lon: f64, server: Option<&str>| {
+                let mut ds = DataSet::new();
+                let t = ds.make_tags([("amenity", "thing")]);
+                let n = ds.load_node(Meta { id: 1, ..Default::default() }, t, LatLon::from_degrees(lat, lon));
+                ds.finish_load();
+                ds.server = server.map(str::to_string);
+                idx.get(idx.match_prim(&ds, Prim::Node(n)).unwrap()).id.clone()
+            };
+            assert_eq!(thing_at(41.90, 12.50, None), "thing-IT", "{order:?}");
+            assert_eq!(thing_at(40.42, -3.70, None), "thing", "{order:?}");
+            assert_eq!(thing_at(41.90, 12.50, Some("elsewhere")), "thing", "{order:?}");
+        }
+        let blue_plaque = |at: Option<&Here>| idx.search("blue plaque", None, at).iter().any(|&r| idx.get(r).id == "historic/memorial/blue_plaque-GB-IE");
+        assert!(blue_plaque(Some(&Here::of(LatLon::from_degrees(51.50, -0.12)))));
+        assert!(!blue_plaque(Some(&Here::of(LatLon::from_degrees(40.42, -3.70)))));
+        assert!(blue_plaque(None));
+        assert!(idx.search("", None, None).iter().all(|&r| !idx.get(r).id.starts_with('@')));
     }
 
     #[test]
@@ -947,6 +1122,40 @@ mod tests {
         assert!(idx.value_field("contact:instagram:1").is_none());
         assert_eq!(numbered_base("ref:FR:SIRET"), None);
         assert_eq!(numbered_base("name:1"), Some("name"));
+    }
+
+    #[test]
+    fn addresses_are_their_own_links() {
+        let idx = PresetIndex::builtin();
+        let web = idx.value_field("website").expect("iD's website field");
+        assert_eq!(web.link("https://example.com/a?b=1").as_deref(), Some("https://example.com/a?b=1"));
+        assert_eq!(web.link(" www.example.com/menu ").as_deref(), Some("https://www.example.com/menu"));
+        assert_eq!(web.link("File:Bench.jpg"), None);
+        assert_eq!(web.link("javascript:alert(1)"), None);
+        assert_eq!(web.link("ftp://example.com"), None);
+        assert_eq!(web.link("https://example.com/a b"), None);
+        assert_eq!(web.link("https://"), None);
+        assert_eq!(web.link("http:///path"), None);
+        assert_eq!(web.link("HTTPS://Example.com").as_deref(), Some("HTTPS://Example.com"));
+        assert_eq!(web.values("https://a.org; b.org"), ["https://a.org", "b.org"]);
+        let phone = idx.value_field("phone").expect("iD's phone field");
+        assert_eq!(phone.link("+34 91 123 45 67").as_deref(), Some("tel:+34911234567"));
+        assert_eq!(phone.link("ask inside"), None);
+        assert_eq!(phone.link("+34 912 + 5").as_deref(), Some("tel:+349125"));
+        assert_eq!(phone.values("+34 91 123 45 67;ext=100;+34 600 000 000"), ["+34 91 123 45 67;ext=100", "+34 600 000 000"]);
+        assert_eq!(phone.link("+34 91 123 45 67;ext=100").as_deref(), Some("tel:+34911234567;ext=100"));
+        assert_eq!(phone.values("+34 91 123 45 67; Ext=100"), ["+34 91 123 45 67; Ext=100"]);
+        assert_eq!(phone.link("+34 91 123 45 67; Ext=100").as_deref(), Some("tel:+34911234567;ext=100"));
+        assert_eq!(phone.values(";a;;b;"), ["a", "b"]);
+        let email = idx.value_field("email").expect("iD's email field");
+        assert_eq!(email.link("info@example.com").as_deref(), Some("mailto:info@example.com"));
+        assert_eq!(email.link("mailto:info@example.com").as_deref(), Some("mailto:info@example.com"));
+        assert_eq!(email.link("nobody"), None);
+        assert_eq!(email.link("@"), None);
+        assert_eq!(email.link("a@"), None);
+        let mut f = web.clone();
+        f.url_format = Some("file:///{value}".into());
+        assert_eq!(f.link("etc/passwd"), None);
     }
 
     #[test]

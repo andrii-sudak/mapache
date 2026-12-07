@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
+use crate::geo::LatLon;
+
 #[derive(Debug, Default)]
 pub struct Area {
     rings: Vec<Vec<[f64; 2]>>,
@@ -127,6 +129,108 @@ impl Borders {
     pub fn left_hand_at(&self, lon: f64, lat: f64) -> bool {
         self.areas.iter().any(|(a, i)| self.left[*i] && a.contains(lon, lat))
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Loc {
+    Code(String),
+    Region(String),
+    Circle(f64, f64, f64),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LocationSet {
+    pub include: Vec<Loc>,
+    pub exclude: Vec<Loc>,
+}
+
+impl LocationSet {
+    pub fn parse(v: &Value) -> LocationSet {
+        let list = |k: &str| -> Vec<Loc> {
+            v[k].as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| match e {
+                    Value::String(s) if s.ends_with(".geojson") => Some(Loc::Region(s.to_lowercase())),
+                    Value::String(s) if s.eq_ignore_ascii_case("planet") => Some(Loc::Code("001".into())),
+                    Value::String(s) => Some(Loc::Code(s.to_lowercase())),
+                    Value::Array(a) => Some(Loc::Circle(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2).and_then(Value::as_f64).unwrap_or(25.0))),
+                    _ => None,
+                })
+                .collect()
+        };
+        LocationSet { include: list("include"), exclude: list("exclude") }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let list = |l: &[Loc]| -> Value {
+            l.iter()
+                .map(|e| match e {
+                    Loc::Code(c) | Loc::Region(c) => Value::from(c.as_str()),
+                    Loc::Circle(lon, lat, km) => Value::from(vec![*lon, *lat, *km]),
+                })
+                .collect()
+        };
+        let mut o = serde_json::Map::new();
+        o.insert("include".into(), list(&self.include));
+        if !self.exclude.is_empty() {
+            o.insert("exclude".into(), list(&self.exclude));
+        }
+        Value::Object(o)
+    }
+
+    pub fn worldwide(&self) -> bool {
+        self.include.iter().any(|l| *l == Loc::Code("001".into()))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Here<'a> {
+    pub at: LatLon,
+    codes: FxHashSet<String>,
+    regions: &'a FxHashMap<String, Area>,
+}
+
+impl<'a> Here<'a> {
+    pub fn new(at: LatLon, borders: &Borders, regions: &'a FxHashMap<String, Area>) -> Here<'a> {
+        Here { at, codes: borders.codes_at(at.lon(), at.lat()), regions }
+    }
+
+    pub fn of(at: LatLon) -> Here<'static> {
+        static NONE: OnceLock<FxHashMap<String, Area>> = OnceLock::new();
+        Here::new(at, Borders::builtin(), NONE.get_or_init(FxHashMap::default))
+    }
+
+    pub fn of_prim(ds: &crate::DataSet, p: crate::Prim) -> Option<Here<'static>> {
+        real_place_of(ds, p).map(Here::of)
+    }
+
+    fn is_in(&self, l: &Loc) -> bool {
+        match l {
+            Loc::Code(c) => self.codes.contains(c),
+            Loc::Region(r) => self.regions.get(r).is_some_and(|a| a.contains(self.at.lon(), self.at.lat())),
+            Loc::Circle(lon, lat, km) => crate::geodesy::distance_deg((self.at.lat(), self.at.lon()), (*lat, *lon)) <= *km * 1000.0,
+        }
+    }
+
+    pub fn within(&self, set: &LocationSet) -> bool {
+        set.include.iter().any(|l| self.is_in(l)) && !set.exclude.iter().any(|l| self.is_in(l))
+    }
+}
+
+pub type RealPlaces = fn(Option<&str>) -> bool;
+static REAL_PLACES: std::sync::RwLock<Option<RealPlaces>> = std::sync::RwLock::new(None);
+
+pub fn set_real_places(f: RealPlaces) {
+    *REAL_PLACES.write().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
+
+pub fn real_places(ds: &crate::DataSet) -> bool {
+    REAL_PLACES.read().unwrap_or_else(|e| e.into_inner()).is_some_and(|f| f(ds.server.as_deref()))
+}
+
+pub fn real_place_of(ds: &crate::DataSet, p: crate::Prim) -> Option<LatLon> {
+    ds.place_of(p).filter(|_| real_places(ds))
 }
 
 #[cfg(test)]

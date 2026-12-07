@@ -1,0 +1,51 @@
+# Mapache's page (GitHub Pages, oxcar.github.io/mapache): site/index.html
+# with the latest release filled in (its version, and its tag in the
+# download links), and the round logo. Runs on each release, when the page
+# or the logo change, and by hand. Only in the public repository.
+#
+# Set once in the repository's settings: Pages > Source: GitHub Actions;
+# Environments > github-pages > deployment branches and tags: add the tag
+# rule v* (a release's run is on its tag, which by default may not deploy).
+name: Site
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: [site/**, logo/mapache_logo_round.png, .github/workflows/site.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.repository == 'oxcar/mapache'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fill in the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          [ -n "$tag" ] || { echo "no release yet"; exit 1; }
+          mkdir _site
+          sed -e "s/@TAG@/$tag/g" -e "s/@VERSION@/${tag#v}/g" site/index.html > _site/index.html
+          cp logo/mapache_logo_round.png _site/mapache.png
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

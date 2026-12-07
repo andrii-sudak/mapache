@@ -27,6 +27,8 @@ struct Shown {
     key: SelKey,
     tags: BTreeMap<String, Option<String>>,
     measured: Option<String>,
+    here: Option<mapache_presets::Here<'static>>,
+    geometries: Vec<mapache_presets::Geometry>,
 }
 
 #[derive(Default)]
@@ -1067,6 +1069,10 @@ impl Props {
                 if r.lost_focus() && typed != shown && !(combo && Self::over_suggestions(ui.ctx(), &sid)) {
                     set(out, &f.key, Some(&typed));
                 }
+                if f.linked() && !shown.trim().is_empty() && !mixed && let Some(kept) = value_line(ui, f, &shown) {
+                    self.fields.insert(f.key.clone(), kept.clone());
+                    set(out, &f.key, Some(&kept));
+                }
             }
         }
     }
@@ -1222,9 +1228,13 @@ impl Props {
             self.text = tags_text(&tags);
             self.fields.clear();
             self.rows.clear();
-            self.shown = Some(Shown { key, tags, measured: measure_line(ds, sel) });
+            let mut geometries: Vec<mapache_presets::Geometry> = sel.iter().take(300).map(|&p| geometry_of(ds, p)).collect();
+            geometries.sort_by_key(|g| *g as u8);
+            geometries.dedup();
+            self.shown = Some(Shown { key, tags, measured: measure_line(ds, sel), here: sel.iter().take(300).find_map(|&p| mapache_presets::Here::of_prim(ds, p)), geometries });
         }
         let (tags, measured) = self.shown.as_ref().map(|s| (s.tags.clone(), s.measured.clone())).unwrap_or_default();
+        let (here, geometries) = self.shown.as_ref().map(|s| (s.here.clone(), s.geometries.clone())).unwrap_or_default();
 
         let preset: Option<PresetRef> = {
             let first = editor.presets.match_prim(ds, sel[0]);
@@ -1317,12 +1327,13 @@ impl Props {
             if search_opened {
                 r.request_focus();
             }
-            let fits = |r: &mapache_presets::PresetRef| editor.presets.get(*r).geometry.iter().any(|g| geoms.contains(g));
+            let fits = |r: &mapache_presets::PresetRef| editor.presets.get(*r).geometry.iter().any(|g| geoms.contains(g)) && editor.presets.get(*r).is_for(here.as_ref());
             let by_id = |ids: &[String]| -> Vec<mapache_presets::PresetRef> { ids.iter().filter_map(|id| editor.presets.find(id)).filter(|r| fits(r)).collect() };
-            let (usual, usual_on) = match sel[..] {
+            let (mut usual, usual_on) = match sel[..] {
                 [Prim::Node(n)] if geoms.contains(&mapache_presets::Geometry::Vertex) => editor.presets.expected_vertices(ds, n),
                 _ => Default::default(),
             };
+            usual.retain(|r| fits(r));
             let usual_title = match usual_on[..] {
                 [on] => trf("Usual on {name}", &[("name", &editor.presets.get(on).name)]),
                 _ => tr("Usual on these ways").to_string(),
@@ -1338,13 +1349,13 @@ impl Props {
                 groups.push((Some(&usual_title), here));
                 groups.push((Some(tr("Recent")), recent));
             } else {
-                let mut hits: Vec<_> = editor.presets.search(q, None).into_iter().filter(|r| fits(r)).collect();
+                let mut hits: Vec<_> = editor.presets.search(q, None, here.as_ref()).into_iter().filter(|r| fits(r)).collect();
                 let is_fav = |r: &mapache_presets::PresetRef| self.favorites.contains(&editor.presets.get(*r).id);
                 hits.sort_by_key(|r| (usual.iter().position(|x| x == r).unwrap_or(usize::MAX), !is_fav(r)));
                 hits.truncate(30);
                 groups.push((None, hits));
             }
-            let others: Vec<PresetRef> = if q.trim().is_empty() { Vec::new() } else { editor.presets.search(q, None).into_iter().filter(|r| !fits(r)).take(5).collect() };
+            let others: Vec<PresetRef> = if q.trim().is_empty() { Vec::new() } else { editor.presets.search(q, None, here.as_ref()).into_iter().filter(|r| !fits(r)).take(5).collect() };
             let first = groups.iter().flat_map(|(_, v)| v.first()).next().copied();
             let mut chosen = None;
             let mut star = None;
@@ -1483,7 +1494,7 @@ impl Props {
                 Section::Fields => {
                     if let Some(r) = preset.filter(|_| crate::theme::collapsible(ui, "props.fields", tr("Fields"), None, |ui| crate::panel_order::grip(ui, "fields"))) {
                         let label_w = (ui.available_width() * 0.36).clamp(88.0, 132.0).floor();
-                        let (main, unused) = preset_fields(&editor.presets, r, &tags);
+                        let (main, unused) = preset_fields(&editor.presets, r, &tags, &geometries, here.as_ref());
                         if !main.is_empty() {
                             for f in &main {
                                 self.field_row(ui, editor, ds, f, &tags, label_w, &mut out);
@@ -2873,11 +2884,11 @@ fn gesture_rows(ui: &mut egui::Ui, id: &str, rows: &[(&[Gesture], &str)]) {
     }
 }
 
-fn preset_fields<'a>(presets: &'a mapache_presets::PresetIndex, r: PresetRef, tags: &BTreeMap<String, Option<String>>) -> (Vec<&'a mapache_presets::Field>, Vec<&'a mapache_presets::Field>) {
+fn preset_fields<'a>(presets: &'a mapache_presets::PresetIndex, r: PresetRef, tags: &BTreeMap<String, Option<String>>, geometries: &[mapache_presets::Geometry], here: Option<&mapache_presets::Here>) -> (Vec<&'a mapache_presets::Field>, Vec<&'a mapache_presets::Field>) {
     let tag = |k: &str| tags.get(k).map(|v| v.as_deref().unwrap_or("*"));
-    let mut main = presets.fields(r);
+    let mut main = presets.fields(r, geometries, here);
     main.retain(|f| f.applies(tag));
-    let mut more = presets.more_fields(r);
+    let mut more = presets.more_fields(r, geometries, here);
     more.retain(|f| f.applies(tag));
     let (used, unused): (Vec<_>, Vec<_>) = more.into_iter().partition(|f| f.in_use(tags.keys().map(String::as_str)));
     main.extend(used);
@@ -2888,7 +2899,7 @@ fn value_line(ui: &mut egui::Ui, f: &mapache_presets::Field, value: &str) -> Opt
     let values = f.values(value);
     let several = values.len() > 1;
     let pasted: Vec<(&str, String)> = values.iter().filter_map(|v| Some((*v, f.id_in_url(v)?))).collect();
-    if pasted.is_empty() && f.url_format.is_none() && values.iter().all(|v| f.valid(v)) {
+    if pasted.is_empty() && values.iter().all(|v| f.valid(v) && f.link(v).is_none()) {
         return None;
     }
     let mut kept = None;

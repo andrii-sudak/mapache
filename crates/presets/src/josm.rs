@@ -187,6 +187,7 @@ impl Builder {
             roles: parts.roles,
             icon: None,
             expected_vertices: Vec::new(),
+            locations: None,
         });
     }
 
@@ -272,7 +273,7 @@ impl Builder {
                 }
             }
         }
-        Some(Field { key, keys: vec![], label, kind, options, option_labels, option_descriptions: BTreeMap::new(), key_labels: BTreeMap::new(), placeholder: String::new(), universal: false, requires: None, regional: false, url_format: None, pattern: None, separator: None, numbered: false })
+        Some(Field { key, keys: vec![], label, kind, options, option_labels, option_descriptions: BTreeMap::new(), key_labels: BTreeMap::new(), placeholder: String::new(), universal: false, requires: None, geometry: Vec::new(), locations: None, url_format: None, pattern: None, separator: None, numbered: false })
     }
 
     fn add_field(&mut self, f: Field) -> String {

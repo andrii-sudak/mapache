@@ -39,6 +39,8 @@ pub struct Preset {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expected_vertices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "mp::location_set")]
+    pub location_set: Option<mp::LocationSet>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -77,8 +79,10 @@ pub struct Field {
     pub universal: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<mp::Requires>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regional: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<mp::Geometry>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "mp::location_set")]
+    pub location_set: Option<mp::LocationSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +136,7 @@ impl Preset {
             roles: pick(&self.roles, &over.roles, |v| listed(v)),
             icon: pick(&self.icon, &over.icon, some),
             expected_vertices: pick(&self.expected_vertices, &over.expected_vertices, |v| listed(v)),
+            location_set: pick(&self.location_set, &over.location_set, some),
         }
     }
 
@@ -152,6 +157,7 @@ impl Preset {
             roles: self.roles.iter().map(|r| mp::Role { role: r.role.clone(), label: r.label.get(lang).unwrap_or(&r.role).to_string(), types: r.types.clone() }).collect(),
             icon: self.icon.clone(),
             expected_vertices: self.expected_vertices.clone(),
+            locations: self.location_set.clone(),
         }
     }
 }
@@ -171,7 +177,8 @@ impl Field {
             placeholder: pick(&self.placeholder, &over.placeholder, |t| !t.is_empty()),
             universal: pick(&self.universal, &over.universal, some),
             requires: pick(&self.requires, &over.requires, some),
-            regional: pick(&self.regional, &over.regional, some),
+            geometry: pick(&self.geometry, &over.geometry, |v| listed(v)),
+            location_set: pick(&self.location_set, &over.location_set, some),
             url_format: pick(&self.url_format, &over.url_format, some),
             pattern: pick(&self.pattern, &over.pattern, some),
             separator: pick(&self.separator, &over.separator, some),
@@ -193,7 +200,8 @@ impl Field {
             placeholder: self.placeholder.get(lang).unwrap_or_default().to_string(),
             universal: self.universal.unwrap_or(false),
             requires: self.requires.clone(),
-            regional: self.regional.unwrap_or(false),
+            geometry: self.geometry.clone(),
+            locations: self.location_set.clone(),
             url_format: self.url_format.clone(),
             pattern: self.pattern.clone(),
             separator: self.separator.clone(),
@@ -292,7 +300,8 @@ pub(crate) fn from_languages(en: &mp::Pack, others: &[(&str, mp::Pack)]) -> (Vec
             placeholder: text(&f.placeholder, &|p| at(p).map(|x| x.placeholder)),
             universal: f.universal.then_some(true),
             requires: f.requires.clone(),
-            regional: f.regional.then_some(true),
+            geometry: f.geometry.clone(),
+            location_set: f.locations.clone(),
             url_format: f.url_format.clone(),
             pattern: f.pattern.clone(),
             separator: f.separator.clone(),
@@ -318,6 +327,7 @@ pub(crate) fn from_languages(en: &mp::Pack, others: &[(&str, mp::Pack)]) -> (Vec
             roles: p.roles.iter().map(|r| Role { role: r.role.clone(), label: Text(BTreeMap::from([("en".to_string(), r.label.clone())])), types: r.types.clone() }).collect(),
             icon: p.icon.clone(),
             expected_vertices: p.expected_vertices.clone(),
+            location_set: p.locations.clone(),
         });
     }
     (fields, presets)

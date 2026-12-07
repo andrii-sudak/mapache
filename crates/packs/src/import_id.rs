@@ -8,10 +8,10 @@ use crate::presets::Deprecation;
 
 pub const ID: &str = mp::BUILT_IN;
 
-const REVISION: u32 = 1;
+const REVISION: u32 = 2;
 
-const PRESET_KEYS: &[&str] = &["tags", "addTags", "removeTags", "geometry", "fields", "moreFields", "matchScore", "searchable", "icon", "related"];
-const FIELD_KEYS: &[&str] = &["key", "keys", "type", "options", "universal", "prerequisiteTag", "locationSet", "urlFormat", "pattern"];
+const PRESET_KEYS: &[&str] = &["tags", "addTags", "removeTags", "geometry", "fields", "moreFields", "matchScore", "searchable", "icon", "related", "locationSet"];
+const FIELD_KEYS: &[&str] = &["key", "keys", "type", "options", "universal", "prerequisiteTag", "locationSet", "urlFormat", "pattern", "geometry"];
 
 pub fn import(version: &str, presets_json: &str, fields_json: &str, deprecated_json: &str, translations: &[(&str, &str)]) -> Result<(Pack, Vec<String>), String> {
     let (_, en_json) = translations.first().filter(|(l, _)| *l == "en").ok_or("English comes first")?;
@@ -40,7 +40,10 @@ pub fn import(version: &str, presets_json: &str, fields_json: &str, deprecated_j
     if all_fields > fields.len() {
         report.push(format!("fields: {} with neither `key` nor `keys` aren't kept", all_fields - fields.len()));
     }
-    report.push("fields: `locationSet` is kept only as `regional` (made for some countries)".to_string());
+    let templates = serde_json::from_str::<Value>(presets_json).map_err(|e| e.to_string())?.as_object().map_or(0, |o| o.keys().filter(|k| k.starts_with('@')).count());
+    if templates > 0 {
+        report.push(format!("presets: {templates} templates (`@templates/…`) are only read into other presets' fields"));
+    }
     report.push("translations: categories aren't kept".to_string());
 
     let pack = Pack {
@@ -73,6 +76,9 @@ pub fn one_file(pack: &Pack) -> Result<String, String> {
     let head = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     let mut out = head.trim_end().strip_suffix('}').ok_or("not an object")?.trim_end().to_string();
     let mut list = |name: &str, items: Vec<String>| {
+        if items.is_empty() {
+            return;
+        }
         out.push_str(&format!(",\n  \"{name}\": [\n"));
         out.push_str(&items.iter().map(|i| format!("    {i}")).collect::<Vec<_>>().join(",\n"));
         out.push_str("\n  ]");

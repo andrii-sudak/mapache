@@ -28,6 +28,7 @@ pub struct SettingsWindow {
     capturing: Option<String>,
     note: Option<String>,
     mapillary: Option<String>,
+    panoramax: Option<String>,
     overpass_other: bool,
     overpass_bad: bool,
     overpass_probes: Vec<(String, crate::loader::Pending<mapache_io::overpass::Probe>, Option<mapache_io::overpass::Probe>)>,
@@ -94,6 +95,7 @@ pub enum Out {
     RemoveAccount(String, String),
     MakeDefault(String, String),
     SetMapillaryToken(String),
+    SetPanoramaxServer(String),
     SetStartImagery(Option<String>),
     SetStartLayer(bool),
     SetStartWindow(bool),
@@ -145,6 +147,7 @@ pub struct State<'a> {
     pub servers: Vec<ServerChoice>,
     pub accounts: Vec<AccountRow>,
     pub mapillary_token: &'a str,
+    pub panoramax_server: &'a str,
     pub keymap_preset: &'a str,
     pub drag_pans: bool,
     pub pad_pans: bool,
@@ -360,13 +363,22 @@ impl SettingsWindow {
     }
 
     fn street_photos(&mut self, ui: &mut egui::Ui, st: &State, out: &mut Vec<Out>) {
-        crate::theme::group_title(ui, tr("Street photos"), Some(tr("Mapillary, paste a client token (mapillary.com → Developers → register an app).")));
-        let token = self.mapillary.get_or_insert_with(|| st.mapillary_token.to_string());
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(token).password(true).hint_text(tr("Mapillary client token (MLY|…)")).desired_width(320.0).font(egui::TextStyle::Monospace));
+        crate::theme::group_title(ui, tr("Street photos"), Some(tr("Panoramax photos come from its catalog of every Panoramax server. If your network blocks it, give another server, such as explore.panoramax.fr. For Mapillary, paste a client token (mapillary.com → Developers → register an app).")));
+        egui::Grid::new("street_photos").num_columns(3).spacing([crate::theme::space::M, crate::theme::space::S]).show(ui, |ui| {
+            ui.label(tr("Panoramax server"));
+            let server = self.panoramax.get_or_insert_with(|| st.panoramax_server.to_string());
+            ui.add_sized([320.0, crate::theme::ROW], egui::TextEdit::singleline(server).hint_text(crate::photos::PANORAMAX).font(egui::TextStyle::Monospace));
+            if ui.add_enabled(server.trim() != st.panoramax_server, egui::Button::new(tr("Save"))).clicked() {
+                out.push(Out::SetPanoramaxServer(server.trim().to_string()));
+            }
+            ui.end_row();
+            ui.label(tr("Mapillary token"));
+            let token = self.mapillary.get_or_insert_with(|| st.mapillary_token.to_string());
+            ui.add_sized([320.0, crate::theme::ROW], egui::TextEdit::singleline(token).password(true).hint_text(tr("Mapillary client token (MLY|…)")).font(egui::TextStyle::Monospace));
             if ui.add_enabled(token.trim() != st.mapillary_token, egui::Button::new(tr("Save"))).clicked() {
                 out.push(Out::SetMapillaryToken(token.trim().to_string()));
             }
+            ui.end_row();
         });
     }
 
@@ -1326,7 +1338,7 @@ impl SettingsWindow {
         if !st.editor.presets.packs().any(|(p, on)| on && !p.presets.is_empty()) {
             ui.label(RichText::new(icons::with("triangle-alert", tr("No presets are on. Turn on iD's presets in Settings → Packs (without them, the checks that read presets say nothing)."))).color(crate::theme::warning(ui)));
         }
-        for (pack, _) in st.editor.presets.packs().filter(|(_, on)| *on) {
+        for (pack, _) in st.editor.presets.packs().filter(|(p, on)| *on && !p.presets.is_empty()) {
             ui.horizontal(|ui| {
                 ui.label(crate::theme::strong(pack.name.clone(), crate::theme::size::BODY));
                 ui.label(crate::theme::hint(crate::i18n::trn("{n} preset", "{n} presets", pack.presets.len())));

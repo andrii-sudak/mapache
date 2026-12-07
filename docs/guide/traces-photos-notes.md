@@ -22,7 +22,11 @@ Layers → Photos and notes → +.
   (OSM sends their points out of order, so no one's route can be read), and
   still show which streets people walk.
 - **Panoramax photos** and **Mapillary photos** (needs a client token in
-  Settings > Services): click a dot to see the photo.
+  Settings > Services): click a dot to see the photo. When a source's
+  photos don't load, why shows under its layer until they do. Panoramax
+  photos come from api.panoramax.xyz, the catalog of every Panoramax
+  server; if your network blocks it, give another server (such as
+  explore.panoramax.fr) in Settings > Services > Street photos.
 - **Your photos…**: the JPEGs of a folder, placed by their GPS position and
   facing their direction.
 

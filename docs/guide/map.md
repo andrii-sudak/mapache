@@ -17,7 +17,9 @@ first). Imagery layers stack, each with its own opacity.
   like JOSM it is the key left of 1.
 - **Maps made from OSM** (OpenStreetMap Carto and the like) are dimmed
   where you have data downloaded, so your data stands out over the same
-  streets and names; aerial photos are left as they are.
+  streets and names; aerial photos are left as they are. **View > Dim OSM
+  Maps Under the Data** (or the View tab) turns that off, and the View
+  tab's **Strength** sets how much (10 to 90 %).
 - **Offset:** click an imagery layer to shift it when it doesn't line up; the
   people button lists offsets other mappers measured nearby.
 - **Keys:** Mapbox Satellite, Thunderforest, Bing Maps Aerial and Azure Maps

@@ -59,6 +59,11 @@ pub fn timed(connect: Duration, total: Duration) -> ureq::Agent {
     config(READ).timeout_connect(Some(connect)).timeout_global(Some(total)).build().into()
 }
 
+pub fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 pub fn get_text(url: &str, what: &str) -> Result<String, String> {
     get_text_with(agent(), url, 10 << 20, what)
 }

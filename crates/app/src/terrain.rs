@@ -151,6 +151,7 @@ impl Terrain {
                         self.cells.entry(c).or_insert(None);
                         any = true;
                     }
+                    crate::log::write(&format!("terrain: {e}"));
                     self.last_error = Some(e);
                 }
             }

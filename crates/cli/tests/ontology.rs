@@ -51,7 +51,7 @@ fn install_enable_check_validate() {
     let listed = a[1]["ok"]["packs"].as_array().unwrap();
     assert_eq!(
         listed.iter().map(|p| (p["id"].as_str().unwrap(), p["backup"] == true)).collect::<Vec<_>>(),
-        [("id-tagging-schema", true), ("mapache", true), ("mapache-id", true), ("test-sidewalks", false)]
+        [("id-tagging-schema", true), ("mapache", true), ("mapache-id", true), ("tag2link", true), ("test-sidewalks", false)]
     );
 
     let check = &a[4]["ok"];

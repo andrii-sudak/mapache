@@ -2,7 +2,8 @@
 
 [English](../README.md) · Español
 
-- [Cómo empezar](getting-started.md). Descarga Mapache y da los primeros pasos.
+- [Cómo empezar](getting-started.md). Descarga Mapache, da los primeros
+  pasos y mira qué hacer cuando algo falla (el registro).
 - [Edición](editing.md). La ventana, trabajar en una zona, copiar y pegar,
   topología, relaciones, herramientas e historial.
 - [Preajustes y etiquetas](presets-and-tags.md). Los preajustes, los

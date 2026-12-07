@@ -8,7 +8,7 @@ pub enum Entry {
     Header(String),
 }
 
-pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_download_bounds", "ui.toggle_way_direction", "ui.toggle_right_angles", "ui.toggle_oneway_arrows", "ui.toggle_new_highlight", "ui.toggle_wireframe"];
+pub const TOGGLES: &[&str] = &["ui.toggle_left", "ui.toggle_right", "ui.toggle_download_bounds", "ui.toggle_osm_map_veil", "ui.toggle_way_direction", "ui.toggle_right_angles", "ui.toggle_oneway_arrows", "ui.toggle_new_highlight", "ui.toggle_wireframe"];
 
 pub struct Menu {
     pub title: &'static str,
@@ -128,6 +128,7 @@ pub fn spec(editor: &Editor, keys: &crate::keymap::Keymap) -> Vec<Menu> {
                 item("view.isolate", tr("Focus on the Selection"), None, Some("focus")),
                 Entry::Separator,
                 item("ui.toggle_download_bounds", tr("Shade Areas Not Downloaded"), None, Some("square-dashed")),
+                item("ui.toggle_osm_map_veil", tr("Dim OSM Maps Under the Data"), None, Some("contrast")),
                 item("ui.toggle_way_direction", tr("Direction of Selected Ways"), None, Some("move-right")),
                 item("ui.toggle_right_angles", tr("Right Angles of the Selected Way"), None, Some("square-dashed-bottom")),
                 item("ui.toggle_oneway_arrows", tr("One-Way Arrows"), None, Some("triangle")),

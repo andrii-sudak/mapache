@@ -847,6 +847,13 @@ impl DataSet {
         self.bbox_with(prims, false)
     }
 
+    pub fn place_of(&self, p: Prim) -> Option<LatLon> {
+        match p {
+            Prim::Node(n) => self.is_placed(n).then(|| self.coord(n)),
+            _ => Some(self.bbox_of(&[p])).filter(|b| !b.is_empty()).map(|b| b.center()),
+        }
+    }
+
     pub fn bbox_of_any(&self, prims: &[Prim]) -> BBox {
         self.bbox_with(prims, true)
     }

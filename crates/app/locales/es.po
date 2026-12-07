@@ -1937,7 +1937,7 @@ msgstr "{0} objetos copiados"
 msgid "Copper"
 msgstr "Cobre"
 
-#: crates/app/src/agents_ui.rs
+#: crates/app/src/agents_ui.rs crates/app/src/log_ui.rs
 msgid "Copy"
 msgstr "Copiar"
 
@@ -1995,6 +1995,10 @@ msgid_plural "Copy {key} to {n} ways from a reference layer"
 msgstr[0] "Copiar {key} a {n} vía desde una capa de referencia"
 msgstr[1] "Copiar {key} a {n} vías desde una capa de referencia"
 
+#: crates/app/src/photos.rs
+msgid "Couldn't connect securely to {host}. The network may be filtering it"
+msgstr "No se pudo conectar de forma segura a {host}. Puede que la red lo esté filtrando"
+
 #: crates/app/src/download_object_ui.rs
 msgid "Couldn't download them: {why}"
 msgstr "No se pudieron descargar: {why}"
@@ -2002,6 +2006,14 @@ msgstr "No se pudieron descargar: {why}"
 #: crates/mod-transit/src/edit.rs
 msgid "Couldn't find where the route goes on"
 msgstr "No se encontró por dónde sigue la ruta"
+
+#: crates/app/src/photos.rs
+msgid "Couldn't find {host}. There's no connection, or the network blocks it"
+msgstr "No se encontró {host}. No hay conexión, o la red lo bloquea"
+
+#: crates/app/src/photos.rs
+msgid "Couldn't reach {host}. There's no connection, or the network blocks it"
+msgstr "No se pudo llegar a {host}. No hay conexión, o la red lo bloquea"
 
 #: crates/app/src/query_ui.rs
 msgid "Count"
@@ -2219,6 +2231,18 @@ msgstr "En diagonal"
 #: crates/app/src/outliner.rs
 msgid "Dim"
 msgstr "Atenuar"
+
+#: crates/app/src/menus.rs
+msgid "Dim OSM Maps Under the Data"
+msgstr "Atenuar los mapas de OSM bajo los datos"
+
+#: crates/app/src/outliner.rs
+msgid "Dim OSM maps under the data"
+msgstr "Atenuar los mapas de OSM bajo los datos"
+
+#: crates/app/src/palette.rs
+msgid "Dim OSM maps under the data: on/off"
+msgstr "Atenuar los mapas de OSM bajo los datos: activar/desactivar"
 
 #: crates/app/src/shapes_ui.rs
 msgid "Dimensions"
@@ -3623,6 +3647,10 @@ msgid "How many objects it would bring, without downloading them"
 msgstr "Cuántos objetos traería, sin descargarlos"
 
 #: crates/app/src/outliner.rs
+msgid "How much maps drawn from OSM are dimmed where the data is. Lower it to read them better"
+msgstr "Cuánto se atenúan los mapas hechos con datos de OSM donde hay datos. Bájala para leerlos mejor"
+
+#: crates/app/src/outliner.rs
 msgid "How opaque roads drawn with their lanes are. Lower it to see the imagery's markings under them"
 msgstr "Opacidad de las calles dibujadas con carriles. Bájala para ver debajo las marcas de las imágenes"
 
@@ -4418,6 +4446,10 @@ msgstr "Cargando tus trazas…"
 msgid "Loam"
 msgstr "Tierra arcillosa"
 
+#: crates/app/src/log_ui.rs crates/app/src/main.rs
+msgid "Log"
+msgstr "Registro"
+
 #: crates/app/src/analysis_ui.rs
 msgid "Logical consistency: conceptual"
 msgstr "Coherencia lógica: conceptual"
@@ -4627,8 +4659,12 @@ msgid "Mapillary photos"
 msgstr "Fotos de Mapillary"
 
 #: crates/app/src/settings_ui.rs
-msgid "Mapillary, paste a client token (mapillary.com → Developers → register an app)."
-msgstr "Mapillary, pega un token de cliente (mapillary.com → Developers → registrar una app)."
+msgid "Mapillary token"
+msgstr "Token de Mapillary"
+
+#: crates/app/src/outliner.rs
+msgid "Maps drawn from OSM, like OpenStreetMap Carto, show the same streets and names as your data. Dimming them where the data is makes your data stand out. Aerial imagery is never dimmed."
+msgstr "Los mapas hechos con datos de OSM, como OpenStreetMap Carto, muestran las mismas calles y nombres que tus datos. Al atenuarlos donde hay datos, tus datos destacan sobre ellos. Las imágenes aéreas nunca se atenúan."
 
 #. TRANSLATORS: a month's short name (a season's tab: "Jun–Sep").
 #: crates/app/src/hours_ui.rs
@@ -6281,6 +6317,14 @@ msgstr "Paneles"
 #: crates/app/src/outliner.rs
 msgid "Panoramax photos"
 msgstr "Fotos de Panoramax"
+
+#: crates/app/src/settings_ui.rs
+msgid "Panoramax photos come from its catalog of every Panoramax server. If your network blocks it, give another server, such as explore.panoramax.fr. For Mapillary, paste a client token (mapillary.com → Developers → register an app)."
+msgstr "Las fotos de Panoramax vienen de su catálogo, que reúne todos los servidores de Panoramax. Si tu red lo bloquea, indica otro servidor, como explore.panoramax.fr. Para Mapillary, pega un token de cliente (mapillary.com → Developers → registra una app)."
+
+#: crates/app/src/settings_ui.rs
+msgid "Panoramax server"
+msgstr "Servidor de Panoramax"
 
 #: crates/app/src/lanes_ui.rs
 msgid "Parallel"
@@ -8221,6 +8265,10 @@ msgstr "Mostrar mapa de calor"
 msgid "Show ignored issues again"
 msgstr "Volver a mostrar los problemas ignorados"
 
+#: crates/app/src/log_ui.rs
+msgid "Show in folder"
+msgstr "Mostrar en la carpeta"
+
 #: crates/app/src/continuity.rs
 msgid "Show it on the map"
 msgstr "Verlo en el mapa"
@@ -8845,6 +8893,10 @@ msgstr "Fotos a pie de calle de {source}"
 msgid "Streets without sidewalk information"
 msgstr "Calles sin información de aceras"
 
+#: crates/app/src/outliner.rs
+msgid "Strength"
+msgstr "Intensidad"
+
 #: crates/app/src/settings_ui.rs
 msgid "Style layers"
 msgstr "Capas de estilo"
@@ -9437,6 +9489,10 @@ msgstr "Luego haz clic en el mapa donde debe ir la nota"
 #: crates/app/src/main.rs
 msgid "Then {cmd} + scrolling zooms. You can change it in Settings > Keyboard and mouse."
 msgstr "Entonces {cmd} + desplazar hace zoom. Puedes cambiarlo en Ajustes > Teclado y ratón."
+
+#: crates/app/src/log_ui.rs
+msgid "There is no config folder for the log"
+msgstr "No hay carpeta de configuración para el registro"
 
 #: crates/editor/src/actions.rs
 msgid "There is only one layer"
@@ -12565,6 +12621,14 @@ msgstr "{f} → {t}"
 #: crates/mod-transit/src/edit.rs
 msgid "{head}: {f} → {t}"
 msgstr "{head}: {f} → {t}"
+
+#: crates/app/src/photos.rs
+msgid "{host} answered with error {code}"
+msgstr "{host} respondió con el error {code}"
+
+#: crates/app/src/photos.rs
+msgid "{host} didn't answer with photos. The network may be filtering it"
+msgstr "{host} no respondió con fotos. Puede que la red lo esté filtrando"
 
 #: crates/mod-buildings/src/checks.rs
 msgid "{h} m, its tallest part {ph} m; the outline's height is the whole building's"

@@ -20,7 +20,9 @@ capas de imágenes, cada una con su propia opacidad.
 - **Mapas hechos con datos de OSM** (OpenStreetMap Carto y similares).
   Donde tienes datos descargados se ven atenuados, para que tus datos
   destaquen sobre las mismas calles y nombres. Las fotos aéreas se ven tal
-  cual.
+  cual. Si no lo quieres, desactiva **Vista > Atenuar los mapas de OSM bajo
+  los datos** (también en la pestaña Vista). En la pestaña Vista,
+  **Intensidad** ajusta cuánto se atenúan (de 10 a 90 %).
 - **Desfase.** Si una imagen no cuadra con los datos, haz clic en su capa
   para moverla. El botón de las personas te muestra los desfases que otros
   mapeadores midieron cerca.

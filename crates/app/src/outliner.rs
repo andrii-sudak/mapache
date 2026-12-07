@@ -75,6 +75,10 @@ pub struct Outliner {
     row_moves: Option<(bool, bool)>,
     pub tab: Tab,
     pub show_bounds: bool,
+    pub veil_osm_maps: bool,
+    pub veil_strength: u8,
+    pub veil_strength_changed: bool,
+    pub veil_strength_done: bool,
     pub show_direction: bool,
     pub show_right_angles: bool,
     pub show_oneway: bool,
@@ -142,6 +146,10 @@ impl Default for Outliner {
             rating: None,
             analysis: Default::default(),
             show_bounds: true,
+            veil_osm_maps: true,
+            veil_strength: mapache_editor::config::OSM_MAP_VEIL,
+            veil_strength_changed: false,
+            veil_strength_done: false,
             show_direction: true,
             show_right_angles: true,
             show_oneway: true,
@@ -150,7 +158,7 @@ impl Default for Outliner {
             show_lanes: true,
             show_zebras: true,
             earth: true,
-            lanes_opacity: 100,
+            lanes_opacity: mapache_editor::config::LANES_OPACITY,
             lanes_opacity_changed: false,
             lanes_opacity_done: false,
             new_filter: String::new(),
@@ -353,6 +361,21 @@ impl Outliner {
             .changed()
         {
             cmds.push("ui.toggle_download_bounds");
+        }
+        let mut veil = self.veil_osm_maps;
+        if ui
+            .checkbox(&mut veil, tr("Dim OSM maps under the data"))
+            .on_hover_text(tr("Maps drawn from OSM, like OpenStreetMap Carto, show the same streets and names as your data. Dimming them where the data is makes your data stand out. Aerial imagery is never dimmed."))
+            .changed()
+        {
+            cmds.push("ui.toggle_osm_map_veil");
+        }
+        if self.veil_osm_maps {
+            ui.indent("osm_map_veil", |ui| {
+                let r = ui.add(egui::Slider::new(&mut self.veil_strength, 10..=90).suffix(" %").text(tr("Strength"))).on_hover_text(tr("How much maps drawn from OSM are dimmed where the data is. Lower it to read them better"));
+                self.veil_strength_changed |= r.changed();
+                self.veil_strength_done |= r.drag_stopped() || (r.changed() && !r.dragged());
+            });
         }
         let mut direction = self.show_direction;
         if ui
@@ -857,6 +880,9 @@ impl Outliner {
                         trf("Street-level photos from {source}", &[("source", &source.name())])
                     };
                     let o = self.row(ui, Kind::Photos, i, if source == crate::photos::Source::Local { "folder-open" } else { "camera" }, tr(source.name()), visible, false, &tip, None);
+                    if let Some((_, e)) = photos.failed.iter().find(|(s, _)| *s == source).filter(|_| visible) {
+                        ui.label(RichText::new(e).small().color(crate::theme::warning(ui)));
+                    }
                     if o.toggle {
                         toggle_photo = Some((source, !visible));
                     }

@@ -1,64 +1,8 @@
-pub use mapache_core::borders::{Area, Borders};
+pub use mapache_core::borders::{Area, Borders, Here, Loc, LocationSet};
+#[cfg(test)]
 use mapache_core::LatLon;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use serde_json::Value;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Loc {
-    Code(String),
-    Region(String),
-    Circle(f64, f64, f64),
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LocationSet {
-    pub include: Vec<Loc>,
-    pub exclude: Vec<Loc>,
-}
-
-impl LocationSet {
-    pub fn parse(v: &Value) -> LocationSet {
-        let list = |k: &str| -> Vec<Loc> {
-            v[k].as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| match e {
-                    Value::String(s) if s.ends_with(".geojson") => Some(Loc::Region(s.to_lowercase())),
-                    Value::String(s) => Some(Loc::Code(s.to_lowercase())),
-                    Value::Array(a) => Some(Loc::Circle(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2).and_then(Value::as_f64).unwrap_or(25.0))),
-                    _ => None,
-                })
-                .collect()
-        };
-        LocationSet { include: list("include"), exclude: list("exclude") }
-    }
-}
-
-pub struct Here<'a> {
-    pub at: LatLon,
-    codes: FxHashSet<String>,
-    regions: &'a FxHashMap<String, Area>,
-}
-
-impl<'a> Here<'a> {
-    pub fn new(at: LatLon, borders: &Borders, regions: &'a FxHashMap<String, Area>) -> Here<'a> {
-        Here { at, codes: borders.codes_at(at.lon(), at.lat()), regions }
-    }
-
-    fn is_in(&self, l: &Loc) -> bool {
-        match l {
-            Loc::Code(c) => self.codes.contains(c),
-            Loc::Region(r) => self.regions.get(r).is_some_and(|a| a.contains(self.at.lon(), self.at.lat())),
-            Loc::Circle(lon, lat, km) => {
-                mapache_core::geodesy::distance_deg((self.at.lat(), self.at.lon()), (*lat, *lon)) <= *km * 1000.0
-            }
-        }
-    }
-
-    pub fn within(&self, set: &LocationSet) -> bool {
-        set.include.iter().any(|l| self.is_in(l)) && !set.exclude.iter().any(|l| self.is_in(l))
-    }
-}
 
 pub fn parse_regions(json: &str) -> Result<FxHashMap<String, Area>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("regions: {e}"))?;

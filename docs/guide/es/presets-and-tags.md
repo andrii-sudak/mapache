@@ -22,6 +22,16 @@ en la pared de una casa, una entrada. Al escribir también salen primero, así
 que si escribes `t` en una línea eléctrica, la torre aparece arriba del todo.
 Si el nodo une varias vías, van antes los que proponen más de ellas.
 
+Algunos preajustes y campos son solo para ciertos países, como en iD: una
+placa azul (Blue Plaque) en Gran Bretaña e Irlanda, la escala CAI de
+senderismo en Italia, la forma en que Alemania etiqueta las marcas de los
+pasos de peatones. Mapache los ofrece según dónde esté el objeto, con las
+fronteras de países que trae. En un mapa de otro mundo (OpenGeofiction) no
+hay países, así que pueden salir todos, y si una clave tiene un campo para
+todo el mundo y otro para algunos países, sale el de todo el mundo. Los
+campos también dependen de la geometría del objeto: la elevación sale en
+una cima, no en una ruta de senderismo.
+
 ![Búsqueda con Ctrl+K / ⌘K, el preajuste de panadería entre los resultados, y a la derecha los campos de la tienda seleccionada](images/presets-search.jpg)
 
 Los campos te ayudan en los casos más comunes.
@@ -38,6 +48,16 @@ Los campos te ayudan en los casos más comunes.
   **Abrir 2**), y `panoramax:1`, `panoramax:2`… aparecen debajo del
   campo con el suyo. Si ningún campo muestra la clave, el enlace va bajo
   su fila en la tabla de etiquetas.
+- Una web, un correo o un teléfono también tienen su **Abrir**: la web se
+  abre en el navegador (`example.com` se abre como `https://example.com`),
+  el correo en tu programa de correo y el teléfono en el programa que usa
+  tu sistema para llamar. Si una etiqueta tiene dos
+  (`phone=+34 600 000 000;+34 911 000 000`), hay un enlace para cada uno.
+  Muchas otras claves llevan, bajo su fila en la tabla de etiquetas, un
+  enlace a donde se ve su valor (`wikipedia` a su artículo, `mapillary` a
+  su foto), como los ponen osm.org y JOSM: esos enlaces vienen de
+  tag2link, un pack por defecto en Ajustes > Packs que puedes desactivar.
+  Solo se abren direcciones web, correos y teléfonos.
 
 Las secciones del panel (Campos, Etiquetas, Miembro de, Miembros y los
 paneles de los módulos) se pliegan con un clic en su título. Para cambiar

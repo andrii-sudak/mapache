@@ -23,6 +23,8 @@ mod hours_ui;
 mod i18n;
 mod imagery;
 mod loader;
+mod log;
+mod log_ui;
 #[cfg(target_os = "macos")]
 mod macos_open;
 mod map;
@@ -93,6 +95,7 @@ fn version_label() -> String {
 
 fn main() -> eframe::Result {
     mapache_io::api::set_version(env!("MAPACHE_VERSION"));
+    log::start(env!("MAPACHE_VERSION"));
     let files: Vec<PathBuf> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).map(PathBuf::from).collect();
     #[cfg(target_os = "macos")]
     {
@@ -208,6 +211,7 @@ struct App {
     native_menu: menus::native::NativeMenu,
     show_about: bool,
     licenses: licenses_ui::Licenses,
+    log_window: log_ui::LogWindow,
     script_save: scripts_ui::SaveWindow,
     script_run: scripts_ui::RunWindow,
     traces: traces_ui::TracesWindow,
@@ -386,6 +390,7 @@ impl App {
             native_menu,
             show_about: false,
             licenses: Default::default(),
+            log_window: Default::default(),
             script_save: Default::default(),
             script_run: Default::default(),
             traces: Default::default(),
@@ -456,12 +461,15 @@ impl App {
         app.accounts = mapache_editor::config::load_accounts();
         app.sync_account();
         app.photos.mapillary_token = app.settings.mapillary_token.clone();
+        app.photos.panoramax = app.settings.panoramax_server.clone();
         app.editor.ignored = app.settings.ignored_issues.iter().cloned().collect();
         if !app.autosave.disabled && (app.debug.screenshot.is_none() || std::env::var_os("MAPACHE_SHOW_RECOVERY").is_some()) {
             app.recover = autosave::recoverable().into_iter().map(|f| (f, true)).collect();
         }
         app.settings.apply_view(&mut app.editor.view);
         app.map.show_bounds = !app.settings.hide_download_bounds;
+        app.map.veil_osm_maps = !app.settings.hide_osm_map_veil;
+        app.map.veil_strength = f32::from(app.settings.osm_map_veil()) / 100.0;
         app.map.show_direction = !app.settings.hide_way_direction;
         app.map.show_right_angles = !app.settings.hide_right_angles;
         app.map.show_oneway = !app.settings.hide_oneway_arrows;
@@ -470,7 +478,7 @@ impl App {
         app.map.show_lanes = !app.settings.hide_lanes;
         app.map.show_zebras = !app.settings.hide_zebras;
         app.apply_lanes_look();
-        app.map.lanes_opacity = f32::from(app.settings.lanes_opacity.clamp(20, 100)) / 100.0;
+        app.map.lanes_opacity = f32::from(app.settings.lanes_opacity()) / 100.0;
         app.outliner.analysis.heatmap_opacity = app.settings.heatmap_opacity.unwrap_or(crate::analysis_ui::HEATMAP_OPACITY).clamp(10, 90);
         app.map.grid_opacity = f32::from(app.outliner.analysis.heatmap_opacity) / 100.0;
         app.map.drag_pans = app.settings.empty_drag == "pan";
@@ -2090,6 +2098,7 @@ impl App {
             "ui.toggle_left" => self.show_left,
             "ui.toggle_right" => self.show_right,
             "ui.toggle_download_bounds" => self.map.show_bounds,
+            "ui.toggle_osm_map_veil" => self.map.veil_osm_maps,
             "ui.toggle_way_direction" => self.map.show_direction,
             "ui.toggle_right_angles" => self.map.show_right_angles,
             "ui.toggle_oneway_arrows" => self.map.show_oneway,
@@ -2170,9 +2179,19 @@ impl App {
         })
     }
 
+    fn open_with_system(&mut self, path: &std::path::Path) {
+        let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+        if let Err(e) = std::process::Command::new(opener).arg(path).spawn() {
+            self.warn(format!("{}: {e}", path.display()));
+        }
+    }
+
     fn set_status(&mut self, s: String) {
         let s = match s.strip_prefix("⚠ ") {
-            Some(rest) => format!("⚠ {}", i18n::tr_msg(rest)),
+            Some(rest) => {
+                log::write(rest);
+                format!("⚠ {}", i18n::tr_msg(rest))
+            }
             None => i18n::tr_msg(&s),
         };
         self.status = (s, Instant::now());
@@ -2390,6 +2409,11 @@ impl App {
             "ui.toggle_download_bounds" => {
                 self.map.show_bounds = !self.map.show_bounds;
                 self.settings.hide_download_bounds = !self.map.show_bounds;
+                self.save_settings();
+            }
+            "ui.toggle_osm_map_veil" => {
+                self.map.veil_osm_maps = !self.map.veil_osm_maps;
+                self.settings.hide_osm_map_veil = !self.map.veil_osm_maps;
                 self.save_settings();
             }
             "ui.toggle_right" => self.show_right = !self.show_right,
@@ -3779,6 +3803,7 @@ impl eframe::App for App {
                 Some("review") => self.run_app_command("app.review"),
                 Some("review-selection") => self.run_app_command("app.review_selection"),
                 Some("changesets") => self.changesets.open = true,
+                Some("log") => self.log_window.open = true,
                 Some("agents") => self.settings_win.show_section("automation"),
                 Some("imagery-offsets") => self.debug.offsets_pending = true,
                 Some("view") => self.outliner.tab = outliner::Tab::View,
@@ -4018,6 +4043,7 @@ impl eframe::App for App {
             self.dispatch(&id);
         }
 
+        let mut open_log = false;
         self.room_top = top_panel.response.rect.bottom();
         let status_panel = egui::Panel::bottom("status").frame(theme::panel_frame(ui.style()).inner_margin(egui::Margin::symmetric(theme::MARGIN as i8, theme::space::XS as i8))).show(ui, |ui| {
             let row = ui.available_rect_before_wrap();
@@ -4025,6 +4051,9 @@ impl eframe::App for App {
             ui.allocate_rect(bar, egui::Sense::hover());
             let gap = 2.0 * theme::space::M;
             let line = |ui: &egui::Ui, x: f32| ui.painter().vline(x, bar.y_range().shrink(theme::space::XS), ui.visuals().widgets.noninteractive.bg_stroke);
+            let log_rect = egui::Rect::from_min_size(bar.min, egui::vec2(bar.height(), bar.height()));
+            open_log = ui.put(log_rect, egui::Button::new(icons::icon("logs")).frame(false)).on_hover_text(tr("Log")).clicked();
+            let start = log_rect.right() + theme::space::S;
             let right = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                     let mut cut = None;
@@ -4078,7 +4107,7 @@ impl eframe::App for App {
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let w = ui.painter().layout_no_wrap(text.text().to_string(), font, strong).size().x;
                 let x1 = (bar.center().x + w / 2.0).min(right.left() - gap);
-                let x0 = (x1 - w).max(bar.left() + if status { bar.width() / 4.0 } else { 0.0 });
+                let x0 = (x1 - w).max(start + if status { bar.width() / 4.0 } else { 0.0 });
                 if x1 > x0 + gap {
                     let rect = egui::Rect::from_x_y_ranges(x0..=x1, bar.y_range());
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| ui.add(egui::Label::new(text).truncate()));
@@ -4092,11 +4121,14 @@ impl eframe::App for App {
                 if left_end < right.left() - gap || right.width() > 0.0 {
                     line(ui, left_end + gap / 2.0);
                 }
-                let rect = egui::Rect::from_x_y_ranges(bar.left()..=left_end.max(bar.left()), bar.y_range());
+                let rect = egui::Rect::from_x_y_ranges(start..=left_end.max(start), bar.y_range());
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| ui.add(egui::Label::new(text).truncate()));
             }
         });
         self.room_bottom = status_panel.response.rect.top();
+        if open_log {
+            self.log_window.open = !self.log_window.open;
+        }
 
         if self.review.open {
             if self.review.refresh(&self.editor) {
@@ -4114,6 +4146,8 @@ impl eframe::App for App {
         if self.show_left {
             egui::Panel::left("left").frame(theme::panel_frame(ui.style())).default_size(260.0).min_size(220.0).show(ui, |ui| {
                 self.outliner.show_bounds = self.map.show_bounds;
+                self.outliner.veil_osm_maps = self.map.veil_osm_maps;
+                self.outliner.veil_strength = self.settings.osm_map_veil();
                 self.outliner.show_direction = self.map.show_direction;
                 self.outliner.show_right_angles = self.map.show_right_angles;
                 self.outliner.show_oneway = self.map.show_oneway;
@@ -4123,7 +4157,7 @@ impl eframe::App for App {
                 self.outliner.show_lanes = self.map.show_lanes;
                 self.outliner.show_zebras = self.map.show_zebras;
                 self.outliner.earth = self.editor.server.on_earth();
-                self.outliner.lanes_opacity = self.settings.lanes_opacity.clamp(20, 100);
+                self.outliner.lanes_opacity = self.settings.lanes_opacity();
                 let me = self.account().map(|a| a.user.clone());
                 let overlays = outliner::Overlays { photos: &mut self.photos, notes: &mut self.notes, scale: self.map.scale, notes_server: tr(&self.settings.server().name).to_string(), me };
                 self.outliner.view = self.map.view_bbox();
@@ -4136,8 +4170,15 @@ impl eframe::App for App {
                 self.checks_from_issues |= c.iter().any(|c| c.action == "validator.set_enabled");
                 calls.extend(c);
                 app_cmds.extend(cmds);
+                if std::mem::take(&mut self.outliner.veil_strength_changed) {
+                    self.settings.osm_map_veil = Some(self.outliner.veil_strength);
+                    self.map.veil_strength = f32::from(self.outliner.veil_strength) / 100.0;
+                }
+                if std::mem::take(&mut self.outliner.veil_strength_done) {
+                    self.save_settings();
+                }
                 if std::mem::take(&mut self.outliner.lanes_opacity_changed) {
-                    self.settings.lanes_opacity = self.outliner.lanes_opacity;
+                    self.settings.lanes_opacity = Some(self.outliner.lanes_opacity);
                     self.map.lanes_opacity = f32::from(self.outliner.lanes_opacity) / 100.0;
                 }
                 if std::mem::take(&mut self.outliner.lanes_opacity_done) {
@@ -4676,6 +4717,9 @@ impl eframe::App for App {
             });
         }
         self.licenses.ui(&ctx);
+        if let Some(log_ui::Out::ShowFolder(dir)) = self.log_window.ui(&ctx) {
+            self.open_with_system(&dir);
+        }
         self.fetched();
         let account = self.upload_account();
         for o in self.traces.ui(&ctx, &self.editor, account.as_ref()) {
@@ -4930,6 +4974,7 @@ impl eframe::App for App {
                     })
                     .collect(),
                 mapillary_token: &self.settings.mapillary_token,
+                panoramax_server: &self.settings.panoramax_server,
                 keymap_preset: &self.settings.keymap_preset,
                 drag_pans: self.map.drag_pans,
                 pad_pans: self.map.pad_pans,
@@ -4967,12 +5012,7 @@ impl eframe::App for App {
                     settings_ui::Out::Call(c) => calls.push(c),
                     settings_ui::Out::Agents(o) => self.agents_out(&ctx, o),
                     settings_ui::Out::InstallPack(params) => self.install_pack(params),
-                    settings_ui::Out::OpenFolder(dir) => {
-                        let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
-                        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
-                            self.warn(format!("{}: {e}", dir.display()));
-                        }
-                    }
+                    settings_ui::Out::OpenFolder(dir) => self.open_with_system(&dir),
                     settings_ui::Out::ExportOntology(id) => {
                         if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{id}.ttl")).add_filter(tr("Turtle (.ttl)"), &["ttl"]).save_file() {
                             calls.push(ActionCall::new("ontology.export", json!({ "id": id, "path": path.to_string_lossy() })));
@@ -5171,6 +5211,11 @@ impl eframe::App for App {
                     settings_ui::Out::SetMapillaryToken(t) => {
                         self.settings.mapillary_token = t.clone();
                         self.photos.set_mapillary_token(t);
+                        self.save_settings();
+                    }
+                    settings_ui::Out::SetPanoramaxServer(s) => {
+                        self.settings.panoramax_server = s.clone();
+                        self.photos.set_panoramax(s);
                         self.save_settings();
                     }
                     settings_ui::Out::SignIn(key, user) => {

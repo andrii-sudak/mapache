@@ -2,7 +2,8 @@
 
 English · [Español](es/README.md)
 
-- [Getting started](getting-started.md): download, first steps.
+- [Getting started](getting-started.md): download, first steps, when
+  something goes wrong (the log).
 - [Editing](editing.md): the window, working on an area, copy and paste,
   topology, relations, tools and history.
 - [Presets and tags](presets-and-tags.md): presets, favorites, the tag wiki.

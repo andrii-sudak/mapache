@@ -1,5 +1,5 @@
 use mapache_core::plane::{self, P};
-use mapache_core::{DataSet, LatLon, Prim, WayIdx};
+use mapache_core::{DataSet, Prim, WayIdx};
 
 use crate::eval::{self, Val};
 use crate::select::{Cond, Kind, Link, NumOp, Selector};
@@ -117,16 +117,7 @@ fn linked(ds: &DataSet, p: Prim, kind: Link, other: &Selector, link: &[Cond]) ->
 
 pub const PLACE_FUNCTIONS: &[&str] = &["waylength", "areasize", "parent_tag", "parent_tags", "parent_osm_primitives", "at", "inside", "outside"];
 
-type RealPlaces = fn(Option<&str>) -> bool;
-static REAL_PLACES: std::sync::RwLock<Option<RealPlaces>> = std::sync::RwLock::new(None);
-
-pub fn set_real_places(f: RealPlaces) {
-    *REAL_PLACES.write().unwrap_or_else(|e| e.into_inner()) = Some(f);
-}
-
-fn real_places(ds: &DataSet) -> bool {
-    REAL_PLACES.read().unwrap_or_else(|e| e.into_inner()).is_some_and(|f| f(ds.server.as_deref()))
-}
+pub use mapache_core::borders::set_real_places;
 
 pub fn place_value(ds: &DataSet, p: Prim, parent: Option<Prim>, f: &str, args: &[Val]) -> Option<Val> {
     let arg = |i: usize| args.get(i).filter(|v| !v.is_null()).map(Val::to_text);
@@ -179,11 +170,11 @@ pub fn place_value(ds: &DataSet, p: Prim, parent: Option<Prim>, f: &str, args: &
             let deg = |i: usize| arg(i).and_then(|t| t.trim().parse::<f64>().ok());
             let (lat, lon) = (deg(0)?, deg(1)?);
             let close = |a: f64, b: f64| ((a - b) * mapache_core::geo::E7).round().abs() <= 1.0;
-            Val::Bool(center(ds, p).is_some_and(|c| close(c.lat(), lat) && close(c.lon(), lon)))
+            Val::Bool(ds.place_of(p).is_some_and(|c| close(c.lat(), lat) && close(c.lon(), lon)))
         }
         "inside" | "outside" => {
             let codes = arg(0)?;
-            match center(ds, p).filter(|_| real_places(ds)) {
+            match mapache_core::borders::real_place_of(ds, p) {
                 Some(c) => {
                     let borders = mapache_core::borders::Borders::builtin();
                     let inside = codes.split(',').any(|code| borders.has_code_at(code.trim(), c.lon(), c.lat()));
@@ -200,14 +191,7 @@ fn right_hand_traffic(ds: &DataSet, p: Prim) -> Option<bool> {
     match ds.tag(p, "driving_side") {
         Some("left") => Some(false),
         Some("right") => Some(true),
-        _ => center(ds, p).filter(|_| real_places(ds)).map(|c| !mapache_core::borders::Borders::builtin().left_hand_at(c.lon(), c.lat())),
-    }
-}
-
-fn center(ds: &DataSet, p: Prim) -> Option<LatLon> {
-    match p {
-        Prim::Node(n) => ds.is_placed(n).then(|| ds.coord(n)),
-        _ => Some(ds.bbox_of(&[p])).filter(|b| !b.is_empty()).map(|b| b.center()),
+        _ => mapache_core::borders::real_place_of(ds, p).map(|c| !mapache_core::borders::Borders::builtin().left_hand_at(c.lon(), c.lat())),
     }
 }
 

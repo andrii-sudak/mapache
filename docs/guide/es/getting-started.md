@@ -69,3 +69,14 @@ Mapache empieza conectado al *servidor de desarrollo* de OSM, un entorno de
 pruebas que solo tiene datos de ejemplo, así que nada de lo que hagas ahí
 llega a OpenStreetMap. Para trabajar con los datos reales de tu zona, añade
 tu cuenta de openstreetmap.org en Ajustes > Servicios y elígela.
+
+## Cuando algo falla
+
+Los problemas aparecen en la barra de estado, abajo de la ventana, hasta que
+otro mensaje los reemplaza. Mapache también los anota en su registro, con la
+hora y, si un servidor no respondió, la dirección que pidió y el error tal
+como llegó. El icono del extremo izquierdo de la barra de estado abre el
+registro en una ventana, con lo más reciente al final, **Copiar** y
+**Mostrar en la carpeta** (es `mapache.log`, en la carpeta de ajustes de
+Mapache). Las claves y los tokens de las direcciones no se anotan, así que
+puedes pegarlo en un reporte de problema.

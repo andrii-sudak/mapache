@@ -1131,17 +1131,17 @@ mod tests {
         let _one = ROOT_TEST.lock();
         let root = fresh("defaults");
         let dir = root.join("packs");
-        assert_eq!(enabled().len(), 2);
+        assert_eq!(enabled().len(), 3);
         let l = listed();
         let m = l.iter().find(|p| p.id == "mapache").expect("listed");
         assert!(m.default && m.backup && m.enabled && !m.modified);
         let ids = || enabled().iter().map(|c| c.id().to_string()).collect::<Vec<_>>();
-        assert_eq!(ids(), ["mapache", "mapache-id"]);
+        assert_eq!(ids(), ["mapache", "mapache-id", "tag2link"]);
         assert!(remove("mapache", false).unwrap_err().contains("turn it off"));
         enable("mapache", false).unwrap();
-        assert_eq!(ids(), ["mapache-id"]);
+        assert_eq!(ids(), ["mapache-id", "tag2link"]);
         reload();
-        assert_eq!(ids(), ["mapache-id"], "seen once: stays off");
+        assert_eq!(ids(), ["mapache-id", "tag2link"], "seen once: stays off");
         enable("mapache", true).unwrap();
 
         for e in default_entries() {
@@ -1168,7 +1168,7 @@ mod tests {
         reload();
         let m = listed().iter().find(|p| p.id == "mapache").cloned().unwrap();
         assert!(m.broken && m.backup && m.problem.is_some(), "{m:?}");
-        assert_eq!(enabled().len(), 2, "the backup runs in its place");
+        assert_eq!(enabled().len(), 3, "the backup runs in its place");
         set_root(None);
         let _ = std::fs::remove_dir_all(&root);
     }

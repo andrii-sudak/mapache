@@ -19,11 +19,15 @@ Everything in this folder is compiled into Mapache. When the
 repository's `main` can be reached, Mapache uses its catalog instead,
 so packs change without a release.
 
-**Default packs.** `mapache/` holds Mapache's own checks;
-`id-tagging-schema/`, iD's presets: the kinds of objects you pick when
-tagging, their fields, and the outdated tags; `mapache-id/`, what
-Mapache adds to iD's presets (keys that hold several values), as a pack
-extending it. Mapache installs them by itself: it downloads them from
+**Default packs.** `mapache/` holds Mapache's own checks, and fields
+for keys holding an address no other pack links (`url`,
+`contact:email`); `id-tagging-schema/`, iD's presets: the kinds of
+objects you pick when tagging, their fields, and the outdated tags;
+`mapache-id/`, what Mapache adds to iD's presets (keys that hold several
+values), as a pack extending it; `tag2link/`, where a key's value is
+seen on another site (a website, a Wikipedia article, an id in an
+outside service): the link under the value in the Tags table, one per
+key, from tag2link (the links osm.org and JOSM make). Mapache installs them by itself: it downloads them from
 this folder at its own version (the release's tag), turns them on the
 first time, and updates them with Mapache as long as nobody changed
 their files. Until they are downloaded, or while their files can't be
@@ -34,7 +38,11 @@ off, not removed.
 schema kept in Mapache's source (`crates/presets/data/id-tagging-schema/`,
 version 7.3.0, ISC licence), never by hand: after updating that copy,
 `MAPACHE_UPDATE_ID=1 cargo test -p mapache-packs id_pack` writes it
-again and prints what it couldn't keep.
+again and prints what it couldn't keep. `tag2link/pack.json` is made
+the same way from a copy of tag2link's `index.json`
+(`crates/packs/data/tag2link/`, ISC licence): fields with a key and a
+link, no presets; `MAPACHE_UPDATE_TAG2LINK=1 cargo test -p mapache-packs
+tag2link` writes it again.
 
 ## Adding a pack to the catalog
 
@@ -57,8 +65,8 @@ again and prints what it couldn't keep.
      original kept elsewhere. A pack in folder form has a `url` ending
      in `/` (`"my-pack/"`) and lists its files in `files`
      (`["pack.json", "classes/bench.json"]`).
-   - `default: true` makes it a default pack (only Mapache's own and
-     iD's presets).
+   - `default: true` makes it a default pack (only Mapache's own, iD's presets
+     and tag2link).
    - `licence` and `version` must match the pack's own.
 3. `cargo test -p mapache-packs catalog` checks that the catalog reads,
    lists every folder and file here, and agrees with the packs in the
@@ -371,6 +379,7 @@ A preset:
 | `searchable` | `false`: it recognises objects but isn't offered in the search |
 | `roles` | a relation's member roles: `{"role": "stop", "label": {…}, "types": ["node"]}` |
 | `icon`, `expected_vertices` | its icon's name; presets usual on its vertices, most usual first |
+| `location_set` | where it is for, as a field's (below): elsewhere it doesn't name an object and isn't offered; none: everywhere |
 
 A field:
 
@@ -384,7 +393,8 @@ A field:
 | `key_labels` | the names of `keys` |
 | `universal` | `true`: offered on every preset |
 | `requires` | the tag it needs to make sense: `{"key": "oneway", "value": "yes"}` (`key`, and `value`, `value_not` or `key_not`) |
-| `regional` | `true`: made for some countries only |
+| `geometry` | the geometries it is for (`point`, `vertex`, `line`, `area`, `relation`); none: any |
+| `location_set` | where it is for, as iD's `locationSet`: `{"include": ["it"]}`, `{"include": ["001"], "exclude": ["us"]}` (country and region codes, `001` the world); none: everywhere. Elsewhere it isn't offered, and where the place isn't known (a map of another world), the field for everywhere goes first |
 | `pattern` | what a valid value looks like, a regular expression; a value that doesn't fit is flagged |
 | `url_format` | the address of a value in its service (`https://…/{value}`), for **Open** |
 | `separator`, `numbered` | the key holds several values split by this (`;`); `true`: `key:1`, `key:2`… are more values of it |

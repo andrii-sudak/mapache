@@ -1,0 +1,3 @@
+tag2link 2026.11.21 (https://github.com/JOSM/tag2link), index.json and LICENSE at commit c2b0a18b305d0387842e2f73b52a310a0817e939. ISC license: see LICENSE.
+
+Mapache reads it from its pack, packs/tag2link/pack.json, made from these files. After updating them: MAPACHE_UPDATE_TAG2LINK=1 cargo test -p mapache-packs tag2link.
