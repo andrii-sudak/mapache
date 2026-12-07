@@ -40,6 +40,7 @@ shipped() {
     shipped "JetBrains Mono (font), SIL Open Font License 1.1" crates/app/assets/fonts/JetBrainsMono-OFL.txt
     shipped "Lucide icons (interface icon font), ISC" crates/app/assets/fonts/Lucide-LICENSE.txt
     shipped "Map point icons: Maki, Temaki, Pinhead (CC0 1.0); Font Awesome Free and Röntgen (CC BY 4.0)" crates/app/assets/poi/LICENSES.md
+    shipped "country-coder's borders (countries and regions by place), ISC" crates/core/data/country-coder-LICENSE.md
     shipped "iD tagging schema (presets, fields, translations, deprecated tags), ISC" crates/presets/data/id-tagging-schema/LICENSE.md
     shipped "OpenSidewalkMap's pathway ontology (pathways_oswm.owl), MIT" packs/oswm/LICENSE
     printf '\n'
